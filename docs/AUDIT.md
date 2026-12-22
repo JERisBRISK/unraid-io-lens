@@ -21,7 +21,7 @@ intent (observation), **(c)** out of intent / destructive risk.
 No category-(c) operation exists in the shipped code paths. The daemon
 never opens, stats, lists, reads, or writes array/share files; the
 only files it writes are its RAM state JSON. Install/remove/config
-writes are confined to `io.lens`-namespaced paths. Five fragile spots
+writes are confined to `io.lens`-namespaced paths. Six fragile spots
 were found and hardened (next section); none was destructive as
 written, but each relied on an assumption an adversarial review
 shouldn't accept.
@@ -48,7 +48,14 @@ shouldn't accept.
    normalized (yes/no, clamped ints), including values read back from
    an existing hand-edited cfg, so cfg contents can't inject extra
    lines/keys. Non-string CSRF token fails closed cleanly.
-5. **smbstatus exec path** (`daemon/smb.go`): prefers absolute
+5. **Package directory modes** (`scripts/build-package.sh`): the
+   staged tree inherited workspace directory modes (2770); a root tar
+   extraction could have applied those to existing system directories
+   (`/`, `/etc`, `/usr/local/emhttp/plugins`). The build now
+   normalizes all directories to 0755 and files to 0644 (daemon and
+   rc script 0755) before packing. Found by listing the staged
+   `.txz` during this audit.
+6. **smbstatus exec path** (`daemon/smb.go`): prefers absolute
    `/usr/bin/smbstatus` (verified on Unraid 7.2.9) over PATH lookup.
    Also: repeated state-write errors are logged once per distinct
    error so a persistent failure can't fill the RAM log.

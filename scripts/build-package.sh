@@ -48,6 +48,14 @@ io.lens:
 io.lens: https://github.com/JERisBRISK/unraid-io-lens
 EOF
 
+# Normalize modes: stage dirs inherit workspace perms (2770), and a
+# root tar extraction would otherwise apply them to existing system
+# directories (/, /etc, /usr/local/emhttp/plugins). Audit 2026-12-22.
+find "$STAGE/pkg" -type d -exec chmod u=rwx,go=rx,g-s {} +
+find "$STAGE/pkg" -type f -exec chmod 0644 {} +
+chmod 0755 "$STAGE/pkg/etc/rc.d/rc.io.lens" \
+  "$STAGE/pkg/usr/local/emhttp/plugins/io.lens/io-lensd"
+
 echo "== creating ${PKG_NAME} =="
 # Deterministic-ish tar: sorted names, fixed owner/mtime.
 tar --sort=name --owner=0 --group=0 --numeric-owner \
