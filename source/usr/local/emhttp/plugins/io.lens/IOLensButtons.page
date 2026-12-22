@@ -1,0 +1,75 @@
+Menu="Buttons"
+Title="I/O Lens Main links"
+---
+<?php
+/* Opt-in Main-page READS/WRITES deep links (docs/DESIGN.md 3b).
+ *
+ * A Menu="Buttons" page runs inside <head> on every web UI page.
+ * This one outputs NOTHING unless the user has explicitly enabled
+ * main_links in the plugin config (default off). When enabled, the
+ * script below activates only on the Main page, appends a small
+ * link icon beside READS/WRITES values pointing at the full page
+ * filtered to that disk, and fails silently if the DOM does not
+ * match expectations (Dynamix layout changes have broken this
+ * pattern before; it is an enhancement, never a dependency).
+ * No Unraid core file is modified. */
+$cfgFile = '/boot/config/plugins/io.lens/io.lens.cfg';
+$cfg = @parse_ini_file($cfgFile);
+if (!$cfg || ($cfg['main_links'] ?? 'no') !== 'yes') return;
+?>
+<script>
+(function () {
+  'use strict';
+  try {
+    if (!/^\/Main(\/|$)/.test(location.pathname)) return;
+    var DISK_RE = /^(parity\d*|disk\d+|cache\d*|flash)$/i;
+    function annotate() {
+      try {
+        document.querySelectorAll('table').forEach(function (table) {
+          var headers = table.querySelectorAll('thead th, tr:first-child th, tr:first-child td');
+          var cols = {};
+          headers.forEach(function (th, i) {
+            var t = th.textContent.trim().toUpperCase();
+            if (t === 'READS') cols.read = i;
+            if (t === 'WRITES') cols.write = i;
+          });
+          if (cols.read === undefined && cols.write === undefined) return;
+          table.querySelectorAll('tbody tr, tr').forEach(function (tr) {
+            var cells = tr.children;
+            if (!cells.length) return;
+            var disk = null;
+            for (var i = 0; i < Math.min(cells.length, 4); i++) {
+              var m = cells[i].textContent.trim().match(
+                /\b(parity\d*|disk\d+|cache\d*|flash)\b/i);
+              if (m && DISK_RE.test(m[1])) { disk = m[1].toLowerCase(); break; }
+            }
+            if (!disk) return;
+            ['read', 'write'].forEach(function (dir) {
+              var idx = cols[dir];
+              if (idx === undefined || !cells[idx]) return;
+              if (cells[idx].querySelector('a.iolens-main-link')) return;
+              var a = document.createElement('a');
+              a.className = 'iolens-main-link';
+              a.href = '/Settings/IOLens?disk=' + encodeURIComponent(disk) +
+                       '&dir=' + dir;
+              a.title = 'I/O Lens: what is ' +
+                (dir === 'read' ? 'reading from ' : 'writing to ') + disk + '?';
+              a.textContent = '🔍';
+              cells[idx].appendChild(a);
+            });
+          });
+        });
+      } catch (e) { /* fail silent */ }
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', annotate);
+    } else annotate();
+    // Main tables refresh in place; re-annotate a few times, then stop.
+    var tries = 0;
+    var iv = setInterval(function () {
+      annotate();
+      if (++tries >= 15) clearInterval(iv);
+    }, 2000);
+  } catch (e) { /* fail silent */ }
+})();
+</script>

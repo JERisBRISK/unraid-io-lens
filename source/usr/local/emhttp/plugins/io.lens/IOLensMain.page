@@ -1,0 +1,19 @@
+Menu="Main:9"
+Title="I/O Lens"
+Icon="io.lens.png"
+---
+<?php
+/* Supported Main-page fallback tab (docs/DESIGN.md 3a): compact
+   summary plus link to the full page. The READS/WRITES cell links
+   are the separate opt-in injection in IOLensButtons.page. */
+?>
+<link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
+<div id="iolens-main-summary">Loading…</div>
+<script>
+window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
+  stateUrl: '/plugins/io.lens/state.php',
+  fullPageUrl: '/Settings/IOLens'
+};
+</script>
+<script src="/plugins/io.lens/io-lens.js"></script>
+<script>IOLens.initMainSummary(document.getElementById('iolens-main-summary'));</script>

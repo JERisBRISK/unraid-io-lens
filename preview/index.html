@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>I/O Lens — UI preview (synthetic data)</title>
+<link rel="stylesheet" href="../source/usr/local/emhttp/plugins/io.lens/io-lens.css">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #1c1e21; color: #e8e8e8; }
+  header { background: #26282c; padding: 12px 20px; border-bottom: 3px solid #e8590c; }
+  header h1 { margin: 0; font-size: 18px; }
+  header p { margin: 4px 0 0; opacity: .75; font-size: 13px; }
+  main { padding: 10px 20px 40px; max-width: 1180px; margin: 0 auto; }
+  .preview-tile { max-width: 380px; border: 1px solid #444; border-radius: 8px;
+    padding: 12px 14px; background: #26282c; }
+  .tile-header { display: flex; justify-content: space-between; align-items: center; }
+  .tile-header-main { margin: 0; font-size: 16px; }
+  h2.preview-h { margin-top: 34px; border-bottom: 1px solid #444; padding-bottom: 4px; }
+  a { color: #ffa94d; }
+</style>
+</head>
+<body>
+<header>
+  <h1>I/O Lens — UI preview</h1>
+  <p>Synthetic data only (invented filenames, TEST-NET addresses). This page
+     loads the exact CSS/JS shipped in the plugin and feeds it
+     <code>sample-state.json</code> with a fresh timestamp and light jitter,
+     so polling, freeze, and click-to-copy all behave as they will on Unraid.
+     Try: Freeze, clicking any cell, the ⧉ row/table buttons, expanding a
+     By-disk group, and adding <code>?disk=disk3&amp;dir=write</code> to the URL.</p>
+</header>
+<main>
+  <h2 class="preview-h">Dashboard tile</h2>
+  <div class="preview-tile">
+    <span class="tile-header">
+      <span><h3 class="tile-header-main">I/O Lens</h3>
+      <span>Why are my disks spinning?</span></span>
+    </span>
+    <div id="iolens-tile"></div>
+  </div>
+
+  <h2 class="preview-h">Full page (Settings → User Utilities)</h2>
+  <div id="iolens-app"></div>
+</main>
+<script>
+/* Preview fetch shim: serve the synthetic snapshot with a current
+   timestamp so staleness logic sees a live daemon. */
+(function () {
+  var realFetch = window.fetch.bind(window);
+  var sample = null;
+  window.fetch = function (url, opts) {
+    if (String(url).indexOf('state') !== -1) {
+      var load = sample ? Promise.resolve(sample)
+        : realFetch('sample-state.json').then(function (r) { return r.json(); })
+            .then(function (j) { sample = j; return j; });
+      return load.then(function (j) {
+        var copy = JSON.parse(JSON.stringify(j));
+        copy.time = new Date().toISOString();
+        copy.disks.forEach(function (d) {
+          d.read_mbs = +(d.read_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
+          d.write_mbs = +(d.write_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
+        });
+        return new Response(JSON.stringify(copy),
+          { status: 200, headers: { 'Content-Type': 'application/json' } });
+      });
+    }
+    if (String(url).indexOf('config') !== -1) {
+      return Promise.resolve(new Response(
+        JSON.stringify({ enabled: 'yes', interval: '2', top: '15',
+                         main_links: 'no' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
+    return realFetch(url, opts);
+  };
+})();
+window.IOLENS_CONFIG = { stateUrl: 'state.php', configUrl: 'config.php',
+                         fullPageUrl: '#full-page' };
+</script>
+<script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>
+<script>
+IOLens.initTile(document.getElementById('iolens-tile'));
+IOLens.initFull(document.getElementById('iolens-app'));
+</script>
+</body>
+</html>

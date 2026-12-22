@@ -1,0 +1,100 @@
+#!/bin/bash
+# I/O Lens daemon lifecycle (Unraid convention: /etc/rc.d/rc.<plugin>).
+#
+# Binary:  /usr/local/emhttp/plugins/io.lens/io-lensd (static Go)
+# Config:  /boot/config/plugins/io.lens/io.lens.cfg (flash, on change)
+#          defaults from the plugin dir's default.cfg
+# State:   /var/local/emhttp/plugins/io.lens/state.json (RAM only)
+# Pidfile: /var/run/io-lensd.pid   Log: /var/log/io-lensd.log (RAM)
+#
+# start is idempotent; stop only ever signals a pid whose cmdline is
+# our daemon. The daemon itself is read-only: /proc, fanotify,
+# smbstatus; it never stats/lists/reads array files.
+
+PLUGIN="io.lens"
+BIN="/usr/local/emhttp/plugins/${PLUGIN}/io-lensd"
+CFG_DIR="/boot/config/plugins/${PLUGIN}"
+CFG="${CFG_DIR}/${PLUGIN}.cfg"
+DEFAULT_CFG="/usr/local/emhttp/plugins/${PLUGIN}/default.cfg"
+STATE_DIR="/var/local/emhttp/plugins/${PLUGIN}"
+STATE="${STATE_DIR}/state.json"
+PIDFILE="/var/run/io-lensd.pid"
+LOG="/var/log/io-lensd.log"
+
+cfg_get() {
+  local key="$1" val=""
+  [ -f "$CFG" ] && val=$(grep -E "^${key}=" "$CFG" | tail -1 | cut -d= -f2- | tr -d '"')
+  if [ -z "$val" ] && [ -f "$DEFAULT_CFG" ]; then
+    val=$(grep -E "^${key}=" "$DEFAULT_CFG" | tail -1 | cut -d= -f2- | tr -d '"')
+  fi
+  echo "$val"
+}
+
+daemon_pid() {
+  [ -f "$PIDFILE" ] || return 1
+  local pid
+  pid=$(cat "$PIDFILE" 2>/dev/null)
+  [ -n "$pid" ] && [ -d "/proc/${pid}" ] || return 1
+  # Only ever treat it as ours if the cmdline really is our binary.
+  tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "io-lensd" || return 1
+  echo "$pid"
+}
+
+io_start() {
+  if pid=$(daemon_pid); then
+    echo "io-lensd already running (pid ${pid})"
+    return 0
+  fi
+  if [ "$(cfg_get enabled)" = "no" ]; then
+    echo "io-lensd disabled in config; not starting"
+    return 0
+  fi
+  if [ ! -x "$BIN" ]; then
+    echo "io-lensd binary missing or not executable: ${BIN}" >&2
+    return 1
+  fi
+  local interval top
+  interval=$(cfg_get interval); interval=${interval:-2}
+  top=$(cfg_get top); top=${top:-15}
+  mkdir -p "$STATE_DIR"
+  nohup "$BIN" -serve -state "$STATE" -interval "$interval" -top "$top" \
+    >>"$LOG" 2>&1 &
+  echo $! > "$PIDFILE"
+  echo "io-lensd started (pid $!, interval ${interval}s, top ${top})"
+}
+
+io_stop() {
+  if pid=$(daemon_pid); then
+    kill "$pid" 2>/dev/null
+    for _ in 1 2 3 4 5; do
+      [ -d "/proc/${pid}" ] || break
+      sleep 1
+    done
+    # Re-verify identity before any force kill.
+    if [ -d "/proc/${pid}" ] && \
+       tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "io-lensd"; then
+      kill -9 "$pid" 2>/dev/null
+    fi
+    echo "io-lensd stopped (pid ${pid})"
+  else
+    echo "io-lensd not running"
+  fi
+  rm -f "$PIDFILE"
+}
+
+io_status() {
+  if pid=$(daemon_pid); then
+    echo "io-lensd running (pid ${pid})"
+    return 0
+  fi
+  echo "io-lensd not running"
+  return 1
+}
+
+case "$1" in
+  start)   io_start ;;
+  stop)    io_stop ;;
+  restart) io_stop; io_start ;;
+  status)  io_status ;;
+  *) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
+esac

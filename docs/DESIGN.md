@@ -181,3 +181,35 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 - Exclusions default: hide appdata/system/docker.img noise, or show all
   with a filter chip?
 - Is SMB the main source to identify, or also NFS/Plex/Jellyfin clients?
+
+## Implementation notes (2026-12-22, plugin pages)
+
+- Pages share one dependency-free `io-lens.js`/`io-lens.css` in the
+  plugin dir; `.page` files are thin shells. All daemon strings are
+  inserted via `textContent` (filename XSS). No external requests.
+- Full page sections shipped: disk strip + sparklines, heaviest
+  reads/writes, by-disk expandable groups (`?disk=&dir=` deep link
+  unfolds/highlights/scrolls), Processes (measured), SMB open files
+  (measured), diagnostics. Freeze pauses rendering only, banner shows
+  frozen-at + seconds behind. Copy: cell / row TSV / whole-table TSV
+  with provenance header. Poll 2 s, keyed in-place row updates,
+  expanded state and scroll preserved, pauses when tab hidden.
+- Dashboard tile uses the 7.2+ `tile-header` structure; plugin
+  declares `min="7.2.0"` (no pre-7.2 fallback).
+- Main links: `Menu="Main:9"` summary tab always; READS/WRITES cell
+  injection via `Menu="Buttons"` page that outputs nothing unless
+  `main_links="yes"` in config (default off, toggle on full page,
+  CSRF-checked `config.php`). Fail-silent, Main-page only.
+- State: daemon writes `/var/local/emhttp/plugins/io.lens/state.json`
+  (RAM); `state.php` serves it read-only with no-cache headers and a
+  JSON 503 when absent. Lifecycle: `/etc/rc.d/rc.io.lens`
+  start/stop/status/restart, idempotent, identity-checked stop.
+  Binary lives in the plugin dir. Config defaults in `default.cfg`,
+  overrides on flash, written only on change.
+- Packaging: `scripts/build-package.sh` -> Slackware .txz in `dist/`
+  (gitignored) + generated `plugin/io.lens.plg`; package URL is a
+  GitHub release asset (override `IOLENS_PACKAGE_URL`). Nothing is
+  published by the build.
+- Not yet: recent-events/first-touch list, window selector, filter
+  box, exclusions, Docker/VM source enrichment, NFS attribution.
+  Icon is a generated placeholder pending Jer's pick.

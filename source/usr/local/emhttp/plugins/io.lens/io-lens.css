@@ -1,0 +1,59 @@
+/* I/O Lens plugin styles. Original code; uses Dynamix theme variables
+   where available with neutral fallbacks so the preview harness and
+   both Unraid themes render sensibly. No external assets. */
+.iolens { --iol-border: var(--border-color, #8884); --iol-accent: #e8590c;
+  --iol-read: #2f9e44; --iol-write: #e8590c; --iol-muted: var(--text-color, inherit);
+  font-size: 13px; }
+.iolens * { box-sizing: border-box; }
+.iolens h3 { margin: 18px 0 4px; font-size: 15px; }
+.iolens .iol-prov { opacity: .65; font-size: 11px; margin: 0 0 6px; }
+.iolens .iol-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  margin: 8px 0; }
+.iolens button { cursor: pointer; }
+.iolens .iol-frozen-banner { display: none; padding: 6px 10px; margin: 8px 0;
+  border: 1px solid var(--iol-accent); border-radius: 4px; font-weight: 600; }
+.iolens.iol-frozen .iol-frozen-banner { display: block; }
+.iolens .iol-status { opacity: .8; }
+.iolens .iol-warn { color: #e03131; font-weight: 600; }
+.iolens .iol-disks { display: flex; flex-wrap: wrap; gap: 8px; }
+.iolens .iol-disk { border: 1px solid var(--iol-border); border-radius: 6px;
+  padding: 8px 10px; min-width: 150px; flex: 1 1 150px; max-width: 220px; }
+.iolens .iol-disk.iol-highlight { outline: 2px solid var(--iol-accent); }
+.iolens .iol-disk-name { font-weight: 700; text-transform: capitalize; }
+.iolens .iol-disk-rates { font-variant-numeric: tabular-nums; }
+.iolens .iol-disk-sub { opacity: .75; font-size: 11px; }
+.iolens .iol-r { color: var(--iol-read); } .iolens .iol-w { color: var(--iol-write); }
+.iolens .iol-util { height: 5px; background: #8883; border-radius: 3px; margin-top: 4px; }
+.iolens .iol-util > div { height: 100%; background: var(--iol-accent); border-radius: 3px;
+  transition: width .4s; }
+.iolens table.iol-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+.iolens table.iol-table th, .iolens table.iol-table td {
+  border-bottom: 1px solid var(--iol-border); padding: 4px 6px; text-align: left;
+  vertical-align: top; }
+.iolens table.iol-table td.iol-num, .iolens table.iol-table th.iol-num {
+  text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.iolens td[data-copy] { cursor: copy; }
+.iolens td[data-copy]:hover { text-decoration: underline dotted; }
+.iolens .iol-path { word-break: break-all; }
+.iolens .iol-copybtn { border: none; background: none; font-size: 13px; padding: 0 2px;
+  opacity: .6; }
+.iolens .iol-copybtn:hover { opacity: 1; }
+.iolens .iol-empty { opacity: .65; font-style: italic; padding: 4px 6px; }
+.iolens .iol-group { border: 1px solid var(--iol-border); border-radius: 6px;
+  margin: 6px 0; }
+.iolens .iol-group.iol-highlight { outline: 2px solid var(--iol-accent); }
+.iolens .iol-group-head { width: 100%; text-align: left; background: none; border: none;
+  padding: 7px 10px; font-weight: 700; font-size: 13px; color: inherit; }
+.iolens .iol-group-body { display: none; padding: 0 8px 6px; }
+.iolens .iol-group.iol-open .iol-group-body { display: block; }
+.iolens .iol-diag { opacity: .8; font-size: 12px; margin-top: 14px;
+  border-top: 1px solid var(--iol-border); padding-top: 6px; }
+.iolens .iol-toast { position: fixed; bottom: 18px; right: 18px; z-index: 9999;
+  background: #222; color: #fff; padding: 7px 14px; border-radius: 5px;
+  opacity: 0; transition: opacity .25s; pointer-events: none; }
+.iolens .iol-toast.iol-show { opacity: .92; }
+.iolens-tile .iol-tile-row { display: flex; justify-content: space-between; gap: 8px;
+  padding: 2px 0; font-variant-numeric: tabular-nums; }
+.iolens-tile .iol-tile-file { word-break: break-all; opacity: .9; }
+a.iolens-main-link { margin-left: 5px; text-decoration: none; opacity: .75; }
+a.iolens-main-link:hover { opacity: 1; }

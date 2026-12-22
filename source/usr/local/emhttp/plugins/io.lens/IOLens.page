@@ -2,5 +2,22 @@ Menu="Utilities"
 Title="I/O Lens"
 Icon="io.lens.png"
 ---
-<?php /* Full page: Settings -> User Utilities. Implementation pending. */ ?>
-<div id="iolens-app">I/O Lens is not yet implemented.</div>
+<?php
+/* I/O Lens full page: Settings -> User Utilities.
+   Read-only view of the daemon snapshot; the only write is the
+   opt-in Main-links toggle via config.php (CSRF-checked). */
+global $var;
+$csrf = isset($var['csrf_token']) ? $var['csrf_token'] : '';
+?>
+<link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
+<div id="iolens-app">Loading I/O Lens…</div>
+<script>
+window.IOLENS_CONFIG = {
+  stateUrl: '/plugins/io.lens/state.php',
+  configUrl: '/plugins/io.lens/config.php',
+  fullPageUrl: '/Settings/IOLens',
+  csrf: <?= json_encode($csrf) ?>
+};
+</script>
+<script src="/plugins/io.lens/io-lens.js"></script>
+<script>IOLens.initFull(document.getElementById('iolens-app'));</script>

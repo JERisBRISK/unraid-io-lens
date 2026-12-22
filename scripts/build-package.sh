@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Build the I/O Lens Slackware package (.txz) and plugin file (.plg).
+#
+#   scripts/build-package.sh [VERSION]
+#
+# VERSION is an Unraid date version (YYYY.MM.DD[.letter]); default is
+# today's date. The .txz lands in dist/ (gitignored) and the generated
+# plugin/io.lens.plg is written into the repo. The .plg downloads the
+# .txz from a GitHub release asset (docs/DESIGN.md packaging plan);
+# override with IOLENS_PACKAGE_URL for a test build hosted elsewhere.
+# This script publishes nothing.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+VERSION="${1:-$(date +%Y.%m.%d)}"
+GO="${GO:-$HOME/workspace/tools/go/bin/go}"
+[ -x "$GO" ] || GO="$(command -v go)"
+PKG_NAME="io.lens-${VERSION}-x86_64-1.txz"
+DIST="$ROOT/dist"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$DIST"
+
+echo "== building daemon (static) =="
+(cd daemon && CGO_ENABLED=0 "$GO" vet ./... && CGO_ENABLED=0 "$GO" test ./... \
+  && CGO_ENABLED=0 "$GO" build -trimpath -ldflags='-s -w' \
+       -o "$STAGE/io-lensd" .)
+
+echo "== assembling package tree =="
+cp -a source/. "$STAGE/pkg/"
+mkdir -p "$STAGE/pkg/usr/local/emhttp/plugins/io.lens"
+install -m 0755 "$STAGE/io-lensd" \
+  "$STAGE/pkg/usr/local/emhttp/plugins/io.lens/io-lensd"
+chmod 0755 "$STAGE/pkg/etc/rc.d/rc.io.lens"
+# Slackware package description (install/slack-desc, 11 lines max body).
+mkdir -p "$STAGE/pkg/install"
+cat > "$STAGE/pkg/install/slack-desc" <<'EOF'
+io.lens: io.lens (I/O Lens - why are my disks spinning?)
+io.lens:
+io.lens: Live file read/write activity per disk: which files, at what
+io.lens: rate, and where the requests come from (process, container,
+io.lens: VM, or SMB client). Dashboard tile, full page under
+io.lens: Settings - User Utilities, Main tab, optional Main-page
+io.lens: READS/WRITES deep links (opt-in, default off), freeze and
+io.lens: click-to-copy. Read-only root daemon, RAM-only history,
+io.lens: no telemetry; sleeping disks stay asleep.
+io.lens:
+io.lens: https://github.com/JERisBRISK/unraid-io-lens
+EOF
+
+echo "== creating ${PKG_NAME} =="
+# Deterministic-ish tar: sorted names, fixed owner/mtime.
+tar --sort=name --owner=0 --group=0 --numeric-owner \
+    --mtime='2026-01-01 00:00:00' \
+    -cJf "$DIST/$PKG_NAME" -C "$STAGE/pkg" .
+SHA256="$(sha256sum "$DIST/$PKG_NAME" | cut -d' ' -f1)"
+MD5="$(md5sum "$DIST/$PKG_NAME" | cut -d' ' -f1)"
+PACKAGE_URL="${IOLENS_PACKAGE_URL:-https://github.com/JERisBRISK/unraid-io-lens/releases/download/v${VERSION}/${PKG_NAME}}"
+echo "sha256: $SHA256"
+
+echo "== generating plugin/io.lens.plg =="
+cat > plugin/io.lens.plg <<EOF
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name "io.lens">
+<!ENTITY author "JERisBRISK">
+<!ENTITY version "${VERSION}">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
+<!ENTITY package "${PKG_NAME}">
+<!ENTITY packageURL "${PACKAGE_URL}">
+<!ENTITY packageSHA256 "${SHA256}">
+<!ENTITY packageMD5 "${MD5}">
+<!ENTITY cfgdir "/boot/config/plugins/&name;">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;"
+        pluginURL="&pluginURL;" min="7.2.0"
+        launch="Settings/IOLens">
+<DESCRIPTION>
+I/O Lens - why are my disks spinning? Live file read/write activity
+per disk: which files, at what rate, and where the requests come
+from (process, Docker container, VM, or SMB client). Dashboard
+tile, full page under Settings - User Utilities, Main tab,
+freeze and click-to-copy. Disclosure: installs a read-only root
+daemon (fanotify + /proc + smbstatus, RAM-only history, no
+telemetry, never reads array files). Optional Main-page
+READS/WRITES link injection is opt-in and OFF by default.
+</DESCRIPTION>
+<CHANGES>
+### ${VERSION}
+- Dashboard tile, full page (disk strip + sparklines, heaviest
+  reads/writes, by-disk groups, processes, SMB open files),
+  freeze + click-to-copy, Main tab, opt-in Main-page links.
+- Daemon serve mode with JSON snapshot; smbstatus attribution.
+</CHANGES>
+<FILE Name="&cfgdir;/&package;" Run="/sbin/upgradepkg --install-new --reinstall">
+<URL>&packageURL;</URL>
+<MD5>&packageMD5;</MD5>
+<SHA256>&packageSHA256;</SHA256>
+</FILE>
+<FILE Run="/bin/bash">
+<INLINE><![CDATA[
+set -e
+name="io.lens"
+cfgdir="/boot/config/plugins/\$name"
+mkdir -p "\$cfgdir"
+if [[ ! -f "\$cfgdir/\$name.cfg" ]]; then
+  install -m 0644 "/usr/local/emhttp/plugins/\$name/default.cfg" "\$cfgdir/\$name.cfg"
+fi
+chmod 0755 /etc/rc.d/rc.io.lens
+/etc/rc.d/rc.io.lens restart || /etc/rc.d/rc.io.lens start
+echo "I/O Lens installed. Open Settings - User Utilities - I/O Lens."
+]]></INLINE>
+</FILE>
+<FILE Run="/bin/bash" Method="remove">
+<INLINE><![CDATA[
+name="io.lens"
+/etc/rc.d/rc.io.lens stop 2>/dev/null || true
+/sbin/removepkg "\$name" >/dev/null 2>&1 || true
+rm -rf /usr/local/emhttp/plugins/io.lens
+rm -f /var/run/io-lensd.pid
+rm -rf /var/local/emhttp/plugins/io.lens
+echo "I/O Lens removed. Config kept in /boot/config/plugins/io.lens/."
+]]></INLINE>
+</FILE>
+</PLUGIN>
+EOF
+echo "done: dist/${PKG_NAME} + plugin/io.lens.plg (version ${VERSION})"
+echo "NOTE: nothing published. Release asset must exist at:"
+echo "  ${PACKAGE_URL}"

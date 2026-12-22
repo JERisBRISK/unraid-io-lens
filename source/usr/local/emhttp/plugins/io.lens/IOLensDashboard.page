@@ -2,4 +2,35 @@ Menu="Dashboard:0"
 Title="I/O Lens"
 Icon="io.lens.png"
 ---
-<?php /* Dashboard tile, Unraid 7.2+ tile-header structure. Pending. */ ?>
+<?php
+/* I/O Lens dashboard tile, Unraid 7.2+ responsive tile structure
+   (tile-header / tile-header-left / tile-header-right). */
+?>
+<link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
+<tbody title="I/O Lens">
+<tr><td>
+<span class="tile-header">
+  <span class="tile-header-left">
+    <i class="fa fa-search f32"></i>
+    <div class="section">
+      <h3 class="tile-header-main">I/O Lens</h3>
+      <span>Why are my disks spinning?</span>
+    </div>
+  </span>
+  <span class="tile-header-right">
+    <span class="tile-header-right-controls">
+      <a href="/Settings/IOLens" title="Open I/O Lens"><i class="fa fa-cog control"></i></a>
+    </span>
+  </span>
+</span>
+<div id="iolens-tile">Loading…</div>
+</td></tr>
+</tbody>
+<script>
+window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
+  stateUrl: '/plugins/io.lens/state.php',
+  fullPageUrl: '/Settings/IOLens'
+};
+</script>
+<script src="/plugins/io.lens/io-lens.js"></script>
+<script>IOLens.initTile(document.getElementById('iolens-tile'));</script>

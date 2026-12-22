@@ -1,0 +1,63 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name "io.lens">
+<!ENTITY author "JERisBRISK">
+<!ENTITY version "2026.12.22">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
+<!ENTITY package "io.lens-2026.12.22-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22/io.lens-2026.12.22-x86_64-1.txz">
+<!ENTITY packageSHA256 "fb86da8e1d9a945d9f336a2259fc42a20c8b772881d4d2567eb80283c7effa6a">
+<!ENTITY packageMD5 "9aa2a991454477c3e9f18bb853aff5e6">
+<!ENTITY cfgdir "/boot/config/plugins/&name;">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;"
+        pluginURL="&pluginURL;" min="7.2.0"
+        launch="Settings/IOLens">
+<DESCRIPTION>
+I/O Lens - why are my disks spinning? Live file read/write activity
+per disk: which files, at what rate, and where the requests come
+from (process, Docker container, VM, or SMB client). Dashboard
+tile, full page under Settings - User Utilities, Main tab,
+freeze and click-to-copy. Disclosure: installs a read-only root
+daemon (fanotify + /proc + smbstatus, RAM-only history, no
+telemetry, never reads array files). Optional Main-page
+READS/WRITES link injection is opt-in and OFF by default.
+</DESCRIPTION>
+<CHANGES>
+### 2026.12.22
+- Dashboard tile, full page (disk strip + sparklines, heaviest
+  reads/writes, by-disk groups, processes, SMB open files),
+  freeze + click-to-copy, Main tab, opt-in Main-page links.
+- Daemon serve mode with JSON snapshot; smbstatus attribution.
+</CHANGES>
+<FILE Name="&cfgdir;/&package;" Run="/sbin/upgradepkg --install-new --reinstall">
+<URL>&packageURL;</URL>
+<MD5>&packageMD5;</MD5>
+<SHA256>&packageSHA256;</SHA256>
+</FILE>
+<FILE Run="/bin/bash">
+<INLINE><![CDATA[
+set -e
+name="io.lens"
+cfgdir="/boot/config/plugins/$name"
+mkdir -p "$cfgdir"
+if [[ ! -f "$cfgdir/$name.cfg" ]]; then
+  install -m 0644 "/usr/local/emhttp/plugins/$name/default.cfg" "$cfgdir/$name.cfg"
+fi
+chmod 0755 /etc/rc.d/rc.io.lens
+/etc/rc.d/rc.io.lens restart || /etc/rc.d/rc.io.lens start
+echo "I/O Lens installed. Open Settings - User Utilities - I/O Lens."
+]]></INLINE>
+</FILE>
+<FILE Run="/bin/bash" Method="remove">
+<INLINE><![CDATA[
+name="io.lens"
+/etc/rc.d/rc.io.lens stop 2>/dev/null || true
+/sbin/removepkg "$name" >/dev/null 2>&1 || true
+rm -rf /usr/local/emhttp/plugins/io.lens
+rm -f /var/run/io-lensd.pid
+rm -rf /var/local/emhttp/plugins/io.lens
+echo "I/O Lens removed. Config kept in /boot/config/plugins/io.lens/."
+]]></INLINE>
+</FILE>
+</PLUGIN>
