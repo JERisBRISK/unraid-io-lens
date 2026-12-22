@@ -35,7 +35,7 @@ chmod 0755 "$STAGE/pkg/etc/rc.d/rc.io.lens"
 # Slackware package description (install/slack-desc, 11 lines max body).
 mkdir -p "$STAGE/pkg/install"
 cat > "$STAGE/pkg/install/slack-desc" <<'EOF'
-io.lens: io.lens (I/O Lens - why are my disks spinning?)
+io.lens: io.lens (I/O Lens - why are my disks active?)
 io.lens:
 io.lens: Live file read/write activity per disk: which files, at what
 io.lens: rate, and where the requests come from (process, container,
@@ -84,7 +84,7 @@ cat > plugin/io.lens.plg <<EOF
         pluginURL="&pluginURL;" min="7.2.0"
         launch="Settings/IOLens">
 <DESCRIPTION>
-I/O Lens - why are my disks spinning? Live file read/write activity
+I/O Lens - why are my disks active? Live file read/write activity
 per disk: which files, at what rate, and where the requests come
 from (process, Docker container, VM, or SMB client). Dashboard
 tile, full page under Settings - User Utilities, Main tab,

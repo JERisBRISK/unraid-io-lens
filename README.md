@@ -1,6 +1,6 @@
 # I/O Lens for Unraid
 
-**Why are my disks spinning?** I/O Lens shows live file read/write activity
+**Why are my disks active?** I/O Lens shows live file read/write activity
 on your Unraid array, pools, cache, and unassigned devices — which files,
 on which disk, at what rate, and where the requests are coming from
 (process, Docker container, VM, or SMB client).

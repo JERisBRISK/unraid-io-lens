@@ -1,9 +1,12 @@
 Menu="Dashboard:0"
-Title="I/O Lens"
 Icon="io.lens.png"
 ---
 <?php
-/* I/O Lens dashboard tile, Unraid 7.2+ responsive tile structure.
+/* No Title= header above: the tabless layout renders a
+   <div class="title"> banner for any page with Title set, which
+   showed as a stray "I/O Lens" strip above the dashboard. Other
+   $mytiles plugin tiles (UGREEN, Tailscale) omit Title too.
+   I/O Lens dashboard tile, Unraid 7.2+ responsive tile structure.
    Registered via $mytiles like other plugin tiles so the dashboard
    places it in a column (movable/dismissible in the Content Manager)
    instead of spanning the page. Header is its own <tr> and content a
@@ -20,7 +23,7 @@ $mytiles['io.lens']['column1'] = <<<EOT
     <i class="fa fa-search f32"></i>
     <div class="section">
       <h3 class="tile-header-main">I/O Lens</h3>
-      <span id="iolens-tile-summary">Why are my disks spinning?</span>
+      <span id="iolens-tile-summary">Why are my disks active?</span>
     </div>
   </span>
   <span class="tile-header-right">
@@ -45,4 +48,24 @@ window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
 };
 </script>
 <script src="/plugins/io.lens/io-lens.js"></script>
-<script>IOLens.initTile(document.getElementById('iolens-tile'));</script>
+<script>
+/* The $mytiles tbody above is NOT in the document yet: DashStats
+   echoes it via customTiles() when it renders the dashboard columns,
+   which happens after this page's scripts have executed. Looking up
+   #iolens-tile immediately returns null (that was the stuck
+   "Loading…" bug in 2026.12.22e/f). Defer init until the DOM is
+   parsed, like other $mytiles plugin tiles do. If the tile is
+   dismissed in the Content Manager the element never appears and
+   init is a no-op. */
+(function () {
+  function go() {
+    var root = document.getElementById('iolens-tile');
+    if (root) IOLens.initTile(root);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', go);
+  } else {
+    go();
+  }
+})();
+</script>

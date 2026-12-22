@@ -1,6 +1,6 @@
 # I/O Lens for Unraid — design note (2026-12-22)
 
-Name approved by Jer 2026-12-22: **I/O Lens — why are my disks spinning?**
+Name approved by Jer 2026-12-22: **I/O Lens — why are my disks active?**
 Plugin id / repo name TBD after a name-collision check (avoid "File Activity"
 and "Disk Activity", both taken). General-purpose plugin; Erebor is the
 first test box, nothing may be hardcoded to it.
@@ -296,3 +296,20 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Heaviest reads/writes, and By-disk groups. Expanded file list
   reserves ~5 rows of height to reduce layout lurch without the
   waste of a full 10-row reserve.
+- Tile init timing + banner (2026.12.22g, live bug in e/f): the
+  `$mytiles` tbody is echoed by DashStats `customTiles()` when the
+  dashboard columns render — after the Dashboard:0 page's own scripts
+  have executed. Initialising immediately therefore found no
+  `#iolens-tile` element, threw, and left the tile on "Loading…"
+  forever (daemon/state were healthy). Tile init now defers to
+  DOMContentLoaded (same pattern as UGREEN's tile), `initTile`/
+  `initFull` no-op on a missing root, state polling has a 5s fetch
+  timeout, and tile errors show the reason + "retrying…" instead of
+  eternal Loading. Regression page:
+  `preview/tile-deferred-test.html` reproduces the real script/markup
+  order (scripts first, tbody later) with healthy and
+  daemon_not_running modes. Separately, the dashboard page must NOT
+  set `Title=`: the tabless layout renders a `<div class="title">`
+  banner for any titled page, which appeared as a stray "I/O Lens"
+  strip above the dashboard. Tagline is now "Why are my disks
+  active?" (solid-state disks don't spin).

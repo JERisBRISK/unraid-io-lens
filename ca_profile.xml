@@ -3,7 +3,7 @@
   <Profile>
     I/O Lens for Unraid: live file read/write activity per disk, with the
     files, rates, and sources (process, container, VM, SMB client) behind
-    your spinning disks. Dashboard tile, full page under Settings -&gt;
+    your active disks. Dashboard tile, full page under Settings -&gt;
     User Utilities, Main-page deep links, freeze and click-to-copy.
     Read-only daemon, RAM-only history, no telemetry.
   </Profile>

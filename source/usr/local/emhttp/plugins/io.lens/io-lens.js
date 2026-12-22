@@ -357,7 +357,14 @@
       if (stopped || inFlight) return;
       if (document.hidden) { schedule(); return; }
       inFlight = true;
-      fetch(STATE_URL, { cache: 'no-store' })
+      /* Timeout: a hung state request must surface as a visible
+         error with a reason, never an eternal "Loading…". */
+      var ctl = (typeof AbortController !== 'undefined')
+        ? new AbortController() : null;
+      var killer = ctl ? setTimeout(function () { ctl.abort(); }, 5000)
+                       : null;
+      fetch(STATE_URL, { cache: 'no-store',
+                         signal: ctl ? ctl.signal : undefined })
         .then(function (r) { return r.json().then(function (j) {
           return { ok: r.ok, body: j }; }); })
         .then(function (res) {
@@ -365,8 +372,17 @@
           if (res.ok && res.body && !res.body.error) onSnapshot(res.body);
           else onError(res.body || {});
         })
-        .catch(function () { if (!stopped) onError({}); })
-        .then(function () { inFlight = false; schedule(); });
+        .catch(function (e) {
+          if (stopped) return;
+          onError(e && e.name === 'AbortError'
+            ? { error: 'timeout', detail: 'state request timed out' }
+            : { error: 'network',
+                detail: 'could not reach state endpoint' });
+        })
+        .then(function () {
+          if (killer) clearTimeout(killer);
+          inFlight = false; schedule();
+        });
     }
     tick();
     return {
@@ -406,6 +422,7 @@
 
   /* ================= full page ================= */
   function initFull(root) {
+    if (!root) return;
     root.classList.add('iolens');
     var params = new URLSearchParams(location.search);
     var wantDisk = params.get('disk') || '';
@@ -854,6 +871,7 @@
   // Below: top-10 most active files (reads+writes combined), ranked
   // by coalesced events/s — measured activity, never invented MB/s.
   function initTile(root) {
+    if (!root) return; // tile dismissed / not in DOM: no-op, no throw
     root.classList.add('iolens', 'iolens-tile');
     root.textContent = '';
     var totalLine = el('div', 'iol-tile-total', 'Waiting for first snapshot…');
@@ -1048,11 +1066,13 @@
           : '↓' + fmtMBs(readTotal) + ' ↑' + fmtMBs(writeTotal) +
             ' MB/s' + (busiest ? ' · busiest: ' + busiest.device : '');
       }
-    }, function () {
+    }, function (err) {
       idleMode = false;
       setIdle(false);
+      var why = err && (err.detail || err.error);
       if (summary) summary.textContent = 'Daemon not running';
-      totalLine.textContent = 'Daemon not running / waiting for first snapshot…';
+      totalLine.textContent = 'Daemon not running / waiting for first ' +
+        'snapshot' + (why ? ' (' + why + ')' : '') + ' — retrying…';
       leds.textContent = ''; cells = {};
       filesBody.textContent = ''; fileRows = {};
     });

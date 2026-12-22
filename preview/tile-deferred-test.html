@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>I/O Lens — deferred-tile regression test (synthetic data)</title>
+<link rel="stylesheet" href="../source/usr/local/emhttp/plugins/io.lens/io-lens.css">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #1c1e21; color: #e8e8e8; }
+  main { padding: 20px; max-width: 560px; }
+  .preview-tile { width: 460px; max-width: 100%; border: 1px solid #3a3a3a;
+    border-collapse: collapse; background: #262626; }
+  .preview-tile td { padding: 10px 14px; }
+  .tile-header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+  .tile-header-left { display: flex; gap: 1rem; align-items: start; }
+  .tile-header-main { margin: 0 0 .5rem; font-size: 16px; line-height: 1;
+    text-transform: uppercase; }
+  a { color: #ffa94d; }
+</style>
+</head>
+<body>
+<main>
+  <h2>Deferred tile regression</h2>
+  <p>Reproduces the real Dashboard page order that broke in
+     2026.12.22e/f: the plugin page's scripts execute <em>before</em>
+     DashStats echoes the $mytiles tbody into a column. The init
+     snippet below is copied from IOLensDashboard.page; the tile
+     markup only appears further down the document. Add
+     <code>?fail=1</code> to make the state endpoint return
+     daemon_not_running — the tile must show the reason and
+     "retrying…", never eternal "Loading…".</p>
+</main>
+
+<!-- 1. Plugin page scripts (execute first, tile not in DOM yet) -->
+<script>
+(function () {
+  var realFetch = window.fetch.bind(window);
+  var sample = null;
+  var fail = /[?&]fail=1/.test(location.search);
+  window.fetch = function (url, opts) {
+    if (String(url).indexOf('state') !== -1) {
+      if (fail) {
+        return Promise.resolve(new Response(JSON.stringify(
+          { error: 'daemon_not_running', detail: 'no snapshot yet' }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } }));
+      }
+      var load = sample ? Promise.resolve(sample)
+        : realFetch('sample-state.json').then(function (r) { return r.json(); })
+            .then(function (j) { sample = j; return j; });
+      return load.then(function (j) {
+        var copy = JSON.parse(JSON.stringify(j));
+        copy.time = new Date().toISOString();
+        return new Response(JSON.stringify(copy),
+          { status: 200, headers: { 'Content-Type': 'application/json' } });
+      });
+    }
+    if (String(url).indexOf('config') !== -1) {
+      return Promise.resolve(new Response(JSON.stringify(
+        { color_preset: 'classic', color_read: '#4caf7d',
+          color_write: '#e8a33d' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
+    return realFetch(url, opts);
+  };
+})();
+window.IOLENS_CONFIG = { stateUrl: 'state.php', configUrl: 'config.php',
+                         fullPageUrl: '#full-page' };
+</script>
+<script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>
+<script>
+/* Copied from IOLensDashboard.page — keep in sync. */
+(function () {
+  function go() {
+    var root = document.getElementById('iolens-tile');
+    if (root) IOLens.initTile(root);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', go);
+  } else {
+    go();
+  }
+})();
+</script>
+
+<!-- 2. DashStats column rendering (tile tbody appears only now) -->
+<main>
+  <table class="preview-tile"><tbody title="I/O Lens">
+  <tr><td>
+    <span class="tile-header">
+      <span class="tile-header-left">
+        <div class="section"><h3 class="tile-header-main">I/O Lens</h3>
+        <span id="iolens-tile-summary">Why are my disks active?</span></div>
+      </span>
+      <span class="tile-header-right"><span class="tile-header-right-controls">
+        <a href="#full-page" title="I/O Lens settings">⚙</a>
+      </span></span>
+    </span>
+  </td></tr>
+  <tr><td><div id="iolens-tile">Loading…</div></td></tr>
+  </tbody></table>
+</main>
+</body>
+</html>
