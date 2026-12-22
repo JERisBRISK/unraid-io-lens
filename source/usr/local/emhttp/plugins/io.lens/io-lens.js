@@ -1046,7 +1046,7 @@
       if (summary) {
         summary.textContent = idleMode ? quietText()
           : '↓' + fmtMBs(readTotal) + ' ↑' + fmtMBs(writeTotal) +
-            ' MB/s' + (busiest ? ' · busiest ' + busiest.device : '');
+            ' MB/s' + (busiest ? ' · busiest: ' + busiest.device : '');
       }
     }, function () {
       idleMode = false;
