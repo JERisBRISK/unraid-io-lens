@@ -3,6 +3,13 @@
  * GET  -> merged config as JSON (defaults from default.cfg).
  * POST -> update whitelisted keys; CSRF token required, validated
  *         against /var/local/emhttp/var.ini. Fails closed.
+ *         The token travels as iolens_csrf, NOT csrf_token: Unraid's
+ *         local_prepend.php already validates csrf_token on every
+ *         POST and then unsets it, so it never reaches this script
+ *         (that bug made every save fail with bad_csrf_token).
+ *         The JS sends both fields; prepend checks csrf_token, we
+ *         check iolens_csrf, so the endpoint stays fail-closed even
+ *         outside the Unraid webGui.
  * Config persists on flash: /boot/config/plugins/io.lens/io.lens.cfg
  * (written only on change, per DESIGN.md safety rules). */
 header('Content-Type: application/json');
@@ -57,7 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 $var = @parse_ini_file('/var/local/emhttp/var.ini');
 $expected = $var['csrf_token'] ?? '';
-$given = $_POST['csrf_token'] ?? '';
+$given = $_POST['iolens_csrf'] ?? '';
 if (!is_string($given)) $given = '';
 if ($expected === '' || !hash_equals($expected, $given)) {
     http_response_code(403);

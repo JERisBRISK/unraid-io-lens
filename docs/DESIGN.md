@@ -190,8 +190,8 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 - Full page sections shipped: disk strip + sparklines, heaviest
   reads/writes, by-disk expandable groups (`?disk=&dir=` deep link
   unfolds/highlights/scrolls), Processes (measured), SMB open files
-  (measured), diagnostics. Freeze pauses rendering only, banner shows
-  frozen-at + seconds behind. Copy: cell / row TSV / whole-table TSV
+  (measured), diagnostics. Pause pauses rendering only, banner shows
+  paused-at + seconds behind. Copy: cell / row TSV / whole-table TSV
   with provenance header. Poll 2 s, keyed in-place row updates,
   expanded state and scroll preserved, pauses when tab hidden.
 - Dashboard tile uses the 7.2+ `tile-header` structure; plugin
@@ -248,3 +248,20 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   `disks.ini` is unreadable, all devices pass through rather than
   blanking the UI. Tile ↓/↑ counters render as fixed halves with a
   divider (no run-together "↓0↑0", no jitter as digits change).
+- Pause + refresh control (Jer, 2026-12-22 live feedback): FREEZE
+  renamed PAUSE/RESUME with explanatory tooltip; a Refresh slider
+  next to it sets view polling to 0/1/2/5/10/30 s (default 2 s,
+  persisted in localStorage). PAUSE sets refresh to 0 immediately;
+  RESUME restores the previous non-zero rate; sliding above 0 also
+  resumes. View-only — daemon collection interval is unchanged, and
+  the control is labelled as such. A view opened while paused still
+  renders the first snapshot, then holds.
+- Config-save CSRF lesson (2026-12-22, found live): Unraid's
+  `local_prepend.php` validates `$_POST['csrf_token']` on every POST
+  and then **unsets it**, so a plugin endpoint that re-checks
+  `csrf_token` itself always fails (every save returned
+  `bad_csrf_token`; bare "Save failed" toast hid the reason). Fix:
+  JS sends the token twice — `csrf_token` for the prepend,
+  `iolens_csrf` for `config.php`'s own fail-closed check — and save
+  toasts now surface the server's error reason + HTTP status
+  (empty response = prepend rejected the POST, e.g. stale session).

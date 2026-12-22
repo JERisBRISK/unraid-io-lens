@@ -10,9 +10,12 @@
 .iolens .iol-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
   margin: 8px 0; }
 .iolens button { cursor: pointer; }
-.iolens .iol-frozen-banner { display: none; padding: 6px 10px; margin: 8px 0;
+.iolens .iol-paused-banner { display: none; padding: 6px 10px; margin: 8px 0;
   border: 1px solid var(--iol-accent); border-radius: 4px; font-weight: 600; }
-.iolens.iol-frozen .iol-frozen-banner { display: block; }
+.iolens.iol-paused .iol-paused-banner { display: block; }
+.iolens .iol-refresh { display: inline-flex; align-items: center; gap: 6px; }
+.iolens .iol-refresh input[type="range"] { width: 110px; vertical-align: middle; }
+.iolens .iol-refresh-value { font-variant-numeric: tabular-nums; min-width: 62px; }
 .iolens .iol-status { opacity: .8; }
 .iolens .iol-warn { color: #e03131; font-weight: 600; }
 .iolens .iol-disks { display: flex; flex-wrap: wrap; gap: 8px; }

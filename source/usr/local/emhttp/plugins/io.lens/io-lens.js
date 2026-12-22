@@ -89,14 +89,37 @@
         if (cb) cb(null, 'classic', colors.read, colors.write);
       });
   }
+  // done(ok, errText). errText carries the server's reason so a failed
+  // save is diagnosable from the toast, not a bare "Save failed".
   function saveConfig(root, fields, done) {
     var body = new URLSearchParams();
     Object.keys(fields).forEach(function (k) { body.set(k, fields[k]); });
-    if (CFG.csrf) body.set('csrf_token', CFG.csrf);
+    if (CFG.csrf) {
+      // csrf_token is for Unraid's local_prepend.php, which validates
+      // it on every POST and then unsets it; iolens_csrf is the copy
+      // config.php itself validates. Both are required.
+      body.set('csrf_token', CFG.csrf);
+      body.set('iolens_csrf', CFG.csrf);
+    }
     fetch(CONFIG_URL, { method: 'POST', body: body })
-      .then(function (r) { return r.json(); })
-      .then(function (res) { done(!!(res && res.ok)); })
-      .catch(function () { done(false); });
+      .then(function (r) {
+        return r.text().then(function (text) {
+          var res = null;
+          try { res = JSON.parse(text); } catch (e) { /* not JSON */ }
+          if (res && res.ok) { done(true); return; }
+          if (res && res.error) {
+            done(false, res.error + ' (HTTP ' + r.status + ')');
+          } else if (!text) {
+            // local_prepend.php exits with an empty body when it
+            // rejects a POST (missing/wrong csrf_token, stale session).
+            done(false, 'empty response — Unraid rejected the request ' +
+              '(stale session? reload the page)');
+          } else {
+            done(false, 'unexpected response (HTTP ' + r.status + ')');
+          }
+        });
+      })
+      .catch(function () { done(false, 'network error'); });
   }
 
   /* share/.../filename display; full path stays in title + copy value. */
@@ -110,13 +133,14 @@
 
   /* ---------- copy helpers ---------- */
   var toastTimer = null;
-  function toast(root, msg) {
+  function toast(root, msg, ms) {
     var t = root.querySelector('.iol-toast');
     if (!t) { t = el('div', 'iol-toast'); root.appendChild(t); }
     t.textContent = msg;
     t.classList.add('iol-show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('iol-show'); }, 1400);
+    toastTimer = setTimeout(function () { t.classList.remove('iol-show'); },
+      ms || 1400);
   }
   function copyText(root, text) {
     function done() { toast(root, 'Copied'); }
@@ -318,11 +342,21 @@
   }
 
   /* ---------- poller ---------- */
-  function poller(onSnapshot, onError) {
-    var stopped = false, timer = null;
+  // View-side polling only; the daemon's collection interval is
+  // separate. intervalMs 0 = paused: the initial fetch still happens
+  // (so a paused view has something to show), then nothing is
+  // scheduled until setIntervalMs(>0) resumes with an immediate fetch.
+  function poller(onSnapshot, onError, intervalMs) {
+    var stopped = false, timer = null, inFlight = false;
+    var interval = (intervalMs === undefined) ? POLL_MS : intervalMs;
+    function schedule() {
+      clearTimeout(timer);
+      if (!stopped && interval > 0) timer = setTimeout(tick, interval);
+    }
     function tick() {
-      if (stopped) return;
-      if (document.hidden) { timer = setTimeout(tick, POLL_MS); return; }
+      if (stopped || inFlight) return;
+      if (document.hidden) { schedule(); return; }
+      inFlight = true;
       fetch(STATE_URL, { cache: 'no-store' })
         .then(function (r) { return r.json().then(function (j) {
           return { ok: r.ok, body: j }; }); })
@@ -332,10 +366,21 @@
           else onError(res.body || {});
         })
         .catch(function () { if (!stopped) onError({}); })
-        .then(function () { if (!stopped) timer = setTimeout(tick, POLL_MS); });
+        .then(function () { inFlight = false; schedule(); });
     }
     tick();
-    return { stop: function () { stopped = true; clearTimeout(timer); } };
+    return {
+      stop: function () { stopped = true; clearTimeout(timer); },
+      setIntervalMs: function (ms) {
+        var wasPaused = interval <= 0;
+        interval = ms;
+        if (interval > 0) {
+          if (wasPaused) tick(); else schedule();
+        } else {
+          clearTimeout(timer);
+        }
+      }
+    };
   }
 
   function diskSort(a, b) {
@@ -356,14 +401,44 @@
     var params = new URLSearchParams(location.search);
     var wantDisk = params.get('disk') || '';
     var wantDir = params.get('dir') || '';
-    var frozen = false, frozenAt = null, lastSnap = null, scrolled = false;
+    var lastSnap = null, scrolled = false;
     var expanded = {};
     if (wantDisk) expanded[wantDisk] = true;
 
+    /* Refresh rate for this view only (daemon collection is separate).
+       Steps in seconds; 0 = paused. Persisted per browser. */
+    var REFRESH_STEPS = [0, 1, 2, 5, 10, 30];
+    function storedRefresh(key, fallback) {
+      try {
+        var v = parseInt(localStorage.getItem(key), 10);
+        return REFRESH_STEPS.indexOf(v) >= 0 ? v : fallback;
+      } catch (e) { return fallback; }
+    }
+    var refreshSec = storedRefresh('iolens.refreshSec', 2);
+    var lastNonZeroSec = storedRefresh('iolens.refreshSecPrev', 2) || 2;
+    if (refreshSec > 0) lastNonZeroSec = refreshSec;
+    var pausedAt = refreshSec === 0 ? new Date() : null;
+    function isPaused() { return refreshSec === 0; }
+
     root.textContent = '';
     var toolbar = el('div', 'iol-toolbar');
-    var freezeBtn = el('button', '', '❄ Freeze');
-    freezeBtn.type = 'button';
+    var pauseBtn = el('button', 'iol-pause-btn');
+    pauseBtn.type = 'button';
+    var refreshLabel = el('label', 'iol-refresh');
+    refreshLabel.appendChild(document.createTextNode('Refresh: '));
+    var refreshSlider = document.createElement('input');
+    refreshSlider.type = 'range';
+    refreshSlider.min = '0';
+    refreshSlider.max = String(REFRESH_STEPS.length - 1);
+    refreshSlider.step = '1';
+    refreshSlider.setAttribute('aria-label',
+      'View refresh interval in seconds; 0 pauses updates');
+    var refreshValue = el('span', 'iol-refresh-value');
+    refreshLabel.appendChild(refreshSlider);
+    refreshLabel.appendChild(refreshValue);
+    refreshLabel.title = 'How often this view refreshes from the ' +
+      'daemon snapshot. 0 = paused. View only — the daemon keeps ' +
+      'collecting at its own interval either way.';
     var status = el('span', 'iol-status', 'Waiting for first snapshot…');
     var mainLinksLabel = el('label');
     var mainLinksBox = document.createElement('input');
@@ -374,12 +449,13 @@
     mainLinksLabel.title = 'Adds a small link icon beside READS/WRITES ' +
       'values on the Main page, jumping here filtered to that disk. ' +
       'Off by default; fail-silent if the Main page layout changes.';
-    toolbar.appendChild(freezeBtn);
+    toolbar.appendChild(pauseBtn);
+    toolbar.appendChild(refreshLabel);
     toolbar.appendChild(status);
     toolbar.appendChild(mainLinksLabel);
     root.appendChild(toolbar);
 
-    var banner = el('div', 'iol-frozen-banner');
+    var banner = el('div', 'iol-paused-banner');
     root.appendChild(banner);
 
     function section(title, prov) {
@@ -421,25 +497,56 @@
 
     wireCopy(root, function () { return lastSnap; });
 
-    freezeBtn.addEventListener('click', function () {
-      frozen = !frozen;
-      root.classList.toggle('iol-frozen', frozen);
-      freezeBtn.textContent = frozen ? '▶ Resume' : '❄ Freeze';
-      if (frozen) {
-        frozenAt = new Date();
-        updateBanner();
-      } else {
-        status.textContent = 'Resuming…';
+    /* ---- pause / refresh-rate control ---- */
+    var viewPoller = null;
+    function syncPauseUI() {
+      var paused = isPaused();
+      root.classList.toggle('iol-paused', paused);
+      pauseBtn.textContent = paused ? '▶ Resume' : '⏸ Pause';
+      pauseBtn.title = paused
+        ? 'Resume view updates (refresh every ' + lastNonZeroSec +
+          's) and jump to the latest snapshot.'
+        : 'Pause view updates so rows stay put to read and copy. ' +
+          'The daemon keeps collecting; Resume jumps to the latest ' +
+          'snapshot. Sets Refresh to 0.';
+      refreshSlider.value = String(REFRESH_STEPS.indexOf(refreshSec));
+      refreshValue.textContent = paused ? 'paused (0s)'
+        : refreshSec + 's';
+      if (paused) updateBanner();
+    }
+    function setRefresh(sec) {
+      var wasPaused = isPaused();
+      refreshSec = sec;
+      if (sec > 0) {
+        lastNonZeroSec = sec;
+        pausedAt = null;
+        if (wasPaused) status.textContent = 'Resuming…';
+      } else if (!wasPaused) {
+        pausedAt = new Date();
       }
+      try {
+        localStorage.setItem('iolens.refreshSec', String(refreshSec));
+        localStorage.setItem('iolens.refreshSecPrev',
+          String(lastNonZeroSec));
+      } catch (e) { /* storage unavailable; view still works */ }
+      syncPauseUI();
+      if (viewPoller) viewPoller.setIntervalMs(refreshSec * 1000);
+    }
+    pauseBtn.addEventListener('click', function () {
+      setRefresh(isPaused() ? lastNonZeroSec : 0);
+    });
+    refreshSlider.addEventListener('input', function () {
+      setRefresh(REFRESH_STEPS[+refreshSlider.value]);
     });
     function updateBanner() {
-      if (!frozen) return;
-      var behind = Math.round((Date.now() - frozenAt.getTime()) / 1000);
-      banner.textContent = '❄ Frozen at ' + fmtTime(frozenAt) + ' — ' +
-        behind + 's behind. Collection continues; only this view is paused. ' +
-        'Copy actions copy exactly what is shown.';
+      if (!isPaused() || !pausedAt) return;
+      var behind = Math.round((Date.now() - pausedAt.getTime()) / 1000);
+      banner.textContent = '⏸ Paused at ' + fmtTime(pausedAt) + ' — ' +
+        behind + 's behind. Collection continues; only this view is ' +
+        'paused. Copy actions copy exactly what is shown.';
     }
     setInterval(updateBanner, 1000);
+    syncPauseUI();
 
     /* ---- settings: Main-links toggle + read/write colors ---- */
     var settingsHolder = section('Settings',
@@ -499,8 +606,9 @@
         color_preset: presetSel.value,
         color_read: colors.read,
         color_write: colors.write
-      }, function (ok) {
-        toast(root, ok ? 'Colors saved' : 'Color save failed');
+      }, function (ok, err) {
+        if (ok) toast(root, 'Colors saved');
+        else toast(root, 'Color save failed: ' + err, 4000);
       });
     }
     presetSel.addEventListener('change', function () {
@@ -508,7 +616,7 @@
       if (p && p.read) {
         applyColors(root, p.read, p.write);
         syncColorFields(colors.read, colors.write);
-        if (lastSnap && !frozen) render(lastSnap);
+        if (lastSnap && !isPaused()) render(lastSnap);
       }
       persistColors();
     });
@@ -521,7 +629,7 @@
                     which === 'write' ? hex : colors.write);
         f.picker.value = hex; f.hex.value = hex;
         presetSel.value = 'custom';
-        if (lastSnap && !frozen) render(lastSnap);
+        if (lastSnap && !isPaused()) render(lastSnap);
       }
       f.picker.addEventListener('input', function () { preview(f.picker.value); });
       f.picker.addEventListener('change', persistColors);
@@ -543,16 +651,16 @@
       }
       presetSel.value = preset;
       syncColorFields(read, write);
-      if (lastSnap && !frozen) render(lastSnap);
+      if (lastSnap && !isPaused()) render(lastSnap);
     });
     mainLinksBox.addEventListener('change', function () {
       mainLinksBox.disabled = true;
       saveConfig(root, { main_links: mainLinksBox.checked ? 'yes' : 'no' },
-        function (ok) {
+        function (ok, err) {
           mainLinksBox.disabled = false;
           if (ok) toast(root, 'Saved — reload the Main page to apply');
           else { mainLinksBox.checked = !mainLinksBox.checked;
-                 toast(root, 'Save failed'); }
+                 toast(root, 'Save failed: ' + err, 4000); }
         });
     });
 
@@ -704,13 +812,17 @@
         'unattributed activity — the disk strip is the ground truth.';
     }
 
-    poller(function (snap) { if (!frozen) render(snap); },
+    viewPoller = poller(function (snap) {
+        // Paused: hold the view, but still render the very first
+        // snapshot so a view opened while paused isn't blank.
+        if (!isPaused() || !lastSnap) render(snap);
+      },
       function (err) {
-        if (frozen) return;
+        if (isPaused() && lastSnap) return;
         status.textContent = 'Daemon not running / waiting for first ' +
           'snapshot' + (err && err.detail ? ' (' + err.detail + ')' : '') + '…';
         status.classList.add('iol-warn');
-      });
+      }, refreshSec * 1000);
   }
 
   /* ================= dashboard tile (A2a) ================= */
