@@ -16,6 +16,7 @@ type FileAgg struct {
 	Reads     int
 	Writes    int
 	Opens     int
+	Dir       bool
 	LastSeen  time.Time
 	FirstSeen time.Time
 }
@@ -47,6 +48,9 @@ func (a *aggregator) add(e FileEvent) {
 	}
 	if e.Mask&fanOpen != 0 {
 		f.Opens++
+	}
+	if e.Mask&fanOndir != 0 {
+		f.Dir = true
 	}
 	f.LastSeen = e.Time
 	a.pids[e.PID] = true

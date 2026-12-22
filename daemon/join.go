@@ -1,0 +1,118 @@
+package main
+
+import (
+	"sort"
+	"strings"
+	"time"
+)
+
+// JoinedRow merges the share layer (/mnt/user, accessor pid) and the
+// disk layer (/mnt/diskN, shfs pid) of the same file into one row:
+// who asked, for what, and which disk(s) served it. Validated live on
+// Unraid 7.2.9: smbd events on /mnt/user/<share>/<path> pair with shfs
+// events on /mnt/diskN/<share>/<path> in the same window.
+type JoinedRow struct {
+	Rel      string   // share-relative path, e.g. media/Movies/x.mkv
+	Share    string   // first path component
+	Disks    []string // mount bases that served it, e.g. disk5, cache
+	Sources  []string // accessor labels, e.g. "smbd 192.168.1.50"
+	Reads    int      // disk-layer events if present, else share-layer
+	Writes   int
+	Dir      bool
+	LastSeen time.Time
+}
+
+// joinFiles builds joined rows from one window of aggregated events.
+// commOf resolves a pid to a source label. Mount-root touches
+// (emhttpd/shfs polling every mount every few seconds) are counted as
+// system noise instead of rows.
+func joinFiles(agg *aggregator, labelOf func(pid int32) string) (rows []*JoinedRow, noise int) {
+	byRel := make(map[string]*JoinedRow)
+	diskReads := make(map[string]int)
+	diskWrites := make(map[string]int)
+	shareReads := make(map[string]int)
+	shareWrites := make(map[string]int)
+
+	for _, f := range agg.files {
+		rel := strings.TrimPrefix(f.Path, f.Mount)
+		rel = strings.TrimPrefix(rel, "/")
+		if rel == "" {
+			noise += f.Reads + f.Writes + f.Opens
+			continue
+		}
+		row, ok := byRel[rel]
+		if !ok {
+			share, _, _ := strings.Cut(rel, "/")
+			row = &JoinedRow{Rel: rel, Share: share}
+			byRel[rel] = row
+		}
+		if f.Dir {
+			row.Dir = true
+		}
+		if f.LastSeen.After(row.LastSeen) {
+			row.LastSeen = f.LastSeen
+		}
+		if f.Mount == "/mnt/user" {
+			shareReads[rel] += f.Reads
+			shareWrites[rel] += f.Writes
+			if label := labelOf(f.PID); label != "" && label != "shfs" {
+				row.Sources = appendUnique(row.Sources, label)
+			}
+		} else {
+			diskReads[rel] += f.Reads
+			diskWrites[rel] += f.Writes
+			row.Disks = appendUnique(row.Disks, mountBase(f.Mount))
+			// Direct-disk access (no shfs): the accessor is the source.
+			if label := labelOf(f.PID); label != "" && label != "shfs" {
+				row.Sources = appendUnique(row.Sources, label)
+			}
+		}
+	}
+	for rel, row := range byRel {
+		if diskReads[rel]+diskWrites[rel] > 0 {
+			row.Reads, row.Writes = diskReads[rel], diskWrites[rel]
+		} else {
+			row.Reads, row.Writes = shareReads[rel], shareWrites[rel]
+		}
+		sort.Strings(row.Disks)
+		sort.Strings(row.Sources)
+		rows = append(rows, row)
+	}
+	return rows, noise
+}
+
+func mountBase(mount string) string {
+	if i := strings.LastIndex(mount, "/"); i >= 0 {
+		return mount[i+1:]
+	}
+	return mount
+}
+
+func appendUnique(s []string, v string) []string {
+	for _, x := range s {
+		if x == v {
+			return s
+		}
+	}
+	return append(s, v)
+}
+
+// topRows ranks joined rows by a score, most recent first on ties.
+func topRows(rows []*JoinedRow, n int, score func(*JoinedRow) int) []*JoinedRow {
+	var out []*JoinedRow
+	for _, r := range rows {
+		if score(r) > 0 {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if score(out[i]) != score(out[j]) {
+			return score(out[i]) > score(out[j])
+		}
+		return out[i].LastSeen.After(out[j].LastSeen)
+	})
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
+}

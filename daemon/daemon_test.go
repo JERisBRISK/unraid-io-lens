@@ -130,3 +130,40 @@ func TestAggregatorRanking(t *testing.T) {
 		t.Fatalf("writes = %+v", writes)
 	}
 }
+
+func TestJoinShareAndDiskLayers(t *testing.T) {
+	a := newAggregator()
+	now := time.Now()
+	// SMB stream: smbd on share layer, shfs on disk5, same relative path.
+	for i := 0; i < 40; i++ {
+		a.add(FileEvent{Time: now, Mount: "/mnt/user", Mask: fanAccess, PID: 100, Path: "/mnt/user/media/movie.mkv"})
+	}
+	for i := 0; i < 170; i++ {
+		a.add(FileEvent{Time: now, Mount: "/mnt/disk5", Mask: fanAccess, PID: 200, Path: "/mnt/disk5/media/movie.mkv"})
+	}
+	// Share browsing touches the directory on every disk.
+	for _, d := range []string{"disk1", "disk2", "disk3"} {
+		a.add(FileEvent{Time: now, Mount: "/mnt/" + d, Mask: fanAccess | fanOndir, PID: 200, Path: "/mnt/" + d + "/swap"})
+	}
+	a.add(FileEvent{Time: now, Mount: "/mnt/user", Mask: fanAccess | fanOndir, PID: 100, Path: "/mnt/user/swap"})
+	// Mount-root polling noise.
+	a.add(FileEvent{Time: now, Mount: "/mnt/disk1", Mask: fanAccess | fanOndir, PID: 300, Path: "/mnt/disk1"})
+
+	labels := map[int32]string{100: "smbd 192.168.1.50", 200: "shfs", 300: "emhttpd"}
+	rows, noise := joinFiles(a, func(pid int32) string { return labels[pid] })
+	if noise != 1 {
+		t.Fatalf("noise = %d, want 1", noise)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v", rows)
+	}
+	top := topRows(rows, 10, func(r *JoinedRow) int { return r.Reads })
+	if top[0].Rel != "media/movie.mkv" || top[0].Reads != 170 ||
+		len(top[0].Disks) != 1 || top[0].Disks[0] != "disk5" ||
+		len(top[0].Sources) != 1 || top[0].Sources[0] != "smbd 192.168.1.50" {
+		t.Fatalf("movie row = %+v", top[0])
+	}
+	if top[1].Rel != "swap" || !top[1].Dir || len(top[1].Disks) != 3 {
+		t.Fatalf("swap row = %+v", top[1])
+	}
+}

@@ -3,9 +3,35 @@ package main
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var ipv4Re = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+
+// sourceLabel names who is behind a pid. comm is truncated to 15
+// chars (smbd shows as "smbd[192.168.19"), so for smbd we recover the
+// full client address from cmdline where present.
+func sourceLabel(pid int32) string {
+	comm := ""
+	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
+		comm = strings.TrimSpace(string(data))
+	}
+	if comm == "" {
+		return fmt.Sprintf("pid %d", pid)
+	}
+	if strings.HasPrefix(comm, "smbd") {
+		if cmd, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
+			if ip := ipv4Re.FindString(strings.ReplaceAll(string(cmd), "\x00", " ")); ip != "" {
+				return "smbd " + ip
+			}
+		}
+		// Truncated comm still carries a partial address; show as-is.
+		return comm
+	}
+	return comm
+}
 
 // ProcIO is a snapshot of /proc/<pid>/io plus identity. RChar/WChar are
 // bytes moved through read/write syscalls (including page cache, pipes

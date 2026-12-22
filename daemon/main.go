@@ -23,6 +23,7 @@ func main() {
 	interval := flag.Int("interval", 2, "report interval in seconds")
 	mountList := flag.String("mounts", "", "comma-separated mounts to watch (default: discover Unraid mounts)")
 	topN := flag.Int("top", 10, "rows per list")
+	raw := flag.Bool("raw", false, "show unjoined per-mount file rows")
 	flag.Parse()
 
 	var mounts []Mount
@@ -38,9 +39,11 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	deviceName := make(map[string]string)
 	if disks, err := parseDisksINI("/var/local/emhttp/disks.ini"); err == nil && len(disks) > 0 {
 		fmt.Print("disks.ini:")
 		for _, d := range disks {
+			deviceName[d.Device] = d.Name
 			fmt.Printf(" %s=%s(%s%s)", d.Name, d.Device, d.Type,
 				map[bool]string{true: ",spundown", false: ""}[d.Spundown])
 		}
@@ -98,7 +101,7 @@ func main() {
 		case now := <-ticker.C:
 			elapsed := now.Sub(lastReport).Seconds()
 			lastReport = now
-			report(agg, prevStats, prevProc, elapsed, *topN, overflows)
+			report(agg, prevStats, prevProc, elapsed, *topN, overflows, deviceName, *raw)
 			prevStats, _ = parseDiskstats("/proc/diskstats")
 			prevProc = snapshotProcs(agg)
 			agg = newAggregator()
@@ -121,7 +124,8 @@ func snapshotProcs(agg *aggregator) map[int32]ProcIO {
 }
 
 func report(agg *aggregator, prevStats map[string]DiskStat,
-	prevProc map[int32]ProcIO, elapsed float64, topN, overflows int) {
+	prevProc map[int32]ProcIO, elapsed float64, topN, overflows int,
+	deviceName map[string]string, raw bool) {
 
 	fmt.Printf("\n== %s  window %.0fs  files=%d pids=%d overflows=%d ==\n",
 		time.Now().Format("15:04:05"), elapsed, len(agg.files), len(agg.pids), overflows)
@@ -133,8 +137,12 @@ func report(agg *aggregator, prevStats map[string]DiskStat,
 			if r.ReadMBs+r.WriteMBs < 0.01 && r.ReadIOPS+r.WriteIOPS < 1 {
 				continue
 			}
-			fmt.Printf("   %-10s read %8.2f MB/s %6.0f iops   write %8.2f MB/s %6.0f iops   util %5.1f%%\n",
-				r.Device, r.ReadMBs, r.ReadIOPS, r.WriteMBs, r.WriteIOPS, r.UtilPct)
+			name := r.Device
+			if n, ok := deviceName[r.Device]; ok {
+				name = n + "(" + r.Device + ")"
+			}
+			fmt.Printf("   %-16s read %8.2f MB/s %6.0f iops   write %8.2f MB/s %6.0f iops   util %5.1f%%\n",
+				name, r.ReadMBs, r.ReadIOPS, r.WriteMBs, r.WriteIOPS, r.UtilPct)
 			if shown++; shown >= topN {
 				break
 			}
@@ -174,24 +182,49 @@ func report(agg *aggregator, prevStats map[string]DiskStat,
 		fmt.Println("   (no measured byte movement; first window has no baseline)")
 	}
 
-	printFiles := func(title string, score func(*FileAgg) int) {
+	if raw {
+		printFiles := func(title string, score func(*FileAgg) int) {
+			fmt.Println(title)
+			rows := agg.top(topN, score)
+			if len(rows) == 0 {
+				fmt.Println("   (none)")
+				return
+			}
+			for _, f := range rows {
+				fmt.Printf("   R=%-4d W=%-4d %-18s pid=%-7d [%s] %s\n",
+					f.Reads, f.Writes, sourceLabel(f.PID), f.PID, f.Mount, f.Path)
+			}
+		}
+		printFiles("-- heaviest reads (raw, per mount)",
+			func(f *FileAgg) int { return f.Reads })
+		printFiles("-- heaviest writes (raw, per mount)",
+			func(f *FileAgg) int { return f.Writes })
+		return
+	}
+
+	rows, noise := joinFiles(agg, sourceLabel)
+	printJoined := func(title string, score func(*JoinedRow) int) {
 		fmt.Println(title)
-		rows := agg.top(topN, score)
-		if len(rows) == 0 {
+		top := topRows(rows, topN, score)
+		if len(top) == 0 {
 			fmt.Println("   (none)")
 			return
 		}
-		for _, f := range rows {
-			comm := ""
-			if p, err := readProcIO(f.PID); err == nil {
-				comm = p.Comm
+		for _, r := range top {
+			kind := ""
+			if r.Dir {
+				kind = " [dir]"
 			}
-			fmt.Printf("   R=%-4d W=%-4d %-14s pid=%-7d [%s] %s\n",
-				f.Reads, f.Writes, comm, f.PID, f.Mount, f.Path)
+			fmt.Printf("   R=%-4d W=%-4d %-22s disks=%-18s %s%s\n",
+				r.Reads, r.Writes, strings.Join(r.Sources, ","),
+				strings.Join(r.Disks, ","), r.Rel, kind)
 		}
 	}
-	printFiles("-- heaviest reads (fanotify events, coalesced)",
-		func(f *FileAgg) int { return f.Reads })
-	printFiles("-- heaviest writes (fanotify events, coalesced)",
-		func(f *FileAgg) int { return f.Writes })
+	printJoined("-- heaviest reads (joined share+disk layers)",
+		func(r *JoinedRow) int { return r.Reads })
+	printJoined("-- heaviest writes (joined share+disk layers)",
+		func(r *JoinedRow) int { return r.Writes })
+	if noise > 0 {
+		fmt.Printf("-- system noise: %d mount-root touches (emhttpd/shfs polling)\n", noise)
+	}
 }
