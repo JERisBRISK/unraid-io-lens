@@ -92,6 +92,10 @@ func parseEventMetadata(buf []byte) (eventLen int, mask uint64, fd int32, pid in
 type watcher struct {
 	mount string
 	fd    int
+	// markKind is "filesystem" (superblock-wide: sees bind mounts in
+	// other namespaces, e.g. Docker containers) or "mount" (only this
+	// vfsmount: container bind-mount access is invisible at this layer).
+	markKind string
 }
 
 func newWatcher(mount string) (*watcher, error) {
@@ -107,12 +111,15 @@ func newWatcher(mount string) (*watcher, error) {
 	}
 	// FAN_MARK_FILESYSTEM covers the whole superblock; fall back to
 	// FAN_MARK_MOUNT where a filesystem refuses it (e.g. some FUSE).
-	for _, flags := range []uintptr{fanMarkAdd | fanMarkFilesystem, fanMarkAdd | fanMarkMount} {
+	for _, cand := range []struct {
+		flags uintptr
+		kind  string
+	}{{fanMarkAdd | fanMarkFilesystem, "filesystem"}, {fanMarkAdd | fanMarkMount, "mount"}} {
 		_, _, errno = syscall.Syscall6(syscall.SYS_FANOTIFY_MARK,
-			fd, flags, uintptr(eventMask), uintptr(atFdcwd),
+			fd, cand.flags, uintptr(eventMask), uintptr(atFdcwd),
 			uintptr(unsafe.Pointer(path)), 0)
 		if errno == 0 {
-			return &watcher{mount: mount, fd: int(fd)}, nil
+			return &watcher{mount: mount, fd: int(fd), markKind: cand.kind}, nil
 		}
 	}
 	syscall.Close(int(fd))

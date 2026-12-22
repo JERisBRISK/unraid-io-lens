@@ -114,6 +114,21 @@ func TestDiskRatesExcludeMDAndCompute(t *testing.T) {
 	}
 }
 
+func TestPartitionParent(t *testing.T) {
+	cases := map[string]string{
+		"nvme1n1p1": "nvme1n1",
+		"sda1":      "sda",
+		"sdb":       "",
+		"nvme1n1":   "",
+		"md1p1":     "md1",
+	}
+	for dev, want := range cases {
+		if got := partitionParent(dev); got != want {
+			t.Errorf("partitionParent(%q) = %q, want %q", dev, got, want)
+		}
+	}
+}
+
 func TestAggregatorRanking(t *testing.T) {
 	a := newAggregator()
 	now := time.Now()

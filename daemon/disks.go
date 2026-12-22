@@ -158,6 +158,43 @@ type DiskRate struct {
 	UtilPct   float64
 }
 
+// partitionParent returns the whole-disk name for a partition device,
+// or "" if dev does not look like a partition.
+func partitionParent(dev string) string {
+	// nvme0n1p1, mmcblk0p1: parent ends in a digit, separator is 'p'.
+	if i := strings.LastIndex(dev, "p"); i > 0 && isAllDigits(dev[i+1:]) && isDigit(dev[i-1]) {
+		return dev[:i]
+	}
+	// sda1, vdb2: trailing digits after a letter (sd/vd/xvd/hd only,
+	// so nvme1n1 is not mistaken for a partition of nvme1n).
+	if !strings.HasPrefix(dev, "sd") && !strings.HasPrefix(dev, "vd") &&
+		!strings.HasPrefix(dev, "xvd") && !strings.HasPrefix(dev, "hd") {
+		return ""
+	}
+	i := len(dev)
+	for i > 0 && isDigit(dev[i-1]) {
+		i--
+	}
+	if i < len(dev) && i > 0 && !isDigit(dev[i-1]) {
+		return dev[:i]
+	}
+	return ""
+}
+
+func isDigit(b byte) bool { return b >= '0' && b <= '9' }
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isDigit(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func diskRates(prev, cur map[string]DiskStat, seconds float64) []DiskRate {
 	if seconds <= 0 {
 		return nil
@@ -167,6 +204,13 @@ func diskRates(prev, cur map[string]DiskStat, seconds float64) []DiskRate {
 		p, ok := prev[dev]
 		if !ok {
 			continue
+		}
+		// Skip partitions when the whole disk is also present
+		// (nvme1n1p1 vs nvme1n1, sda1 vs sda): same bytes twice.
+		if parent := partitionParent(dev); parent != "" {
+			if _, hasParent := cur[parent]; hasParent {
+				continue
+			}
 		}
 		// md* devices are Unraid's logical layer over the physical
 		// disks; counting both would double every byte.

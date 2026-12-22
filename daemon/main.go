@@ -58,7 +58,7 @@ func main() {
 			fmt.Printf("watch %-16s FAILED: %v\n", m.Path, err)
 			continue
 		}
-		fmt.Printf("watch %-16s ok (%s %s)\n", m.Path, m.Device, m.FSType)
+		fmt.Printf("watch %-16s ok (%s %s, %s mark)\n", m.Path, m.Device, m.FSType, w.markKind)
 		watchers = append(watchers, w)
 		go w.run(events)
 	}
