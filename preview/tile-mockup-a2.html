@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>I/O Lens dashboard tile mockup A2 (synthetic data)</title>
+<style>
+  body { background:#141416; color:#ddd; font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; margin:24px; }
+  h2 { font-size:15px; color:#fff; margin:28px 0 4px; }
+  .note { color:#999; font-size:12px; margin:0 0 10px; max-width:880px; line-height:1.5; }
+  .tile { background:#26262a; border:1px solid #3a3a40; border-radius:6px; padding:12px 14px; box-sizing:border-box; width:440px; position:relative; }
+  .thead { display:flex; justify-content:space-between; align-items:baseline; border-bottom:1px solid #3a3a40; padding-bottom:7px; margin-bottom:9px; }
+  .thead b { color:#fff; font-size:14px; } .thead span { color:#999; font-size:11px; }
+  .thead a { color:#f15a29; text-decoration:none; font-size:11px; }
+  .r { color:#4caf7d; } .w { color:#e8a33d; }
+  .badge { display:inline-block; width:15px; text-align:center; border-radius:3px; font-size:10px; font-weight:700; line-height:15px; }
+  .badge.r { background:rgba(76,175,125,.18); } .badge.w { background:rgba(232,163,61,.18); }
+  table.files { width:100%; border-collapse:collapse; font-size:12px; }
+  table.files td { padding:2.5px 4px; white-space:nowrap; overflow:hidden; }
+  table.files td.name { max-width:0; width:100%; text-overflow:ellipsis; color:#eee; cursor:default; }
+  table.files td.src { color:#999; font-size:11px; }
+  table.files td.disk { color:#bbb; font-size:11px; }
+  table.files td.rate { text-align:right; font-variant-numeric:tabular-nums; }
+  .idle { color:#888; font-size:11px; border-top:1px dashed #3a3a40; margin-top:9px; padding-top:7px; }
+  /* A2: LED strip with percentage background fill */
+  .leds { display:flex; gap:6px; margin-bottom:10px; }
+  .led { flex:1; text-align:center; background:#1e1e21; border:1px solid #34343a; border-radius:5px;
+         padding:6px 2px 5px; position:relative; overflow:hidden; }
+  .led .fill { position:absolute; left:0; right:0; bottom:0; }
+  .led .fill-r { background:rgba(76,175,125,.38); }
+  .led .fill-w { background:rgba(232,163,61,.42); }
+  .led .inner { position:relative; z-index:1; text-shadow:0 1px 3px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6); }
+  .led .dname { font-size:10px; color:#ddd; text-transform:uppercase; letter-spacing:.4px; }
+  .led .lights { margin:4px 0 3px; font-size:13px; line-height:1; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin:0 2px; background:#3a3a40; vertical-align:middle; }
+  .dot.r.on { background:#4caf7d; box-shadow:0 0 7px #4caf7d; } .dot.w.on { background:#e8a33d; box-shadow:0 0 7px #e8a33d; }
+  .dot.dim { opacity:.45; box-shadow:none; }
+  .led .pct { font-size:12px; font-weight:700; color:#fff; font-variant-numeric:tabular-nums; }
+  .led .sub { font-size:9.5px; color:#ccc; font-variant-numeric:tabular-nums; }
+  /* simulated hover tooltip (real UI uses the title attribute) */
+  .faketip { position:absolute; z-index:5; background:#101012; color:#eee; border:1px solid #55555e;
+             border-radius:4px; padding:4px 8px; font-size:11.5px; box-shadow:0 4px 14px rgba(0,0,0,.6);
+             pointer-events:none; white-space:nowrap; }
+</style>
+</head>
+<body>
+<p class="note">Synthetic data only (invented filenames, TEST-NET client address). Concept A revised per Jer:
+disk cell backgrounds fill bottom-up in proportion to % share of current total I/O — green fill = read
+portion, amber fill = write portion. File paths show share/.../filename; hover tooltip (title attribute)
+shows the full path. % = that disk's share of total current read+write MB/s across all disks.
+Per-file MB/s remains an apportioned estimate or events/s — Jer to choose.</p>
+<div id="app"></div>
+<script>
+var DISKS = [
+  {name:'parity', r:0,   w:41},
+  {name:'disk1',  r:58,  w:3},
+  {name:'disk2',  r:2,   w:0},
+  {name:'disk3',  r:96,  w:0},
+  {name:'disk4',  r:0,   w:0},
+  {name:'disk5',  r:22,  w:6},
+  {name:'cache',  r:14,  w:412}
+];
+var FILES = [
+  {dir:'w', name:'sync/backups/workstation-2026-12-22-full.vhdx', disk:'cache', src:'smbd 192.0.2.10', rate:'388 MB/s'},
+  {dir:'r', name:'media/Movies/The Longest Winter (2024)/movie.mkv', disk:'disk3', src:'plex (docker)', rate:'71 MB/s'},
+  {dir:'r', name:'media/TV/Harbor Lights/Season 02/episode-04.mkv', disk:'disk1', src:'smbd 192.0.2.10', rate:'44 MB/s'},
+  {dir:'w', name:'swap/downloads/linux-isos/debian-13-amd64.iso.part', disk:'cache', src:'smbd 192.0.2.10', rate:'24 MB/s'},
+  {dir:'r', name:'media/Movies/Orbital Decay (2023)/movie.mkv', disk:'disk5', src:'jellyfin (docker)', rate:'19 MB/s'},
+  {dir:'r', name:'media/Music/Studio Sessions/1978-remaster.flac', disk:'disk3', src:'smbd 192.0.2.10', rate:'12 MB/s'},
+  {dir:'w', name:'appdata/plex/Library/metadata.db-wal', disk:'cache', src:'plex (docker)', rate:'9 MB/s'},
+  {dir:'r', name:'sync/photos/2026/12/IMG_4821.HEIC', disk:'disk1', src:'smbd 192.0.2.10', rate:'8 MB/s'},
+  {dir:'w', name:'media/Movies/The Longest Winter (2024)/movie.mkv', disk:'disk5', src:'mover', rate:'6 MB/s'},
+  {dir:'r', name:'isos/windows-11-24h2.iso', disk:'disk3', src:'vm: win11', rate:'5 MB/s'}
+];
+var total = DISKS.reduce(function(s,d){return s+d.r+d.w;},0);
+var busiest = Math.max.apply(null, DISKS.map(function(d){return d.r+d.w;}));
+function pct(d){ return Math.round(100*(d.r+d.w)/total); }
+/* share/.../filename — share (or root folder) + literal "..." + file name;
+   share/file with nothing between shows as-is. */
+function shortPath(p){
+  var parts = p.split('/');
+  if (parts.length <= 2) return p;
+  return parts[0] + '/.../' + parts[parts.length-1];
+}
+function fileRows(list){
+  return '<table class="files">'+list.map(function(f){
+    return '<tr><td><span class="badge '+f.dir+'">'+f.dir.toUpperCase()+'</span></td>'+
+      '<td class="name" title="'+f.name+'">'+shortPath(f.name)+'</td>'+
+      '<td class="disk">'+f.disk+'</td><td class="src">'+f.src+'</td>'+
+      '<td class="rate '+f.dir+'">'+f.rate+'</td></tr>';
+  }).join('')+'</table>';
+}
+function head(extra){
+  return '<div class="thead"><b>🔍 I/O Lens</b><span>'+extra+'</span><a href="#">full page →</a></div>';
+}
+var idle = '<div class="idle">Idle state: all disks quiet → tile collapses to one line, “All disks quiet · last activity 14:02 (disk3 read)”.</div>';
+
+/* mode 'abs': fill height = disk % of total I/O (100% share = full cell).
+   mode 'norm': fill normalized so busiest disk fills its whole cell.
+   Either way the fill splits green (read, bottom) / amber (write, above)
+   by that disk's read:write ratio. */
+function tile(id, mode, tip){
+  return '<div class="tile" id="'+id+'">'+head(total+' MB/s total')+'<div class="leds">'+
+  DISKS.map(function(d){
+    function dot(cls,v){ return '<span class="dot '+cls+(v>0?' on':'')+(v>0&&v<10?' dim':'')+'"></span>'; }
+    var denom = (mode==='abs') ? total : busiest;
+    var rh = 100*d.r/denom, wh = 100*d.w/denom;
+    return '<div class="led">'+
+      '<div class="fill fill-r" style="height:'+rh+'%"></div>'+
+      '<div class="fill fill-w" style="height:'+wh+'%;bottom:'+rh+'%"></div>'+
+      '<div class="inner"><div class="dname">'+d.name+'</div><div class="lights">'+dot('r',d.r)+dot('w',d.w)+'</div>'+
+      '<div class="pct">'+pct(d)+'%</div><div class="sub">↓'+d.r+' ↑'+d.w+'</div></div></div>';
+  }).join('')+'</div>'+fileRows(FILES)+idle+
+  (tip ? '<div class="faketip" style="left:52px;top:118px">'+FILES[1].name+'</div>' : '')+
+  '</div>';
+}
+
+var a2a = '<h2>A2a — LED strip + % background fill, absolute (fill height = % of total I/O)</h2>'+
+ '<p class="note">Fill height is literal: cache at 65% of all I/O fills 65% of its cell (mostly amber = writing), '+
+ 'disk3 15% green, disk4 idle = no fill. Honest at a glance — a quiet array looks quiet — but when one disk '+
+ 'dominates, everything else flattens to a sliver. Paths: share/.../filename, full path on hover (tooltip shown on row 2).</p>'+
+ tile('tile-a2a','abs',true);
+
+var a2b = '<h2>A2b — LED strip + % background fill, normalized (busiest disk = full cell)</h2>'+
+ '<p class="note">Same colours and split, but fill is scaled so the busiest disk (cache) fills its whole cell; '+
+ 'other disks fill relative to it. Relative ranking reads better, but a nearly-idle array with one 5 MB/s disk '+
+ 'would still show a full cell — the % number has to carry the absolute truth.</p>'+
+ tile('tile-a2b','norm',false);
+
+document.getElementById('app').innerHTML = a2a+a2b;
+</script>
+</body>
+</html>
