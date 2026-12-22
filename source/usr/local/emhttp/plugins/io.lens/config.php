@@ -31,6 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $var = @parse_ini_file('/var/local/emhttp/var.ini');
 $expected = $var['csrf_token'] ?? '';
 $given = $_POST['csrf_token'] ?? '';
+if (!is_string($given)) $given = '';
 if ($expected === '' || !hash_equals($expected, $given)) {
     http_response_code(403);
     echo json_encode(['ok' => false, 'error' => 'bad_csrf_token']);
@@ -56,9 +57,16 @@ if (!is_dir($cfgDir) && !@mkdir($cfgDir, 0755, true)) {
     echo json_encode(['ok' => false, 'error' => 'cfg_dir_unavailable']);
     exit;
 }
+// Normalize every value we write, including ones read back from an
+// existing cfg file, so a hand-edited cfg can never inject extra
+// lines/keys into the file we produce.
+$cfg['enabled'] = (($cfg['enabled'] ?? 'yes') === 'no') ? 'no' : 'yes';
+$cfg['main_links'] = (($cfg['main_links'] ?? 'no') === 'yes') ? 'yes' : 'no';
+$cfg['interval'] = (string) max(1, min(10, intval($cfg['interval'] ?? 2)));
+$cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
 $out = "# I/O Lens configuration. Written by config.php on change.\n";
 foreach (['enabled', 'interval', 'top', 'main_links'] as $k) {
-    if (isset($cfg[$k])) $out .= $k . '="' . $cfg[$k] . "\"\n";
+    $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';
 if (@file_put_contents($tmp, $out) === false || !@rename($tmp, $cfgFile)) {

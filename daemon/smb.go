@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path"
 	"strconv"
@@ -161,7 +162,16 @@ func decodeMapOrList[T any](raw json.RawMessage) ([]T, error) {
 func smbOpenFiles() ([]SMBOpenFile, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "smbstatus", "--json").Output()
+	// Absolute path first (verified /usr/bin/smbstatus on Unraid
+	// 7.2.9): never let a PATH entry choose what root executes.
+	bin := "smbstatus"
+	for _, cand := range []string{"/usr/bin/smbstatus", "/usr/sbin/smbstatus"} {
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			bin = cand
+			break
+		}
+	}
+	out, err := exec.CommandContext(ctx, bin, "--json").Output()
 	if err != nil {
 		return nil, err
 	}

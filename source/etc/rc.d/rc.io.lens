@@ -32,11 +32,16 @@ cfg_get() {
 
 daemon_pid() {
   [ -f "$PIDFILE" ] || return 1
-  local pid
+  local pid exe
   pid=$(cat "$PIDFILE" 2>/dev/null)
-  [ -n "$pid" ] && [ -d "/proc/${pid}" ] || return 1
-  # Only ever treat it as ours if the cmdline really is our binary.
-  tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "io-lensd" || return 1
+  # Pidfile contents are never trusted: numeric only, and the process
+  # must be executing exactly our binary (argv[0] match, not a
+  # substring grep -- a reused pid running e.g. `less io-lensd.log`
+  # must never be signalled).
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ -d "/proc/${pid}" ] || return 1
+  exe=$(tr '\0' '\n' < "/proc/${pid}/cmdline" 2>/dev/null | head -1)
+  [ "$exe" = "$BIN" ] || return 1
   echo "$pid"
 }
 
@@ -54,8 +59,12 @@ io_start() {
     return 1
   fi
   local interval top
-  interval=$(cfg_get interval); interval=${interval:-2}
-  top=$(cfg_get top); top=${top:-15}
+  interval=$(cfg_get interval); top=$(cfg_get top)
+  # Config values are data, never shell: accept digits only.
+  case "$interval" in ''|*[!0-9]*) interval=2 ;; esac
+  case "$top" in ''|*[!0-9]*) top=15 ;; esac
+  [ "$interval" -ge 1 ] && [ "$interval" -le 60 ] || interval=2
+  [ "$top" -ge 1 ] && [ "$top" -le 100 ] || top=15
   mkdir -p "$STATE_DIR"
   nohup "$BIN" -serve -state "$STATE" -interval "$interval" -top "$top" \
     >>"$LOG" 2>&1 &
@@ -70,9 +79,9 @@ io_stop() {
       [ -d "/proc/${pid}" ] || break
       sleep 1
     done
-    # Re-verify identity before any force kill.
-    if [ -d "/proc/${pid}" ] && \
-       tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "io-lensd"; then
+    # Re-verify identity before any force kill (pid may have been
+    # reused during the grace period).
+    if [ "$(daemon_pid)" = "$pid" ]; then
       kill -9 "$pid" 2>/dev/null
     fi
     echo "io-lensd stopped (pid ${pid})"

@@ -28,6 +28,24 @@ func main() {
 	statePath := flag.String("state", "/var/local/emhttp/plugins/io.lens/state.json",
 		"state JSON path for serve mode (RAM filesystem)")
 	flag.Parse()
+	if *interval < 1 || *interval > 3600 {
+		fmt.Fprintln(os.Stderr, "interval must be 1..3600 seconds")
+		os.Exit(2)
+	}
+	if *topN < 1 || *topN > 1000 {
+		fmt.Fprintln(os.Stderr, "top must be 1..1000")
+		os.Exit(2)
+	}
+	if *seconds < 0 {
+		fmt.Fprintln(os.Stderr, "seconds must be >= 0")
+		os.Exit(2)
+	}
+	if *serve {
+		if err := validateStatePath(*statePath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	}
 
 	var mounts []Mount
 	if *mountList != "" {
@@ -90,6 +108,7 @@ func main() {
 	lastReport := time.Now()
 	overflows := 0
 	var history []HistoryPoint
+	lastStateErr := ""
 	const historyCap = 1800 // 60 min at 2s interval
 
 	for {
@@ -114,7 +133,14 @@ func main() {
 				}
 				snap.History = history
 				if err := writeSnapshotAtomic(*statePath, snap); err != nil {
-					fmt.Fprintln(os.Stderr, "write state:", err)
+					// Log once per distinct error: a persistent
+					// failure must not fill the RAM log.
+					if err.Error() != lastStateErr {
+						fmt.Fprintln(os.Stderr, "write state:", err)
+						lastStateErr = err.Error()
+					}
+				} else {
+					lastStateErr = ""
 				}
 			} else {
 				report(agg, prevStats, prevProc, elapsed, *topN, overflows, deviceName, *raw)

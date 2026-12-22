@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -72,6 +74,24 @@ func buildSnapshot(agg *aggregator, prevStats map[string]DiskStat,
 	snap.Reads = topRows(rows, topN, func(r *JoinedRow) int { return r.Reads })
 	snap.Writes = topRows(rows, topN, func(r *JoinedRow) int { return r.Writes })
 	return snap
+}
+
+// validateStatePath confines serve-mode state writes to RAM
+// locations owned by this plugin (or /tmp for manual test runs).
+// The daemon runs as root; a stray -state argument must never be
+// able to overwrite a file on the array, flash, or elsewhere.
+func validateStatePath(path string) error {
+	clean := filepath.Clean(path)
+	for _, prefix := range []string{
+		"/var/local/emhttp/plugins/io.lens/",
+		"/tmp/",
+	} {
+		if strings.HasPrefix(clean, prefix) && clean != strings.TrimSuffix(prefix, "/") {
+			return nil
+		}
+	}
+	return fmt.Errorf("state path %q refused: must be under "+
+		"/var/local/emhttp/plugins/io.lens/ or /tmp/ (RAM only)", path)
 }
 
 // writeSnapshotAtomic writes JSON via temp file + rename so readers

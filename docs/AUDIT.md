@@ -1,0 +1,133 @@
+# I/O Lens safety audit
+
+Requested by Jer, 2026-12-22, before any install on Erebor: *"audit the
+code to ensure it's only additive and not destructive outside of what
+the design intent of the plugin."* Erebor holds archival files,
+computer backups, and media that in many cases exist only there.
+Rule: never delete or modify anything we didn't create without Jer's
+explicit permission.
+
+Scope: everything that would run on the server — `daemon/*.go`,
+`source/etc/rc.d/rc.io.lens`, `plugin/io.lens.plg` install/remove
+blocks, `source/usr/local/emhttp/plugins/io.lens/*.php`, `*.page`,
+`io-lens.js`. Audited at `acfaf1c`; fixes below landed after the audit
+and are included in the staged build.
+
+Classification: **(a)** additive / own files only, **(b)** design
+intent (observation), **(c)** out of intent / destructive risk.
+
+## Verdict
+
+No category-(c) operation exists in the shipped code paths. The daemon
+never opens, stats, lists, reads, or writes array/share files; the
+only files it writes are its RAM state JSON. Install/remove/config
+writes are confined to `io.lens`-namespaced paths. Five fragile spots
+were found and hardened (next section); none was destructive as
+written, but each relied on an assumption an adversarial review
+shouldn't accept.
+
+## Hardening fixes from this audit
+
+1. **rc stop pid identity** (`rc.io.lens`): was a substring grep for
+   `io-lensd` in `/proc/<pid>/cmdline` — a reused pid running e.g.
+   `less /var/log/io-lensd.log` would have matched and been killed.
+   Now: pidfile contents must be numeric, and argv[0] must equal
+   exactly `/usr/local/emhttp/plugins/io.lens/io-lensd`; the same
+   check is re-run before any `kill -9`.
+2. **Daemon `-state` path** (`daemon/snapshot.go`): serve mode now
+   refuses any state path outside
+   `/var/local/emhttp/plugins/io.lens/` or `/tmp/` (RAM only), so a
+   stray argument can never make the root daemon overwrite a file on
+   the array or flash. Unit-tested, including `..` traversal.
+3. **Flag/config validation**: daemon rejects `interval` outside
+   1..3600 (0 would panic the ticker), `top` outside 1..1000,
+   negative `seconds`. `rc.io.lens` accepts digits-only
+   `interval`/`top` from cfg with range checks; cfg values are never
+   sourced or evaluated by the shell.
+4. **config.php output normalization**: every value written is
+   normalized (yes/no, clamped ints), including values read back from
+   an existing hand-edited cfg, so cfg contents can't inject extra
+   lines/keys. Non-string CSRF token fails closed cleanly.
+5. **smbstatus exec path** (`daemon/smb.go`): prefers absolute
+   `/usr/bin/smbstatus` (verified on Unraid 7.2.9) over PATH lookup.
+   Also: repeated state-write errors are logged once per distinct
+   error so a persistent failure can't fill the RAM log.
+
+## Every mutating operation
+
+### Daemon (`io-lensd`, root)
+
+| Operation | Where | Class | Notes |
+|---|---|---|---|
+| `fanotify_init` + `FAN_MARK_FILESYSTEM`/`FAN_MARK_MOUNT` marks on discovered `/mnt/*` mounts | fanotify.go | (b) | Observation only; mask has no permission events, so the daemon can never gate or block file access. Marking a mount does not read it; sleeping disks are not woken by the mark itself. |
+| Read event fd path via `os.Readlink("/proc/self/fd/N")`, then close fd | fanotify.go | (b) | Never opens the event file. This is the core guarantee: no array file is ever opened/stat'ed/listed by the daemon. |
+| Read `/proc/mounts`, `/proc/diskstats`, `/proc/<pid>/comm`, `cmdline`, `io` | disks.go, proc.go | (b) | RAM filesystems only. `io` read only for pids fanotify reported. |
+| Read `/var/local/emhttp/disks.ini` | disks.go | (b) | RAM; disk naming/spundown flags. |
+| Exec `smbstatus --json` (absolute path, fixed argv, no shell, 3s timeout) | smb.go | (b) | Read-only Samba query. |
+| `MkdirAll` state dir, `CreateTemp` + `Rename` state JSON, `Remove` temp on error | snapshot.go | (a) | Path confined by `validateStatePath` to plugin RAM dir or `/tmp`. Atomic replace of our own state file only. |
+| Print to stdout/stderr (→ `/var/log/io-lensd.log` via rc) | main.go | (a) | RAM log; error dedupe prevents unbounded growth. |
+| Signal handling SIGINT/SIGTERM | main.go | (b) | Clean exit; watcher fds closed by defer. |
+
+Not present, verified by grep + read: `os.Open`/`Create`/`WriteFile`
+on anything except `/proc/mounts` and the state temp file; no
+`os.Stat`/`Lstat` except the smbstatus binary check; no network code
+at all (no sockets, no HTTP client, no telemetry); no writes to
+`/boot`, `/mnt`, or any share; history is a bounded in-RAM ring
+(1800 points).
+
+Residual notes: event channel is bounded (8192); under extreme load
+watcher goroutines block and the kernel coalesces/overflows — counts
+degrade, nothing is harmed. A pre-planted symlink inside the state
+dir could redirect the state write, but planting it requires root
+already; accepted.
+
+### Lifecycle (`rc.io.lens`)
+
+| Operation | Class | Notes |
+|---|---|---|
+| `mkdir -p /var/local/emhttp/plugins/io.lens` | (a) | RAM state dir. |
+| `nohup io-lensd -serve -state <RAM path> >> /var/log/io-lensd.log &`, write pidfile `/var/run/io-lensd.pid` | (a) | Fixed argv; cfg values digits-only validated. |
+| `kill <pid>`, grace 5s, re-verify, `kill -9 <pid>` | (a) | Only a pid whose argv[0] is exactly our binary (fix 1). |
+| `rm -f /var/run/io-lensd.pid` | (a) | Literal path. |
+| Read cfg (`grep`, never `source`) | (b) | A malicious cfg cannot execute code. |
+
+### Install (`.plg` + package)
+
+| Operation | Class | Notes |
+|---|---|---|
+| Plugin manager downloads `.txz` to `/boot/config/plugins/io.lens/` (or skips download if the file already exists there with matching SHA256/MD5 — verified in the Dynamix plugin script on Erebor) | (a) | Package cache in our cfg dir; hash-verified either way. |
+| `upgradepkg --install-new --reinstall` extracts the `.txz` to `/` | (a) | Package contains only `usr/local/emhttp/plugins/io.lens/*`, `etc/rc.d/rc.io.lens`, `install/slack-desc` (verified by listing the staged `.txz`). `--reinstall` overwrites only those same paths. No symlinks, no absolute-path entries, no install scripts in the package (`doinst.sh` absent). |
+| `mkdir -p /boot/config/plugins/io.lens`; `install default.cfg` **only if cfg absent** | (a) | Never overwrites an existing user config. |
+| `chmod 0755 /etc/rc.d/rc.io.lens`; `rc.io.lens restart` | (a) | Our file; starts our daemon. |
+
+`/boot` writes total: our cfg dir (config + cached `.txz`) and the
+plugin manager's own registration of `io.lens.plg`. Nothing else on
+flash is touched.
+
+### Remove (`.plg` remove block)
+
+| Operation | Class | Notes |
+|---|---|---|
+| `rc.io.lens stop` | (a) | Verified-pid kill only (fix 1). |
+| `removepkg io.lens` | (a) | Removes exactly the files the package installed, per Slackware's package record. `name` is a literal in the script. |
+| `rm -rf /usr/local/emhttp/plugins/io.lens` | (a) | Literal path, no variables — no empty-var expansion footgun. |
+| `rm -f /var/run/io-lensd.pid`; `rm -rf /var/local/emhttp/plugins/io.lens` | (a) | Literal RAM paths. |
+| Config + cached package in `/boot/config/plugins/io.lens/` are **kept** | (a) | Deliberate (standard Unraid behaviour); full purge is a manual delete of that one directory, owner's choice. Plugin manager moves the `.plg` to `plugins-removed/`. |
+
+### Web endpoints and pages
+
+| Operation | Class | Notes |
+|---|---|---|
+| `state.php` reads fixed RAM state path, echoes JSON | (b) | No user input reaches the path; clean JSON 503 when absent. |
+| `config.php` GET reads cfg; POST writes cfg | (a) | POST: CSRF token required, `hash_equals` against var.ini, fails closed; whitelist of 4 keys; all values normalized (fix 4); atomic tmp+rename inside our cfg dir; no path input, so no traversal. |
+| Pages poll `state.php`/`config.php` on the same origin | (b) | Only network requests in the UI; no external URLs, CDNs, fonts, or telemetry (the two `http://www.w3.org/2000/svg` strings are XML namespace identifiers, not requests). |
+| Full page / tile / Main tab render into their own containers | (a) | All daemon strings inserted via `textContent` — a hostile filename cannot inject HTML/JS. Clipboard writes only on explicit click. |
+| Main-links injection (`IOLensButtons.page`) | (b), opt-in | Outputs nothing unless `main_links="yes"` (default off). When on: only on `/Main`, appends an `<a>` beside READS/WRITES cells, never modifies existing values/DOM, duplicate-guarded, fail-silent try/catch, retries stop after 15. No Unraid core file is modified. It does `parse_ini_file` of our cfg on each page load (flash read, cached by the OS). |
+
+## What install + remove leaves behind
+
+After remove: `/boot/config/plugins/io.lens/` (config + cached
+package) and the `.plg` in `plugins-removed/`. Everything else —
+daemon, pages, rc script, RAM state, pidfile — is gone. The array,
+shares, other plugins, and Unraid core files are untouched at every
+stage.

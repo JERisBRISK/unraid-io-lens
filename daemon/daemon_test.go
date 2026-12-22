@@ -209,3 +209,28 @@ func TestJoinShareAndDiskLayers(t *testing.T) {
 		t.Fatalf("swap row = %+v", top[1])
 	}
 }
+
+func TestValidateStatePath(t *testing.T) {
+	ok := []string{
+		"/var/local/emhttp/plugins/io.lens/state.json",
+		"/tmp/io-lens-maia/state.json",
+	}
+	for _, p := range ok {
+		if err := validateStatePath(p); err != nil {
+			t.Errorf("validateStatePath(%q) = %v, want nil", p, err)
+		}
+	}
+	bad := []string{
+		"/mnt/user/media/state.json",
+		"/boot/config/plugins/io.lens/state.json",
+		"/var/local/emhttp/plugins/io.lens/../../disks.ini",
+		"/tmp/../boot/state.json",
+		"relative/state.json",
+		"/etc/passwd",
+	}
+	for _, p := range bad {
+		if err := validateStatePath(p); err == nil {
+			t.Errorf("validateStatePath(%q) = nil, want refusal", p)
+		}
+	}
+}
