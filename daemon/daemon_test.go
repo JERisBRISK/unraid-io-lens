@@ -114,6 +114,28 @@ func TestDiskRatesExcludeMDAndCompute(t *testing.T) {
 	}
 }
 
+func TestParseSMBStatusAndEnrich(t *testing.T) {
+	data := []byte(`{
+	  "sessions": {"1602678": {"remote_machine": "192.168.1.50",
+	    "username": "jer", "server_id": {"pid": 1602678}}},
+	  "open_files": {"42": {"sharepath": "/mnt/user/media",
+	    "filename": "Movies/x.iso", "deleted": false,
+	    "server_id": {"pid": 1602678}}}
+	}`)
+	open, err := parseSMBStatus(data)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open = %+v err=%v", open, err)
+	}
+	if open[0].Rel != "media/Movies/x.iso" || open[0].Client != "192.168.1.50" {
+		t.Fatalf("open[0] = %+v", open[0])
+	}
+	rows := []*JoinedRow{{Rel: "media/Movies/x.iso", Share: "media"}}
+	enrichWithSMB(rows, open)
+	if len(rows[0].Sources) != 1 || rows[0].Sources[0] != "smbd 192.168.1.50 (smbstatus)" {
+		t.Fatalf("sources = %v", rows[0].Sources)
+	}
+}
+
 func TestPartitionParent(t *testing.T) {
 	cases := map[string]string{
 		"nvme1n1p1": "nvme1n1",

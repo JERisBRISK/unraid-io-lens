@@ -24,14 +24,29 @@ type FileAgg struct {
 type aggregator struct {
 	files map[string]*FileAgg
 	pids  map[int32]bool
+	// Diagnostics: raw events per mount, and events dropped because
+	// the accessor pid was 0/kernel (async writeback, io_uring) or
+	// the path could not be resolved.
+	eventsByMount map[string]int
+	droppedPID0   int
+	droppedNoPath int
 }
 
 func newAggregator() *aggregator {
-	return &aggregator{files: make(map[string]*FileAgg), pids: make(map[int32]bool)}
+	return &aggregator{
+		files: make(map[string]*FileAgg), pids: make(map[int32]bool),
+		eventsByMount: make(map[string]int),
+	}
 }
 
 func (a *aggregator) add(e FileEvent) {
-	if e.Path == "" || e.PID <= 0 {
+	a.eventsByMount[e.Mount]++
+	if e.PID <= 0 {
+		a.droppedPID0++
+		return
+	}
+	if e.Path == "" {
+		a.droppedNoPath++
 		return
 	}
 	key := e.Mount + "\x00" + e.Path + "\x00" + itoa(int(e.PID))

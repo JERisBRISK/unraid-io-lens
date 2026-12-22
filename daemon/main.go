@@ -127,8 +127,17 @@ func report(agg *aggregator, prevStats map[string]DiskStat,
 	prevProc map[int32]ProcIO, elapsed float64, topN, overflows int,
 	deviceName map[string]string, raw bool) {
 
-	fmt.Printf("\n== %s  window %.0fs  files=%d pids=%d overflows=%d ==\n",
-		time.Now().Format("15:04:05"), elapsed, len(agg.files), len(agg.pids), overflows)
+	fmt.Printf("\n== %s  window %.0fs  files=%d pids=%d overflows=%d dropped(pid0=%d nopath=%d) ==\n",
+		time.Now().Format("15:04:05"), elapsed, len(agg.files), len(agg.pids), overflows,
+		agg.droppedPID0, agg.droppedNoPath)
+	if len(agg.eventsByMount) > 0 {
+		var parts []string
+		for m, n := range agg.eventsByMount {
+			parts = append(parts, fmt.Sprintf("%s=%d", mountBase(m), n))
+		}
+		sort.Strings(parts)
+		fmt.Printf("   events: %s\n", strings.Join(parts, " "))
+	}
 
 	if cur, err := parseDiskstats("/proc/diskstats"); err == nil {
 		fmt.Println("-- disk rates (physical devices; md* excluded)")
@@ -203,6 +212,16 @@ func report(agg *aggregator, prevStats map[string]DiskStat,
 	}
 
 	rows, noise := joinFiles(agg, sourceLabel)
+	if open, err := smbOpenFiles(); err == nil && len(open) > 0 {
+		enrichWithSMB(rows, open)
+		fmt.Println("-- SMB open files (smbstatus)")
+		for i, f := range open {
+			if i >= topN {
+				break
+			}
+			fmt.Printf("   %-22s user=%-12s %s\n", f.Client, f.User, f.Rel)
+		}
+	}
 	printJoined := func(title string, score func(*JoinedRow) int) {
 		fmt.Println(title)
 		top := topRows(rows, topN, score)
