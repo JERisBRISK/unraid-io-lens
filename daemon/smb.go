@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,25 +20,64 @@ type SMBOpenFile struct {
 	Client  string `json:"client"`
 	User    string `json:"user"`
 	PID     int    `json:"pid"`
+	Access  string `json:"access,omitempty"` // access_mask text, e.g. "R", "RW"
 	Deleted bool   `json:"deleted"`
 }
 
-type smbSession struct {
-	RemoteMachine string `json:"remote_machine"`
-	Hostname      string `json:"hostname"`
-	Username      string `json:"username"`
-	ServerID      struct {
-		PID int `json:"pid"`
-	} `json:"server_id"`
+// flexInt accepts a JSON number or a numeric string. Samba 4.22 emits
+// server_id.pid as a string ("1602678"); older/other builds use a
+// number. Verified live on Unraid 7.2.9 / smbstatus 4.22.10,
+// 2026-12-22: the string form made a plain int field fail the whole
+// parse, which is why the SMB section silently never appeared.
+type flexInt int
+
+func (f *flexInt) UnmarshalJSON(data []byte) error {
+	s := strings.Trim(string(data), `"`)
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return err
+	}
+	*f = flexInt(n)
+	return nil
 }
 
+type smbServerID struct {
+	PID flexInt `json:"pid"`
+}
+
+type smbSession struct {
+	RemoteMachine string      `json:"remote_machine"`
+	Hostname      string      `json:"hostname"`
+	Username      string      `json:"username"`
+	ServerID      smbServerID `json:"server_id"`
+}
+
+// smbOpen is one entry of an open file's "opens" map (key "pid/fd") in
+// the real Samba 4.22 schema.
+type smbOpen struct {
+	ServerID   smbServerID `json:"server_id"`
+	AccessMask struct {
+		Text string `json:"text"`
+	} `json:"access_mask"`
+}
+
+// smbFile matches the real smbstatus --json open_files entry:
+// {"service_path": "/mnt/user/media", "filename": "Movies/x.iso",
+//  "num_pending_deletes": 0, "opens": {"1602678/1795": {...}}}
+// keyed in the parent map by full path. sharepath/server_id/deleted
+// are accepted too for other Samba versions.
 type smbFile struct {
-	SharePath string `json:"sharepath"`
-	Filename  string `json:"filename"`
-	Deleted   bool   `json:"deleted"`
-	ServerID  struct {
-		PID int `json:"pid"`
-	} `json:"server_id"`
+	ServicePath       string             `json:"service_path"`
+	SharePath         string             `json:"sharepath"`
+	Filename          string             `json:"filename"`
+	Deleted           bool               `json:"deleted"`
+	NumPendingDeletes int                `json:"num_pending_deletes"`
+	ServerID          smbServerID        `json:"server_id"`
+	Opens             map[string]smbOpen `json:"opens"`
 }
 
 // parseSMBStatus tolerantly extracts open files from smbstatus --json
@@ -65,22 +105,37 @@ func parseSMBStatus(data []byte) ([]SMBOpenFile, error) {
 		if client == "" {
 			client = s.Hostname
 		}
-		byPID[s.ServerID.PID] = struct{ client, user string }{client, s.Username}
+		byPID[int(s.ServerID.PID)] = struct{ client, user string }{client, s.Username}
 	}
 	var out []SMBOpenFile
 	for _, f := range files {
-		share := path.Base(strings.TrimSuffix(f.SharePath, "/"))
+		sharePath := f.ServicePath
+		if sharePath == "" {
+			sharePath = f.SharePath
+		}
+		share := path.Base(strings.TrimSuffix(sharePath, "/"))
 		rel := share
 		if f.Filename != "" && f.Filename != "." {
 			rel = share + "/" + strings.TrimPrefix(f.Filename, "/")
 		}
-		of := SMBOpenFile{
-			Share: share, Rel: rel, PID: f.ServerID.PID, Deleted: f.Deleted,
+		deleted := f.Deleted || f.NumPendingDeletes > 0
+		emit := func(pid int, access string) {
+			of := SMBOpenFile{
+				Share: share, Rel: rel, PID: pid,
+				Access: access, Deleted: deleted,
+			}
+			if s, ok := byPID[pid]; ok {
+				of.Client, of.User = s.client, s.user
+			}
+			out = append(out, of)
 		}
-		if s, ok := byPID[f.ServerID.PID]; ok {
-			of.Client, of.User = s.client, s.user
+		if len(f.Opens) == 0 {
+			emit(int(f.ServerID.PID), "")
+			continue
 		}
-		out = append(out, of)
+		for _, o := range f.Opens {
+			emit(int(o.ServerID.PID), o.AccessMask.Text)
+		}
 	}
 	return out, nil
 }

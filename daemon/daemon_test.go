@@ -115,12 +115,17 @@ func TestDiskRatesExcludeMDAndCompute(t *testing.T) {
 }
 
 func TestParseSMBStatusAndEnrich(t *testing.T) {
+	// Real Samba 4.22 schema, verified live on Unraid 7.2.9
+	// 2026-12-22: pid is a string, service_path (not sharepath),
+	// opens map keyed "pid/fd" with access_mask.text.
 	data := []byte(`{
-	  "sessions": {"1602678": {"remote_machine": "192.168.1.50",
-	    "username": "jer", "server_id": {"pid": 1602678}}},
-	  "open_files": {"42": {"sharepath": "/mnt/user/media",
-	    "filename": "Movies/x.iso", "deleted": false,
-	    "server_id": {"pid": 1602678}}}
+	  "sessions": {"3162973744": {"remote_machine": "192.168.1.50",
+	    "username": "jer", "server_id": {"pid": "1602678"}}},
+	  "open_files": {"/mnt/user/media/Movies/x.iso": {
+	    "service_path": "/mnt/user/media",
+	    "filename": "Movies/x.iso", "num_pending_deletes": 0,
+	    "opens": {"1602678/1795": {"server_id": {"pid": "1602678"},
+	      "access_mask": {"text": "R"}}}}}
 	}`)
 	open, err := parseSMBStatus(data)
 	if err != nil || len(open) != 1 {
