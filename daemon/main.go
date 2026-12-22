@@ -255,12 +255,14 @@ func report(agg *aggregator, prevStats map[string]DiskStat,
 	}
 
 	rows, noise := joinFiles(agg, sourceLabel)
-	if open, err := smbOpenFiles(); err != nil {
+	if st, err := fetchSMBStatus(); err != nil {
 		fmt.Printf("-- SMB open files unavailable: %v\n", err)
-	} else if len(open) > 0 {
-		enrichWithSMB(rows, open)
-		fmt.Println("-- SMB open files (smbstatus)")
-		for i, f := range open {
+	} else {
+		enrichWithSMB(rows, st)
+		if len(st.Open) > 0 {
+			fmt.Println("-- SMB open files (smbstatus)")
+		}
+		for i, f := range st.Open {
 			if i >= topN {
 				break
 			}

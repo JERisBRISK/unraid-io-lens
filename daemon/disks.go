@@ -195,6 +195,31 @@ func isAllDigits(s string) bool {
 	return true
 }
 
+// splitNamedRates separates rates for devices named in disks.ini
+// (parity, diskN, cache pools, flash — renamed to their Unraid names)
+// from everything else the kernel reports (unassigned devices, the
+// boot NVMe's sibling namespaces, zram, ...). Only named devices get
+// tile cells / disk-strip cards; the rest are diagnostics-only, so a
+// stray zram0 never looks like an array member. Unassigned devices
+// are deliberately in the "other" bucket: they are not array/pool
+// members, and disks.ini is the one authoritative roster. If
+// disks.ini could not be read (deviceName empty), all rates pass
+// through as named rather than blanking the UI.
+func splitNamedRates(rates []DiskRate, deviceName map[string]string) (named, other []DiskRate) {
+	if len(deviceName) == 0 {
+		return rates, nil
+	}
+	for _, r := range rates {
+		if name, ok := deviceName[r.Device]; ok {
+			r.Device = name
+			named = append(named, r)
+		} else {
+			other = append(other, r)
+		}
+	}
+	return named, other
+}
+
 func diskRates(prev, cur map[string]DiskStat, seconds float64) []DiskRate {
 	if seconds <= 0 {
 		return nil

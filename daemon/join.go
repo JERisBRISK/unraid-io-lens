@@ -20,6 +20,10 @@ type JoinedRow struct {
 	Writes   int       `json:"writes"`
 	Dir      bool      `json:"dir"`
 	LastSeen time.Time `json:"last_seen"`
+	// PIDs are the accessor pids seen for this row (internal only):
+	// smbstatus enrichment resolves them to SMB clients even when
+	// the file itself is not in open_files.
+	PIDs []int32 `json:"-"`
 }
 
 // joinFiles builds joined rows from one window of aggregated events.
@@ -48,6 +52,15 @@ func joinFiles(agg *aggregator, labelOf func(pid int32) string) (rows []*JoinedR
 		}
 		if f.Dir {
 			row.Dir = true
+		}
+		if f.PID > 0 {
+			seen := false
+			for _, p := range row.PIDs {
+				seen = seen || p == f.PID
+			}
+			if !seen {
+				row.PIDs = append(row.PIDs, f.PID)
+			}
 		}
 		if f.LastSeen.After(row.LastSeen) {
 			row.LastSeen = f.LastSeen

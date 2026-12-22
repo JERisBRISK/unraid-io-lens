@@ -579,9 +579,9 @@
         var rates = card.querySelector('.iol-disk-rates');
         rates.textContent = '';
         var r = el('span', 'iol-r', '▼ ' + fmtMBs(d.read_mbs));
-        var w = el('span', 'iol-w', ' ▲ ' + fmtMBs(d.write_mbs));
+        var w = el('span', 'iol-w', '▲ ' + fmtMBs(d.write_mbs));
         rates.appendChild(r); rates.appendChild(w);
-        rates.appendChild(document.createTextNode(' MB/s'));
+        rates.appendChild(el('span', 'iol-disk-unit', 'MB/s'));
         rates.appendChild(el('div', 'iol-disk-sub',
           Math.round((d.read_iops || 0) + (d.write_iops || 0)) + ' IOPS · ' +
           Math.round(d.util_pct || 0) + '% util'));
@@ -691,10 +691,15 @@
       var evText = Object.keys(ev).sort().map(function (k) {
         return k + '=' + ev[k];
       }).join(' ');
+      var otherText = arr(snap.other_disks).map(function (d) {
+        return d.device + ' ↓' + fmtMBs(d.read_mbs) +
+          ' ↑' + fmtMBs(d.write_mbs) + ' MB/s';
+      }).join(', ');
       diag.textContent = 'Diagnostics: fanotify overflows ' +
         (snap.overflows || 0) + ' · dropped (kernel-context) ' +
         (snap.dropped_pid0 || 0) + ' · system noise (mount-root polling) ' +
         (snap.system_noise || 0) + (evText ? ' · events by mount: ' + evText : '') +
+        (otherText ? ' · non-array devices: ' + otherText : '') +
         '. Disk bytes with no file row above are parity/scrub/metadata/' +
         'unattributed activity — the disk strip is the ground truth.';
     }
@@ -752,7 +757,10 @@
       c._dotW = el('span', 'iol-dot iol-dot-w');
       lights.appendChild(c._dotR); lights.appendChild(c._dotW);
       c._pct = el('div', 'iol-led-pct', '0%');
-      c._sub = el('div', 'iol-led-sub', '↓0 ↑0');
+      c._sub = el('div', 'iol-led-sub');
+      c._subR = el('span', 'iol-sub-r', '↓0');
+      c._subW = el('span', 'iol-sub-w', '↑0');
+      c._sub.appendChild(c._subR); c._sub.appendChild(c._subW);
       inner.appendChild(c._name); inner.appendChild(lights);
       inner.appendChild(c._pct); inner.appendChild(c._sub);
       c.appendChild(c._fillR); c.appendChild(c._fillW); c.appendChild(inner);
@@ -779,7 +787,8 @@
         dotState(c._dotR, r); dotState(c._dotW, w);
         c._pct.textContent = (total > 0
           ? Math.round(100 * (r + w) / total) : 0) + '%';
-        c._sub.textContent = '↓' + fmtCompact(r) + '↑' + fmtCompact(w);
+        c._subR.textContent = '↓' + fmtCompact(r);
+        c._subW.textContent = '↑' + fmtCompact(w);
         c.title = d.device + ': read ' + fmtMBs(r) + ' MB/s, write ' +
           fmtMBs(w) + ' MB/s, ' + Math.round(d.util_pct || 0) + '% util';
       });

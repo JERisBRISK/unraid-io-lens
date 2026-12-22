@@ -238,3 +238,13 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   R/W badges, sparkline series, and util-bar split on tile, full
   page, and Main tab via `--iol-read`/`--iol-write` CSS variables;
   settings preview live and persist on change.
+- Disk roster (2026-12-22 live feedback): tile cells and the
+  full-page disk strip show only devices named in `disks.ini`
+  (parity, diskN, cache pools, flash). Everything else the kernel
+  reports (unassigned devices, sibling NVMe namespaces, zram, ...)
+  goes to snapshot `other_disks` and appears only in the full-page
+  diagnostics line — unassigned devices are deliberately not array
+  members, and `disks.ini` is the authoritative roster. If
+  `disks.ini` is unreadable, all devices pass through rather than
+  blanking the UI. Tile ↓/↑ counters render as fixed halves with a
+  divider (no run-together "↓0↑0", no jitter as digits change).

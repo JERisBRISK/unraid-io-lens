@@ -18,7 +18,8 @@ import (
 type Snapshot struct {
 	Time        time.Time      `json:"time"`
 	WindowSec   float64        `json:"window_sec"`
-	Disks       []DiskRate     `json:"disks"`
+	Disks       []DiskRate     `json:"disks"` // disks.ini-named only (tile/strip)
+	OtherDisks  []DiskRate     `json:"other_disks,omitempty"` // diagnostics only
 	Processes   []ProcRate     `json:"processes"`
 	Reads       []*JoinedRow   `json:"reads"`
 	Writes      []*JoinedRow   `json:"writes"`
@@ -45,12 +46,8 @@ func buildSnapshot(agg *aggregator, prevStats map[string]DiskStat,
 		DroppedPID0: agg.droppedPID0, Events: agg.eventsByMount,
 	}
 	if cur, err := parseDiskstats("/proc/diskstats"); err == nil {
-		for _, r := range diskRates(prevStats, cur, elapsed) {
-			if name, ok := deviceName[r.Device]; ok {
-				r.Device = name
-			}
-			snap.Disks = append(snap.Disks, r)
-		}
+		snap.Disks, snap.OtherDisks = splitNamedRates(
+			diskRates(prevStats, cur, elapsed), deviceName)
 	}
 	for pid := range agg.pids {
 		cur, err := readProcIO(pid)
@@ -67,9 +64,9 @@ func buildSnapshot(agg *aggregator, prevStats map[string]DiskStat,
 	})
 	rows, noise := joinFiles(agg, sourceLabel)
 	snap.Noise = noise
-	if open, err := smbOpenFiles(); err == nil {
-		snap.SMBOpen = open
-		enrichWithSMB(rows, open)
+	if st, err := fetchSMBStatus(); err == nil {
+		snap.SMBOpen = st.Open
+		enrichWithSMB(rows, st)
 	}
 	snap.Reads = topRows(rows, topN, func(r *JoinedRow) int { return r.Reads })
 	snap.Writes = topRows(rows, topN, func(r *JoinedRow) int { return r.Writes })

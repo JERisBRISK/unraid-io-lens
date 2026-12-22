@@ -20,7 +20,9 @@
   padding: 8px 10px; min-width: 150px; flex: 1 1 150px; max-width: 220px; }
 .iolens .iol-disk.iol-highlight { outline: 2px solid var(--iol-accent); }
 .iolens .iol-disk-name { font-weight: 700; text-transform: capitalize; }
-.iolens .iol-disk-rates { font-variant-numeric: tabular-nums; }
+.iolens .iol-disk-rates { display: flex; flex-wrap: wrap; gap: 4px 14px;
+  align-items: baseline; font-variant-numeric: tabular-nums; }
+.iolens .iol-disk-unit { opacity: .65; font-size: 11px; margin-left: -8px; }
 .iolens .iol-disk-sub { opacity: .75; font-size: 11px; }
 .iolens .iol-r { color: var(--iol-read); } .iolens .iol-w { color: var(--iol-write); }
 .iolens .iol-util { height: 5px; background: #8883; border-radius: 3px; margin-top: 4px; }
@@ -101,8 +103,15 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile .iol-lights { margin: 4px 0 3px; line-height: 1; }
 .iolens-tile .iol-led-pct { font-size: 12px; font-weight: 700;
   font-variant-numeric: tabular-nums; }
-.iolens-tile .iol-led-sub { font-size: 8.5px; letter-spacing: -.2px; opacity: .9;
-  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.iolens-tile .iol-led-sub { display: flex; font-size: 9px; opacity: .95;
+  font-variant-numeric: tabular-nums; white-space: nowrap; margin-top: 1px; }
+/* Fixed halves: counters stay put as digits change, with a faint
+   divider between read and write instead of run-together text. */
+.iolens-tile .iol-sub-r, .iolens-tile .iol-sub-w { flex: 1 1 0;
+  text-align: center; padding: 0 2px; overflow: hidden; }
+.iolens-tile .iol-sub-r { color: var(--iol-read); }
+.iolens-tile .iol-sub-w { color: var(--iol-write);
+  border-left: 1px solid var(--iol-border); }
 .iolens-tile table.iol-tile-files { width: 100%; border-collapse: collapse;
   font-size: 12px; }
 .iolens-tile table.iol-tile-files td { padding: 2.5px 4px; white-space: nowrap;

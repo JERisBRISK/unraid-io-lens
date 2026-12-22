@@ -10,9 +10,21 @@ import (
 
 var ipv4Re = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 
-// sourceLabel names who is behind a pid. comm is truncated to 15
-// chars (smbd shows as "smbd[192.168.19"), so for smbd we recover the
-// full client address from cmdline where present.
+// cleanComm strips the truncated client address Samba embeds in
+// comm ("smbd[192.0.2.5" — kernel comm is 15 chars). The partial
+// address is worse than useless in the UI: it looks like a distinct
+// source next to the full smbstatus label for the same client.
+func cleanComm(comm string) string {
+	if strings.HasPrefix(comm, "smbd[") {
+		return "smbd"
+	}
+	return comm
+}
+
+// sourceLabel names who is behind a pid. For smbd, recover the full
+// client address from cmdline where present; smbstatus enrichment
+// (enrichWithSMB) replaces this with the authoritative client label
+// whenever it knows one. Never emit the truncated comm form.
 func sourceLabel(pid int32) string {
 	comm := ""
 	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
@@ -24,11 +36,10 @@ func sourceLabel(pid int32) string {
 	if strings.HasPrefix(comm, "smbd") {
 		if cmd, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
 			if ip := ipv4Re.FindString(strings.ReplaceAll(string(cmd), "\x00", " ")); ip != "" {
-				return "smbd " + ip
+				return "SMB " + ip
 			}
 		}
-		// Truncated comm still carries a partial address; show as-is.
-		return comm
+		return "smbd (SMB client)"
 	}
 	return comm
 }
@@ -49,7 +60,7 @@ type ProcIO struct {
 func readProcIO(pid int32) (ProcIO, error) {
 	p := ProcIO{PID: pid}
 	if comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
-		p.Comm = strings.TrimSpace(string(comm))
+		p.Comm = cleanComm(strings.TrimSpace(string(comm)))
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/io", pid))
 	if err != nil {

@@ -52,8 +52,8 @@
   },
   {
    "device": "cache",
-   "read_mbs": 14,
-   "write_mbs": 412,
+   "read_mbs": 412,
+   "write_mbs": 824,
    "read_iops": 900,
    "write_iops": 5200,
    "util_pct": 92
@@ -123,7 +123,7 @@
     "disk1"
    ],
    "sources": [
-    "smbd 192.0.2.50 (smbstatus)"
+    "SMB 192.0.2.50 (exampleuser)"
    ],
    "reads": 880,
    "writes": 0,
@@ -151,7 +151,7 @@
     "disk3"
    ],
    "sources": [
-    "smbd 192.0.2.50 (smbstatus)"
+    "SMB 192.0.2.50 (exampleuser)"
    ],
    "reads": 240,
    "writes": 0,
@@ -165,7 +165,7 @@
     "disk1"
    ],
    "sources": [
-    "smbd 192.0.2.50 (smbstatus)"
+    "SMB 192.0.2.50 (exampleuser)"
    ],
    "reads": 160,
    "writes": 0,
@@ -195,7 +195,7 @@
     "cache"
    ],
    "sources": [
-    "smbd 192.0.2.50 (smbstatus)"
+    "SMB 192.0.2.50 (exampleuser)"
    ],
    "reads": 0,
    "writes": 7760,
@@ -209,7 +209,7 @@
     "cache"
    ],
    "sources": [
-    "smbd 192.0.2.50 (smbstatus)"
+    "SMB 192.0.2.50 (exampleuser)"
    ],
    "reads": 0,
    "writes": 480,
@@ -3616,6 +3616,24 @@
      0.0
     ]
    }
+  }
+ ],
+ "other_disks": [
+  {
+   "device": "nvme0n1",
+   "read_mbs": 1.2,
+   "write_mbs": 0,
+   "read_iops": 30,
+   "write_iops": 0,
+   "util_pct": 2
+  },
+  {
+   "device": "zram0",
+   "read_mbs": 0,
+   "write_mbs": 0.4,
+   "read_iops": 0,
+   "write_iops": 90,
+   "util_pct": 1
   }
  ]
 }

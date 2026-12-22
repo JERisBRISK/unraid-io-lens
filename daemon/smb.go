@@ -6,10 +6,25 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// SMBClient is one authenticated SMB session's identity.
+type SMBClient struct {
+	Client string
+	User   string
+}
+
+// SMBStatus is everything attribution needs from one smbstatus run:
+// open files, plus session pid -> client so an accessor pid can be
+// resolved even when its file is not (or no longer) in open_files.
+type SMBStatus struct {
+	Open         []SMBOpenFile
+	ClientsByPID map[int]SMBClient
+}
 
 // SMBOpenFile is one open file from smbstatus --json, reduced to what
 // attribution needs. This is the reliable SMB source: fanotify
@@ -81,34 +96,34 @@ type smbFile struct {
 	Opens             map[string]smbOpen `json:"opens"`
 }
 
-// parseSMBStatus tolerantly extracts open files from smbstatus --json
-// output (Samba 4.x). Sessions/open_files may be objects keyed by id
-// or arrays depending on version; both are accepted.
-func parseSMBStatus(data []byte) ([]SMBOpenFile, error) {
+// parseSMBStatus tolerantly extracts open files and sessions from
+// smbstatus --json output (Samba 4.x). Sessions/open_files may be
+// objects keyed by id or arrays depending on version; both accepted.
+func parseSMBStatus(data []byte) (SMBStatus, error) {
+	var st SMBStatus
 	var root struct {
 		Sessions  json.RawMessage `json:"sessions"`
 		OpenFiles json.RawMessage `json:"open_files"`
 	}
 	if err := json.Unmarshal(data, &root); err != nil {
-		return nil, err
+		return st, err
 	}
 	sessions, err := decodeMapOrList[smbSession](root.Sessions)
 	if err != nil {
-		return nil, err
+		return st, err
 	}
 	files, err := decodeMapOrList[smbFile](root.OpenFiles)
 	if err != nil {
-		return nil, err
+		return st, err
 	}
-	byPID := make(map[int]struct{ client, user string })
+	st.ClientsByPID = make(map[int]SMBClient)
 	for _, s := range sessions {
 		client := s.RemoteMachine
 		if client == "" {
 			client = s.Hostname
 		}
-		byPID[int(s.ServerID.PID)] = struct{ client, user string }{client, s.Username}
+		st.ClientsByPID[int(s.ServerID.PID)] = SMBClient{client, s.Username}
 	}
-	var out []SMBOpenFile
 	for _, f := range files {
 		sharePath := f.ServicePath
 		if sharePath == "" {
@@ -125,10 +140,10 @@ func parseSMBStatus(data []byte) ([]SMBOpenFile, error) {
 				Share: share, Rel: rel, PID: pid,
 				Access: access, Deleted: deleted,
 			}
-			if s, ok := byPID[pid]; ok {
-				of.Client, of.User = s.client, s.user
+			if s, ok := st.ClientsByPID[pid]; ok {
+				of.Client, of.User = s.Client, s.User
 			}
-			out = append(out, of)
+			st.Open = append(st.Open, of)
 		}
 		if len(f.Opens) == 0 {
 			emit(int(f.ServerID.PID), "")
@@ -138,7 +153,7 @@ func parseSMBStatus(data []byte) ([]SMBOpenFile, error) {
 			emit(int(o.ServerID.PID), o.AccessMask.Text)
 		}
 	}
-	return out, nil
+	return st, nil
 }
 
 func decodeMapOrList[T any](raw json.RawMessage) ([]T, error) {
@@ -159,40 +174,105 @@ func decodeMapOrList[T any](raw json.RawMessage) ([]T, error) {
 	return list, nil
 }
 
-func smbOpenFiles() ([]SMBOpenFile, error) {
+func fetchSMBStatus() (SMBStatus, error) {
+	var st SMBStatus
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	// Absolute path first (verified /usr/bin/smbstatus on Unraid
 	// 7.2.9): never let a PATH entry choose what root executes.
 	bin := "smbstatus"
 	for _, cand := range []string{"/usr/bin/smbstatus", "/usr/sbin/smbstatus"} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
 			bin = cand
 			break
 		}
 	}
 	out, err := exec.CommandContext(ctx, bin, "--json").Output()
 	if err != nil {
-		return nil, err
+		return st, err
 	}
 	return parseSMBStatus(out)
 }
 
-// enrichWithSMB adds smbstatus-derived sources to joined rows whose
-// relative path matches an SMB open file.
-func enrichWithSMB(rows []*JoinedRow, open []SMBOpenFile) {
+// smbLabel is the one clean source label for an SMB client.
+func smbLabel(c SMBClient) string {
+	label := "SMB"
+	if c.Client != "" {
+		label += " " + c.Client
+	}
+	if c.User != "" {
+		label += " (" + c.User + ")"
+	}
+	return label
+}
+
+// isSMBSourceLabel reports whether a source label refers to an SMB
+// accessor in any form we have ever emitted: truncated comm
+// ("smbd[192.0.2.5"), generic, cmdline-recovered, or smbstatus.
+func isSMBSourceLabel(s string) bool {
+	return strings.HasPrefix(s, "smbd") || strings.HasPrefix(s, "SMB ")
+}
+
+// enrichWithSMB resolves each row's SMB source to ONE clean label
+// per distinct client. Clients are found via open_files path match
+// AND via session pid match on the row's accessor pids (the file
+// need not be open). When a client is known, every other SMB-form
+// label for the row (truncated comm, generic) is dropped — they
+// were the same client. When no client is known, truncated forms
+// collapse to one honest generic label.
+func enrichWithSMB(rows []*JoinedRow, st SMBStatus) {
 	byRel := make(map[string][]SMBOpenFile)
-	for _, f := range open {
+	for _, f := range st.Open {
 		byRel[f.Rel] = append(byRel[f.Rel], f)
 	}
 	for _, r := range rows {
-		for _, f := range byRel[r.Rel] {
-			label := "smbd"
-			if f.Client != "" {
-				label += " " + f.Client
+		clients := make(map[string]SMBClient)
+		add := func(c SMBClient) {
+			if c.Client != "" || c.User != "" {
+				clients[c.Client+"|"+c.User] = c
 			}
-			label += " (smbstatus)"
-			r.Sources = appendUnique(r.Sources, label)
 		}
+		for _, f := range byRel[r.Rel] {
+			add(SMBClient{f.Client, f.User})
+		}
+		for _, pid := range r.PIDs {
+			if c, ok := st.ClientsByPID[int(pid)]; ok {
+				add(c)
+			}
+		}
+		if len(clients) > 0 {
+			kept := r.Sources[:0]
+			for _, s := range r.Sources {
+				if !isSMBSourceLabel(s) {
+					kept = append(kept, s)
+				}
+			}
+			r.Sources = kept
+			labels := make([]string, 0, len(clients))
+			for _, c := range clients {
+				labels = append(labels, smbLabel(c))
+			}
+			sort.Strings(labels)
+			for _, l := range labels {
+				r.Sources = appendUnique(r.Sources, l)
+			}
+		} else {
+			for i, s := range r.Sources {
+				if strings.HasPrefix(s, "smbd[") || s == "smbd" {
+					r.Sources[i] = "smbd (SMB client)"
+				}
+			}
+			// Dedupe after normalization.
+			seen := make(map[string]bool)
+			kept := r.Sources[:0]
+			for _, s := range r.Sources {
+				if !seen[s] {
+					seen[s] = true
+					kept = append(kept, s)
+				}
+			}
+			r.Sources = kept
+		}
+		sort.Strings(r.Sources)
 	}
 }
