@@ -213,3 +213,28 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 - Not yet: recent-events/first-touch list, window selector, filter
   box, exclusions, Docker/VM source enrichment, NFS attribution.
   Icon is a generated placeholder pending Jer's pick.
+- Dashboard tile = concept **A2a** (Jer, 2026-12-22): per-disk LED
+  cells (parity/data/cache/flash as reported), read/write LEDs, %
+  of current total I/O, ↓/↑ MB/s, bottom-up background fill whose
+  height is the disk's absolute % share, split read-color (bottom)
+  / write-color (above) by ratio. Top-10 most active files
+  (reads+writes combined, dominant-direction R/W badge, disk,
+  source) ranked by **events/s** — chosen over an apportioned
+  per-file MB/s estimate to avoid invented precision. Idle (total
+  ≤0.05 MB/s and no file rows) collapses to one line with
+  last-activity note. Main tab summary reuses the tile.
+- Path display everywhere: `share/.../filename` (share/root folder
+  + literal `...` + filename; `share/file` as-is), full path in
+  hover tooltip; click-to-copy still copies the full path/record.
+- Read/write colors configurable (Jer, 2026-12-22): presets
+  Classic `#4caf7d`/`#e8a33d` (default), Colorblind-safe
+  `#56b4e9`/`#e69f00`, Unraid `#1abc9c`/`#f15a29`, Purple/teal
+  `#2dd4bf`/`#a78bfa`, Monochrome `#e8e8e8`/`#8a8a8a`, plus Custom
+  via color picker + hex field (kept in sync; picking switches
+  preset to Custom). Config keys `color_preset`/`color_read`/
+  `color_write`; `config.php` whitelists the preset enum and
+  strictly validates `#rrggbb` (400 otherwise, no cfg/CSS
+  injection), normalizes on read/write. Colors drive LEDs, fills,
+  R/W badges, sparkline series, and util-bar split on tile, full
+  page, and Main tab via `--iol-read`/`--iol-write` CSS variables;
+  settings preview live and persist on change.

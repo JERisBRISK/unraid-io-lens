@@ -4,67 +4,67 @@
  "disks": [
   {
    "device": "parity",
-   "read_mbs": 2.1,
-   "write_mbs": 38.0,
-   "read_iops": 12,
+   "read_mbs": 0,
+   "write_mbs": 41,
+   "read_iops": 0,
    "write_iops": 210,
    "util_pct": 64
   },
   {
    "device": "disk1",
-   "read_mbs": 54.2,
-   "write_mbs": 0.4,
-   "read_iops": 180,
-   "write_iops": 9,
+   "read_mbs": 58,
+   "write_mbs": 3,
+   "read_iops": 320,
+   "write_iops": 18,
    "util_pct": 71
   },
   {
    "device": "disk2",
-   "read_mbs": 3.8,
-   "write_mbs": 0.1,
-   "read_iops": 40,
-   "write_iops": 4,
-   "util_pct": 18
+   "read_mbs": 2,
+   "write_mbs": 0,
+   "read_iops": 14,
+   "write_iops": 0,
+   "util_pct": 6
   },
   {
    "device": "disk3",
-   "read_mbs": 0.0,
-   "write_mbs": 12.6,
-   "read_iops": 2,
-   "write_iops": 96,
-   "util_pct": 33
+   "read_mbs": 96,
+   "write_mbs": 0,
+   "read_iops": 540,
+   "write_iops": 0,
+   "util_pct": 83
   },
   {
    "device": "disk4",
-   "read_mbs": 0.0,
-   "write_mbs": 0.0,
+   "read_mbs": 0,
+   "write_mbs": 0,
    "read_iops": 0,
    "write_iops": 0,
    "util_pct": 0
   },
   {
    "device": "disk5",
-   "read_mbs": 21.7,
-   "write_mbs": 0.0,
-   "read_iops": 88,
-   "write_iops": 1,
-   "util_pct": 44
+   "read_mbs": 22,
+   "write_mbs": 6,
+   "read_iops": 130,
+   "write_iops": 40,
+   "util_pct": 38
   },
   {
    "device": "cache",
-   "read_mbs": 6.3,
-   "write_mbs": 812.0,
-   "read_iops": 120,
-   "write_iops": 2400,
-   "util_pct": 58
+   "read_mbs": 14,
+   "write_mbs": 412,
+   "read_iops": 900,
+   "write_iops": 5200,
+   "util_pct": 92
   },
   {
    "device": "flash",
-   "read_mbs": 0.02,
-   "write_mbs": 0.01,
+   "read_mbs": 0.1,
+   "write_mbs": 0.2,
    "read_iops": 3,
-   "write_iops": 2,
-   "util_pct": 1
+   "write_iops": 5,
+   "util_pct": 2
   }
  ],
  "processes": [
@@ -103,7 +103,21 @@
  ],
  "reads": [
   {
-   "rel": "media/Movies/Example Film (2024)/example-film.mkv",
+   "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+   "share": "media",
+   "disks": [
+    "disk3"
+   ],
+   "sources": [
+    "plex (docker)"
+   ],
+   "reads": 1420,
+   "writes": 0,
+   "dir": false,
+   "last_seen": "2026-12-22T22:44:47+00:00"
+  },
+  {
+   "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
    "share": "media",
    "disks": [
     "disk1"
@@ -111,100 +125,124 @@
    "sources": [
     "smbd 192.0.2.50 (smbstatus)"
    ],
-   "reads": 1180,
+   "reads": 880,
    "writes": 0,
    "dir": false,
-   "last_seen": "2026-12-22T22:44:47.460710+00:00"
+   "last_seen": "2026-12-22T22:44:47+00:00"
   },
   {
-   "rel": "media/Music/Example Album/track-01.flac",
+   "rel": "media/Movies/Orbital Decay (2023)/movie.mkv",
    "share": "media",
    "disks": [
     "disk5"
    ],
    "sources": [
-    "jellyfin"
+    "jellyfin (docker)"
    ],
-   "reads": 240,
+   "reads": 380,
    "writes": 0,
    "dir": false,
-   "last_seen": "2026-12-22T22:44:47.460710+00:00"
+   "last_seen": "2026-12-22T22:44:47+00:00"
   },
   {
-   "rel": "backups/example-laptop/full-backup.img",
-   "share": "backups",
-   "disks": [
-    "disk2"
-   ],
-   "sources": [
-    "smbd 192.0.2.51 (smbstatus)"
-   ],
-   "reads": 96,
-   "writes": 4,
-   "dir": false,
-   "last_seen": "2026-12-22T22:44:47.460710+00:00"
-  },
-  {
-   "rel": "media",
-   "share": "media",
-   "disks": [
-    "disk1",
-    "disk2",
-    "disk3",
-    "disk4",
-    "disk5"
-   ],
-   "sources": [
-    "smbd 192.0.2.50 (smbstatus)"
-   ],
-   "reads": 22,
-   "writes": 0,
-   "dir": true,
-   "last_seen": "2026-12-22T22:44:47.460710+00:00"
-  }
- ],
- "writes": [
-  {
-   "rel": "downloads/example-archive.iso.part",
-   "share": "downloads",
-   "disks": [
-    "cache"
-   ],
-   "sources": [
-    "smbd 192.0.2.50 (smbstatus)"
-   ],
-   "reads": 0,
-   "writes": 1210,
-   "dir": false,
-   "last_seen": "2026-12-22T22:44:47.460710+00:00"
-  },
-  {
-   "rel": "media/TV/Example Show/S01E01.mkv",
+   "rel": "media/Music/Studio Sessions/1978-remaster.flac",
    "share": "media",
    "disks": [
     "disk3"
    ],
    "sources": [
-    "mover"
+    "smbd 192.0.2.50 (smbstatus)"
    ],
-   "reads": 0,
-   "writes": 640,
+   "reads": 240,
+   "writes": 0,
    "dir": false,
-   "last_seen": "2026-12-22T22:44:47.460710+00:00"
+   "last_seen": "2026-12-22T22:44:47+00:00"
   },
   {
-   "rel": "appdata/example-app/cache.db",
+   "rel": "sync/photos/2026/12/IMG_4821.HEIC",
+   "share": "sync",
+   "disks": [
+    "disk1"
+   ],
+   "sources": [
+    "smbd 192.0.2.50 (smbstatus)"
+   ],
+   "reads": 160,
+   "writes": 0,
+   "dir": false,
+   "last_seen": "2026-12-22T22:44:47+00:00"
+  },
+  {
+   "rel": "isos/windows-11-24h2.iso",
+   "share": "isos",
+   "disks": [
+    "disk3"
+   ],
+   "sources": [
+    "vm: win11"
+   ],
+   "reads": 100,
+   "writes": 0,
+   "dir": false,
+   "last_seen": "2026-12-22T22:44:47+00:00"
+  }
+ ],
+ "writes": [
+  {
+   "rel": "sync/backups/workstation-2026-12-22-full.vhdx",
+   "share": "sync",
+   "disks": [
+    "cache"
+   ],
+   "sources": [
+    "smbd 192.0.2.50 (smbstatus)"
+   ],
+   "reads": 0,
+   "writes": 7760,
+   "dir": false,
+   "last_seen": "2026-12-22T22:44:47+00:00"
+  },
+  {
+   "rel": "swap/downloads/linux-isos/debian-13-amd64.iso.part",
+   "share": "swap",
+   "disks": [
+    "cache"
+   ],
+   "sources": [
+    "smbd 192.0.2.50 (smbstatus)"
+   ],
+   "reads": 0,
+   "writes": 480,
+   "dir": false,
+   "last_seen": "2026-12-22T22:44:47+00:00"
+  },
+  {
+   "rel": "appdata/plex/Library/metadata.db-wal",
    "share": "appdata",
    "disks": [
     "cache"
    ],
    "sources": [
-    "example-app"
+    "plex (docker)"
    ],
-   "reads": 12,
+   "reads": 0,
    "writes": 180,
    "dir": false,
-   "last_seen": "2026-12-22T22:44:47.460710+00:00"
+   "last_seen": "2026-12-22T22:44:47+00:00"
+  },
+  {
+   "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+   "share": "media",
+   "disks": [
+    "disk5"
+   ],
+   "sources": [
+    "mover"
+   ],
+   "reads": 0,
+   "writes": 120,
+   "dir": false,
+   "last_seen": "2026-12-22T22:44:47+00:00"
   }
  ],
  "smb_open": [

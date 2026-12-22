@@ -9,7 +9,7 @@
  * Provenance, per docs/DESIGN.md: disk and process byte rates are
  * Measured; file rows are Attributed by fanotify/smbstatus join and
  * ranked by coalesced event counts, not byte counts. The UI labels
- * them that way and never invents per-file MB/s.
+ * them that way and never invents per-file MB/s (tile shows ev/s).
  *
  * All daemon-supplied strings (paths, usernames, client addresses)
  * are inserted with textContent only: a crafted filename must not be
@@ -36,11 +36,77 @@
     if (v > 0) return v.toFixed(2);
     return '0';
   }
+  function fmtCompact(v) { // tile cell sub-line: no decimals >= 10
+    v = +v || 0;
+    if (v >= 10) return String(Math.round(v));
+    if (v > 0) return v.toFixed(1);
+    return '0';
+  }
   function fmtTime(d) {
     function p(n) { return (n < 10 ? '0' : '') + n; }
     return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   }
   function arr(v) { return Array.isArray(v) ? v : []; }
+
+  /* ---------- read/write colors (config: color_preset/read/write) ---------- */
+  var PRESETS = {
+    classic:    { label: 'Classic (green / amber)',   read: '#4caf7d', write: '#e8a33d' },
+    colorblind: { label: 'Colorblind-safe (blue / orange)', read: '#56b4e9', write: '#e69f00' },
+    unraid:     { label: 'Unraid (teal / orange)',    read: '#1abc9c', write: '#f15a29' },
+    purpleteal: { label: 'Purple / teal',             read: '#2dd4bf', write: '#a78bfa' },
+    mono:       { label: 'Monochrome (light / gray)', read: '#e8e8e8', write: '#8a8a8a' },
+    custom:     { label: 'Custom',                    read: null,      write: null }
+  };
+  var colors = { read: PRESETS.classic.read, write: PRESETS.classic.write };
+  function validHex(v) {
+    return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)
+      ? v.toLowerCase() : null;
+  }
+  function applyColors(root, read, write) {
+    var r = validHex(read), w = validHex(write);
+    if (r) colors.read = r;
+    if (w) colors.write = w;
+    root.style.setProperty('--iol-read', colors.read);
+    root.style.setProperty('--iol-write', colors.write);
+  }
+  // Fetch config, apply colors to this root, hand cfg to callback.
+  // Fail-soft: preview/no endpoint keeps Classic defaults.
+  function loadConfig(root, cb) {
+    fetch(CONFIG_URL, { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (cfg) {
+        cfg = cfg || {};
+        var preset = PRESETS[cfg.color_preset] ? cfg.color_preset : 'classic';
+        var read = validHex(cfg.color_read) ||
+          (PRESETS[preset].read || PRESETS.classic.read);
+        var write = validHex(cfg.color_write) ||
+          (PRESETS[preset].write || PRESETS.classic.write);
+        applyColors(root, read, write);
+        if (cb) cb(cfg, preset, read, write);
+      })
+      .catch(function () {
+        applyColors(root, colors.read, colors.write);
+        if (cb) cb(null, 'classic', colors.read, colors.write);
+      });
+  }
+  function saveConfig(root, fields, done) {
+    var body = new URLSearchParams();
+    Object.keys(fields).forEach(function (k) { body.set(k, fields[k]); });
+    if (CFG.csrf) body.set('csrf_token', CFG.csrf);
+    fetch(CONFIG_URL, { method: 'POST', body: body })
+      .then(function (r) { return r.json(); })
+      .then(function (res) { done(!!(res && res.ok)); })
+      .catch(function () { done(false); });
+  }
+
+  /* share/.../filename display; full path stays in title + copy value. */
+  function shortPath(path) {
+    var parts = String(path || '').split('/').filter(function (x) {
+      return x !== '';
+    });
+    if (parts.length <= 2) return parts.join('/');
+    return parts[0] + '/.../' + parts[parts.length - 1];
+  }
 
   /* ---------- copy helpers ---------- */
   var toastTimer = null;
@@ -187,9 +253,10 @@
   /* ---------- shared column sets ---------- */
   function fileColumns(dir) {
     return [
-      { label: 'File (share-relative)', cls: 'iol-path',
-        value: function (r) { return (r.dir ? '📁 ' : '') + r.rel; },
-        copy: function (r) { return r.rel; } },
+      { label: 'File', cls: 'iol-path',
+        value: function (r) { return (r.dir ? '📁 ' : '') + shortPath(r.rel); },
+        copy: function (r) { return r.rel; },
+        title: function (r) { return r.rel; } },
       { label: 'Disk(s)', value: function (r) { return arr(r.disks).join(', ') || '—'; } },
       { label: 'Source', value: function (r) { return arr(r.sources).join(', ') || '—'; } },
       { label: dir === 'read' ? 'Read events' : 'Write events', num: true,
@@ -214,8 +281,10 @@
     { label: 'Client', value: function (f) { return f.client || '—'; } },
     { label: 'User', value: function (f) { return f.user || '—'; } },
     { label: 'Share', value: function (f) { return f.share || '—'; } },
-    { label: 'File (share-relative)', cls: 'iol-path',
-      value: function (f) { return f.rel; } },
+    { label: 'File', cls: 'iol-path',
+      value: function (f) { return shortPath(f.rel); },
+      copy: function (f) { return f.rel; },
+      title: function (f) { return f.rel; } },
     { label: 'Access', value: function (f) { return f.access || '—'; } },
     { label: 'PID', num: true, value: function (f) { return String(f.pid); } }
   ];
@@ -236,7 +305,7 @@
     [0, 1].forEach(function (series) {
       var line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
       line.setAttribute('fill', 'none');
-      line.setAttribute('stroke', series === 0 ? '#2f9e44' : '#e8590c');
+      line.setAttribute('stroke', series === 0 ? colors.read : colors.write);
       line.setAttribute('stroke-width', '1.5');
       line.setAttribute('points', pts.map(function (p, i) {
         var x = (i / (pts.length - 1)) * (W - 2) + 1;
@@ -321,8 +390,8 @@
       return holder;
     }
     var diskHolder = section('Disks',
-      'Measured — /proc/diskstats deltas. Sparkline: read (green) / write ' +
-      '(orange) MB/s over the daemon history ring.');
+      'Measured — /proc/diskstats deltas. Sparkline: read / write ' +
+      'MB/s (Settings colors) over the daemon history ring.');
     var readsHolder = section('Heaviest reads',
       'Attributed — fanotify/smbstatus join, ranked by coalesced read ' +
       'events in the window (not bytes; see Processes for measured rates).');
@@ -372,31 +441,118 @@
     }
     setInterval(updateBanner, 1000);
 
-    /* config toggle */
-    fetch(CONFIG_URL, { cache: 'no-store' })
-      .then(function (r) { return r.json(); })
-      .then(function (cfg) {
-        mainLinksBox.checked = cfg && cfg.main_links === 'yes';
+    /* ---- settings: Main-links toggle + read/write colors ---- */
+    var settingsHolder = section('Settings',
+      'Read/write colors apply to LEDs, disk fills, badges, sparklines ' +
+      'and util bars everywhere (tile, this page, Main tab). Pick a ' +
+      'preset or set your own with the color pickers / hex fields; ' +
+      'changes preview live and save immediately.');
+    var setForm = el('div', 'iol-settings');
+    var presetLabel = el('label', '', 'Color preset ');
+    var presetSel = document.createElement('select');
+    presetSel.disabled = true;
+    Object.keys(PRESETS).forEach(function (k) {
+      var o = el('option', '', PRESETS[k].label);
+      o.value = k;
+      presetSel.appendChild(o);
+    });
+    presetLabel.appendChild(presetSel);
+    setForm.appendChild(presetLabel);
+    function colorField(labelText) {
+      var lab = el('label', '', labelText + ' ');
+      var picker = document.createElement('input');
+      picker.type = 'color'; picker.disabled = true;
+      var hex = document.createElement('input');
+      hex.type = 'text'; hex.size = 8; hex.maxLength = 7;
+      hex.spellcheck = false; hex.disabled = true;
+      hex.setAttribute('aria-label', labelText + ' hex value');
+      lab.appendChild(picker);
+      lab.appendChild(document.createTextNode(' '));
+      lab.appendChild(hex);
+      setForm.appendChild(lab);
+      return { picker: picker, hex: hex };
+    }
+    var readField = colorField('Read');
+    var writeField = colorField('Write');
+    var swatch = el('span', 'iol-swatch');
+    swatch.appendChild(el('span', 'iol-dot iol-dot-r iol-on'));
+    swatch.appendChild(el('span', 'iol-badge iol-badge-r', 'R'));
+    swatch.appendChild(el('span', 'iol-dot iol-dot-w iol-on'));
+    swatch.appendChild(el('span', 'iol-badge iol-badge-w', 'W'));
+    setForm.appendChild(swatch);
+    settingsHolder.appendChild(setForm);
+    // Settings section belongs near the top, right under the toolbar.
+    // section() appended [h3, prov, holder] at the end; move all three
+    // before the Disks heading (diskHolder's h3 is two siblings back).
+    var disksH3 = diskHolder.previousSibling.previousSibling;
+    [settingsHolder.previousSibling.previousSibling,
+     settingsHolder.previousSibling, settingsHolder].forEach(function (n) {
+      root.insertBefore(n, disksH3);
+    });
+
+    function syncColorFields(read, write) {
+      readField.picker.value = read; readField.hex.value = read;
+      writeField.picker.value = write; writeField.hex.value = write;
+    }
+    function persistColors() {
+      saveConfig(root, {
+        color_preset: presetSel.value,
+        color_read: colors.read,
+        color_write: colors.write
+      }, function (ok) {
+        toast(root, ok ? 'Colors saved' : 'Color save failed');
+      });
+    }
+    presetSel.addEventListener('change', function () {
+      var p = PRESETS[presetSel.value];
+      if (p && p.read) {
+        applyColors(root, p.read, p.write);
+        syncColorFields(colors.read, colors.write);
+        if (lastSnap && !frozen) render(lastSnap);
+      }
+      persistColors();
+    });
+    [['read', readField], ['write', writeField]].forEach(function (pair) {
+      var which = pair[0], f = pair[1];
+      function preview(v) {
+        var hex = validHex(v);
+        if (!hex) return;
+        applyColors(root, which === 'read' ? hex : colors.read,
+                    which === 'write' ? hex : colors.write);
+        f.picker.value = hex; f.hex.value = hex;
+        presetSel.value = 'custom';
+        if (lastSnap && !frozen) render(lastSnap);
+      }
+      f.picker.addEventListener('input', function () { preview(f.picker.value); });
+      f.picker.addEventListener('change', persistColors);
+      f.hex.addEventListener('input', function () { preview(f.hex.value.trim()); });
+      f.hex.addEventListener('change', function () {
+        if (validHex(f.hex.value.trim())) persistColors();
+        else { f.hex.value = colors[which]; toast(root, 'Use #rrggbb'); }
+      });
+    });
+
+    loadConfig(root, function (cfg, preset, read, write) {
+      if (cfg) {
+        mainLinksBox.checked = cfg.main_links === 'yes';
         mainLinksBox.disabled = false;
-      })
-      .catch(function () { /* preview / no config endpoint: stay disabled */ });
+        presetSel.disabled = false;
+        [readField, writeField].forEach(function (f) {
+          f.picker.disabled = false; f.hex.disabled = false;
+        });
+      }
+      presetSel.value = preset;
+      syncColorFields(read, write);
+      if (lastSnap && !frozen) render(lastSnap);
+    });
     mainLinksBox.addEventListener('change', function () {
-      var body = new URLSearchParams();
-      body.set('main_links', mainLinksBox.checked ? 'yes' : 'no');
-      if (CFG.csrf) body.set('csrf_token', CFG.csrf);
       mainLinksBox.disabled = true;
-      fetch(CONFIG_URL, { method: 'POST', body: body })
-        .then(function (r) { return r.json(); })
-        .then(function (res) {
+      saveConfig(root, { main_links: mainLinksBox.checked ? 'yes' : 'no' },
+        function (ok) {
           mainLinksBox.disabled = false;
-          if (res && res.ok) toast(root, 'Saved — reload the Main page to apply');
+          if (ok) toast(root, 'Saved — reload the Main page to apply');
           else { mainLinksBox.checked = !mainLinksBox.checked;
                  toast(root, 'Save failed'); }
-        })
-        .catch(function () {
-          mainLinksBox.disabled = false;
-          mainLinksBox.checked = !mainLinksBox.checked;
-          toast(root, 'Save failed');
         });
     });
 
@@ -429,8 +585,12 @@
         rates.appendChild(el('div', 'iol-disk-sub',
           Math.round((d.read_iops || 0) + (d.write_iops || 0)) + ' IOPS · ' +
           Math.round(d.util_pct || 0) + '% util'));
-        card.querySelector('.iol-util > div').style.width =
-          Math.min(100, d.util_pct || 0) + '%';
+        var utilBar = card.querySelector('.iol-util > div');
+        utilBar.style.width = Math.min(100, d.util_pct || 0) + '%';
+        var tot = (d.read_mbs || 0) + (d.write_mbs || 0);
+        var rPct = tot > 0 ? Math.round(100 * (d.read_mbs || 0) / tot) : 50;
+        utilBar.style.background = 'linear-gradient(90deg, ' + colors.read +
+          ' ' + rPct + '%, ' + colors.write + ' ' + rPct + '%)';
         var spark = card.querySelector('.iol-spark');
         spark.textContent = '';
         spark.appendChild(sparkline(snap.history, d.device));
@@ -548,48 +708,183 @@
       });
   }
 
-  /* ================= dashboard tile ================= */
+  /* ================= dashboard tile (A2a) ================= */
+  // Per-disk LED cells with bottom-up background fill: fill height =
+  // the disk's absolute % share of current total I/O, split read
+  // (bottom) / write (above) by ratio, in the configured colors.
+  // Below: top-10 most active files (reads+writes combined), ranked
+  // by coalesced events/s — measured activity, never invented MB/s.
   function initTile(root) {
     root.classList.add('iolens', 'iolens-tile');
     root.textContent = '';
-    var body = el('div');
-    body.appendChild(el('div', 'iol-empty', 'Waiting for first snapshot…'));
-    root.appendChild(body);
-    var link = el('a', '', 'Open I/O Lens →');
+    var totalLine = el('div', 'iol-tile-total', 'Waiting for first snapshot…');
+    var leds = el('div', 'iol-leds');
+    var filesTable = el('table', 'iol-tile-files');
+    var filesBody = el('tbody');
+    filesTable.appendChild(filesBody);
+    var foot = el('div', 'iol-tile-foot');
+    var footNote = el('span', '', 'Top files ranked by events/s (attributed)');
+    var link = el('a', '', 'full page →');
     link.href = FULL_URL;
-    root.appendChild(link);
-    poller(function (snap) {
-      body.textContent = '';
-      var disks = arr(snap.disks).slice().sort(function (a, b) {
-        return (b.read_mbs + b.write_mbs) - (a.read_mbs + a.write_mbs);
-      }).slice(0, 4);
-      if (!disks.length) {
-        body.appendChild(el('div', 'iol-empty', 'No disk data yet.'));
-      }
-      disks.forEach(function (d) {
-        var row = el('div', 'iol-tile-row');
-        row.appendChild(el('span', '', d.device));
-        var rates = el('span');
-        rates.appendChild(el('span', 'iol-r', '▼ ' + fmtMBs(d.read_mbs)));
-        rates.appendChild(el('span', 'iol-w', ' ▲ ' + fmtMBs(d.write_mbs)));
-        rates.appendChild(document.createTextNode(' MB/s'));
-        row.appendChild(rates);
-        body.appendChild(row);
+    foot.appendChild(footNote);
+    foot.appendChild(link);
+    var idleLine = el('div', 'iol-tile-idle');
+    idleLine.style.display = 'none';
+    root.appendChild(totalLine);
+    root.appendChild(leds);
+    root.appendChild(filesTable);
+    root.appendChild(foot);
+    root.appendChild(idleLine);
+    loadConfig(root, null);
+
+    var cells = {}, fileRows = {}, lastActive = null;
+
+    function cellFor(d) {
+      var c = cells[d.device];
+      if (c) return c;
+      c = el('div', 'iol-led');
+      c._fillR = el('div', 'iol-fill iol-fill-r');
+      c._fillW = el('div', 'iol-fill iol-fill-w');
+      var inner = el('div', 'iol-led-inner');
+      c._name = el('div', 'iol-led-name', d.device);
+      var lights = el('div', 'iol-lights');
+      c._dotR = el('span', 'iol-dot iol-dot-r');
+      c._dotW = el('span', 'iol-dot iol-dot-w');
+      lights.appendChild(c._dotR); lights.appendChild(c._dotW);
+      c._pct = el('div', 'iol-led-pct', '0%');
+      c._sub = el('div', 'iol-led-sub', '↓0 ↑0');
+      inner.appendChild(c._name); inner.appendChild(lights);
+      inner.appendChild(c._pct); inner.appendChild(c._sub);
+      c.appendChild(c._fillR); c.appendChild(c._fillW); c.appendChild(inner);
+      cells[d.device] = c;
+      return c;
+    }
+    function dotState(dot, v) {
+      dot.classList.toggle('iol-on', v > 0.005);
+      dot.classList.toggle('iol-dim', v > 0.005 && v < 10);
+    }
+    function renderDisks(snap, total) {
+      var disks = arr(snap.disks).slice().sort(diskSort);
+      var seen = {};
+      disks.forEach(function (d, i) {
+        seen[d.device] = true;
+        var c = cellFor(d);
+        if (leds.children[i] !== c) leds.insertBefore(c, leds.children[i] || null);
+        var r = +d.read_mbs || 0, w = +d.write_mbs || 0;
+        var rH = total > 0 ? 100 * r / total : 0;
+        var wH = total > 0 ? 100 * w / total : 0;
+        c._fillR.style.height = rH + '%';
+        c._fillW.style.height = wH + '%';
+        c._fillW.style.bottom = rH + '%';
+        dotState(c._dotR, r); dotState(c._dotW, w);
+        c._pct.textContent = (total > 0
+          ? Math.round(100 * (r + w) / total) : 0) + '%';
+        c._sub.textContent = '↓' + fmtCompact(r) + '↑' + fmtCompact(w);
+        c.title = d.device + ': read ' + fmtMBs(r) + ' MB/s, write ' +
+          fmtMBs(w) + ' MB/s, ' + Math.round(d.util_pct || 0) + '% util';
       });
-      function topFile(rows, label) {
-        var r = arr(rows)[0];
-        var div = el('div', 'iol-tile-file');
-        div.textContent = label + ': ' + (r ? r.rel +
-          (arr(r.sources).length ? ' (' + r.sources.join(', ') + ')' : '')
-          : '—');
-        body.appendChild(div);
+      Object.keys(cells).forEach(function (k) {
+        if (!seen[k]) { cells[k].remove(); delete cells[k]; }
+      });
+      return disks;
+    }
+    function topFiles(snap) {
+      var byRel = {};
+      arr(snap.reads).concat(arr(snap.writes)).forEach(function (r) {
+        var cur = byRel[r.rel];
+        if (!cur || (r.reads + r.writes) > (cur.reads + cur.writes)) {
+          byRel[r.rel] = r;
+        }
+      });
+      return Object.keys(byRel).map(function (k) { return byRel[k]; })
+        .sort(function (a, b) {
+          return (b.reads + b.writes) - (a.reads + a.writes);
+        }).slice(0, 10);
+    }
+    function renderFiles(snap) {
+      var rows = topFiles(snap);
+      var win = +snap.window_sec || 2;
+      var seen = {};
+      rows.forEach(function (r, i) {
+        seen[r.rel] = true;
+        var tr = fileRows[r.rel];
+        if (!tr) {
+          tr = el('tr');
+          tr._badge = el('span', 'iol-badge');
+          var tdB = el('td'); tdB.appendChild(tr._badge);
+          tr._name = el('td', 'iol-tile-name');
+          tr._disk = el('td', 'iol-tile-disk');
+          tr._src = el('td', 'iol-tile-src');
+          tr._rate = el('td', 'iol-tile-rate');
+          tr.appendChild(tdB); tr.appendChild(tr._name);
+          tr.appendChild(tr._disk); tr.appendChild(tr._src);
+          tr.appendChild(tr._rate);
+          fileRows[r.rel] = tr;
+        }
+        if (filesBody.children[i] !== tr) {
+          filesBody.insertBefore(tr, filesBody.children[i] || null);
+        }
+        var isRead = (r.reads || 0) >= (r.writes || 0);
+        tr._badge.textContent = isRead ? 'R' : 'W';
+        tr._badge.className = 'iol-badge ' +
+          (isRead ? 'iol-badge-r' : 'iol-badge-w');
+        tr._name.textContent = (r.dir ? '📁 ' : '') + shortPath(r.rel);
+        tr._name.title = r.rel;
+        tr._disk.textContent = arr(r.disks).join(', ') || '—';
+        tr._src.textContent = arr(r.sources).join(', ') || '—';
+        tr._src.title = tr._src.textContent;
+        var evs = ((r.reads || 0) + (r.writes || 0)) / win;
+        tr._rate.textContent = (evs >= 10 ? Math.round(evs)
+          : evs.toFixed(1)) + ' ev/s';
+        tr._rate.className = 'iol-tile-rate ' + (isRead ? 'iol-r' : 'iol-w');
+      });
+      Object.keys(fileRows).forEach(function (k) {
+        if (!seen[k]) { fileRows[k].remove(); delete fileRows[k]; }
+      });
+      return rows.length;
+    }
+    function setIdle(idle, snap) {
+      leds.style.display = idle ? 'none' : '';
+      filesTable.style.display = idle ? 'none' : '';
+      foot.style.display = idle ? 'none' : '';
+      totalLine.style.display = idle ? 'none' : '';
+      idleLine.style.display = idle ? '' : 'none';
+      if (idle) {
+        idleLine.textContent = '';
+        idleLine.appendChild(document.createTextNode('All disks quiet' +
+          (lastActive ? ' · last activity ' + fmtTime(lastActive.time) +
+            ' (' + lastActive.what + ')' : '') + ' · '));
+        var a = el('a', '', 'full page →');
+        a.href = FULL_URL;
+        idleLine.appendChild(a);
       }
-      topFile(snap.reads, 'Top read');
-      topFile(snap.writes, 'Top write');
+    }
+    poller(function (snap) {
+      var disks = arr(snap.disks);
+      var total = disks.reduce(function (sum, d) {
+        return sum + (+d.read_mbs || 0) + (+d.write_mbs || 0);
+      }, 0);
+      var nFiles = renderFiles(snap);
+      renderDisks(snap, total);
+      var busiest = disks.slice().sort(function (a, b) {
+        return (b.read_mbs + b.write_mbs) - (a.read_mbs + a.write_mbs);
+      })[0];
+      if (total > 0.05 && busiest) {
+        lastActive = {
+          time: new Date(snap.time),
+          what: busiest.device + ' ' +
+            ((busiest.read_mbs || 0) >= (busiest.write_mbs || 0)
+              ? 'read' : 'write')
+        };
+      }
+      totalLine.textContent = fmtMBs(total) + ' MB/s total · % = share ' +
+        'of current I/O';
+      setIdle(total <= 0.05 && nFiles === 0, snap);
     }, function () {
-      body.textContent = '';
-      body.appendChild(el('div', 'iol-empty',
-        'Daemon not running / waiting for first snapshot…'));
+      setIdle(false, null);
+      totalLine.textContent = 'Daemon not running / waiting for first snapshot…';
+      leds.textContent = ''; cells = {};
+      filesBody.textContent = ''; fileRows = {};
     });
   }
 
@@ -601,6 +896,8 @@
   }
 
   window.IOLens = {
+    shortPath: shortPath,
+    presets: PRESETS,
     initFull: initFull,
     initTile: initTile,
     initMainSummary: initMainSummary

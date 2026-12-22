@@ -12,11 +12,38 @@ $pluginDir = '/usr/local/emhttp/plugins/io.lens';
 $cfgDir = '/boot/config/plugins/io.lens';
 $cfgFile = $cfgDir . '/io.lens.cfg';
 
+// Read/write color presets (read, write). The explicit hex values in
+// config are authoritative; the preset name is UI selection state.
+const IOLENS_PRESETS = [
+    'classic'    => ['#4caf7d', '#e8a33d'],
+    'colorblind' => ['#56b4e9', '#e69f00'],
+    'unraid'     => ['#1abc9c', '#f15a29'],
+    'purpleteal' => ['#2dd4bf', '#a78bfa'],
+    'mono'       => ['#e8e8e8', '#8a8a8a'],
+    'custom'     => [null, null],
+];
+function iolens_valid_hex($v) {
+    // Strict #rrggbb only: anything else is rejected, so a color value
+    // can never inject cfg lines or CSS.
+    return is_string($v) && preg_match('/^#[0-9a-fA-F]{6}$/', $v)
+        ? strtolower($v) : null;
+}
+function iolens_normalize_colors($cfg) {
+    $preset = $cfg['color_preset'] ?? 'classic';
+    if (!isset(IOLENS_PRESETS[$preset])) $preset = 'classic';
+    [$defRead, $defWrite] = IOLENS_PRESETS[$preset];
+    $cfg['color_preset'] = $preset;
+    $cfg['color_read'] = iolens_valid_hex($cfg['color_read'] ?? null)
+        ?? $defRead ?? IOLENS_PRESETS['classic'][0];
+    $cfg['color_write'] = iolens_valid_hex($cfg['color_write'] ?? null)
+        ?? $defWrite ?? IOLENS_PRESETS['classic'][1];
+    return $cfg;
+}
 function iolens_read_cfg($pluginDir, $cfgFile) {
     $cfg = @parse_ini_file($pluginDir . '/default.cfg') ?: [];
     $user = @parse_ini_file($cfgFile);
     if (is_array($user)) $cfg = array_merge($cfg, $user);
-    return $cfg;
+    return iolens_normalize_colors($cfg);
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
@@ -52,6 +79,26 @@ if (isset($_POST['top'])) {
     $n = intval($_POST['top']);
     $cfg['top'] = (string) max(1, min(100, $n));
 }
+if (isset($_POST['color_preset'])) {
+    if (!is_string($_POST['color_preset'])
+        || !isset(IOLENS_PRESETS[$_POST['color_preset']])) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'bad_color_preset']);
+        exit;
+    }
+    $cfg['color_preset'] = $_POST['color_preset'];
+}
+foreach (['color_read', 'color_write'] as $k) {
+    if (isset($_POST[$k])) {
+        $hex = iolens_valid_hex($_POST[$k]);
+        if ($hex === null) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'error' => 'bad_' . $k]);
+            exit;
+        }
+        $cfg[$k] = $hex;
+    }
+}
 if (!is_dir($cfgDir) && !@mkdir($cfgDir, 0755, true)) {
     http_response_code(500);
     echo json_encode(['ok' => false, 'error' => 'cfg_dir_unavailable']);
@@ -64,8 +111,10 @@ $cfg['enabled'] = (($cfg['enabled'] ?? 'yes') === 'no') ? 'no' : 'yes';
 $cfg['main_links'] = (($cfg['main_links'] ?? 'no') === 'yes') ? 'yes' : 'no';
 $cfg['interval'] = (string) max(1, min(10, intval($cfg['interval'] ?? 2)));
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
+$cfg = iolens_normalize_colors($cfg);
 $out = "# I/O Lens configuration. Written by config.php on change.\n";
-foreach (['enabled', 'interval', 'top', 'main_links'] as $k) {
+foreach (['enabled', 'interval', 'top', 'main_links',
+          'color_preset', 'color_read', 'color_write'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';

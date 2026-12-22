@@ -29,6 +29,7 @@ Icon="io.lens.png"
 <script>
 window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
   stateUrl: '/plugins/io.lens/state.php',
+  configUrl: '/plugins/io.lens/config.php',
   fullPageUrl: '/Settings/IOLens'
 };
 </script>

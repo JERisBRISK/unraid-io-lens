@@ -2,7 +2,7 @@
    where available with neutral fallbacks so the preview harness and
    both Unraid themes render sensibly. No external assets. */
 .iolens { --iol-border: var(--border-color, #8884); --iol-accent: #e8590c;
-  --iol-read: #2f9e44; --iol-write: #e8590c; --iol-muted: var(--text-color, inherit);
+  --iol-read: #4caf7d; --iol-write: #e8a33d; --iol-muted: var(--text-color, inherit);
   font-size: 13px; }
 .iolens * { box-sizing: border-box; }
 .iolens h3 { margin: 18px 0 4px; font-size: 15px; }
@@ -57,3 +57,64 @@
 .iolens-tile .iol-tile-file { word-break: break-all; opacity: .9; }
 a.iolens-main-link { margin-left: 5px; text-decoration: none; opacity: .75; }
 a.iolens-main-link:hover { opacity: 1; }
+
+/* Read/write colors: defaults are the Classic preset; io-lens.js sets
+   --iol-read/--iol-write on the root from config (preset or custom). */
+.iolens { --iol-read: #4caf7d; --iol-write: #e8a33d; }
+.iolens .iol-dot { display: inline-block; width: 9px; height: 9px;
+  border-radius: 50%; margin: 0 2px; background: #8886; vertical-align: middle; }
+.iolens .iol-dot-r.iol-on { background: var(--iol-read);
+  box-shadow: 0 0 7px var(--iol-read); }
+.iolens .iol-dot-w.iol-on { background: var(--iol-write);
+  box-shadow: 0 0 7px var(--iol-write); }
+.iolens .iol-dot.iol-dim { opacity: .45; box-shadow: none; }
+.iolens .iol-badge { display: inline-block; width: 15px; text-align: center;
+  border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 15px; }
+.iolens .iol-badge-r { color: var(--iol-read);
+  background: color-mix(in srgb, var(--iol-read) 18%, transparent); }
+.iolens .iol-badge-w { color: var(--iol-write);
+  background: color-mix(in srgb, var(--iol-write) 18%, transparent); }
+.iolens .iol-settings { display: flex; flex-wrap: wrap; gap: 14px;
+  align-items: center; margin: 6px 0 4px; }
+.iolens .iol-settings input[type="color"] { width: 38px; height: 24px;
+  padding: 0; border: 1px solid var(--iol-border); background: none;
+  vertical-align: middle; cursor: pointer; }
+.iolens .iol-settings input[type="text"] { font-family: monospace;
+  vertical-align: middle; }
+.iolens .iol-swatch { display: inline-flex; gap: 5px; align-items: center; }
+
+/* Dashboard tile A2a: LED strip with absolute-% background fill. */
+.iolens-tile .iol-tile-total { opacity: .75; font-size: 11px; margin-bottom: 7px; }
+.iolens-tile .iol-leds { display: flex; gap: 6px; margin-bottom: 9px; }
+.iolens-tile .iol-led { flex: 1 1 0; min-width: 42px; text-align: center;
+  border: 1px solid var(--iol-border); border-radius: 5px;
+  padding: 6px 2px 5px; position: relative; overflow: hidden; }
+.iolens-tile .iol-fill { position: absolute; left: 0; right: 0; bottom: 0;
+  transition: height .4s, bottom .4s; }
+.iolens-tile .iol-fill-r { background: var(--iol-read); opacity: .38; }
+.iolens-tile .iol-fill-w { background: var(--iol-write); opacity: .42; }
+.iolens-tile .iol-led-inner { position: relative; z-index: 1;
+  text-shadow: 0 1px 3px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6); }
+.iolens-tile .iol-led-name { font-size: 10px; text-transform: uppercase;
+  letter-spacing: .4px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.iolens-tile .iol-lights { margin: 4px 0 3px; line-height: 1; }
+.iolens-tile .iol-led-pct { font-size: 12px; font-weight: 700;
+  font-variant-numeric: tabular-nums; }
+.iolens-tile .iol-led-sub { font-size: 8.5px; letter-spacing: -.2px; opacity: .9;
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.iolens-tile table.iol-tile-files { width: 100%; border-collapse: collapse;
+  font-size: 12px; }
+.iolens-tile table.iol-tile-files td { padding: 2.5px 4px; white-space: nowrap;
+  overflow: hidden; }
+.iolens-tile td.iol-tile-name { max-width: 0; width: 100%;
+  text-overflow: ellipsis; }
+.iolens-tile td.iol-tile-disk { opacity: .8; font-size: 11px; }
+.iolens-tile td.iol-tile-src { opacity: .65; font-size: 11px;
+  max-width: 110px; text-overflow: ellipsis; }
+.iolens-tile td.iol-tile-rate { text-align: right;
+  font-variant-numeric: tabular-nums; }
+.iolens-tile .iol-tile-foot { display: flex; justify-content: space-between;
+  gap: 8px; opacity: .7; font-size: 11px; margin-top: 7px;
+  border-top: 1px dashed var(--iol-border); padding-top: 6px; }
+.iolens-tile .iol-tile-idle { opacity: .8; font-size: 12px; padding: 4px 0; }

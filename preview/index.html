@@ -11,7 +11,7 @@
   header h1 { margin: 0; font-size: 18px; }
   header p { margin: 4px 0 0; opacity: .75; font-size: 13px; }
   main { padding: 10px 20px 40px; max-width: 1180px; margin: 0 auto; }
-  .preview-tile { max-width: 380px; border: 1px solid #444; border-radius: 8px;
+  .preview-tile { max-width: 460px; border: 1px solid #444; border-radius: 8px;
     padding: 12px 14px; background: #26282c; }
   .tile-header { display: flex; justify-content: space-between; align-items: center; }
   .tile-header-main { margin: 0; font-size: 16px; }
@@ -48,6 +48,9 @@
 (function () {
   var realFetch = window.fetch.bind(window);
   var sample = null;
+  var previewCfg = { enabled: 'yes', interval: '2', top: '15',
+                     main_links: 'no', color_preset: 'classic',
+                     color_read: '#4caf7d', color_write: '#e8a33d' };
   window.fetch = function (url, opts) {
     if (String(url).indexOf('state') !== -1) {
       var load = sample ? Promise.resolve(sample)
@@ -65,9 +68,16 @@
       });
     }
     if (String(url).indexOf('config') !== -1) {
-      return Promise.resolve(new Response(
-        JSON.stringify({ enabled: 'yes', interval: '2', top: '15',
-                         main_links: 'no' }),
+      // Stateful in-memory config so preset/picker changes behave as
+      // they will against config.php (which validates server-side).
+      if (opts && opts.method === 'POST') {
+        var params = new URLSearchParams(opts.body);
+        params.forEach(function (v, k) { previewCfg[k] = v; });
+        return Promise.resolve(new Response(
+          JSON.stringify({ ok: true, cfg: previewCfg }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify(previewCfg),
         { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }
     return realFetch(url, opts);
