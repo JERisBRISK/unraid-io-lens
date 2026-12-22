@@ -1,0 +1,200 @@
+package main
+
+import (
+	"bufio"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Mount is a filesystem we may watch.
+type Mount struct {
+	Device string
+	Path   string
+	FSType string
+}
+
+// discoverMounts reads /proc/mounts (no disk access) and returns the
+// Unraid-relevant mounts under /mnt: array disks, pools/cache,
+// unassigned devices, and the shfs user-share merge. /mnt/user0 is the
+// array-only view of the same shares and is skipped to avoid double
+// reporting; exclusive shares bypass shfs and appear as their own mount.
+func discoverMounts(procMounts string) ([]Mount, error) {
+	f, err := os.Open(procMounts)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var mounts []Mount
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 3 {
+			continue
+		}
+		dev, path, fstype := fields[0], unescapeMount(fields[1]), fields[2]
+		if !strings.HasPrefix(path, "/mnt/") || path == "/mnt/user0" {
+			continue
+		}
+		switch fstype {
+		case "xfs", "btrfs", "zfs", "ext4", "fuse.shfs", "ntfs3", "vfat", "exfat":
+			mounts = append(mounts, Mount{Device: dev, Path: path, FSType: fstype})
+		}
+	}
+	sort.Slice(mounts, func(i, j int) bool { return mounts[i].Path < mounts[j].Path })
+	return mounts, sc.Err()
+}
+
+func unescapeMount(s string) string {
+	r := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	return r.Replace(s)
+}
+
+// DiskInfo is one entry from Unraid's disks.ini (in RAM at
+// /var/local/emhttp/disks.ini). Empty DISK_NP slots are filtered out.
+type DiskInfo struct {
+	Name     string // parity, disk1, cache, ...
+	Device   string // sdc, nvme1n1p1, ...
+	Type     string // Parity, Data, Cache, ...
+	Status   string
+	FSType   string
+	Spundown bool
+}
+
+func parseDisksINI(path string) ([]DiskInfo, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var disks []DiskInfo
+	var cur *DiskInfo
+	flush := func() {
+		if cur != nil && cur.Device != "" && cur.Status != "DISK_NP" {
+			disks = append(disks, *cur)
+		}
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			flush()
+			cur = &DiskInfo{Name: strings.Trim(line, "[]")}
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"`)
+		switch strings.TrimSpace(k) {
+		case "name":
+			cur.Name = v
+		case "device":
+			cur.Device = v
+		case "type":
+			cur.Type = v
+		case "status":
+			cur.Status = v
+		case "fsType":
+			cur.FSType = v
+		case "spundown":
+			cur.Spundown = v == "1"
+		}
+	}
+	flush()
+	return disks, nil
+}
+
+// DiskStat is one /proc/diskstats line, counters cumulative since boot.
+type DiskStat struct {
+	Device       string
+	Reads        uint64
+	SectorsRead  uint64
+	Writes       uint64
+	SectorsWrite uint64
+	IOTimeMillis uint64
+}
+
+func parseDiskstats(path string) (map[string]DiskStat, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]DiskStat)
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 14 {
+			continue
+		}
+		num := func(i int) uint64 {
+			n, _ := strconv.ParseUint(f[i], 10, 64)
+			return n
+		}
+		// Fields: major minor name reads merges sectorsRead msReading
+		// writes merges sectorsWritten msWriting iosInProgress msIO ...
+		out[f[2]] = DiskStat{
+			Device:       f[2],
+			Reads:        num(3),
+			SectorsRead:  num(5),
+			Writes:       num(7),
+			SectorsWrite: num(9),
+			IOTimeMillis: num(12),
+		}
+	}
+	return out, nil
+}
+
+// DiskRate is a per-device rate over a sampling interval. Sectors are
+// 512 bytes by kernel definition, regardless of physical sector size.
+type DiskRate struct {
+	Device    string
+	ReadMBs   float64
+	WriteMBs  float64
+	ReadIOPS  float64
+	WriteIOPS float64
+	UtilPct   float64
+}
+
+func diskRates(prev, cur map[string]DiskStat, seconds float64) []DiskRate {
+	if seconds <= 0 {
+		return nil
+	}
+	var rates []DiskRate
+	for dev, c := range cur {
+		p, ok := prev[dev]
+		if !ok {
+			continue
+		}
+		// md* devices are Unraid's logical layer over the physical
+		// disks; counting both would double every byte.
+		if strings.HasPrefix(dev, "md") || strings.HasPrefix(dev, "loop") ||
+			strings.HasPrefix(dev, "ram") {
+			continue
+		}
+		d := func(a, b uint64) float64 {
+			if a < b {
+				return 0
+			}
+			return float64(a-b) / seconds
+		}
+		r := DiskRate{
+			Device:    dev,
+			ReadMBs:   d(c.SectorsRead, p.SectorsRead) * 512 / 1e6,
+			WriteMBs:  d(c.SectorsWrite, p.SectorsWrite) * 512 / 1e6,
+			ReadIOPS:  d(c.Reads, p.Reads),
+			WriteIOPS: d(c.Writes, p.Writes),
+			UtilPct:   d(c.IOTimeMillis, p.IOTimeMillis) / 10, // ms/s -> %
+		}
+		if r.UtilPct > 100 {
+			r.UtilPct = 100
+		}
+		rates = append(rates, r)
+	}
+	sort.Slice(rates, func(i, j int) bool {
+		return rates[i].ReadMBs+rates[i].WriteMBs > rates[j].ReadMBs+rates[j].WriteMBs
+	})
+	return rates
+}

@@ -1,0 +1,6 @@
+*.txz
+*.tgz
+/dist/
+/build/
+daemon/io-lensd
+.DS_Store

@@ -1,0 +1,43 @@
+# I/O Lens for Unraid
+
+**Why are my disks spinning?** I/O Lens shows live file read/write activity
+on your Unraid array, pools, cache, and unassigned devices — which files,
+on which disk, at what rate, and where the requests are coming from
+(process, Docker container, VM, or SMB client).
+
+> Status: early development. Not yet installable. Design notes live in
+> [docs/DESIGN.md](docs/DESIGN.md).
+
+## What it will show
+
+- **Dashboard tile** with per-disk read/write rates and the current
+  heaviest reader and writer.
+- **Full page** under Settings → User Utilities: disk cards with
+  60-minute sparklines, ranked Heaviest Reads / Heaviest Writes tables,
+  activity grouped by disk, and recent events including
+  first-touch-after-idle ("what woke disk3 at 02:14?").
+- **Main-page links** beside the READS/WRITES values, jumping to the
+  full page filtered to that disk.
+- **Freeze and click-to-copy** everywhere: freeze the live view, then
+  copy a cell, a row, or a whole table for sharing.
+
+## How it works
+
+A small read-only daemon fuses fanotify file events (per mount, no
+per-directory watches), `/proc/diskstats` per-device rates,
+per-process byte counters from `/proc/<pid>/io`, and source enrichment
+(Docker/VM identity, `smbstatus --json` for SMB clients). Numbers are
+labelled Measured / Attributed / Estimated — I/O Lens would rather
+show its confidence than fake precision.
+
+History is kept in RAM only. The daemon never stats, lists, or reads
+array files, so sleeping disks stay asleep. No telemetry, no network
+calls, no process-killing buttons.
+
+## Requirements
+
+Unraid 7.2 or newer (responsive dashboard tile structure).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

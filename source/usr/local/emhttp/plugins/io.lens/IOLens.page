@@ -1,0 +1,6 @@
+Menu="Utilities"
+Title="I/O Lens"
+Icon="io.lens.png"
+---
+<?php /* Full page: Settings -> User Utilities. Implementation pending. */ ?>
+<div id="iolens-app">I/O Lens is not yet implemented.</div>

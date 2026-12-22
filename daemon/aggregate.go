@@ -1,0 +1,88 @@
+package main
+
+import (
+	"sort"
+	"time"
+)
+
+// FileAgg accumulates events for one (mount, path, pid) in a window.
+// Event counts are coalesced by the kernel, so they rank activity,
+// not operations; byte rates come from process counters.
+type FileAgg struct {
+	Mount     string
+	Path      string
+	PID       int32
+	Comm      string
+	Reads     int
+	Writes    int
+	Opens     int
+	LastSeen  time.Time
+	FirstSeen time.Time
+}
+
+type aggregator struct {
+	files map[string]*FileAgg
+	pids  map[int32]bool
+}
+
+func newAggregator() *aggregator {
+	return &aggregator{files: make(map[string]*FileAgg), pids: make(map[int32]bool)}
+}
+
+func (a *aggregator) add(e FileEvent) {
+	if e.Path == "" || e.PID <= 0 {
+		return
+	}
+	key := e.Mount + "\x00" + e.Path + "\x00" + itoa(int(e.PID))
+	f, ok := a.files[key]
+	if !ok {
+		f = &FileAgg{Mount: e.Mount, Path: e.Path, PID: e.PID, FirstSeen: e.Time}
+		a.files[key] = f
+	}
+	if e.IsRead() {
+		f.Reads++
+	}
+	if e.IsWrite() {
+		f.Writes++
+	}
+	if e.Mask&fanOpen != 0 {
+		f.Opens++
+	}
+	f.LastSeen = e.Time
+	a.pids[e.PID] = true
+}
+
+// top returns the highest-activity files, reads and writes ranked
+// separately by the caller via the score function.
+func (a *aggregator) top(n int, score func(*FileAgg) int) []*FileAgg {
+	var all []*FileAgg
+	for _, f := range a.files {
+		if score(f) > 0 {
+			all = append(all, f)
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if score(all[i]) != score(all[j]) {
+			return score(all[i]) > score(all[j])
+		}
+		return all[i].LastSeen.After(all[j].LastSeen)
+	})
+	if len(all) > n {
+		all = all[:n]
+	}
+	return all
+}
+
+func itoa(i int) string {
+	if i == 0 {
+		return "0"
+	}
+	var b [12]byte
+	pos := len(b)
+	for i > 0 {
+		pos--
+		b[pos] = byte('0' + i%10)
+		i /= 10
+	}
+	return string(b[pos:])
+}

@@ -1,0 +1,175 @@
+# I/O Lens for Unraid — design note (2026-12-22)
+
+Name approved by Jer 2026-12-22: **I/O Lens — why are my disks spinning?**
+Plugin id / repo name TBD after a name-collision check (avoid "File Activity"
+and "Disk Activity", both taken). General-purpose plugin; Erebor is the
+first test box, nothing may be hardcoded to it.
+
+Target first: Jer's Erebor — UGREEN DXP6800 Pro, Unraid 7.2.9, parity + 5×18 TB
+data (59/90 TB), 1 TB cache, i5-1235U, 16 GB. Shares include media, nfk, sync.
+
+## Verdict
+
+Feasible and tractable, with one honest caveat: no single kernel API gives
+"bytes per file per process per disk" on Unraid. The plugin therefore fuses
+four measured sources and labels every number Measured / Attributed /
+Estimated instead of pretending to precision it does not have.
+
+## Why not just use the existing plugins?
+
+- **File Activity / File Activity Next / v2** (dlandon / dkaser fork):
+  inotify-based log of open/write/modify events per disk. inotify has no
+  process attribution and no byte counts, needs a watch per directory
+  (watch-limit pain on a 59 TB media tree), and a constant read of one file
+  barely registers. No dashboard tile, no Main-page links, no freeze/copy.
+- **Open Files**: snapshot of who holds what open; no rates, no history.
+- **Dynamix Active Streams**: SMB/AFP open streams with client identity;
+  nothing about local/Docker/VM activity or per-disk load.
+- **Disk Activity** (DerekChan65535): proves Main-page JS injection works
+  (real-time % column), but shows utilization only, not files/processes.
+
+I/O Lens differentiator: live per-disk load + heaviest readers/writers by
+file and source, with history, in the three places Jer asked for.
+
+## Data sources (daemon, static Go binary, root, read-only)
+
+1. **fanotify** (not inotify): one mark per mount — /mnt/diskN, cache/pool,
+   unassigned — plus /mnt/user. Events FAN_ACCESS/FAN_MODIFY/FAN_OPEN/
+   FAN_CLOSE_* carry pid + an fd whose /proc/self/fd link gives the path.
+   No per-directory watches, no tree walk, nothing that wakes a disk.
+   Limitation: events have no byte count, and identical events coalesce.
+2. **/proc/diskstats** deltas (1 s): per-device read/write MB/s, IOPS,
+   utilization, await. This is the ground truth for "grinding", including
+   parity work no file event explains. Residual (disk bytes with no file
+   attribution) is shown as its own row: parity check/rebuild, scrub,
+   SMART, metadata, atime.
+3. **/proc/<pid>/io** deltas for pids seen by fanotify: rchar/wchar
+   (syscall bytes) and read_bytes/write_bytes (block bytes). Fused with
+   fanotify file events to rank heaviest readers/writers; single-file
+   processes are near-exact, multi-file splits are labelled Estimated.
+   Open-fd position deltas (/proc/<pid>/fdinfo) refine sequential streams.
+4. **Source enrichment**: /proc/<pid>/{comm,cmdline,cgroup} →
+   process, Docker container name (cgroup id, cached docker inspect),
+   VM name (qemu cmdline); `smbstatus --json` (2 s poll) → SMB client
+   IP/host, user, share for smbd pids; NFS client list where available.
+   The shfs problem: SMB reads via /mnt/user show smbd at the share layer
+   and shfs at the disk layer. Probe 2 (2026-12-22) showed a fanotify
+   mount mark on /mnt/user SUCCEEDS on Erebor's 6.12.98 kernel with an
+   fd-reporting group (the ENODEV-for-zero-fsid rule applies to
+   file-handle groups), so both layers can be watched directly and
+   joined on share-relative path + timing; smbstatus adds the client,
+   a /proc fd scan catches anything fanotify coalesced away.
+   Direct-disk and exclusive-share (shfs-bypassing) access attribute
+   directly. NFS is the weakest source: nfsd kernel threads plus
+   /proc/fs/nfsd/clients, timing-join only, labelled Estimated.
+   Still to verify live: that shfs actually delivers events with the
+   accessor's pid (mark succeeding is not event delivery).
+
+Later, only if v1 attribution proves too fuzzy on Erebor: byte-exact
+syscall tracing. Unraid kernels ship without BTF (CONFIG_DEBUG_INFO_NONE),
+so CO-RE eBPF is out; classic tracepoint BPF or perf_event_open on
+sys_enter/exit_read/write remains possible if the probe shows
+CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
+
+## Safety / do-no-harm rules
+
+- Never stat/list/read array files; only /proc, /sys, /var/local/emhttp
+  (RAM), smbstatus, and fanotify fds. Sleeping disks stay asleep; the
+  daemon must not become the thing that spins them up.
+- History is a RAM ring buffer (default 60 min, 1 s buckets per disk,
+  top-N files/processes per bucket). Nothing written to flash or array
+  except config on change. No telemetry, no network calls.
+- Web API is read-only, served through emhttp auth; no kill/stop actions.
+- Paths and client IPs are sensitive: local-only, and copy actions copy
+  exactly what is on screen (freeze first, then copy).
+
+## UI (Jer’s four requirements)
+
+1. **Dashboard tile** — `.page` with Menu="Dashboard", Unraid 7.2+
+   tile-header structure (like UGREEN NAS Control). Compact: per-disk
+   read/write MB/s bars, top reader, top writer, parity state, click
+   through to the full page. Polls JSON every 2 s; pauses when hidden.
+2. **Full page** — Menu="Utilities" (Settings → User Utilities, same slot
+   as UGREEN NAS Control). Sections:
+   - Disk strip: one card per device (parity, disk1–5, cache, UD) with
+     sparkline (60 min), current MB/s + IOPS, spun-down state.
+   - Heaviest reads / Heaviest writes: ranked tables (file, share, disk,
+     source process/container/client, MB/s, events/s, last seen,
+     confidence label).
+   - By disk: expandable groups, same columns, filtered per device.
+   - Recent events: last accesses incl. first-touch-after-idle
+     ("what woke disk3 at 02:14?").
+   - Controls: window (10 s / 60 s / 5 min / 60 min), freeze/resume
+     (also auto-freeze on text selection), filter box, exclusions
+     (appdata/system by default, configurable).
+   - Copy: click any cell copies it; row button copies TSV/JSON record;
+     table-corner button copies the whole table as Markdown + TSV.
+     Frozen state is what gets copied, with timestamp + window header.
+3. **Main-page links** — no supported hook edits stock Main cells, so:
+   (a) supported fallback: own tab via Menu="Main:9";
+   (b) opt-in JS injection (Menu="Buttons" page runs in <head> on every
+   page; precedent: Disk Activity plugin, Themer) that activates only on
+   /Main, finds READS/WRITES cells, appends a small link icon →
+   full page with ?disk=disk3&dir=read, that group unfolded/highlighted.
+   Version-gated, fail-silent if selectors miss, toggle in settings.
+   Dynamix DOM changes have broken this pattern before (7.3 FS column),
+   so it is an enhancement, never a dependency.
+4. **Auto-update** — daemon aggregates 1 s buckets; UI polls 2 s
+   (dashboard) / 1–2 s (full page), diffs rows in place so selection and
+   scroll survive; freeze stops rendering, not collection, and shows
+   "frozen at HH:MM:SS, N s behind" with one-click catch-up.
+
+## Packaging & publishing
+
+- Repo layout (Bible Mahjong pattern: Jer creates repo + deploy key,
+  Maia pushes every green iteration): source/, plugin/*.plg template,
+  build script producing Slackware .txz + .plg with sha256, GitHub
+  Actions builds the static Go binary and release assets; .plg
+  pluginURL points at raw GitHub main so Plugin Manager self-updates.
+- Install for testing: Plugins → Install Plugin → raw .plg URL.
+- Community Applications ("marketplace"): public repo, OSI LICENSE,
+  ca_profile.xml (non-empty Profile), plugins/<name>.xml wrapper with
+  PluginURL/Support/Project/Overview/Category/Icon on an approved image
+  host (raw.githubusercontent.com), forum support thread, then
+  ca.unraid.net/submit → Validate → Scan → manual review (plugins are
+  always manually reviewed). Root daemon + Main-page injection must be
+  disclosed plainly in the submission.
+- Versioning: Unraid date versions (YYYY.MM.DD[.letter]).
+
+## Milestones
+
+0. Probe Erebor — DONE 2026-12-22 (probe-erebor.sh + probe2-fanotify.pl).
+   Fanotify confirmed on /tmp and btrfs cache; mount mark on shfs
+   /mnt/user succeeds; events coalesce (one mask=0x3b event for
+   create+read+delete) and deleted paths carry a " (deleted)" suffix
+   to strip. tracefs exists in /proc/filesystems, just unmounted.
+   Daemon MVP (foreground dump mode, stdlib-only Go, unit-tested,
+   static 1.7 MB binary) built same day for live validation on Erebor.
+   Findings:
+   kernel 6.12.98-Unraid, no /proc/config.gz, no BTF, tracefs not
+   mounted, perf_event_paranoid=2, /proc/<pid>/io present, iostat/
+   iotop/lsof present, smbstatus 4.22.10 with --json, SMB+NFS enabled.
+   Data disks are /dev/mdNp1 XFS mounts; diskstats carries both sdX
+   (physical, use for parity+data truth) and mdNp1 (logical, do not
+   double-count). Cache is btrfs on nvme. disks.ini lists empty
+   DISK_NP slots — filter on device non-empty + status. UGREEN page
+   headers to mirror: Menu="Dashboard:0", Menu="Utilities",
+   Title, Icon="<plugin>.png". Main READS/WRITES live in
+   ArrayDevices/CacheDevices/BootDevice .page files.
+1. Daemon core + CLI dump (JSON) tested against synthetic load
+   (dd/rsync/SMB copy) on Erebor; verify spun-down disks stay down.
+2. Full page + dashboard tile; freeze/copy; history sparklines.
+3. Main-page link injection + Main tab fallback.
+4. .plg packaging, GitHub release flow, install-from-URL test,
+   uninstall cleanliness.
+5. CA submission pack (icon, screenshots, forum thread draft) for Jer
+   to submit; iterate on reviewer feedback.
+
+## Open questions for Jer
+
+- Name: I/O Lens? "Why Is It Spinning?"? Something Erebor-flavoured for
+  the repo but generic for CA?
+- History depth default (60 min RAM ring is cheap; 24 h top-N is too).
+- Exclusions default: hide appdata/system/docker.img noise, or show all
+  with a filter chip?
+- Is SMB the main source to identify, or also NFS/Plex/Jellyfin clients?
