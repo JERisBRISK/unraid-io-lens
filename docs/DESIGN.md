@@ -62,8 +62,16 @@ file and source, with history, in the three places Jer asked for.
    Direct-disk and exclusive-share (shfs-bypassing) access attribute
    directly. NFS is the weakest source: nfsd kernel threads plus
    /proc/fs/nfsd/clients, timing-join only, labelled Estimated.
-   Still to verify live: that shfs actually delivers events with the
-   accessor's pid (mark succeeding is not event delivery).
+   Live-verified 2026-12-22 with daemon dump mode during SMB
+   streaming: smbd events on /mnt/user/<share>/<path> pair with shfs
+   events on /mnt/diskN/<share>/<path>; smbd read/write syscall rates
+   match the serving disk's read rate, shfs block-read rate matches
+   diskstats. Lessons: comm truncates smbd client address (recover
+   from cmdline); emhttpd+shfs poll every mount root every window
+   (bucket as system noise); browsing a share enumerates its
+   directory on every disk (the all-disks-spin mechanism); small
+   periodic parity+data writes with no file events are filesystem
+   metadata — label unattributed disk activity honestly.
 
 Later, only if v1 attribution proves too fuzzy on Erebor: byte-exact
 syscall tracing. Unraid kernels ship without BTF (CONFIG_DEBUG_INFO_NONE),
