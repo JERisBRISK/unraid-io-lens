@@ -92,7 +92,7 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile .iol-tile-total { opacity: .75; font-size: 11px; margin-bottom: 7px; }
 .iolens-tile .iol-leds { display: flex; gap: 6px; margin-bottom: 9px; }
 .iolens-tile .iol-led { flex: 1 1 0; min-width: 42px; text-align: center;
-  border: 1px solid var(--iol-border); border-radius: 5px;
+  border: 1px solid var(--iol-border); border-radius: 3px;
   padding: 6px 2px 5px; position: relative; overflow: hidden; }
 .iolens-tile .iol-fill { position: absolute; left: 0; right: 0; bottom: 0;
   transition: height .4s, bottom .4s; }
@@ -128,5 +128,19 @@ a.iolens-main-link:hover { opacity: 1; }
   font-variant-numeric: tabular-nums; }
 .iolens-tile .iol-tile-foot { display: flex; justify-content: space-between;
   gap: 8px; opacity: .7; font-size: 11px; margin-top: 7px;
-  border-top: 1px dashed var(--iol-border); padding-top: 6px; }
+  border-top: 1px solid var(--iol-border); padding-top: 6px; }
 .iolens-tile .iol-tile-idle { opacity: .8; font-size: 12px; padding: 4px 0; }
+
+/* Tile chrome harmonization: header/gear/chevron are native Dynamix
+   markup (tile-header* classes, .control icons) styled by DashStats.css;
+   only our content needs rules, kept flat/muted like native tiles and
+   theme-variable based so light and dark webGui themes both work. */
+#iolens-tile-summary { display: block; font-size: 13px; opacity: .85; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 34ch; }
+.iolens-tile .iol-tile-nav { white-space: nowrap; }
+.iolens-tile .iol-tile-note { opacity: .8; }
+/* Reserve ~5 file rows so the expanded tile doesn't lurch as the
+   top-files list grows/shrinks between polls; full 10-row reserve
+   wasted too much vertical space when only a file or two is active. */
+.iolens-tile table.iol-tile-files { min-height: 105px; }
+.iolens h3[id] { scroll-margin-top: 12px; }

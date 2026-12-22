@@ -3,10 +3,16 @@ Title="I/O Lens"
 Icon="io.lens.png"
 ---
 <?php
-/* I/O Lens dashboard tile, Unraid 7.2+ responsive tile structure
-   (tile-header / tile-header-left / tile-header-right). */
-?>
-<link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
+/* I/O Lens dashboard tile, Unraid 7.2+ responsive tile structure.
+   Registered via $mytiles like other plugin tiles so the dashboard
+   places it in a column (movable/dismissible in the Content Manager)
+   instead of spanning the page. Header is its own <tr> and content a
+   second <tr>: Dynamix addProperties() appends the native chevron to
+   .tile-header-right-controls and openClose() folds by hiding
+   tr:gt(0), persisting state in dashboard_settings.json. The live
+   summary sits in the native subtitle position so the folded tile
+   (header only, like USERS/TAILSCALE) still reports activity. */
+$mytiles['io.lens']['column1'] = <<<EOT
 <tbody title="I/O Lens">
 <tr><td>
 <span class="tile-header">
@@ -14,18 +20,23 @@ Icon="io.lens.png"
     <i class="fa fa-search f32"></i>
     <div class="section">
       <h3 class="tile-header-main">I/O Lens</h3>
-      <span>Why are my disks spinning?</span>
+      <span id="iolens-tile-summary">Why are my disks spinning?</span>
     </div>
   </span>
   <span class="tile-header-right">
     <span class="tile-header-right-controls">
-      <a href="/Settings/IOLens" title="Open I/O Lens"><i class="fa fa-cog control"></i></a>
+      <a href="/Settings/IOLens#iol-settings" title="I/O Lens settings"><i class="fa fa-fw fa-cog control"></i></a>
     </span>
   </span>
 </span>
+</td></tr>
+<tr><td>
 <div id="iolens-tile">Loading…</div>
 </td></tr>
 </tbody>
+EOT;
+?>
+<link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
 <script>
 window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
   stateUrl: '/plugins/io.lens/state.php',

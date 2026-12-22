@@ -395,6 +395,15 @@
     return d || a.device.localeCompare(b.device, undefined, { numeric: true });
   }
 
+  /* Deterministic row order: events desc, path asc as tie-break, so
+     equal-activity rows don't swap places between polls. */
+  function rowSort(a, b) {
+    var d = ((b.reads || 0) + (b.writes || 0)) -
+            ((a.reads || 0) + (a.writes || 0));
+    if (d) return d;
+    return a.rel < b.rel ? -1 : (a.rel > b.rel ? 1 : 0);
+  }
+
   /* ================= full page ================= */
   function initFull(root) {
     root.classList.add('iolens');
@@ -458,8 +467,10 @@
     var banner = el('div', 'iol-paused-banner');
     root.appendChild(banner);
 
-    function section(title, prov) {
-      root.appendChild(el('h3', '', title));
+    function section(title, prov, id) {
+      var h = el('h3', '', title);
+      if (id) h.id = id;
+      root.appendChild(h);
       if (prov) root.appendChild(el('p', 'iol-prov', prov));
       var holder = el('div');
       root.appendChild(holder);
@@ -467,22 +478,22 @@
     }
     var diskHolder = section('Disks',
       'Measured — /proc/diskstats deltas. Sparkline: read / write ' +
-      'MB/s (Settings colors) over the daemon history ring.');
+      'MB/s (Settings colors) over the daemon history ring.', 'iol-disks');
     var readsHolder = section('Heaviest reads',
       'Attributed — fanotify/smbstatus join, ranked by coalesced read ' +
-      'events in the window (not bytes; see Processes for measured rates).');
+      'events in the window (not bytes; see Processes for measured rates).', 'iol-reads');
     var writesHolder = section('Heaviest writes',
       'Attributed — fanotify/smbstatus join, ranked by coalesced write ' +
-      'events in the window (not bytes; see Processes for measured rates).');
+      'events in the window (not bytes; see Processes for measured rates).', 'iol-writes');
     var byDiskHolder = section('By disk',
       'Attributed — same rows grouped by the disk(s) they touched. ' +
-      'A directory browse can touch every disk at once.');
+      'A directory browse can touch every disk at once.', 'iol-by-disk');
     var procHolder = section('Processes',
       'Measured — /proc/<pid>/io deltas for processes seen touching files. ' +
-      'Syscall bytes (Read/Write) vs block-device bytes (Block R/W).');
+      'Syscall bytes (Read/Write) vs block-device bytes (Block R/W).', 'iol-processes');
     var smbHolder = section('SMB open files',
       'Measured — smbstatus --json. The reliable client attribution when ' +
-      'async SMB writes produce no fanotify accessor event.');
+      'async SMB writes produce no fanotify accessor event.', 'iol-smb');
     var diag = el('div', 'iol-diag');
     root.appendChild(diag);
 
@@ -553,7 +564,7 @@
       'Read/write colors apply to LEDs, disk fills, badges, sparklines ' +
       'and util bars everywhere (tile, this page, Main tab). Pick a ' +
       'preset or set your own with the color pickers / hex fields; ' +
-      'changes preview live and save immediately.');
+      'changes preview live and save immediately.', 'iol-settings');
     var setForm = el('div', 'iol-settings');
     var presetLabel = el('label', '', 'Color preset ');
     var presetSel = document.createElement('select');
@@ -743,9 +754,7 @@
         }
         var rows = Object.keys(byDisk[name]).map(function (k) {
           return byDisk[name][k];
-        }).sort(function (a, b) {
-          return (b.reads + b.writes) - (a.reads + a.writes);
-        });
+        }).sort(rowSort);
         g._count = rows.length;
         g.classList.toggle('iol-open', !!expanded[name]);
         g._head.textContent = headText(name, rows.length);
@@ -774,8 +783,21 @@
         ' file' + (count === 1 ? '' : 's');
     }
 
+    var hashScrolled = false;
     function render(snap) {
       lastSnap = snap;
+      if (!hashScrolled) {
+        hashScrolled = true;
+        // Section anchor from the dashboard tile links. A ?disk=
+        // deep link scrolls to its group instead (renderByDisk).
+        if (!wantDisk && location.hash.length > 1) {
+          var target = document.getElementById(
+            decodeURIComponent(location.hash.slice(1)));
+          if (target) setTimeout(function () {
+            target.scrollIntoView({ block: 'start' });
+          }, 50);
+        }
+      }
       var age = (Date.now() - new Date(snap.time).getTime()) / 1000;
       var stale = age > Math.max(10, (snap.window_sec || 2) * 4);
       status.textContent = 'Snapshot ' + fmtTime(new Date(snap.time)) +
@@ -784,9 +806,9 @@
       status.classList.toggle('iol-warn', stale);
       if (stale) status.textContent += ' — stale, is the daemon running?';
       renderDisks(snap);
-      renderRows(readsTable, arr(snap.reads),
+      renderRows(readsTable, arr(snap.reads).slice().sort(rowSort),
         function (r) { return r.rel; }, 'No reads attributed in this window.');
-      renderRows(writesTable, arr(snap.writes),
+      renderRows(writesTable, arr(snap.writes).slice().sort(rowSort),
         function (r) { return r.rel; }, 'No writes attributed in this window.');
       renderByDisk(snap);
       renderRows(procTable, arr(snap.processes),
@@ -840,11 +862,20 @@
     var filesBody = el('tbody');
     filesTable.appendChild(filesBody);
     var foot = el('div', 'iol-tile-foot');
-    var footNote = el('span', '', 'Top files ranked by events/s (attributed)');
-    var link = el('a', '', 'full page →');
-    link.href = FULL_URL;
+    var footNote = el('span', 'iol-tile-note',
+      'Ranked by events/s (attributed)');
+    var nav = el('span', 'iol-tile-nav');
+    [['Full page', ''], ['Reads', '#iol-reads'],
+     ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
+     ['Processes', '#iol-processes'], ['SMB', '#iol-smb']
+    ].forEach(function (pair, i) {
+      if (i) nav.appendChild(document.createTextNode(' · '));
+      var a = el('a', '', pair[0]);
+      a.href = FULL_URL + pair[1];
+      nav.appendChild(a);
+    });
     foot.appendChild(footNote);
-    foot.appendChild(link);
+    foot.appendChild(nav);
     var idleLine = el('div', 'iol-tile-idle');
     idleLine.style.display = 'none';
     root.appendChild(totalLine);
@@ -855,6 +886,15 @@
     loadConfig(root, null);
 
     var cells = {}, fileRows = {}, lastActive = null;
+    /* Idle collapse is bytes-based, not row-based: directory browsing
+       generates file events at ~0 MB/s and must not keep the tile
+       expanded/churning. Enter idle at <=0.1 MB/s total, leave only
+       above 0.25 MB/s (hysteresis, so it doesn't flap at the edge). */
+    var IDLE_ENTER_MBS = 0.1, IDLE_EXIT_MBS = 0.25, idleMode = false;
+    /* Live summary in the native tile subtitle position (dashboard
+       header row), so the folded tile still says what's happening.
+       Absent on the Main tab, where initTile is reused. */
+    var summary = document.getElementById('iolens-tile-summary');
 
     function cellFor(d) {
       var c = cells[d.device];
@@ -918,9 +958,7 @@
         }
       });
       return Object.keys(byRel).map(function (k) { return byRel[k]; })
-        .sort(function (a, b) {
-          return (b.reads + b.writes) - (a.reads + a.writes);
-        }).slice(0, 10);
+        .sort(rowSort).slice(0, 10);
     }
     function renderFiles(snap) {
       var rows = topFiles(snap);
@@ -964,33 +1002,31 @@
       });
       return rows.length;
     }
-    function setIdle(idle, snap) {
+    function quietText() {
+      return 'All disks quiet' + (lastActive
+        ? ' · last activity ' + fmtTime(lastActive.time) +
+          ' (' + lastActive.what + ')' : '');
+    }
+    function setIdle(idle) {
       leds.style.display = idle ? 'none' : '';
       filesTable.style.display = idle ? 'none' : '';
-      foot.style.display = idle ? 'none' : '';
       totalLine.style.display = idle ? 'none' : '';
       idleLine.style.display = idle ? '' : 'none';
-      if (idle) {
-        idleLine.textContent = '';
-        idleLine.appendChild(document.createTextNode('All disks quiet' +
-          (lastActive ? ' · last activity ' + fmtTime(lastActive.time) +
-            ' (' + lastActive.what + ')' : '') + ' · '));
-        var a = el('a', '', 'full page →');
-        a.href = FULL_URL;
-        idleLine.appendChild(a);
-      }
+      if (idle) idleLine.textContent = quietText();
     }
     poller(function (snap) {
       var disks = arr(snap.disks);
-      var total = disks.reduce(function (sum, d) {
-        return sum + (+d.read_mbs || 0) + (+d.write_mbs || 0);
-      }, 0);
-      var nFiles = renderFiles(snap);
-      renderDisks(snap, total);
+      var readTotal = 0, writeTotal = 0;
+      disks.forEach(function (d) {
+        readTotal += +d.read_mbs || 0;
+        writeTotal += +d.write_mbs || 0;
+      });
+      var total = readTotal + writeTotal;
       var busiest = disks.slice().sort(function (a, b) {
-        return (b.read_mbs + b.write_mbs) - (a.read_mbs + a.write_mbs);
+        return ((+b.read_mbs || 0) + (+b.write_mbs || 0)) -
+               ((+a.read_mbs || 0) + (+a.write_mbs || 0));
       })[0];
-      if (total > 0.05 && busiest) {
+      if (total > IDLE_ENTER_MBS && busiest) {
         lastActive = {
           time: new Date(snap.time),
           what: busiest.device + ' ' +
@@ -998,11 +1034,24 @@
               ? 'read' : 'write')
         };
       }
+      idleMode = idleMode ? total <= IDLE_EXIT_MBS
+                          : total <= IDLE_ENTER_MBS;
+      if (!idleMode) {
+        renderFiles(snap);
+        renderDisks(snap, total);
+      }
       totalLine.textContent = fmtMBs(total) + ' MB/s total · % = share ' +
         'of current I/O';
-      setIdle(total <= 0.05 && nFiles === 0, snap);
+      setIdle(idleMode);
+      if (summary) {
+        summary.textContent = idleMode ? quietText()
+          : '↓' + fmtMBs(readTotal) + ' ↑' + fmtMBs(writeTotal) +
+            ' MB/s' + (busiest ? ' · busiest ' + busiest.device : '');
+      }
     }, function () {
-      setIdle(false, null);
+      idleMode = false;
+      setIdle(false);
+      if (summary) summary.textContent = 'Daemon not running';
       totalLine.textContent = 'Daemon not running / waiting for first snapshot…';
       leds.textContent = ''; cells = {};
       filesBody.textContent = ''; fileRows = {};

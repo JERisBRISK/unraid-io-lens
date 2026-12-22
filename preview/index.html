@@ -11,10 +11,17 @@
   header h1 { margin: 0; font-size: 18px; }
   header p { margin: 4px 0 0; opacity: .75; font-size: 13px; }
   main { padding: 10px 20px 40px; max-width: 1180px; margin: 0 auto; }
-  .preview-tile { max-width: 460px; border: 1px solid #444; border-radius: 8px;
-    padding: 12px 14px; background: #26282c; }
-  .tile-header { display: flex; justify-content: space-between; align-items: center; }
-  .tile-header-main { margin: 0; font-size: 16px; }
+  .preview-tile { width: 460px; max-width: 100%; border: 1px solid #3a3a3a;
+    border-collapse: collapse; background: #262626; }
+  .preview-tile td { padding: 10px 14px; }
+  .tile-header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+  .tile-header-left { display: flex; gap: 1rem; align-items: start; }
+  .tile-header-main { margin: 0 0 .5rem; font-size: 16px; line-height: 1;
+    text-transform: uppercase; }
+  .tile-header-right-controls { display: inline-flex; gap: .5rem; }
+  .preview-icon { font-size: 30px; line-height: 1; }
+  .preview-control { font-style: normal; cursor: pointer; background: #333;
+    border-radius: 4px; padding: 3px 6px; color: #ccc; }
   h2.preview-h { margin-top: 34px; border-bottom: 1px solid #444; padding-bottom: 4px; }
   a { color: #ffa94d; }
 </style>
@@ -31,17 +38,37 @@
 </header>
 <main>
   <h2 class="preview-h">Dashboard tile</h2>
-  <div class="preview-tile">
+  <!-- Mirrors IOLensDashboard.page: header row + content row in a
+       tbody, so native Dynamix fold (hide tr:gt(0)) applies. Harness
+       CSS approximates DashStats.css tile chrome for screenshots. -->
+  <table class="preview-tile"><tbody title="I/O Lens">
+  <tr><td>
     <span class="tile-header">
-      <span><h3 class="tile-header-main">I/O Lens</h3>
-      <span>Why are my disks spinning?</span></span>
+      <span class="tile-header-left">
+        <span class="preview-icon">⌕</span>
+        <div class="section"><h3 class="tile-header-main">I/O Lens</h3>
+        <span id="iolens-tile-summary">Why are my disks spinning?</span></div>
+      </span>
+      <span class="tile-header-right"><span class="tile-header-right-controls">
+        <a href="/Settings/IOLens#iol-settings" title="I/O Lens settings"><i class="preview-control">⚙</i></a>
+        <i class="preview-control" id="preview-fold" title="Show/Hide Content">⌃</i>
+      </span></span>
     </span>
-    <div id="iolens-tile"></div>
-  </div>
+  </td></tr>
+  <tr><td><div id="iolens-tile"></div></td></tr>
+  </tbody></table>
 
   <h2 class="preview-h">Full page (Settings → User Utilities)</h2>
   <div id="iolens-app"></div>
 </main>
+<script>
+document.getElementById('preview-fold').addEventListener('click', function () {
+  var row = document.querySelector('.preview-tile tbody tr:nth-child(2)');
+  var folded = row.style.display === 'none';
+  row.style.display = folded ? '' : 'none';
+  this.textContent = folded ? '⌃' : '⌄';
+});
+</script>
 <script>
 /* Preview fetch shim: serve the synthetic snapshot with a current
    timestamp so staleness logic sees a live daemon. */

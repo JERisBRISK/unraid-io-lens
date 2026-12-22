@@ -265,3 +265,34 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   `iolens_csrf` for `config.php`'s own fail-closed check — and save
   toasts now surface the server's error reason + HTTP status
   (empty response = prepend rejected the POST, e.g. stale session).
+- Native tile chrome + fold (Jer, 2026-12-22 dashboard video/comp):
+  tile registered via `$mytiles['io.lens']['column1']` (column
+  placement, movable/dismissible) with header and content as separate
+  `<tr>`s. That is the whole native mechanism: Dynamix
+  `addProperties()` appends its chevron to
+  `.tile-header-right-controls`, `openClose()`/`mixedView()` fold by
+  hiding `tr:gt(0)`, and state persists server-side in
+  `dashboard_settings.json` (`hidden_content`, keyed by md5 of the
+  tbody title) — no localStorage or own toggle needed. Default
+  expanded, matching native tiles. Header reuses native
+  `tile-header*` classes (uppercase title, subtitle, `.control`
+  gear/chevron squares from DashStats.css/default-base.css) and theme
+  variables (`--border-color`, `--alt-text-color`) so light/dark
+  themes both work; content stays flat/muted with native link color.
+  Deliberate divergence: LED disk cells with configured read/write
+  fill colors (A2a data display), not native table rows. Live summary
+  (total ↓/↑ MB/s + busiest disk, or "All disks quiet · last
+  activity HH:MM") occupies the native subtitle position, so the
+  folded header-only tile still reports activity at fixed height.
+  Gear → `/Settings/IOLens#iol-settings`; expanded tile footer links
+  Full page · Reads · Writes · By disk · Processes · SMB to section
+  anchors (`iol-reads` etc.) on the full page, scroll-on-load after
+  first render; `?disk=&dir=` deep links take precedence.
+- Calmer tile (same feedback): idle collapse is bytes-based with
+  hysteresis — enter idle at ≤0.1 MB/s total, exit above 0.25 MB/s —
+  regardless of file-event rows (share browsing touches files at
+  ~0 MB/s and previously kept the tile expanded and churning). Row
+  ordering is deterministic (events desc, path asc tie-break) on tile,
+  Heaviest reads/writes, and By-disk groups. Expanded file list
+  reserves ~5 rows of height to reduce layout lurch without the
+  waste of a full 10-row reserve.
