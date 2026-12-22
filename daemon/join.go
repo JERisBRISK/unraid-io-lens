@@ -12,14 +12,14 @@ import (
 // Unraid 7.2.9: smbd events on /mnt/user/<share>/<path> pair with shfs
 // events on /mnt/diskN/<share>/<path> in the same window.
 type JoinedRow struct {
-	Rel      string   // share-relative path, e.g. media/Movies/x.mkv
-	Share    string   // first path component
-	Disks    []string // mount bases that served it, e.g. disk5, cache
-	Sources  []string // accessor labels, e.g. "smbd 192.168.1.50"
-	Reads    int      // disk-layer events if present, else share-layer
-	Writes   int
-	Dir      bool
-	LastSeen time.Time
+	Rel      string    `json:"rel"`
+	Share    string    `json:"share"`
+	Disks    []string  `json:"disks"`
+	Sources  []string  `json:"sources"`
+	Reads    int       `json:"reads"`
+	Writes   int       `json:"writes"`
+	Dir      bool      `json:"dir"`
+	LastSeen time.Time `json:"last_seen"`
 }
 
 // joinFiles builds joined rows from one window of aggregated events.

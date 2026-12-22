@@ -10,7 +10,7 @@ import (
 
 // Mount is a filesystem we may watch.
 type Mount struct {
-	Device string
+	Device string `json:"device"`
 	Path   string
 	FSType string
 }
@@ -150,12 +150,12 @@ func parseDiskstats(path string) (map[string]DiskStat, error) {
 // DiskRate is a per-device rate over a sampling interval. Sectors are
 // 512 bytes by kernel definition, regardless of physical sector size.
 type DiskRate struct {
-	Device    string
-	ReadMBs   float64
-	WriteMBs  float64
-	ReadIOPS  float64
-	WriteIOPS float64
-	UtilPct   float64
+	Device    string  `json:"device"`
+	ReadMBs   float64 `json:"read_mbs"`
+	WriteMBs  float64 `json:"write_mbs"`
+	ReadIOPS  float64 `json:"read_iops"`
+	WriteIOPS float64 `json:"write_iops"`
+	UtilPct   float64 `json:"util_pct"`
 }
 
 // partitionParent returns the whole-disk name for a partition device,

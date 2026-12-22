@@ -38,8 +38,8 @@ func sourceLabel(pid int32) string {
 // and sockets); ReadBytes/WriteBytes are bytes that reached the block
 // layer. Fanotify tells us which files; these tell us how much.
 type ProcIO struct {
-	PID        int32
-	Comm       string
+	PID        int32  `json:"pid"`
+	Comm       string `json:"comm"`
 	RChar      uint64
 	WChar      uint64
 	ReadBytes  uint64
@@ -77,12 +77,12 @@ func readProcIO(pid int32) (ProcIO, error) {
 
 // ProcRate is a process's byte rates over an interval.
 type ProcRate struct {
-	PID           int32
-	Comm          string
-	ReadMBs       float64 // rchar delta
-	WriteMBs      float64 // wchar delta
-	BlockReadMBs  float64
-	BlockWriteMBs float64
+	PID           int32   `json:"pid"`
+	Comm          string  `json:"comm"`
+	ReadMBs       float64 `json:"read_mbs"`
+	WriteMBs      float64 `json:"write_mbs"`
+	BlockReadMBs  float64 `json:"block_read_mbs"`
+	BlockWriteMBs float64 `json:"block_write_mbs"`
 }
 
 func procRate(prev, cur ProcIO, seconds float64) ProcRate {

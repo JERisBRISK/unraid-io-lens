@@ -14,40 +14,53 @@ import (
 // accessor events can go missing for async/io_uring/writeback writes,
 // but smbstatus always knows which client holds which file open.
 type SMBOpenFile struct {
-	Share   string // share name, e.g. media
-	Rel     string // share-relative path, e.g. media/Movies/x.iso
-	Client  string // remote machine address/hostname
-	User    string
-	PID     int
-	Deleted bool
+	Share   string `json:"share"`
+	Rel     string `json:"rel"`
+	Client  string `json:"client"`
+	User    string `json:"user"`
+	PID     int    `json:"pid"`
+	Deleted bool   `json:"deleted"`
+}
+
+type smbSession struct {
+	RemoteMachine string `json:"remote_machine"`
+	Hostname      string `json:"hostname"`
+	Username      string `json:"username"`
+	ServerID      struct {
+		PID int `json:"pid"`
+	} `json:"server_id"`
+}
+
+type smbFile struct {
+	SharePath string `json:"sharepath"`
+	Filename  string `json:"filename"`
+	Deleted   bool   `json:"deleted"`
+	ServerID  struct {
+		PID int `json:"pid"`
+	} `json:"server_id"`
 }
 
 // parseSMBStatus tolerantly extracts open files from smbstatus --json
-// output (Samba 4.x). Unknown/missing fields are skipped, not fatal.
+// output (Samba 4.x). Sessions/open_files may be objects keyed by id
+// or arrays depending on version; both are accepted.
 func parseSMBStatus(data []byte) ([]SMBOpenFile, error) {
 	var root struct {
-		Sessions map[string]struct {
-			RemoteMachine string `json:"remote_machine"`
-			Hostname      string `json:"hostname"`
-			Username      string `json:"username"`
-			ServerID      struct {
-				PID int `json:"pid"`
-			} `json:"server_id"`
-		} `json:"sessions"`
-		OpenFiles map[string]struct {
-			SharePath string `json:"sharepath"`
-			Filename  string `json:"filename"`
-			Deleted   bool   `json:"deleted"`
-			ServerID  struct {
-				PID int `json:"pid"`
-			} `json:"server_id"`
-		} `json:"open_files"`
+		Sessions  json.RawMessage `json:"sessions"`
+		OpenFiles json.RawMessage `json:"open_files"`
 	}
 	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
+	sessions, err := decodeMapOrList[smbSession](root.Sessions)
+	if err != nil {
+		return nil, err
+	}
+	files, err := decodeMapOrList[smbFile](root.OpenFiles)
+	if err != nil {
+		return nil, err
+	}
 	byPID := make(map[int]struct{ client, user string })
-	for _, s := range root.Sessions {
+	for _, s := range sessions {
 		client := s.RemoteMachine
 		if client == "" {
 			client = s.Hostname
@@ -55,7 +68,7 @@ func parseSMBStatus(data []byte) ([]SMBOpenFile, error) {
 		byPID[s.ServerID.PID] = struct{ client, user string }{client, s.Username}
 	}
 	var out []SMBOpenFile
-	for _, f := range root.OpenFiles {
+	for _, f := range files {
 		share := path.Base(strings.TrimSuffix(f.SharePath, "/"))
 		rel := share
 		if f.Filename != "" && f.Filename != "." {
@@ -70,6 +83,24 @@ func parseSMBStatus(data []byte) ([]SMBOpenFile, error) {
 		out = append(out, of)
 	}
 	return out, nil
+}
+
+func decodeMapOrList[T any](raw json.RawMessage) ([]T, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var list []T
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return list, nil
+	}
+	var m map[string]T
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	for _, v := range m {
+		list = append(list, v)
+	}
+	return list, nil
 }
 
 func smbOpenFiles() ([]SMBOpenFile, error) {

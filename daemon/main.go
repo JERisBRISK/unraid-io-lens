@@ -24,6 +24,9 @@ func main() {
 	mountList := flag.String("mounts", "", "comma-separated mounts to watch (default: discover Unraid mounts)")
 	topN := flag.Int("top", 10, "rows per list")
 	raw := flag.Bool("raw", false, "show unjoined per-mount file rows")
+	serve := flag.Bool("serve", false, "service mode: write JSON state instead of printing")
+	statePath := flag.String("state", "/var/local/emhttp/plugins/io.lens/state.json",
+		"state JSON path for serve mode (RAM filesystem)")
 	flag.Parse()
 
 	var mounts []Mount
@@ -86,6 +89,8 @@ func main() {
 	prevProc := make(map[int32]ProcIO)
 	lastReport := time.Now()
 	overflows := 0
+	var history []HistoryPoint
+	const historyCap = 1800 // 60 min at 2s interval
 
 	for {
 		select {
@@ -101,7 +106,19 @@ func main() {
 		case now := <-ticker.C:
 			elapsed := now.Sub(lastReport).Seconds()
 			lastReport = now
-			report(agg, prevStats, prevProc, elapsed, *topN, overflows, deviceName, *raw)
+			if *serve {
+				snap := buildSnapshot(agg, prevStats, prevProc, elapsed, *topN, overflows, deviceName)
+				history = append(history, historyPoint(snap))
+				if len(history) > historyCap {
+					history = history[len(history)-historyCap:]
+				}
+				snap.History = history
+				if err := writeSnapshotAtomic(*statePath, snap); err != nil {
+					fmt.Fprintln(os.Stderr, "write state:", err)
+				}
+			} else {
+				report(agg, prevStats, prevProc, elapsed, *topN, overflows, deviceName, *raw)
+			}
 			prevStats, _ = parseDiskstats("/proc/diskstats")
 			prevProc = snapshotProcs(agg)
 			agg = newAggregator()
@@ -212,7 +229,9 @@ func report(agg *aggregator, prevStats map[string]DiskStat,
 	}
 
 	rows, noise := joinFiles(agg, sourceLabel)
-	if open, err := smbOpenFiles(); err == nil && len(open) > 0 {
+	if open, err := smbOpenFiles(); err != nil {
+		fmt.Printf("-- SMB open files unavailable: %v\n", err)
+	} else if len(open) > 0 {
 		enrichWithSMB(rows, open)
 		fmt.Println("-- SMB open files (smbstatus)")
 		for i, f := range open {
