@@ -3018,6 +3018,15 @@
             ' · maximum ' + fmtBytes(r.max_cap_bytes || 0) +
             ' · ' + (r.segments || 0) + ' segments · span ' +
             ((r.span_sec || 0) / 3600).toFixed(1) + ' hours' +
+            (r.buffered_bytes ? ' · buffered ' +
+              fmtBytes(r.buffered_bytes) + ' in RAM' : '') +
+            (r.last_flush ? ' · last flush ' +
+              fmtTime(new Date(r.last_flush)) : '') +
+            (r.last_sync ? ' · last fsync ' +
+              fmtTime(new Date(r.last_sync)) : '') +
+            (r.dropped_records ? ' · dropped ' + r.dropped_records +
+              ' buffered records (' + fmtBytes(r.dropped_bytes || 0) +
+              ')' : '') +
             (r.pressure ? ' · cache pressure' : '') +
             (r.paused ? ' · paused above floor' : '') +
             (r.last_error ? ' · ' + r.last_error : '') +

@@ -123,8 +123,12 @@ func TestRetainedAppendAndStats(t *testing.T) {
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
 		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
 	st := m.tick(testSnap(now), nil)
-	if st.LastError != "" || st.Segments != 1 || st.Bytes <= 0 {
-		t.Fatalf("append stats wrong: %+v", st)
+	if st.LastError != "" || st.Segments != 0 || st.BufferedBytes <= 0 ||
+		st.Bytes != st.BufferedBytes {
+		t.Fatalf("buffered stats wrong: %+v", st)
+	}
+	if err := m.close(nil); err != nil {
+		t.Fatal(err)
 	}
 	if st.PoolTotal != 1_000_000_000 || st.MaxCapBytes != 100000 {
 		t.Errorf("pool/cap wrong: %+v", st)
@@ -187,21 +191,28 @@ func TestRetainedPressureYieldsToFloorAndPauses(t *testing.T) {
 	// so any free < 10GiB is pressure with this fake total).
 	m.statfs = func(string) (int64, int64, error) { return 1_000_000_000, 1000, nil }
 	m.now = func() time.Time { return now.Add(time.Hour) }
+	m.tick(testSnap(now), nil) // joins batch; age triggers next tick
+	m.now = func() time.Time { return now.Add(time.Hour + 16*time.Second) }
 	st := m.tick(testSnap(now), nil)
 	if !st.Pressure {
 		t.Fatalf("expected pressure: %+v", st)
 	}
-	if st.Bytes > 900+600 { // floor + at most one active segment
-		t.Errorf("did not yield to floor: bytes=%d", st.Bytes)
+	if st.Bytes-st.BufferedBytes > 900+600 { // floor + one active segment
+		t.Errorf("did not yield to floor: disk bytes=%d", st.Bytes-st.BufferedBytes)
+	}
+	if !st.Paused {
+		t.Errorf("expected paused at floor: %+v", st)
 	}
 	// Still pressure and at/above floor: paused, no growth.
-	bytesBefore := st.Bytes
+	diskBefore := st.Bytes - st.BufferedBytes
+	m.now = func() time.Time { return now.Add(time.Hour + 32*time.Second) }
 	st = m.tick(testSnap(now), nil)
 	if !st.Paused {
 		t.Errorf("expected paused above floor: %+v", st)
 	}
-	if st.Bytes != bytesBefore {
-		t.Errorf("paused tick grew history: %d -> %d", bytesBefore, st.Bytes)
+	if st.Bytes-st.BufferedBytes != diskBefore {
+		t.Errorf("paused tick grew disk history: %d -> %d",
+			diskBefore, st.Bytes-st.BufferedBytes)
 	}
 }
 
@@ -221,6 +232,9 @@ func TestRetainedDepthAndCapPrune(t *testing.T) {
 	st := m.tick(testSnap(now), nil)
 	if st.LastError != "" {
 		t.Fatal(st.LastError)
+	}
+	if err := m.close(nil); err != nil { // flush runs depth prune
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, old)); !os.IsNotExist(err) {
 		t.Error("depth-expired segment not pruned")

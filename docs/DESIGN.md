@@ -925,3 +925,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   labels for actual/minimum/maximum, retained span, and
   pressure state, so low/high watermarks are visible at a
   glance.
+
+  Flush flow (Jer, 2026-12-23): RAM aggregation window ->
+  bounded RAM batch -> append-only JSONL segment on cache
+  pool. Flush every 15 seconds or 256 KiB, whichever first.
+  fsync every 60 seconds and on segment rotation, purge, and
+  clean daemon stop. Crash/power-loss bound is roughly the
+  last minute of retained samples. Document this flow in
+  release notes when the feature merges.

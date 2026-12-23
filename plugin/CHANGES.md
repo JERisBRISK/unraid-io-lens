@@ -1,3 +1,17 @@
+### Unreleased - feature/extended-history
+- Extended retained history (opt-in, cache pool required):
+  samples flow from the daemon's RAM aggregation window into
+  a bounded RAM batch, then to append-only JSONL segments in
+  the pool's hidden .io-lens/history directory. The batch
+  flushes every 15 seconds or at 256 KiB, whichever comes
+  first. fsync runs every 60 seconds and on segment rotation,
+  purge, and clean daemon stop, so a crash or power loss can
+  lose roughly the last minute of retained samples. Cache
+  pressure prunes oldest segments down to the guaranteed
+  minimum and pauses growth above that floor.
+- Pagination, copy view, table export, and snapshot export
+  (zip or tar.gz; optional WinZip AES-256 password for zip).
+
 ### 2026.12.24e - 2026-12-23
 - Release notes are grouped by version, newest first,
   so it is clear which release contains which change.

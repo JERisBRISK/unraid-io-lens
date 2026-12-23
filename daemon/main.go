@@ -128,6 +128,9 @@ func main() {
 			}
 			fmt.Println("purged accumulated data (history, metadata, fid cache, retained)")
 		case <-stop:
+			if err := retainedMgr.close(mgr.statuses()); err != nil {
+				fmt.Fprintln(os.Stderr, "flush retained on stop:", err)
+			}
 			fmt.Println("\nstopped")
 			return
 		case now := <-ticker.C:
@@ -170,6 +173,9 @@ func main() {
 			meta.overflows = 0
 			overflows = 0
 			if !deadline.IsZero() && now.After(deadline) {
+				if err := retainedMgr.close(mgr.statuses()); err != nil {
+					fmt.Fprintln(os.Stderr, "flush retained on stop:", err)
+				}
 				return
 			}
 		}

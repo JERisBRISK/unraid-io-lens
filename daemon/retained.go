@@ -41,6 +41,13 @@ const (
 	retainedMinCap     = 50 << 20  // 50 MiB floor for the max cap
 	retainedMaxCap     = 500 << 20 // 500 MiB ceiling for the max cap
 	retainedReserveMin = 10 << 30  // 10 GiB free-space reserve floor
+	retainedFlushBytes = 256 << 10 // RAM batch size threshold
+	retainedBufferCap  = 4 << 20   // hard RAM batch bound on errors
+)
+
+const (
+	retainedFlushInterval = 15 * time.Second
+	retainedSyncInterval  = 60 * time.Second
 )
 
 type retainedConfig struct {
@@ -88,8 +95,16 @@ type RetainedStats struct {
 	Reserve     int64     `json:"reserve_bytes,omitempty"`
 	Pressure    bool      `json:"pressure"`
 	Paused      bool      `json:"paused"`
-	LastError   string    `json:"last_error,omitempty"`
-	Estimate    Estimate  `json:"estimate"`
+	// Bytes is total retained bytes: on-disk segments plus the
+	// RAM batch below. BufferedBytes is the not-yet-flushed part.
+	BufferedBytes   int64     `json:"buffered_bytes"`
+	BufferedRecords int       `json:"buffered_records"`
+	DroppedRecords  int64     `json:"dropped_records,omitempty"`
+	DroppedBytes    int64     `json:"dropped_bytes,omitempty"`
+	LastFlush       time.Time `json:"last_flush,omitempty"`
+	LastSync        time.Time `json:"last_sync,omitempty"`
+	LastError       string    `json:"last_error,omitempty"`
+	Estimate        Estimate  `json:"estimate"`
 }
 
 // Estimate is the rolling 7-day would-be retained-size heuristic:
@@ -382,8 +397,23 @@ type retainedManager struct {
 	reserveFloor int64
 	segmentMax   int64
 	seq          int
-	lastSync     time.Time
 	stats        RetainedStats
+	// RAM batch: marshaled JSONL lines (with newline) awaiting
+	// the 15s/256KiB flush. Bounded by bufferCap; oldest records
+	// drop first on persistent write errors/pool loss, counted.
+	buffer         [][]byte
+	bufferedBytes  int64
+	bufferSince    time.Time
+	lastFlush      time.Time
+	lastSync       time.Time
+	droppedRecords int64
+	droppedBytes   int64
+	// Test hooks; zero values use production defaults.
+	flushInterval time.Duration
+	flushBytes    int64
+	bufferCap     int64
+	syncInterval  time.Duration
+	syncFile      func(*os.File) error
 }
 
 func newRetainedManager(cfg retainedConfig) *retainedManager {
@@ -587,28 +617,51 @@ func (m *retainedManager) saveEstimate(dir string) error {
 	return os.Rename(tmp, filepath.Join(dir, retainedEstimateFn))
 }
 
-// tick is called once per serve interval with the built snapshot.
-// It always observes the would-be record size for the estimate;
-// it writes only when enabled and a pool exists. Returns stats
-// for the snapshot readout. Errors degrade to LastError, never
-// fail the serve loop.
-func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedStats {
-	now := m.now()
-	rec := makeRetainedRecord(snap, m.cfg.Filenames)
-	line, err := json.Marshal(rec)
-	if err != nil {
-		line = nil
+func (m *retainedManager) flushEvery() time.Duration {
+	if m.flushInterval > 0 {
+		return m.flushInterval
 	}
+	return retainedFlushInterval
+}
+func (m *retainedManager) flushSize() int64 {
+	if m.flushBytes > 0 {
+		return m.flushBytes
+	}
+	return retainedFlushBytes
+}
+func (m *retainedManager) bufferLimit() int64 {
+	if m.bufferCap > 0 {
+		return m.bufferCap
+	}
+	return retainedBufferCap
+}
+func (m *retainedManager) syncEvery() time.Duration {
+	if m.syncInterval > 0 {
+		return m.syncInterval
+	}
+	return retainedSyncInterval
+}
+func (m *retainedManager) doSync(f *os.File) error {
+	if m.syncFile != nil {
+		return m.syncFile(f)
+	}
+	return f.Sync()
+}
+
+// context builds the stats/cap/pressure view for a pool state.
+func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string, bool) {
 	dir, pool, hasPool := m.historyDir(statuses)
 	st := RetainedStats{
 		Enabled: m.cfg.Enabled, Available: hasPool, Pool: pool,
 		DepthHours: m.cfg.DepthHours, Filenames: m.cfg.Filenames,
 		MinPercent: m.cfg.MinPercent, MaxPercent: m.cfg.MaxPercent,
+		BufferedBytes: m.bufferedBytes, BufferedRecords: len(m.buffer),
+		DroppedRecords: m.droppedRecords, DroppedBytes: m.droppedBytes,
+		LastFlush: m.lastFlush, LastSync: m.lastSync,
 	}
 	if hasPool {
 		st.Path = dir
 		if total, free, err := m.statfs(dir); err == nil {
-			// dir may not exist yet; statfs on the pool path then.
 			st.PoolTotal, st.PoolFree = total, free
 		} else if m.rootOverride == "" {
 			if poolSt, ok := discoverPool(statuses); ok {
@@ -621,20 +674,87 @@ func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedSt
 		st.Reserve = m.reserve(st.PoolTotal)
 		st.Pressure = st.PoolTotal > 0 && st.PoolFree <= st.Reserve
 	}
-	// Estimate first: tracked regardless of toggle/pressure.
-	m.estimate.observe(now, len(line)+1)
+	return st, dir, hasPool
+}
 
-	if m.cfg.Enabled && hasPool {
-		if err := m.appendRecord(dir, line, now, &st); err != nil {
-			st.LastError = err.Error()
+func (m *retainedManager) enqueue(line []byte, now time.Time) {
+	if len(m.buffer) == 0 {
+		m.bufferSince = now
+	}
+	rec := append(append([]byte(nil), line...), '\n')
+	m.buffer = append(m.buffer, rec)
+	m.bufferedBytes += int64(len(rec))
+}
+
+// trimBuffer enforces the hard RAM bound, dropping oldest records
+// first and counting every drop. Called after a failed flush or
+// when the pool is gone, so a single oversized record still gets
+// its immediate flush attempt before any drop.
+func (m *retainedManager) trimBuffer() {
+	for m.bufferedBytes > m.bufferLimit() && len(m.buffer) > 0 {
+		old := m.buffer[0]
+		m.buffer = m.buffer[1:]
+		m.bufferedBytes -= int64(len(old))
+		m.droppedRecords++
+		m.droppedBytes += int64(len(old))
+	}
+	if len(m.buffer) == 0 {
+		m.bufferSince = time.Time{}
+	}
+}
+
+// tick is called once per serve interval with the built snapshot.
+// It always observes the would-be record size for the estimate.
+// When enabled, the record joins the RAM batch; the batch flushes
+// to the cache segment every 15s or 256KiB, whichever first.
+// Errors degrade to LastError, never fail the serve loop.
+func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedStats {
+	now := m.now()
+	rec := makeRetainedRecord(snap, m.cfg.Filenames)
+	line, err := json.Marshal(rec)
+	if err != nil {
+		line = nil
+	}
+	// Estimate first: tracked regardless of toggle/pressure/pool.
+	m.estimate.observe(now, len(line)+1)
+	if m.cfg.Enabled && line != nil {
+		m.enqueue(line, now)
+		if m.bufferedBytes >= m.flushSize() ||
+			!m.bufferSince.IsZero() && now.Sub(m.bufferSince) >= m.flushEvery() {
+			if ferr := m.flush(statuses, now, false); ferr != nil {
+				m.trimBuffer()
+				st, dir, hasPool := m.context(statuses)
+				st.LastError = ferr.Error()
+				m.finishStats(&st, dir, hasPool, now)
+				return st
+			}
 		}
 	}
-	// Refresh segment readout (also when disabled, so a previous
-	// enablement's leftovers are visible and purgeable).
+	st, dir, hasPool := m.context(statuses)
+	if m.cfg.Enabled && !hasPool && len(m.buffer) > 0 {
+		// Pool disappeared (or never existed): keep the bounded
+		// batch for its return, dropping oldest past the cap.
+		m.trimBuffer()
+		st, dir, hasPool = m.context(statuses)
+		st.LastError = "retained history: no cache pool available; buffering in RAM"
+	}
+	m.finishStats(&st, dir, hasPool, now)
+	return st
+}
+
+func (m *retainedManager) finishStats(st *RetainedStats, dir string, hasPool bool, now time.Time) {
+	st.BufferedBytes = m.bufferedBytes
+	st.BufferedRecords = len(m.buffer)
+	st.DroppedRecords = m.droppedRecords
+	st.DroppedBytes = m.droppedBytes
+	st.LastFlush = m.lastFlush
+	st.LastSync = m.lastSync
+	st.Paused = m.stats.Paused && st.Pressure
 	if hasPool {
 		if segs, err := m.scanSegments(dir); err == nil {
 			st.Segments = len(segs)
-			st.Bytes = segmentsBytes(segs)
+			// Bytes = on-disk segments + RAM batch.
+			st.Bytes = segmentsBytes(segs) + m.bufferedBytes
 			if len(segs) > 0 {
 				st.Oldest = segs[0].oldest
 				st.Newest = segs[len(segs)-1].newest
@@ -646,85 +766,156 @@ func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedSt
 		} else if st.LastError == "" {
 			st.LastError = err.Error()
 		}
+	} else {
+		st.Bytes = m.bufferedBytes
 	}
 	st.Estimate = m.estimate.estimate(now, st.MinCapBytes, st.MaxCapBytes)
-	m.stats = st
-	return st
+	m.stats = *st
 }
 
-func (m *retainedManager) appendRecord(dir string, line []byte,
-	now time.Time, st *RetainedStats) error {
+// flush writes the RAM batch to the active segment, splitting
+// across segment rotation as needed. Pressure/cap/depth checks
+// run here, at flush time, against current pool state. fsync
+// runs every 60s, on rotation, and when forceSync (clean stop).
+// On write error the unwritten records stay buffered (bounded by
+// trimBuffer at the caller); a partial chunk write is truncated
+// back so a retry cannot duplicate or corrupt JSONL.
+func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync bool) error {
+	if len(m.buffer) == 0 {
+		return nil
+	}
+	st, dir, hasPool := m.context(statuses)
+	if !hasPool {
+		return fmt.Errorf("retained history: no cache pool available")
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	m.loadEstimate(dir)
-	segs, err := m.scanSegments(dir)
-	if err != nil {
-		return err
-	}
 	cutoff := now.Add(-time.Duration(m.cfg.DepthHours) * time.Hour)
 	limit := st.MaxCapBytes
 	if st.Pressure {
-		// Yield down to the guaranteed floor, then pause above it.
 		limit = st.MinCapBytes
+	}
+	segs, err := m.scanSegments(dir)
+	if err != nil {
+		return err
 	}
 	segs, err = m.pruneSegments(dir, segs, limit, cutoff)
 	if err != nil {
 		return err
 	}
-	if st.Pressure && segmentsBytes(segs) >= st.MinCapBytes && st.MinCapBytes > 0 {
-		st.Paused = true
+	if st.Pressure && (segmentsBytes(segs) >= st.MinCapBytes && st.MinCapBytes > 0 ||
+		st.MinCapBytes == 0 && segmentsBytes(segs) > 0) {
+		// Yielded to the floor; pause above it. The batch stays
+		// in bounded RAM in case pressure clears.
+		m.stats.Paused = true
 		return m.saveEstimate(dir)
 	}
-	if st.Pressure && st.MinCapBytes == 0 && segmentsBytes(segs) > 0 {
-		st.Paused = true
-		return m.saveEstimate(dir)
-	}
-	// Rotate when the active segment is full or entirely expired.
+	m.stats.Paused = false
 	segCap := m.segmentCap(st.MaxCapBytes)
-	needNew := len(segs) == 0
-	if !needNew {
-		active := segs[len(segs)-1]
-		if active.size+int64(len(line))+1 > segCap || active.newest.Before(cutoff) {
-			needNew = true
+	for len(m.buffer) > 0 {
+		segs, err = m.scanSegments(dir)
+		if err != nil {
+			return err
 		}
-	}
-	var name string
-	if needNew {
-		m.seq++
-		name = segmentName(now, m.seq)
-		// Avoid colliding with an existing segment from a prior run
-		// in the same second.
-		for {
-			if _, err := os.Stat(filepath.Join(dir, name)); os.IsNotExist(err) {
-				break
+		needNew := len(segs) == 0
+		var active segmentInfo
+		if !needNew {
+			active = segs[len(segs)-1]
+			if active.size >= segCap || active.newest.Before(cutoff) {
+				needNew = true
+			}
+		}
+		var name string
+		var activeSize int64
+		if needNew {
+			if len(segs) > 0 {
+				// Rotation: fsync the segment we are leaving.
+				if err := m.syncSegment(dir, segs[len(segs)-1].name, now); err != nil {
+					return err
+				}
 			}
 			m.seq++
 			name = segmentName(now, m.seq)
+			for {
+				if _, err := os.Stat(filepath.Join(dir, name)); os.IsNotExist(err) {
+					break
+				}
+				m.seq++
+				name = segmentName(now, m.seq)
+			}
+		} else {
+			name = active.name
+			activeSize = active.size
 		}
-	} else {
-		name = segs[len(segs)-1].name
+		// Take records fitting this segment; always at least one,
+		// even if a single record exceeds the segment cap.
+		room := segCap - activeSize
+		n := 0
+		var chunkBytes int64
+		for n < len(m.buffer) {
+			sz := int64(len(m.buffer[n]))
+			if n > 0 && chunkBytes+sz > room {
+				break
+			}
+			chunkBytes += sz
+			n++
+			if chunkBytes >= room {
+				break
+			}
+		}
+		var chunk []byte
+		for _, rec := range m.buffer[:n] {
+			chunk = append(chunk, rec...)
+		}
+		f, err := os.OpenFile(filepath.Join(dir, name),
+			os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		written, werr := f.Write(chunk)
+		if werr != nil || written != len(chunk) {
+			// Roll the partial chunk back; if that fails, drop
+			// the chunk rather than duplicate/corrupt on retry.
+			if terr := f.Truncate(activeSize); terr != nil {
+				for _, rec := range m.buffer[:n] {
+					m.droppedRecords++
+					m.droppedBytes += int64(len(rec))
+				}
+				m.buffer = m.buffer[n:]
+				m.bufferedBytes -= chunkBytes
+			}
+			f.Close()
+			if werr != nil {
+				return werr
+			}
+			return fmt.Errorf("retained history: short write %d/%d", written, len(chunk))
+		}
+		rotating := len(m.buffer) > n
+		if rotating || forceSync || now.Sub(m.lastSync) >= m.syncEvery() {
+			if err := m.doSync(f); err != nil {
+				f.Close()
+				// Records are written; do not retry them.
+				m.buffer = m.buffer[n:]
+				m.bufferedBytes -= chunkBytes
+				m.lastFlush = now
+				return err
+			}
+			m.lastSync = now
+		}
+		if err := f.Close(); err != nil {
+			m.buffer = m.buffer[n:]
+			m.bufferedBytes -= chunkBytes
+			m.lastFlush = now
+			return err
+		}
+		m.buffer = m.buffer[n:]
+		m.bufferedBytes -= chunkBytes
+		m.lastFlush = now
 	}
-	f, err := os.OpenFile(filepath.Join(dir, name),
-		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(append(line, '\n')); err != nil {
-		f.Close()
-		return err
-	}
-	// Bounded fsync: at most every 30s; a crash loses at most the
-	// tail of the current segment, which JSONL readers skip.
-	if now.Sub(m.lastSync) >= 30*time.Second {
-		_ = f.Sync()
-		m.lastSync = now
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	// Post-append cap enforcement (active segment may have pushed
-	// us over; oldest segments yield, active stays).
+	m.bufferSince = time.Time{}
+	// Post-flush cap/depth/pressure enforcement.
 	segs, err = m.scanSegments(dir)
 	if err != nil {
 		return err
@@ -735,12 +926,43 @@ func (m *retainedManager) appendRecord(dir string, line []byte,
 	return m.saveEstimate(dir)
 }
 
+func (m *retainedManager) syncSegment(dir, name string, now time.Time) error {
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := m.doSync(f); err != nil {
+		return err
+	}
+	m.lastSync = now
+	return nil
+}
+
+// close flushes the RAM batch with fsync for a clean daemon stop.
+// No-op when nothing is buffered, so disabled/dump runs write
+// nothing.
+func (m *retainedManager) close(statuses []MountStatus) error {
+	if len(m.buffer) == 0 {
+		return nil
+	}
+	err := m.flush(statuses, m.now(), true)
+	if err != nil {
+		m.trimBuffer()
+	}
+	return err
+}
+
 // purge deletes retained segments + persisted estimate and clears
 // the in-memory estimate. Works even when currently disabled, so
 // leftovers from a previous enablement can always be nuked. Only
 // files matching our segment/estimate names inside our directory
 // are touched.
 func (m *retainedManager) purge(statuses []MountStatus) error {
+	// RAM batch first: purged records must never flush later.
+	m.buffer = nil
+	m.bufferedBytes = 0
+	m.bufferSince = time.Time{}
 	m.estimate = estimateState{}
 	dir, _, ok := m.historyDir(statuses)
 	if !ok {
@@ -759,6 +981,15 @@ func (m *retainedManager) purge(statuses []MountStatus) error {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+	}
+	// fsync the directory so the deletions themselves are durable.
+	if d, err := os.Open(dir); err == nil {
+		if err := m.doSync(d); err != nil {
+			d.Close()
+			return err
+		}
+		m.lastSync = m.now()
+		return d.Close()
 	}
 	return nil
 }
