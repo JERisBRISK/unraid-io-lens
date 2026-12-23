@@ -872,8 +872,19 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   never sent to or stored on the server. ZIP encryption must
   use a modern AES mode rather than legacy ZipCrypto, with
   filename metadata visibility disclosed. tar.gz has no
-  native password encryption, so password with tar.gz needs
-  either disabling that combination or an outer encrypted
-  container format; open decision. Retained
+  native password encryption, so password protection is
+  ZIP-only and tar.gz is plain (Jer, 2026-12-23); modern
+  Linux tools handle AES ZIP fine. No in-browser-memory
+  encryption layer: Unraid web access is often plain HTTP,
+  so credential/session exposure dominates that threat and
+  export password protection is the meaningful boundary. Retained
   history pagination must be server-side/cursor-based so a
   24-hour audit is never loaded into the browser at once.
+
+  Default slider positions target about 50 MB guaranteed and
+  100 MB opportunistic, converted to each pool's percentage
+  and snapped/clamped to the shared slider stops and
+  50-500 MB guardrails, rather than forcing one percentage
+  on every pool size. Larger pools may imply larger arrays
+  and more clients, so percentage choices remain available
+  above the default.
