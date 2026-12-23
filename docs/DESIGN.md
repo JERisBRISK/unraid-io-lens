@@ -400,3 +400,21 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   group per disk/cache mount (never shfs), metadata-events list
   in snapshot/UI (rename old->new, create, delete; disk + source),
   separate from heaviest reads/writes ranking.
+- Rename/metadata capture built (2026.12.22n, rides with m): second
+  FAN_REPORT_DFID_NAME_TARGET group per disk/cache mount (never
+  shfs; refusing mounts skipped fail-silent, listed in diagnostics).
+  Subscribe RENAME|CREATE|DELETE|ONDIR|EVENT_ON_CHILD only.
+  Bounds-checked fid-record parsing (malformed-input unit tests),
+  prompt parent resolution via open_by_handle_at(O_PATH)+readlink,
+  bounded 512-entry fid->path cache, unresolved parents shown as
+  …/name. Source: pid comm; shfs labelled "shfs (share)" honestly
+  (no invented SMB client correlation). Retained recent list
+  (50, newest first, across windows) with identical-repeat
+  coalescing into Count and 500ms cross-mount dedupe; per-window
+  counts in snapshot diagnostics. Snapshot additive fields:
+  metadata / metadata_counts / metadata_mounts. Full page gets a
+  Metadata events section (#iol-metadata) after By disk; tile
+  unchanged (footer already carries six native-size links; a
+  seventh would wrap/churn the tile Jer asked to keep calm).
+  Dump mode prints the same list. Pause/refresh govern it like
+  every other full-page table.

@@ -176,3 +176,5 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens .iol-restart-btn { margin-left: 6px; }
 .iolens-tile.iol-paused .iol-tile-total,
 .iolens-tile.iol-paused .iol-tile-idle { font-style: italic; }
+.iolens .iol-meta-type { font-variant: small-caps; letter-spacing: .04em;
+  white-space: nowrap; opacity: .9; }

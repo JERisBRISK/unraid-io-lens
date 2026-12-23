@@ -93,6 +93,34 @@ func main() {
 		}
 	}()
 
+	// Metadata (rename/create/delete) groups: disk/cache mounts
+	// only, never shfs. A mount refusing fid marks is skipped
+	// fail-silent; reads/writes capture is unaffected.
+	meta := newMetadataStore()
+	metaEvents := make(chan MetadataEvent, 4096)
+	metaOverflows := make(chan struct{}, 16)
+	var metaWatchers []*metaWatcher
+	for _, m := range mounts {
+		if isShfsMount(m) {
+			continue
+		}
+		mw, err := newMetaWatcher(m.Path)
+		if err != nil {
+			fmt.Printf("metadata %-16s skipped: %v\n", m.Path, err)
+			meta.failed = append(meta.failed, mountBase(m.Path))
+			continue
+		}
+		fmt.Printf("metadata %-16s ok (%s mark)\n", m.Path, mw.markKind)
+		meta.mounts = append(meta.mounts, mountBase(m.Path))
+		metaWatchers = append(metaWatchers, mw)
+		go mw.run(metaEvents, metaOverflows)
+	}
+	defer func() {
+		for _, w := range metaWatchers {
+			w.close()
+		}
+	}()
+
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	deadline := time.Time{}
@@ -119,6 +147,10 @@ func main() {
 				continue
 			}
 			agg.add(e)
+		case e := <-metaEvents:
+			meta.add(e)
+		case <-metaOverflows:
+			meta.overflows++
 		case <-stop:
 			fmt.Println("\nstopped")
 			return
@@ -126,7 +158,7 @@ func main() {
 			elapsed := now.Sub(lastReport).Seconds()
 			lastReport = now
 			if *serve {
-				snap := buildSnapshot(agg, prevStats, prevProc, elapsed, *topN, overflows, deviceName)
+				snap := buildSnapshot(agg, meta, prevStats, prevProc, elapsed, *topN, overflows, deviceName)
 				history = append(history, historyPoint(snap))
 				if len(history) > historyCap {
 					history = history[len(history)-historyCap:]
@@ -143,11 +175,13 @@ func main() {
 					lastStateErr = ""
 				}
 			} else {
-				report(agg, prevStats, prevProc, elapsed, *topN, overflows, deviceName, *raw)
+				report(agg, meta, prevStats, prevProc, elapsed, *topN, overflows, deviceName, *raw)
 			}
 			prevStats, _ = parseDiskstats("/proc/diskstats")
 			prevProc = snapshotProcs(agg)
 			agg = newAggregator()
+			meta.resetWindow()
+			meta.overflows = 0
 			overflows = 0
 			if !deadline.IsZero() && now.After(deadline) {
 				return
@@ -166,7 +200,7 @@ func snapshotProcs(agg *aggregator) map[int32]ProcIO {
 	return out
 }
 
-func report(agg *aggregator, prevStats map[string]DiskStat,
+func report(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
 	prevProc map[int32]ProcIO, elapsed float64, topN, overflows int,
 	deviceName map[string]string, raw bool) {
 
@@ -292,5 +326,41 @@ func report(agg *aggregator, prevStats map[string]DiskStat,
 		func(r *JoinedRow) int { return r.Writes })
 	if noise > 0 {
 		fmt.Printf("-- system noise: %d mount-root touches (emhttpd/shfs polling)\n", noise)
+	}
+	printMetadata(meta, topN)
+}
+
+// printMetadata shows recent rename/create/delete events (retained
+// across windows, newest first) plus this window's counts.
+func printMetadata(meta *metadataStore, topN int) {
+	if meta == nil {
+		return
+	}
+	counts := meta.countsText()
+	fmt.Printf("-- metadata events (rename/create/delete)%s\n",
+		map[bool]string{true: "  window: " + counts, false: ""}[counts != ""])
+	events := meta.snapshotEvents()
+	if len(events) == 0 {
+		fmt.Println("   (none)")
+		return
+	}
+	for i, e := range events {
+		if i >= topN {
+			break
+		}
+		what := e.Path
+		if e.Type == "rename" {
+			what = e.Old + " -> " + e.New
+		}
+		kind := ""
+		if e.Dir {
+			kind = " [dir]"
+		}
+		cnt := ""
+		if e.Count > 1 {
+			cnt = fmt.Sprintf(" x%d", e.Count)
+		}
+		fmt.Printf("   %s %-6s %-14s %-18s %s%s%s\n",
+			e.Time.Format("15:04:05"), e.Type, e.Disk, e.Source, what, kind, cnt)
 	}
 }

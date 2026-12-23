@@ -68,6 +68,8 @@ shouldn't accept.
 |---|---|---|---|
 | `fanotify_init` + `FAN_MARK_FILESYSTEM`/`FAN_MARK_MOUNT` marks on discovered `/mnt/*` mounts | fanotify.go | (b) | Observation only; mask has no permission events, so the daemon can never gate or block file access. Marking a mount does not read it; sleeping disks are not woken by the mark itself. |
 | Read event fd path via `os.Readlink("/proc/self/fd/N")`, then close fd | fanotify.go | (b) | Never opens the event file. This is the core guarantee: no array file is ever opened/stat'ed/listed by the daemon. |
+| Second fanotify group `FAN_REPORT_DFID_NAME_TARGET`, marks `FAN_RENAME\|CREATE\|DELETE` on disk/cache mounts only (never shfs) | metadata.go | (b) | Observation only, no permission events. Mounts refusing fid marks are skipped fail-silent. Bounded: 50 retained events, 512-entry fid cache. |
+| `open_by_handle_at(O_PATH)` on parent-directory handles + `/proc/self/fd` readlink, then close | metadata.go | (b) | Path resolution only; O_PATH cannot read contents. Never opens/stats/lists the renamed/created/deleted file itself. |
 | Read `/proc/mounts`, `/proc/diskstats`, `/proc/<pid>/comm`, `cmdline`, `io` | disks.go, proc.go | (b) | RAM filesystems only. `io` read only for pids fanotify reported. |
 | Read `/var/local/emhttp/disks.ini` | disks.go | (b) | RAM; disk naming/spundown flags. |
 | Exec `smbstatus --json` (absolute path, fixed argv, no shell, 3s timeout) | smb.go | (b) | Read-only Samba query. |

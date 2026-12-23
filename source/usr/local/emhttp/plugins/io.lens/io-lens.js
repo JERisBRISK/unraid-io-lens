@@ -320,6 +320,28 @@
     { label: 'Block R MB/s', num: true, value: function (p) { return fmtMBs(p.block_read_mbs); } },
     { label: 'Block W MB/s', num: true, value: function (p) { return fmtMBs(p.block_write_mbs); } }
   ];
+  /* Metadata events: rename old -> new, create, delete. Paths are
+     mount-relative share/.../name; display shortens, copy/title
+     keep the full form. Separate from byte I/O ranking by design. */
+  function metaWhat(m, full) {
+    var f = full ? function (p) { return p || ''; } : shortPath;
+    if (m.type === 'rename') return f(m.old) + ' → ' + f(m.new);
+    return f(m.path);
+  }
+  var metaColumns = [
+    { label: 'Time', num: true,
+      value: function (m) { return m.time ? fmtTime(new Date(m.time)) : '—'; } },
+    { label: 'Type', cls: 'iol-meta-type',
+      value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); } },
+    { label: 'File', cls: 'iol-path',
+      value: function (m) { return metaWhat(m, false); },
+      copy: function (m) { return metaWhat(m, true); },
+      title: function (m) { return metaWhat(m, true); } },
+    { label: 'Disk', value: function (m) { return m.disk || '—'; } },
+    { label: 'Source', value: function (m) { return m.source || '—'; } },
+    { label: 'Count', num: true,
+      value: function (m) { return String(m.count || 1); } }
+  ];
   var smbColumns = [
     { label: 'Client', value: function (f) { return f.client || '—'; } },
     { label: 'User', value: function (f) { return f.user || '—'; } },
@@ -521,6 +543,12 @@
     var byDiskHolder = section('By disk',
       'Attributed — same rows grouped by the disk(s) they touched. ' +
       'A directory browse can touch every disk at once.', 'iol-by-disk');
+    var metaHolder = section('Metadata events',
+      'Measured — fanotify directory-entry events at the disk layer: ' +
+      'renames (old → new), creates, deletes, most recent first. ' +
+      'Share operations report source “shfs (share)”. Metadata is ' +
+      'not byte I/O, so these never enter the heaviest lists above.',
+      'iol-metadata');
     var procHolder = section('Processes',
       'Measured — /proc/<pid>/io deltas for processes seen touching files. ' +
       'Syscall bytes (Read/Write) vs block-device bytes (Block R/W).', 'iol-processes');
@@ -532,10 +560,12 @@
 
     var readsTable = makeTable('Heaviest reads', fileColumns('read'));
     var writesTable = makeTable('Heaviest writes', fileColumns('write'));
+    var metaTable = makeTable('Metadata events', metaColumns);
     var procTable = makeTable('Processes', procColumns);
     var smbTable = makeTable('SMB open files', smbColumns);
     readsHolder.appendChild(readsTable);
     writesHolder.appendChild(writesTable);
+    metaHolder.appendChild(metaTable);
     procHolder.appendChild(procTable);
     smbHolder.appendChild(smbTable);
 
@@ -1041,6 +1071,12 @@
       renderRows(writesTable, arr(snap.writes).slice().sort(rowSort),
         function (r) { return r.rel; }, 'No writes attributed in this window.');
       renderByDisk(snap);
+      renderRows(metaTable, arr(snap.metadata),
+        function (m) {
+          return m.type + '|' + (m.old || '') + '|' + (m.new || '') +
+            '|' + (m.path || '') + '|' + (m.source || '');
+        },
+        'No renames, creates, or deletes captured yet.');
       renderRows(procTable, arr(snap.processes),
         function (p) { return 'pid' + p.pid; },
         'No process byte activity in this window.');
@@ -1055,10 +1091,17 @@
         return d.device + ' ↓' + fmtMBs(d.read_mbs) +
           ' ↑' + fmtMBs(d.write_mbs) + ' MB/s';
       }).join(', ');
+      var mc = snap.metadata_counts || {};
+      var mcText = Object.keys(mc).sort().map(function (k) {
+        return k + '=' + mc[k];
+      }).join(' ');
       diag.textContent = 'Diagnostics: fanotify overflows ' +
         (snap.overflows || 0) + ' · dropped (kernel-context) ' +
         (snap.dropped_pid0 || 0) + ' · system noise (mount-root polling) ' +
         (snap.system_noise || 0) + (evText ? ' · events by mount: ' + evText : '') +
+        (arr(snap.metadata_mounts).length
+          ? ' · metadata mounts: ' + arr(snap.metadata_mounts).join(' ') : '') +
+        (mcText ? ' · metadata this window: ' + mcText : '') +
         (otherText ? ' · non-array devices: ' + otherText : '') +
         '. Disk bytes with no file row above are parity/scrub/metadata/' +
         'unattributed activity — the disk strip is the ground truth.';

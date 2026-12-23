@@ -83,7 +83,9 @@ type smbOpen struct {
 
 // smbFile matches the real smbstatus --json open_files entry:
 // {"service_path": "/mnt/user/media", "filename": "Movies/x.iso",
-//  "num_pending_deletes": 0, "opens": {"1602678/1795": {...}}}
+//
+//	"num_pending_deletes": 0, "opens": {"1602678/1795": {...}}}
+//
 // keyed in the parent map by full path. sharepath/server_id/deleted
 // are accepted too for other Samba versions.
 type smbFile struct {

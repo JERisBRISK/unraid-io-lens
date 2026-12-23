@@ -3635,5 +3635,64 @@
    "write_iops": 90,
    "util_pct": 1
   }
+ ],
+ "metadata": [
+  {
+   "time": "2026-12-22T22:44:40+00:00",
+   "type": "rename",
+   "old": "media/Movies/Example Film (2024)/example.film.2024.mkv",
+   "new": "media/Movies/Example Film (2024)/Example Film (2024).mkv",
+   "disk": "disk3",
+   "source": "shfs (share)",
+   "count": 1
+  },
+  {
+   "time": "2026-12-22T22:44:38+00:00",
+   "type": "rename",
+   "old": "sync/photos/IMG_0001.HEIC",
+   "new": "sync/photos/2026/IMG_0001.HEIC",
+   "disk": "cache",
+   "source": "shfs (share)",
+   "count": 12
+  },
+  {
+   "time": "2026-12-22T22:44:35+00:00",
+   "type": "create",
+   "path": "appdata/example-app/cache/tmpfile.tmp",
+   "disk": "cache",
+   "source": "example-app",
+   "count": 1
+  },
+  {
+   "time": "2026-12-22T22:44:31+00:00",
+   "type": "delete",
+   "path": "swap/downloads/example-archive.iso.part",
+   "disk": "cache",
+   "source": "shfs (share)",
+   "count": 1
+  },
+  {
+   "time": "2026-12-22T22:44:29+00:00",
+   "type": "rename",
+   "old": "media/TV/Harbor Lights/Season 02",
+   "new": "media/TV/Harbor Lights/Season 2",
+   "disk": "disk1",
+   "source": "mover",
+   "dir": true,
+   "count": 1
+  }
+ ],
+ "metadata_counts": {
+  "rename": 14,
+  "create": 1,
+  "delete": 1
+ },
+ "metadata_mounts": [
+  "cache",
+  "disk1",
+  "disk2",
+  "disk3",
+  "disk4",
+  "disk5"
  ]
 }

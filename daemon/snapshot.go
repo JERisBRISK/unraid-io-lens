@@ -16,19 +16,24 @@ import (
 // rates are measured, file rows are attributed by fanotify/smbstatus
 // join, event counts are coalesced activity ranking, not operations.
 type Snapshot struct {
-	Time        time.Time      `json:"time"`
-	WindowSec   float64        `json:"window_sec"`
-	Disks       []DiskRate     `json:"disks"` // disks.ini-named only (tile/strip)
-	OtherDisks  []DiskRate     `json:"other_disks,omitempty"` // diagnostics only
-	Processes   []ProcRate     `json:"processes"`
-	Reads       []*JoinedRow   `json:"reads"`
-	Writes      []*JoinedRow   `json:"writes"`
-	SMBOpen     []SMBOpenFile  `json:"smb_open,omitempty"`
-	Noise       int            `json:"system_noise"`
-	Overflows   int            `json:"overflows"`
-	DroppedPID0 int            `json:"dropped_pid0"`
-	Events      map[string]int `json:"events_by_mount"`
-	History     []HistoryPoint `json:"history,omitempty"`
+	Time       time.Time     `json:"time"`
+	WindowSec  float64       `json:"window_sec"`
+	Disks      []DiskRate    `json:"disks"`                 // disks.ini-named only (tile/strip)
+	OtherDisks []DiskRate    `json:"other_disks,omitempty"` // diagnostics only
+	Processes  []ProcRate    `json:"processes"`
+	Reads      []*JoinedRow  `json:"reads"`
+	Writes     []*JoinedRow  `json:"writes"`
+	SMBOpen    []SMBOpenFile `json:"smb_open,omitempty"`
+	// Metadata is the retained recent rename/create/delete list
+	// (newest first, capped); counts are this window's totals.
+	Metadata       []MetadataEvent `json:"metadata,omitempty"`
+	MetadataCounts map[string]int  `json:"metadata_counts,omitempty"`
+	MetadataMounts []string        `json:"metadata_mounts,omitempty"`
+	Noise          int             `json:"system_noise"`
+	Overflows      int             `json:"overflows"`
+	DroppedPID0    int             `json:"dropped_pid0"`
+	Events         map[string]int  `json:"events_by_mount"`
+	History        []HistoryPoint  `json:"history,omitempty"`
 }
 
 // HistoryPoint is one interval of per-disk rates for sparklines.
@@ -37,13 +42,21 @@ type HistoryPoint struct {
 	Disks map[string][2]float64 `json:"disks"` // name -> [read MB/s, write MB/s]
 }
 
-func buildSnapshot(agg *aggregator, prevStats map[string]DiskStat,
+func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
 	prevProc map[int32]ProcIO, elapsed float64, topN, overflows int,
 	deviceName map[string]string) Snapshot {
 
 	snap := Snapshot{
 		Time: time.Now(), WindowSec: elapsed, Overflows: overflows,
 		DroppedPID0: agg.droppedPID0, Events: agg.eventsByMount,
+	}
+	if meta != nil {
+		snap.Metadata = meta.snapshotEvents()
+		if len(meta.windowCounts) > 0 {
+			snap.MetadataCounts = meta.windowCounts
+		}
+		snap.MetadataMounts = meta.mounts
+		snap.Overflows += meta.overflows
 	}
 	if cur, err := parseDiskstats("/proc/diskstats"); err == nil {
 		snap.Disks, snap.OtherDisks = splitNamedRates(

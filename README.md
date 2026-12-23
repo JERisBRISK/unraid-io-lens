@@ -14,8 +14,9 @@ on which disk, at what rate, and where the requests are coming from
   heaviest reader and writer.
 - **Full page** under Settings → User Utilities: disk cards with
   60-minute sparklines, ranked Heaviest Reads / Heaviest Writes tables,
-  activity grouped by disk, and recent events including
-  first-touch-after-idle ("what woke disk3 at 02:14?").
+  activity grouped by disk, and a Metadata events list — renames
+  (old → new), creates, and deletes with disk and source, so bulk
+  renames stop looking like unexplained disk grinding.
 - **Main tab summary** (optional, Settings toggle) plus opt-in
   **Main tab links** beside the READS/WRITES values, jumping to the
   full page filtered to that disk.
@@ -28,7 +29,8 @@ on which disk, at what rate, and where the requests are coming from
 ## How it works
 
 A small read-only daemon fuses fanotify file events (per mount, no
-per-directory watches), `/proc/diskstats` per-device rates,
+per-directory watches; a second directory-entry group per disk/cache
+mount captures rename/create/delete), `/proc/diskstats` per-device rates,
 per-process byte counters from `/proc/<pid>/io`, and source enrichment
 (Docker/VM identity, `smbstatus --json` for SMB clients). Numbers are
 labelled Measured / Attributed / Estimated — I/O Lens would rather
