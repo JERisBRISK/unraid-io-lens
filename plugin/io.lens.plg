@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23d">
+<!ENTITY version "2026.12.23e">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23d-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23d/io.lens-2026.12.23d-x86_64-1.txz">
-<!ENTITY packageSHA256 "bbe9a2811d34fbcd8b2cab0935f4b9be81fd374284bb0d1a5bffcc708fb6b6cb">
-<!ENTITY packageMD5 "b6abad6a97faa2ebaac168127f0e62be">
+<!ENTITY package "io.lens-2026.12.23e-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23e/io.lens-2026.12.23e-x86_64-1.txz">
+<!ENTITY packageSHA256 "32b945e0ddbc1bc9343a4e6788e5937988a07689fa00d2c980d2e3a7e15c597e">
+<!ENTITY packageMD5 "daed5e3f73f67cfe4d6f8eed08587601">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,11 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23d
+### 2026.12.23e
+- Disk cards now read row-major in disk order (Parity, Disk1
+  across the top row, then Disk2, Disk3, ... Cache, Flash)
+  instead of column-major (Parity, Disk4 across the top).
+  Graph-right layout and narrow-screen stacking unchanged.
 - Fix version showing as unknown (and missing banner/tile
   version and asset cache-buster): Dynamix eval()s .page
   content, so __DIR__ pointed at the layout include dir.
