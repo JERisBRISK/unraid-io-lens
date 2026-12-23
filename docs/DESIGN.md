@@ -894,6 +894,7 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   that size represents based on the last N observed days,
   with N and average bytes/day visible. Estimates update as
   the rolling average changes and must be labelled estimates,
-  not guarantees. Depth options are 1, 3, and 7 days (Jer,
-  2026-12-23); with the feature off, the default remains
-  60 minutes in RAM only.
+  not guarantees. Depth is a stepped slider: 1, 2, 4, 8,
+  12, and 24 hours, then 3 and 7 days (Jer, 2026-12-23).
+  With the feature off, the default remains 60 minutes in
+  RAM only; enabling it defaults to 24 hours.
