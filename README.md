@@ -12,7 +12,7 @@ TEST-NET client address, and media/sync/backups shares — not a real
 server.*
 
 > Status: first public release published
-> ([v2026.12.23b](https://github.com/JERisBRISK/unraid-io-lens/releases/tag/v2026.12.23b));
+> ([v2026.12.23y](https://github.com/JERisBRISK/unraid-io-lens/releases/tag/v2026.12.23y));
 > not yet listed in Community Applications. Manual install below works
 > today.
 
@@ -41,16 +41,26 @@ async writes produce no accessor event:
   live summary line naming the busiest disk, and the top 4 heaviest
   files. Idle disks collapse out of the way instead of churning rows.
 - **Full page** under Settings → User Utilities → I/O Lens:
-  - Disk cards beside a large graph of the selected disk — time × IOPS
-    (MB/s toggle), 60 minutes of history, click a card to switch disks,
-    hover any point to see which files were active at that moment.
+  - Disk cards beside a large graph — time × IOPS (MB/s toggle),
+    60 minutes of history. Click a card to graph one disk,
+    ctrl/cmd+click to toggle disks, or shift+click to select a range.
+    Additional disks get complementary hue-shifted variants of your
+    read/write colors, matched in the grouped per-disk legend, card
+    sparklines, and file dots; disks with no attributed files at the
+    shown point are omitted from the legend. Graph types: jagged
+    lines, smoothed lines, stacked bars, and stacked area. Stacked
+    bars use fixed absolute-time bins, so closed bars do not change
+    height as new data arrives. Hover any point to see which files
+    were active at that moment.
   - **Heaviest Reads / Heaviest Writes**: the files generating the most
     attributed file events, with share-relative path (full path on
     hover), disk, and source.
   - Activity grouped **by disk**, a **Metadata events** list (renames
-    with old and new name in separate sortable columns, creates,
-    deletes, with disk and source), a **Processes**
-    table, and **SMB open files** (client, user, share per open file).
+    with old and new name in separate columns, creates, deletes, with
+    disk and source), a **Processes** table, and **SMB open files**
+    (client, user, share per open file). Every table header is
+    sortable; click again to invert, and each table's sort column and
+    direction persist in flash config.
   - **Mover copies are named** where possible, by pairing the source
     and `.partial` destination from shfs open file descriptors — Mover's
     server-side copy generates almost no file events of its own. When a
@@ -64,13 +74,18 @@ async writes produce no accessor event:
   links beside each disk's READS/WRITES values that jump to the full
   page filtered to that disk. This is the one feature that injects into
   a stock Unraid page, which is why it is opt-in.
-- **Pause and click-to-copy** everywhere: one View refresh rate (pause =
-  0) governs the tile, Main summary, and full page; click a cell, row,
-  or table to copy it for sharing in a support post.
+- **Pause and click-to-copy** everywhere: pausing captures the
+  on-screen snapshot, and the tile, Main summary, and full page all
+  render that same frozen data, including after navigating away and
+  back, while the daemon keeps collecting. Resume jumps to the
+  latest. Click a cell, row, or table to copy it for sharing in a
+  support post.
 Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is data going down onto it.
 
 - **Color presets and custom colors** for read/write accents, stored in
-  plugin config on flash.
+  plugin config on flash. Save As stores your own named presets
+  beside the built-ins; Delete removes a saved preset and keeps its
+  colors as Custom.
 - **Settings data readout and file viewer**: exact paths and sizes for
   the plugin's own four files (state, config, log, pidfile), a read-only
   viewer for those four files only (fixed whitelist, CSRF-protected,
@@ -119,10 +134,12 @@ Privacy and safety properties, by design:
 - **Sleeping disks stay asleep.** The daemon never opens, stats, or
   lists files on the array — it only receives events for activity that
   is already happening.
-- The daemon's only write actions are its own state/log/pid files. The
-  one control the UI exposes over it is an explicit, CSRF-gated
-  restart from Settings to apply a collection-interval change
-  (1/2/5/10 s), plus the data Purge described above.
+- The daemon's only write actions are its own state/log/pid files.
+  Settings exposes explicit, CSRF-gated Start, Stop, and Restart
+  controls for it (Stop asks for confirmation first, since monitoring
+  ceases until it is started again), a restart prompt when the
+  collection interval (1/2/5/10 s) changes, plus the data Purge
+  described above.
 
 ## Requirements
 
@@ -182,13 +199,16 @@ Everything lives on the I/O Lens page under Settings → User Utilities,
 and preferences persist in `/boot/config/plugins/io.lens/io.lens.cfg`
 on flash, so they survive reboots and plugin updates:
 
-- **View refresh rate** — one setting (including pause) for the tile,
-  Main summary, and full page.
+- **View refresh rate** — one setting for the tile, Main summary, and
+  full page; Pause freezes the same snapshot across all three.
 - **Daemon collection interval** — 1/2/5/10 s; changing it offers a
   "Restart daemon now" button, since the daemon reads it at startup.
 - **Main tab summary** toggle (default on) and **Main tab
   READS/WRITES links** opt-in (default off).
-- **Read/write colors** — presets or custom RGB.
+- **Read/write colors** — built-in presets, custom RGB, and your own
+  saved presets via Save As.
+- **Graph type** (jagged/smoothed lines, stacked bars, stacked area)
+  and **table sort** column/direction per table.
 - **File viewer** preferences (wrap, auto-refresh, open/closed, last
   viewed file).
 
