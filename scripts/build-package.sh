@@ -100,6 +100,11 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Section headers: clicking anywhere on a full-page section
+  header (icon, title, or chevron) expands/collapses it,
+  with the same persisted open/closed state. Support at the
+  bottom is always open (no toggle) and its paragraph wraps
+  naturally to the page width.
 - P1 readiness: many-disk dashboard tile wraps LED cells and
   collapses above 12 disks behind a +N aggregate expand
   button; full-page disk cards scroll in their own box and
@@ -138,9 +143,10 @@ by default.
   2s interval) short of the edge. Stacked bars keep stable
   epoch bins with the current partial bin at the right, and
   the range label names the bin width.
-- Full-page section headers are collapsible: chevron button
-  with aria-expanded on every section (Settings through
-  Support), open/closed persisted in flash config
+- Full-page section headers are collapsible: whole header
+  row is a button with aria-expanded on every section
+  (Settings through Diagnostics; Support always open),
+  open/closed persisted in flash config
   (section_states, whitelist-validated), and anchor deep
   links auto-open their target section.
 - Disk graph lines no longer run over the Y axis labels:

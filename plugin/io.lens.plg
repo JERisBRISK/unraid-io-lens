@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.24c">
+<!ENTITY version "2026.12.24d">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.24c-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.24c/io.lens-2026.12.24c-x86_64-1.txz">
-<!ENTITY packageSHA256 "2c8639ac059b99d9e89fe88207b38725c8d0fee82cdf8215bf761559eb8cc327">
-<!ENTITY packageMD5 "2cee5a154051ae3805c7b3abfb1a4ba2">
+<!ENTITY package "io.lens-2026.12.24d-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.24d/io.lens-2026.12.24d-x86_64-1.txz">
+<!ENTITY packageSHA256 "61dd2e1abf2f4018725835edf2d46175af66e9fc15377ab47e69bd2f188b15e3">
+<!ENTITY packageMD5 "ddbdeba10f5d26f701727995a0f0c5cf">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -28,7 +28,12 @@ Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.24c
+### 2026.12.24d
+- Section headers: clicking anywhere on a full-page section
+  header (icon, title, or chevron) expands/collapses it,
+  with the same persisted open/closed state. Support at the
+  bottom is always open (no toggle) and its paragraph wraps
+  naturally to the page width.
 - P1 readiness: many-disk dashboard tile wraps LED cells and
   collapses above 12 disks behind a +N aggregate expand
   button; full-page disk cards scroll in their own box and
@@ -67,9 +72,10 @@ by default.
   2s interval) short of the edge. Stacked bars keep stable
   epoch bins with the current partial bin at the right, and
   the range label names the bin width.
-- Full-page section headers are collapsible: chevron button
-  with aria-expanded on every section (Settings through
-  Support), open/closed persisted in flash config
+- Full-page section headers are collapsible: whole header
+  row is a button with aria-expanded on every section
+  (Settings through Diagnostics; Support always open),
+  open/closed persisted in flash config
   (section_states, whitelist-validated), and anchor deep
   links auto-open their target section.
 - Disk graph lines no longer run over the Y axis labels:

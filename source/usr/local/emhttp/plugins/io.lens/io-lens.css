@@ -582,7 +582,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-section-h { display: flex; align-items: center; gap: 8px; }
 .iolens .iol-section-icon { display: inline-flex; flex: none; }
 .iolens .iol-section-icon svg { width: 30px; height: 30px; display: block; }
-.iolens .iol-support-body { opacity: .85; font-size: 13px; margin: 4px 0 0; max-width: 72ch; }
+.iolens .iol-support-body { opacity: .85; font-size: 13px; margin: 4px 0 0; }
 .iolens .iol-pause-bar { margin: 14px 0 2px; }
 /* Each Read/Write color group wraps as one unit on narrow
    screens: label + picker + hex never split across lines. */
@@ -638,11 +638,18 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   min-width: 0; }
 .iolens .iol-dialog-stop { border-color: #e03131; }
 
-.iolens .iol-section-toggle { margin-left: auto; min-width: 32px; width: 32px;
-  height: 32px; padding: 0; margin-top: 0; margin-bottom: 0;
-  background: transparent; border: 1px solid var(--iol-border, #555);
-  border-radius: 4px; color: inherit; font-size: 16px; line-height: 1;
-  letter-spacing: 0; text-transform: none; cursor: pointer; flex: none; }
+.iolens .iol-section-toggle { display: flex; align-items: center;
+  gap: 8px; width: 100%; min-width: 0; min-height: 32px;
+  padding: 0; margin: 0; background: transparent; border: 0;
+  border-radius: 4px; color: inherit; font: inherit;
+  letter-spacing: inherit; text-transform: none; text-align: left;
+  cursor: pointer; }
+.iolens .iol-section-title { min-width: 0; }
+.iolens .iol-section-chevron { margin-left: auto; flex: none;
+  min-width: 32px; height: 32px; display: inline-flex;
+  align-items: center; justify-content: center;
+  border: 1px solid var(--iol-border, #555); border-radius: 4px;
+  font-size: 16px; line-height: 1; }
 .iolens .iol-section-toggle:focus-visible { outline: 2px solid currentColor;
   outline-offset: 2px; }
 

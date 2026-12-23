@@ -1358,10 +1358,11 @@
       cancelBtn.focus();
     }
 
-    /* Collapsible sections (Jer P1): chevron button in every
-       full-page header, aria-expanded, keyboard native via
-       <button>, open/closed persisted in flash config
-       section_states. Deep-link anchors auto-open their target
+    /* Collapsible sections (Jer P1): the whole header row
+       (icon + title + chevron) is one native <button> with
+       aria-expanded; open/closed persisted in flash config
+       section_states. Support is always open (no toggle).
+       Deep-link anchors auto-open their target
        (applySectionStates + hash handling) without rewriting
        the saved preference. */
     var sectionStates = {};
@@ -1371,13 +1372,17 @@
       if (!rec) return;
       var closed = sectionStates[id] === 'closed';
       rec.btn.setAttribute('aria-expanded', closed ? 'false' : 'true');
-      rec.btn.textContent = closed ? '▸' : '▾';
+      rec.btn.setAttribute('aria-label',
+        (closed ? 'Expand ' : 'Collapse ') + rec.title);
+      rec.chevron.textContent = closed ? '▸' : '▾';
       rec.btn.title = (closed ? 'Expand ' : 'Collapse ') + rec.title;
       if (rec.prov) rec.prov.style.display = closed ? 'none' : '';
       rec.holder.style.display = closed ? 'none' : '';
     }
     function saveSectionStates() {
-      var value = Object.keys(sectionStates).sort().map(function (k) {
+      var value = Object.keys(sectionStates).filter(function (k) {
+        return !!sectionEls[k];
+      }).sort().map(function (k) {
         return k + ':' + sectionStates[k];
       }).join(';');
       postConfig({ section_states: value }).catch(function () {
@@ -1402,23 +1407,31 @@
         paintSection(hash);
       }
     });
-    function section(title, prov, id, iconSvg) {
+    function section(title, prov, id, iconSvg, collapsible) {
       var h = el('h3', iconSvg ? 'iol-section-h' : '');
-      if (iconSvg) {
-        var ic = el('span', 'iol-section-icon');
-        ic.innerHTML = iconSvg;
-        h.appendChild(ic);
-      }
-      h.appendChild(document.createTextNode(title));
       if (id) h.id = id;
       var btn = null;
-      if (id) {
-        btn = el('button', 'iol-section-toggle', '▾');
+      var chevron = null;
+      var head = h;
+      if (id && collapsible !== false) {
+        btn = el('button', 'iol-section-toggle');
         btn.type = 'button';
         btn.setAttribute('aria-expanded', 'true');
         btn.setAttribute('aria-controls', id + '-body');
         btn.setAttribute('aria-label', 'Collapse ' + title);
         h.appendChild(btn);
+        head = btn;
+      }
+      if (iconSvg) {
+        var ic = el('span', 'iol-section-icon');
+        ic.innerHTML = iconSvg;
+        head.appendChild(ic);
+      }
+      head.appendChild(el('span', 'iol-section-title', title));
+      if (btn) {
+        chevron = el('span', 'iol-section-chevron', '▾');
+        chevron.setAttribute('aria-hidden', 'true');
+        btn.appendChild(chevron);
       }
       root.appendChild(h);
       var provEl = prov ? el('p', 'iol-prov', prov) : null;
@@ -1427,14 +1440,11 @@
       if (id) holder.id = id + '-body';
       root.appendChild(holder);
       if (id && btn) {
-        sectionEls[id] = { btn: btn, prov: provEl, holder: holder,
-                           title: title };
+        sectionEls[id] = { btn: btn, chevron: chevron, prov: provEl,
+                           holder: holder, title: title };
         btn.addEventListener('click', function () {
           sectionStates[id] =
             sectionStates[id] === 'closed' ? 'open' : 'closed';
-          btn.setAttribute('aria-label',
-            (sectionStates[id] === 'closed' ? 'Expand ' : 'Collapse ') +
-            title);
           paintSection(id);
           saveSectionStates();
         });
@@ -1537,7 +1547,7 @@
       '<path d="M6 36 V52 M14 36 V50"/></svg>';
     var supportHolder = section('Support',
       'I/O Lens is free and open source, entirely optional to ' +
-      'support, and nothing is gated.', 'iol-support', supportIcon);
+      'support, and nothing is gated.', 'iol-support', supportIcon, false);
     var supportP = el('p', 'iol-support-body');
     supportP.appendChild(document.createTextNode(
       'If it helped you find what was grinding your disks, ' +
