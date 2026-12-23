@@ -355,6 +355,13 @@
   ];
 
   /* ---------- sparkline ---------- */
+  /* Fluid width: the viewBox is a fixed coordinate space, CSS sizes
+     the svg to 100% of the card's inner width, and
+     preserveAspectRatio="none" stretches the history across the full
+     width at any card size / window resize with no redraw. Vector
+     rendering keeps it crisp at any devicePixelRatio;
+     vector-effect="non-scaling-stroke" (below) keeps the line weight
+     uniform despite the horizontal stretch. */
   function sparkline(history, diskName) {
     var W = 140, H = 30;
     var pts = arr(history).map(function (h) {
@@ -362,8 +369,9 @@
       return d ? [d[0] || 0, d[1] || 0] : [0, 0];
     });
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('width', W); svg.setAttribute('height', H);
+    svg.setAttribute('width', '100%'); svg.setAttribute('height', H);
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('preserveAspectRatio', 'none');
     if (pts.length < 2) return svg;
     var max = 1;
     pts.forEach(function (p) { max = Math.max(max, p[0], p[1]); });
@@ -372,6 +380,7 @@
       line.setAttribute('fill', 'none');
       line.setAttribute('stroke', series === 0 ? colors.read : colors.write);
       line.setAttribute('stroke-width', '1.5');
+      line.setAttribute('vector-effect', 'non-scaling-stroke');
       line.setAttribute('points', pts.map(function (p, i) {
         var x = (i / (pts.length - 1)) * (W - 2) + 1;
         var y = H - 2 - (p[series] / max) * (H - 4);
