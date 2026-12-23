@@ -918,3 +918,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   top-level pool directories or top-level pool files, so
   Mover cannot carry retained history onto array disks.
   Verify the chosen name does not collide with a share.
+  Retained-history usage meter in the management callout,
+  using the same disk-card iconography/colors as the
+  dashboard: actual retained bytes filled against configured
+  maximum, guaranteed-minimum marker on the same bar, and
+  labels for actual/minimum/maximum, retained span, and
+  pressure state, so low/high watermarks are visible at a
+  glance.
