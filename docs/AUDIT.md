@@ -71,6 +71,7 @@ shouldn't accept.
 | Second fanotify group `FAN_REPORT_DFID_NAME_TARGET`, marks `FAN_RENAME\|CREATE\|DELETE` on disk/cache mounts only (never shfs) | metadata.go | (b) | Observation only, no permission events. Mounts refusing fid marks are skipped fail-silent. Bounded: 50 retained events, 512-entry fid cache. |
 | `open_by_handle_at(O_PATH)` on parent-directory handles + `/proc/self/fd` readlink, then close | metadata.go | (b) | Path resolution only; O_PATH cannot read contents. Never opens/stats/lists the renamed/created/deleted file itself. |
 | Read `/proc/mounts`, `/proc/diskstats`, `/proc/<pid>/comm`, `cmdline`, `io` | disks.go, proc.go | (b) | RAM filesystems only. `io` read only for pids fanotify reported. |
+| Scan `/proc/*/comm`+`cmdline` for Mover/shfs; `Readlink` shfs `/proc/<pid>/fd/*` + read `fdinfo` flags, once per window only while Mover runs | mover.go | (b) | Names in-flight Mover copies from shfs open fds (.partial dest pairing). Readlink only — never opens/stats/lists the files; sleeping disks not woken. Bounded: shfs pids only, 8192 fd scan cap, 16 files. |
 | Read `/var/local/emhttp/disks.ini` | disks.go | (b) | RAM; disk naming/spundown flags. |
 | Exec `smbstatus --json` (absolute path, fixed argv, no shell, 3s timeout) | smb.go | (b) | Read-only Samba query. |
 | `MkdirAll` state dir, `CreateTemp` + `Rename` state JSON, `Remove` temp on error | snapshot.go | (a) | Path confined by `validateStatePath` to plugin RAM dir or `/tmp`. Atomic replace of our own state file only. |

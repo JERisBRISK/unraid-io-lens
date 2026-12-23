@@ -14,10 +14,14 @@ on which disk, at what rate, and where the requests are coming from
   heaviest reader and writer.
 - **Full page** under Settings → User Utilities: disk cards (two columns) beside a large
   expanded graph of the selected disk — time × IOPS (MB/s toggle),
-  60-minute history, click a card to switch — plus ranked Heaviest Reads / Heaviest Writes tables,
+  60-minute history, click a card to switch, hover to see which
+  files were active at that moment — plus ranked Heaviest Reads / Heaviest Writes tables,
   activity grouped by disk, and a Metadata events list — renames
   (old → new), creates, and deletes with disk and source, so bulk
-  renames stop looking like unexplained disk grinding.
+  renames stop looking like unexplained disk grinding. Mover
+  copies are named too (from shfs open fds — Mover's server-side
+  copy generates almost no file events), with an honest gap label
+  when a copy can't be named.
 - **Main tab summary** (optional, Settings toggle) plus opt-in
   **Main tab links** beside the READS/WRITES values, jumping to the
   full page filtered to that disk.

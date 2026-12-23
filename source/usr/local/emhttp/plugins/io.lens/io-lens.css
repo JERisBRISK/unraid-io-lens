@@ -245,3 +245,23 @@ a.iolens-main-link:hover { opacity: 1; }
   border: 1px solid #e03131; border-radius: 4px; font-weight: 600; }
 .iolens .iol-daemon-status { font-variant-numeric: tabular-nums; }
 .iolens-tile .iol-tile-error { opacity: .95; font-weight: 600; }
+
+.iolens .iol-mover-banner { padding: 8px 10px; margin: 8px 0;
+  border: 1px solid var(--iol-border); border-radius: 4px; }
+.iolens .iol-graph-main { display: flex; gap: 12px; align-items: flex-start; }
+.iolens .iol-graph-main .iol-graph-box { flex: 1 1 auto; min-width: 0; }
+.iolens .iol-graph-files { flex: 0 0 260px; min-width: 0;
+  border-left: 1px solid var(--iol-border); padding-left: 12px; }
+.iolens .iol-graph-files-head { font-weight: 700; font-size: 12px;
+  margin-bottom: 6px; }
+.iolens .iol-graph-files-empty { opacity: .65; font-size: 12px; }
+.iolens .iol-graph-file { margin-bottom: 8px; font-size: 12px; }
+.iolens .iol-graph-file-name { margin-left: 6px; word-break: break-all; }
+.iolens .iol-graph-file-meta { opacity: .7; font-size: 11px;
+  margin: 2px 0 0 26px; }
+@media (max-width: 900px) {
+  .iolens .iol-graph-main { flex-direction: column; }
+  .iolens .iol-graph-files { flex: none; width: 100%;
+    border-left: none; border-top: 1px solid var(--iol-border);
+    padding: 8px 0 0; }
+}

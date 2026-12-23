@@ -328,6 +328,16 @@ func report(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
 		fmt.Printf("-- system noise: %d mount-root touches (emhttpd/shfs polling)\n", noise)
 	}
 	printMetadata(meta, topN)
+	if mover := detectMover(); mover != nil {
+		applyMoverRate(mover, shfsBlockWrite(rates))
+		if len(mover.Files) == 0 {
+			fmt.Printf("-- mover active, file unnamed (shfs server-side copy, block write %.1f MB/s)\n", mover.RateMBs)
+		}
+		for _, f := range mover.Files {
+			fmt.Printf("-- mover copy %s -> %s %s (shfs block write %.1f MB/s, process-level)\n",
+				f.From, f.To, f.Rel, f.RateMBs)
+		}
+	}
 }
 
 // printMetadata shows recent rename/create/delete events (retained

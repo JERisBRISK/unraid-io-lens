@@ -477,3 +477,33 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   padding, #1 bold only (iol-tile-top), sorted ev/s desc. Main
   summary shares initTile, fixed with it. Preview harness now
   reproduces the Dynamix leak rule as a regression fixture.
+- Mover naming + graph hover file legend (2026.12.22t, Jer):
+  Mover copies were invisible in file rows — /usr/libexec/unraid/
+  move asks shfs over a socket, shfs server-side copies in-kernel,
+  ~a dozen fanotify events/window vs 750-990 SMB. Probe live
+  2026-12-22: shfs holds named fds — read fd on source mount
+  (/mnt/cache/<share>/<path>, flags 0100000) + write fd on dest
+  mount with .partial suffix (/mnt/disk5/<share>/<path>.partial,
+  0100001), same share-relative path, stable across samples.
+  Daemon samples shfs fd readlinks + fdinfo access mode once per
+  window only while Mover runs (comm move + cmdline unraid/move),
+  pairs .partial dest with same-rel source on another mount
+  (unpaired .partial still names the file), bounded scan/list,
+  readlink only — never opens/stats/lists the files. Snapshot
+  additive `mover` {active, files[{rel,share,from,to,rate_mbs}],
+  gap_mbs, rate_mbs}; rate is shfs process block-write, labelled
+  process-level, never per-file invented. Fallback gap label:
+  active but unnamed + block write >1 MB/s -> "Mover (shfs
+  server-side copy) ~X MB/s — file unnamed". UI: full-page banner,
+  Heaviest writes + By disk row (events —), tile/Main top-4 row
+  (~MB/s instead of ev/s, deduped vs fanotify rows). Live scratch
+  daemon validated naming against the running Mover.
+  Graph legend: history points carry bounded top files per disk
+  (top 2 read + top 2 write joined rows + named Mover copies;
+  rel/source/dir/evs, Mover rate; paths capped 200 runes in
+  history only; typical active point ~0.8 KB, ~1.4 MB over the
+  1800-point ring). Hover crosshair updates a right-side legend
+  panel beside the chart (260px; below chart under 900px) listing
+  that disk's files at the hovered point with R/W badge, source,
+  ev/s; defaults to latest point, hover preserved across polls
+  by time, mouseleave returns to latest, pause holds as before.

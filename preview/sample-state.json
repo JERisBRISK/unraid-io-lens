@@ -356,6 +356,22 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 710
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -426,6 +442,22 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 706
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -498,6 +530,22 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 702
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -568,6 +616,22 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 698
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -640,6 +704,22 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 694
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -710,6 +790,22 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 690
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -782,6 +878,22 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 686
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -852,6 +964,22 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 682
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -924,6 +1052,22 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 678
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -994,6 +1138,22 @@
     "flash": [
      0.8,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 674
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -1066,6 +1226,22 @@
      0.8,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 670
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -1136,6 +1312,22 @@
     "flash": [
      0.8,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 666
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -1208,6 +1400,22 @@
      0.8,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 662
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -1278,6 +1486,22 @@
     "flash": [
      0.8,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 658
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -1350,6 +1574,22 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 654
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -1420,6 +1660,22 @@
     "flash": [
      0.4,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 650
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -1492,6 +1748,22 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 646
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -1562,6 +1834,22 @@
     "flash": [
      0.4,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 642
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -1634,6 +1922,22 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 638
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -1704,6 +2008,22 @@
     "flash": [
      0.4,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 634
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -1776,6 +2096,22 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 630
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -1846,6 +2182,22 @@
     "flash": [
      0.4,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 626
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -1918,6 +2270,22 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 622
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -1988,6 +2356,22 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 618
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -2060,6 +2444,22 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 614
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -2130,6 +2530,22 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 610
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -2202,6 +2618,22 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 606
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -2272,6 +2704,22 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 602
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -2344,6 +2792,22 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 598
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ]
    }
   },
   {
@@ -2414,6 +2878,22 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 594
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
     ]
    }
   },
@@ -2486,6 +2966,30 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 590
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -2556,6 +3060,30 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 586
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -2628,6 +3156,30 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 582
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -2698,6 +3250,30 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 578
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -2770,6 +3346,30 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 574
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -2840,6 +3440,30 @@
     "flash": [
      0.4,
      0.4
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 570
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -2912,6 +3536,30 @@
      0.4,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 566
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -2982,6 +3630,30 @@
     "flash": [
      0.4,
      0.4
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 562
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -3054,6 +3726,30 @@
      0.4,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 558
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -3124,6 +3820,30 @@
     "flash": [
      0.4,
      0.4
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 554
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -3196,6 +3916,30 @@
      0.4,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 550
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -3266,6 +4010,30 @@
     "flash": [
      0.4,
      0.4
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 546
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -3338,6 +4106,30 @@
      0.4,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 542
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -3408,6 +4200,30 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 538
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -3480,6 +4296,30 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk3": [
+     {
+      "rel": "media/Movies/The Longest Winter (2024)/movie.mkv",
+      "source": "plex (docker)",
+      "dir": "read",
+      "evs": 534
+     },
+     {
+      "rel": "isos/windows-11-24h2.iso",
+      "source": "vm: win11",
+      "dir": "read",
+      "evs": 50
+     }
+    ],
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -3550,6 +4390,16 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -3622,6 +4472,16 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -3692,6 +4552,16 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -3764,6 +4634,16 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -3834,6 +4714,16 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -3906,6 +4796,16 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -3976,6 +4876,16 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -4048,6 +4958,16 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -4118,6 +5038,16 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -4190,6 +5120,16 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -4260,6 +5200,16 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -4332,6 +5282,16 @@
      0.8,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -4402,6 +5362,16 @@
     "flash": [
      0.8,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -4474,6 +5444,16 @@
      0.4,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ]
    }
   },
   {
@@ -4544,6 +5524,16 @@
     "flash": [
      0.4,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
     ]
    }
   },
@@ -4616,6 +5606,32 @@
      0.4,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -4686,6 +5702,32 @@
     "flash": [
      0.4,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -4758,6 +5800,32 @@
      0.4,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -4828,6 +5896,32 @@
     "flash": [
      0.4,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -4900,6 +5994,32 @@
      0.4,
      0.4
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -4970,6 +6090,32 @@
     "flash": [
      0.4,
      0.4
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -5042,6 +6188,32 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -5112,6 +6284,32 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -5184,6 +6382,32 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -5254,6 +6478,32 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -5326,6 +6576,32 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -5396,6 +6672,32 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -5468,6 +6770,32 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -5538,6 +6866,32 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -5610,6 +6964,32 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk1": [
+     {
+      "rel": "media/TV/Harbor Lights/Season 02/episode-04.mkv",
+      "source": "SMB 192.0.2.50 (exampleuser)",
+      "dir": "read",
+      "evs": 440
+     }
+    ],
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -5680,6 +7060,24 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -5752,6 +7150,24 @@
      0.0,
      0.0
     ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -5822,6 +7238,24 @@
     "flash": [
      0.0,
      0.0
+    ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -5894,6 +7328,24 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -5964,6 +7416,24 @@
     "flash": [
      0.4,
      0.0
+    ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -6036,6 +7506,24 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -6106,6 +7594,24 @@
     "flash": [
      0.4,
      0.0
+    ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -6178,6 +7684,24 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -6248,6 +7772,24 @@
     "flash": [
      0.4,
      0.0
+    ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -6320,6 +7862,24 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -6390,6 +7950,24 @@
     "flash": [
      0.4,
      0.0
+    ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -6462,6 +8040,24 @@
      0.4,
      0.0
     ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -6532,6 +8128,24 @@
     "flash": [
      0.8,
      0.0
+    ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   },
@@ -6604,6 +8218,24 @@
      0.8,
      0.0
     ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
+    ]
    }
   },
   {
@@ -6674,6 +8306,24 @@
     "flash": [
      0.8,
      0.0
+    ]
+   },
+   "files": {
+    "disk5": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
+    ],
+    "cache": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover (shfs copy)",
+      "dir": "read",
+      "rate_mbs": 79.2
+     }
     ]
    }
   }
@@ -6754,5 +8404,18 @@
   "disk3",
   "disk4",
   "disk5"
- ]
+ ],
+ "mover": {
+  "active": true,
+  "rate_mbs": 79.2,
+  "files": [
+   {
+    "rel": "media/Movies/Example Feature (2025)/feature.iso",
+    "share": "media",
+    "from": "cache",
+    "to": "disk5",
+    "rate_mbs": 79.2
+   }
+  ]
+ }
 }

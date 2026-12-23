@@ -29,6 +29,9 @@ type Snapshot struct {
 	Metadata       []MetadataEvent `json:"metadata,omitempty"`
 	MetadataCounts map[string]int  `json:"metadata_counts,omitempty"`
 	MetadataMounts []string        `json:"metadata_mounts,omitempty"`
+	// Mover is present only while Unraid Mover runs: files named
+	// from shfs open fds, or a gap rate when unnamed (mover.go).
+	Mover *MoverState `json:"mover,omitempty"`
 	Noise          int             `json:"system_noise"`
 	Overflows      int             `json:"overflows"`
 	DroppedPID0    int             `json:"dropped_pid0"`
@@ -43,6 +46,22 @@ type HistoryPoint struct {
 	Time  time.Time             `json:"time"`
 	Disks map[string][2]float64 `json:"disks"` // name -> [read MB/s, write MB/s]
 	IOPS  map[string][2]float64 `json:"iops,omitempty"` // name -> [read IOPS, write IOPS]
+	// Files is the bounded top-files-per-disk at this point (top 2
+	// reads + top 2 writes per disk with attributed rows, plus any
+	// named Mover copy) for the graph hover legend (2026.12.22t).
+	// Only disks with rows appear. At 1800 points a typical active
+	// point (2 disks x 4 files) adds ~0.8 KB, ~1.4 MB worst-typical
+	// over the full ring; paths capped at 200 runes in history only.
+	Files map[string][]HistoryFile `json:"files,omitempty"`
+}
+
+// HistoryFile is one attributed file at a history point.
+type HistoryFile struct {
+	Rel     string  `json:"rel"`
+	Source  string  `json:"source,omitempty"`
+	Dir     string  `json:"dir"` // "read" | "write"
+	Evs     float64 `json:"evs,omitempty"`
+	RateMBs float64 `json:"rate_mbs,omitempty"` // Mover process-level only
 }
 
 func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
@@ -83,6 +102,10 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 	if st, err := fetchSMBStatus(); err == nil {
 		snap.SMBOpen = st.Open
 		enrichWithSMB(rows, st)
+	}
+	if mover := detectMover(); mover != nil {
+		applyMoverRate(mover, shfsBlockWrite(snap.Processes))
+		snap.Mover = mover
 	}
 	snap.Reads = topRows(rows, topN, func(r *JoinedRow) int { return r.Reads })
 	snap.Writes = topRows(rows, topN, func(r *JoinedRow) int { return r.Writes })
@@ -142,5 +165,77 @@ func historyPoint(snap Snapshot) HistoryPoint {
 		hp.Disks[d.Device] = [2]float64{d.ReadMBs, d.WriteMBs}
 		hp.IOPS[d.Device] = [2]float64{d.ReadIOPS, d.WriteIOPS}
 	}
+	hp.Files = historyFiles(snap)
 	return hp
+}
+
+func capRel(rel string) string {
+	r := []rune(rel)
+	if len(r) > 200 {
+		return string(r[:199]) + "…"
+	}
+	return rel
+}
+
+// historyFiles picks top 2 read + top 2 write rows per disk (rows
+// arrive ranked) plus named Mover copies on their from/to disks.
+func historyFiles(snap Snapshot) map[string][]HistoryFile {
+	win := snap.WindowSec
+	if win <= 0 {
+		win = 2
+	}
+	out := make(map[string][]HistoryFile)
+	counts := make(map[string]int) // disk|dir -> kept
+	add := func(rows []*JoinedRow, dir string) {
+		for _, r := range rows {
+			events := r.Reads
+			if dir == "write" {
+				events = r.Writes
+			}
+			for _, disk := range r.Disks {
+				key := disk + "|" + dir
+				if counts[key] >= 2 {
+					continue
+				}
+				counts[key]++
+				out[disk] = append(out[disk], HistoryFile{
+					Rel: capRel(r.Rel), Dir: dir,
+					Source: strings.Join(r.Sources, ", "),
+					Evs:    float64(events) / win,
+				})
+			}
+		}
+	}
+	add(snap.Reads, "read")
+	add(snap.Writes, "write")
+	if snap.Mover != nil {
+		for _, f := range snap.Mover.Files {
+			hf := HistoryFile{Rel: capRel(f.Rel),
+				Source: "Mover (shfs copy)", RateMBs: f.RateMBs}
+			if f.From != "" {
+				r := hf
+				r.Dir = "read"
+				out[f.From] = append(out[f.From], r)
+			}
+			w := hf
+			w.Dir = "write"
+			out[f.To] = append(out[f.To], w)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// shfsBlockWrite is the measured shfs block-write rate (process
+// level; can include non-Mover writes, labelled as such in the UI).
+func shfsBlockWrite(procs []ProcRate) float64 {
+	var rate float64
+	for _, p := range procs {
+		if p.Comm == "shfs" && p.BlockWriteMBs > rate {
+			rate = p.BlockWriteMBs
+		}
+	}
+	return rate
 }

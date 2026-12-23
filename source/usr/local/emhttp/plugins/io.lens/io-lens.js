@@ -303,9 +303,11 @@
       { label: 'Disk(s)', value: function (r) { return arr(r.disks).join(', ') || '—'; } },
       { label: 'Source', value: function (r) { return arr(r.sources).join(', ') || '—'; } },
       { label: dir === 'read' ? 'Read events' : 'Write events', num: true,
-        value: function (r) { return String(dir === 'read' ? r.reads : r.writes); } },
+        value: function (r) { return r.mover ? '—'
+          : String(dir === 'read' ? r.reads : r.writes); } },
       { label: 'Other dir', num: true,
-        value: function (r) { return String(dir === 'read' ? r.writes : r.reads); } },
+        value: function (r) { return r.mover ? '—'
+          : String(dir === 'read' ? r.writes : r.reads); } },
       { label: 'Last seen', num: true,
         value: function (r) {
           return r.last_seen ? fmtTime(new Date(r.last_seen)) : '—';
@@ -353,6 +355,40 @@
     { label: 'Access', value: function (f) { return f.access || '—'; } },
     { label: 'PID', num: true, value: function (f) { return String(f.pid); } }
   ];
+
+  /* Mover (2026.12.22t): shfs server-side copy generates almost
+     no fanotify events, so the daemon names in-flight copies from
+     shfs open fds (snap.mover.files) or reports a gap rate when
+     active-but-unnamed. Rate is shfs process-level block write,
+     labelled as such — never an invented per-file rate. */
+  function moverRows(snap) {
+    var m = snap && snap.mover;
+    if (!m || !m.active) return [];
+    return arr(m.files).map(function (f) {
+      return { rel: f.rel, share: f.share, disks: [f.to],
+        sources: ['Mover (shfs copy)'], reads: 0, writes: 0,
+        dir: false, mover: true, moverFrom: f.from || '',
+        moverRate: f.rate_mbs || m.rate_mbs || 0,
+        last_seen: snap.time };
+    });
+  }
+  function moverText(snap) {
+    var m = snap && snap.mover;
+    if (!m || !m.active) return '';
+    var rows = moverRows(snap);
+    if (rows.length) {
+      return 'Mover (shfs copy): ' + rows.map(function (r) {
+        return shortPath(r.rel) + ' ' +
+          (r.moverFrom ? r.moverFrom + ' → ' : '→ ') + r.disks[0];
+      }).join('; ') + ' · shfs block write ~' +
+        fmtMBs(m.rate_mbs || 0) + ' MB/s (process-level)';
+    }
+    if (m.gap_mbs > 0) {
+      return 'Mover (shfs server-side copy) ~' + fmtMBs(m.gap_mbs) +
+        ' MB/s — file unnamed (no open-fd pair this window)';
+    }
+    return 'Mover running — no copy in flight this window';
+  }
 
   /* ---------- sparkline ---------- */
   /* Fluid width: the viewBox is a fixed coordinate space, CSS sizes
@@ -543,6 +579,9 @@
     daemonBanner.appendChild(document.createTextNode(' '));
     daemonBanner.appendChild(startBtn);
     root.appendChild(daemonBanner);
+    var moverBanner = el('div', 'iol-mover-banner');
+    moverBanner.style.display = 'none';
+    root.appendChild(moverBanner);
     var daemonState = 'unknown'; // unknown | running | stopped
     var daemonDetail = '';
     var statusValue = null, statusStartBtn = null, statusRestartBtn = null;
@@ -1084,9 +1123,16 @@
     graphTip.style.display = 'none';
     graphBox.appendChild(graphTip);
     var graphStats = el('div', 'iol-graph-stats');
+    /* Hover file legend (2026.12.22t): files attributed to the
+       selected disk at the hovered history point, right of the
+       chart; below it on narrow screens. Defaults to latest. */
+    var graphMain = el('div', 'iol-graph-main');
+    var graphFiles = el('div', 'iol-graph-files');
+    graphMain.appendChild(graphBox);
+    graphMain.appendChild(graphFiles);
     graphPanel.appendChild(graphHead);
     graphPanel.appendChild(graphLegend);
-    graphPanel.appendChild(graphBox);
+    graphPanel.appendChild(graphMain);
     graphPanel.appendChild(graphStats);
     diskLayout.appendChild(diskCardsBox);
     diskLayout.appendChild(graphPanel);
@@ -1121,6 +1167,35 @@
       return String(Math.round(v * 100) / 100);
     }
 
+    var hoverPoint = null; // {t, files} while hovering, else latest
+    function renderGraphFiles(point) {
+      graphFiles.textContent = '';
+      var head = el('div', 'iol-graph-files-head',
+        (selectedDisk || '—') + ' files · ' +
+        (point ? fmtTime(new Date(point.t)) : '—'));
+      graphFiles.appendChild(head);
+      var files = point ? arr(point.files) : [];
+      if (!files.length) {
+        graphFiles.appendChild(el('div', 'iol-graph-files-empty',
+          'No attributed files at this point.'));
+        return;
+      }
+      files.forEach(function (f) {
+        var row = el('div', 'iol-graph-file');
+        var badge = el('span', 'iol-badge ' +
+          (f.dir === 'write' ? 'iol-badge-w' : 'iol-badge-r'),
+          f.dir === 'write' ? 'W' : 'R');
+        var name = el('span', 'iol-graph-file-name', shortPath(f.rel));
+        name.title = f.rel;
+        var meta = el('div', 'iol-graph-file-meta',
+          (f.source || '—') + ' · ' + (f.rate_mbs
+            ? '~' + fmtMBs(f.rate_mbs) + ' MB/s (process)'
+            : fmtAxis(f.evs || 0) + ' ev/s'));
+        row.appendChild(badge); row.appendChild(name);
+        row.appendChild(meta);
+        graphFiles.appendChild(row);
+      });
+    }
     function renderDiskGraph(snap) {
       var unit = graphMetric === 'iops' ? 'IOPS' : 'MB/s';
       Object.keys(metricBtns).forEach(function (m) {
@@ -1142,7 +1217,8 @@
         var src = graphMetric === 'iops' ? h.iops : h.disks;
         var d = src && src[selectedDisk];
         return { t: new Date(h.time).getTime(),
-                 r: d ? (d[0] || 0) : 0, w: d ? (d[1] || 0) : 0 };
+                 r: d ? (d[0] || 0) : 0, w: d ? (d[1] || 0) : 0,
+                 files: (h.files && h.files[selectedDisk]) || [] };
       });
       // Drop leading points with no time (defensive; daemon always sets it).
       pts = pts.filter(function (p) { return isFinite(p.t); });
@@ -1245,8 +1321,12 @@
           Math.max(0, boxRect.width - graphTip.offsetWidth - 4)) + 'px';
         graphTip.style.top = Math.max(0,
           ev.clientY - boxRect.top - 30) + 'px';
+        hoverPoint = best;
+        renderGraphFiles(best);
       });
       overlay.addEventListener('mouseleave', function () {
+        hoverPoint = null;
+        renderGraphFiles(pts.length ? pts[pts.length - 1] : null);
         hoverLine.setAttribute('visibility', 'hidden');
         hoverR.setAttribute('visibility', 'hidden');
         hoverW.setAttribute('visibility', 'hidden');
@@ -1268,6 +1348,17 @@
       } else {
         graphStats.textContent = 'No history yet.';
       }
+      var legendPoint = null;
+      if (hoverPoint && pts.length) {
+        legendPoint = pts.reduce(function (a, b) {
+          return Math.abs(b.t - hoverPoint.t) <
+            Math.abs(a.t - hoverPoint.t) ? b : a;
+        });
+        hoverPoint = legendPoint;
+      } else if (pts.length) {
+        legendPoint = pts[pts.length - 1];
+      }
+      renderGraphFiles(legendPoint);
     }
 
     function renderDisks(snap) {
@@ -1350,7 +1441,8 @@
 
     function renderByDisk(snap) {
       var byDisk = {};
-      arr(snap.reads).concat(arr(snap.writes)).forEach(function (row) {
+      arr(snap.reads).concat(arr(snap.writes)).concat(moverRows(snap))
+        .forEach(function (row) {
         arr(row.disks).forEach(function (d) {
           (byDisk[d] = byDisk[d] || {})[row.rel] = row;
         });
@@ -1440,9 +1532,21 @@
       status.classList.toggle('iol-warn', stale);
       if (stale) status.textContent += ' — stale, is the daemon running?';
       renderDisks(snap);
+      var mText = moverText(snap);
+      moverBanner.style.display = mText ? '' : 'none';
+      moverBanner.textContent = mText;
+      moverBanner.title = 'Named from shfs open file descriptors ' +
+        '(readlink only); Mover copies generate almost no fanotify ' +
+        'events. Rate is the shfs process block-write rate.';
       renderRows(readsTable, arr(snap.reads).slice().sort(rowSort),
         function (r) { return r.rel; }, 'No reads attributed in this window.');
-      renderRows(writesTable, arr(snap.writes).slice().sort(rowSort),
+      renderRows(writesTable,
+        moverRows(snap).concat(arr(snap.writes).slice().sort(rowSort)
+          .filter(function (r) {
+            return !moverRows(snap).some(function (m) {
+              return m.rel === r.rel;
+            });
+          })),
         function (r) { return r.rel; }, 'No writes attributed in this window.');
       renderByDisk(snap);
       renderRows(metaTable, arr(snap.metadata),
@@ -1655,8 +1759,14 @@
           byRel[r.rel] = r;
         }
       });
-      return Object.keys(byRel).map(function (k) { return byRel[k]; })
-        .sort(rowSort).slice(0, 4);
+      var rows = Object.keys(byRel).map(function (k) { return byRel[k]; })
+        .sort(rowSort);
+      var mRows = moverRows(snap).filter(function (m) {
+        return !byRel[m.rel];
+      });
+      if (mRows.length) rows = rows.slice(0, 4 - mRows.length)
+        .concat(mRows);
+      return rows.slice(0, 4);
     }
     function renderFiles(snap) {
       var rows = topFiles(snap);
@@ -1683,7 +1793,7 @@
         }
         // #1 by ev/s is bold only — same size/height as every row.
         tr.classList.toggle('iol-tile-top', i === 0);
-        var isRead = (r.reads || 0) >= (r.writes || 0);
+        var isRead = !r.mover && (r.reads || 0) >= (r.writes || 0);
         tr._badge.textContent = isRead ? 'R' : 'W';
         tr._badge.className = 'iol-badge ' +
           (isRead ? 'iol-badge-r' : 'iol-badge-w');
@@ -1693,8 +1803,9 @@
         tr._src.textContent = arr(r.sources).join(', ') || '—';
         tr._src.title = tr._src.textContent;
         var evs = ((r.reads || 0) + (r.writes || 0)) / win;
-        tr._rate.textContent = (evs >= 10 ? Math.round(evs)
-          : evs.toFixed(1)) + ' ev/s';
+        tr._rate.textContent = r.mover
+          ? '~' + fmtMBs(r.moverRate || 0) + ' MB/s'
+          : (evs >= 10 ? Math.round(evs) : evs.toFixed(1)) + ' ev/s';
         tr._rate.className = 'iol-tile-rate ' + (isRead ? 'iol-r' : 'iol-w');
       });
       Object.keys(fileRows).forEach(function (k) {
