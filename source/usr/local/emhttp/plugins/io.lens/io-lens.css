@@ -450,4 +450,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-diag-note { opacity: .8; font-size: 12px;
   margin: 10px 0 0; overflow-wrap: anywhere; }
 
+.iolens .iol-section-h { display: flex; align-items: center; gap: 8px; }
+.iolens .iol-section-icon { display: inline-flex; flex: none; }
+.iolens .iol-section-icon svg { width: 30px; height: 30px; display: block; }
 .iolens .iol-support-body { opacity: .85; font-size: 13px; margin: 4px 0 0; max-width: 72ch; }

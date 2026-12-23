@@ -804,8 +804,14 @@
       daemonAction('start_daemon', 'Start');
     });
 
-    function section(title, prov, id) {
-      var h = el('h3', '', title);
+    function section(title, prov, id, iconSvg) {
+      var h = el('h3', iconSvg ? 'iol-section-h' : '');
+      if (iconSvg) {
+        var ic = el('span', 'iol-section-icon');
+        ic.innerHTML = iconSvg;
+        h.appendChild(ic);
+      }
+      h.appendChild(document.createTextNode(title));
       if (id) h.id = id;
       root.appendChild(h);
       if (prov) root.appendChild(el('p', 'iol-prov', prov));
@@ -842,9 +848,21 @@
       'Measured — daemon counters for this window, grouped so the ' +
       'numbers can be read (and copied) without word salad.',
       'iol-diagnostics');
+    var supportIcon =
+      '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" ' +
+      'stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" ' +
+      'aria-hidden="true">' +
+      '<polygon points="32,4 35.2,12.2 44,12.6 37.2,18 39.4,26.5 ' +
+      '32,21.8 24.6,26.5 26.8,18 20,12.6 28.8,12.2" ' +
+      'fill="currentColor" stroke="none"/>' +
+      '<path d="M14 10 v6 M11 13 h6 M50 8 v6 M47 11 h6"/>' +
+      '<path d="M6 40 L16 40 C22 48 32 52 42 48 L56 40 ' +
+      'C59 38 57 33 53 34 L40 38 L50 28 C52 25 48 22 45 24 ' +
+      'L30 34 C24 31 18 32 14 36 L6 36 Z"/>' +
+      '<path d="M6 36 V52 M14 36 V50"/></svg>';
     var supportHolder = section('Support',
       'I/O Lens is free and open source, entirely optional to ' +
-      'support, and nothing is gated.', 'iol-support');
+      'support, and nothing is gated.', 'iol-support', supportIcon);
     var supportP = el('p', 'iol-support-body');
     supportP.appendChild(document.createTextNode(
       'If it helped you find what was grinding your disks, ' +
@@ -856,7 +874,10 @@
     supportA.rel = 'noopener noreferrer';
     supportP.appendChild(supportA);
     supportP.appendChild(document.createTextNode(
-      '. Bug reports and kind words count too.'));
+      '. If money is tight, sharing I/O Lens with another ' +
+      'Unraid user and sharing Elly\'s GoFundMe are both ' +
+      'great ways to help. Bug reports and kind words ' +
+      'count too.'));
     supportHolder.appendChild(supportP);
 
     var readsTable = makeTable('Heaviest reads', fileColumns('read'));
@@ -2337,7 +2358,7 @@
   // (bottom) / write (above) by ratio, in the configured colors.
   // Below: top-4 most active files (reads+writes combined), ranked
   // by coalesced events/s — measured activity, never invented MB/s.
-  function initTile(root) {
+  function initTile(root, opts) {
     if (!root) return; // tile dismissed / not in DOM: no-op, no throw
     root.classList.add('iolens', 'iolens-tile');
     root.textContent = '';
@@ -2372,12 +2393,6 @@
     });
     foot.appendChild(footNote);
     foot.appendChild(nav);
-    if (pluginVersion()) {
-      var verSpan = el('span', 'iol-version iol-tile-version',
-        'v' + pluginVersion());
-      verSpan.title = 'I/O Lens version ' + pluginVersion();
-      foot.appendChild(verSpan);
-    }
     var idleLine = el('div', 'iol-tile-idle');
     idleLine.style.display = 'none';
     var idleText = el('span');
@@ -2557,8 +2572,11 @@
       });
       return rows.length;
     }
-    function quietText() {
-      return 'All disks quiet' + (lastActive
+    function verPrefix() {
+      return pluginVersion() ? 'v' + pluginVersion() + ' · ' : '';
+    }
+    function quietText(withVersion) {
+      return (withVersion ? verPrefix() : '') + 'all disks quiet' + (lastActive
         ? ' · last activity ' + fmtTime(lastActive.time) +
           ' (' + lastActive.what + ')' : '');
     }
@@ -2568,7 +2586,13 @@
       totalLine.style.display = idle ? 'none' : '';
       idleLine.style.display = idle ? '' : 'none';
       errorLine.style.display = 'none';
-      if (idle) { idleBase = quietText(); paintPaused(); }
+      if (idle) {
+        // Dashboard subtitle already leads with the version;
+        // Main has no subtitle, so its idle line carries it.
+        idleBase = quietText(opts && opts.noSubtitle ? true
+          : !document.getElementById('iolens-tile-summary'));
+        paintPaused();
+      }
     }
     function setError(text) {
       leds.style.display = 'none';
@@ -2607,9 +2631,9 @@
       }
       totalError = false;
       errorBase = '';
-      totalBase = fmtMBs(total) + ' MB/s total · % = share ' +
+      totalBase = verPrefix() + fmtMBs(total) + ' MB/s total · % = share ' +
         'of current I/O';
-      summaryBase = idleMode ? quietText()
+      summaryBase = idleMode ? quietText(true)
         : '↓' + fmtMBs(readTotal) + ' ↑' + fmtMBs(writeTotal) +
           ' MB/s' + (busiest ? ' · busiest: ' + busiest.device : '');
       setIdle(idleMode);
@@ -2635,7 +2659,7 @@
   function initMainSummary(root) {
     // Supported fallback for the Main tab: same compact summary as the
     // tile, with a link through to the full filtered page.
-    initTile(root);
+    initTile(root, { noSubtitle: true });
   }
 
   window.IOLens = {

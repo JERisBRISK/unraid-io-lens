@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23e">
+<!ENTITY version "2026.12.23f">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23e-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23e/io.lens-2026.12.23e-x86_64-1.txz">
-<!ENTITY packageSHA256 "eb4989b0148f3d98504d3eaada0bca7cf4c3dd6cd542347d795b5729ee667447">
-<!ENTITY packageMD5 "b221bd655c7399dc3d1c4dd5780d2d62">
+<!ENTITY package "io.lens-2026.12.23f-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23f/io.lens-2026.12.23f-x86_64-1.txz">
+<!ENTITY packageSHA256 "f05732ca1b938e8736900d16df5838e22fd281c1cd2e799404b8ccdd59fd043d">
+<!ENTITY packageMD5 "9b2db6a028d7151955c0b168fd24ae77">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,15 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23e
+### 2026.12.23f
+- Tile/Main version now leads the status line itself
+  (idle: vVERSION - All disks quiet - last activity...;
+  active: vVERSION - N MB/s total...), footer version
+  span removed so it never duplicates.
+- Support section gets a hand-and-star icon left of its
+  heading and sharing copy: if money is tight, sharing
+  I/O Lens and sharing Elly's GoFundMe both help. Same
+  copy on the support page and in the README.
 - Disk cards now read row-major in disk order (Parity, Disk1
   across the top row, then Disk2, Disk3, ... Cache, Flash)
   instead of column-major (Parity, Disk4 across the top).

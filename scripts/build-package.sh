@@ -96,6 +96,14 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Tile/Main version now leads the status line itself
+  (idle: vVERSION - All disks quiet - last activity...;
+  active: vVERSION - N MB/s total...), footer version
+  span removed so it never duplicates.
+- Support section gets a hand-and-star icon left of its
+  heading and sharing copy: if money is tight, sharing
+  I/O Lens and sharing Elly's GoFundMe both help. Same
+  copy on the support page and in the README.
 - Disk cards now read row-major in disk order (Parity, Disk1
   across the top row, then Disk2, Disk3, ... Cache, Flash)
   instead of column-major (Parity, Disk4 across the top).
