@@ -790,6 +790,24 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   No obfuscation mode in the first version. Retained tables
   need pagination before this ships, especially metadata and
   SMB events, which can be noisy during client housekeeping.
+  Optional later niceness, not retention v1: at the low-water
+  mark, offer a separate opt-in to request Mover instead of
+  only eating retained history. Verified on Erebor's Unraid
+  7.2.9 mover script (read-only): `mover start|stop|status`
+  exist; start refuses a second instance via pidfile; stop
+  TERM-kills the mover process tree and removes the pidfile.
+  Forum reports say the current file finishes first, but the
+  script itself does not prove that for every helper state,
+  so do not promise a clean 10-second flush. Starting Mover
+  also follows every share's configured direction, including
+  cache-prefer shares that can move array-to-cache, wakes
+  array disks, competes with transfers, and can conflict
+  with Mover Tuning or the user's schedule. If ever built:
+  default off, only stop a Mover run I/O Lens itself started,
+  never one already running, target-free-space stop with
+  cooldown, inhibit during parity check/rebuild, and log the
+  decision. Mover Tuning already provides threshold/watchdog
+  behavior for users who want that policy today.
   Purge must clear RAM and retained history together, and the
   Accumulated-data readout must show retained size, span, cap,
   and pool location.
