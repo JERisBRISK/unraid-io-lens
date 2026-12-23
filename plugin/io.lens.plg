@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23i">
+<!ENTITY version "2026.12.23j">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23i-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23i/io.lens-2026.12.23i-x86_64-1.txz">
-<!ENTITY packageSHA256 "dda80807c395ce31a17033dd49dbfa78be7f1f2d750220c36b8e4fa17d5859a2">
-<!ENTITY packageMD5 "b2f0dd1b276a40abc27b5498aa8a0f8e">
+<!ENTITY package "io.lens-2026.12.23j-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23j/io.lens-2026.12.23j-x86_64-1.txz">
+<!ENTITY packageSHA256 "4c9ce6629744b38b07d00bd3781f639fedbcaff5d68547849b1628f110ef88cc">
+<!ENTITY packageMD5 "b64c9e7d8c8831d5a8ec60bfe2405397">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,17 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23i
+### 2026.12.23j
+- Graph IOPS / MB/s segmented toggle: Dynamix base-button
+  margins and gradient reset, both halves carry full
+  borders with a visible shared divider in either selected
+  state, no overlap.
+- Mobile color settings fixed: hex inputs are a fixed
+  9ch monospace instead of stretched full-width, color
+  pickers are a fixed 44x28 instead of a wide iOS oval,
+  and each Read/Write color group (label + picker + hex)
+  wraps as one unit on narrow screens. Settings rows
+  cannot overflow narrow viewports.
 - Metadata events show full timestamps in two copyable
   columns, Time (local) with timezone label and Time (UTC),
   newest first.
