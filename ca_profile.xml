@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <CommunityApplications>
   <Profile>
-    Hi, I'm Jeremy Anderson (JERisBRISK), an Unraid user and longtime
-    build/automation engineer. I share tools I build for my own server
-    when they look useful to the wider Unraid community, starting with
-    I/O Lens for answering a simple question: why are my disks active?
+    Hi, I'm Jeremy Anderson (JERisBRISK), an Unraid user and storied software engineer.
+    I share tools I build for my own server when they look useful to the wider Unraid
+    community, starting with I/O Lens for answering a simple question: why are my disks active?
   </Profile>
   <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/icon.svg</Icon>
   <DonateLink>https://jerisbrisk.github.io/unraid-io-lens/support/</DonateLink>
