@@ -844,3 +844,19 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Purge must clear RAM and retained history together, and the
   Accumulated-data readout must show retained size, span, cap,
   and pool location.
+
+- Planned: pagination for every full-page data table
+  (2026-12-23, Jer). No table may grow unboundedly in the
+  page: Heaviest reads, Heaviest writes, each By-disk table,
+  Metadata events, Processes, and SMB open files all page.
+  Sort the complete dataset first, then slice the current
+  page; changing sort column or inverting direction resets
+  that table to page 1. Live polls keep the selected page,
+  clamp it if the dataset shrinks, and re-sort fresh rows
+  into place. Controls show rows-per-page, row range, total,
+  previous/next, and page x of y, keyboard accessible with
+  aria labels. Page size choices and persistence, copy-table
+  scope (current page versus all rows), and whether By-disk
+  tables share one page size are open UX decisions. Retained
+  history pagination must be server-side/cursor-based so a
+  24-hour audit is never loaded into the browser at once.
