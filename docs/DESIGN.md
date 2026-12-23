@@ -453,3 +453,27 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   is not loaded on Main). Buttons page emission itself was
   verified working with main_links="yes" via PHP CLI render.
   Regression fixture: preview/main-links-test.html.
+
+- Expanded disk graph (2026.12.22r, Jer picked layout B over A
+  beneath): full-page Disks cards stack in two columns left
+  (column-major; odd count, left column gets the extra), large
+  graph right always visible, narrow screens stack graph below
+  cards. Click/Enter/Space on a card selects it (accent outline);
+  default is busiest disk at first snapshot, then sticky across
+  polls; ?disk= deep link selects that disk. Chart: time X axis
+  from actual ring span (-60m..now at full ring), Y IOPS default
+  with MB/s toggle persisted in localStorage, read/write series
+  in Settings colors, gridlines + axis labels, legend, avg/peak
+  stats, hover crosshair tooltip (clock + read/write values).
+  Daemon history ring now carries per-point read/write IOPS
+  (additive `iops` map beside MB/s `disks`; old UI ignores it,
+  new UI notes "predates IOPS history" against an old daemon).
+- Tile top-files uniform rows (2026.12.22r, Jer): the big
+  standout #1 row was not ours — Dynamix
+  `table.dashboard tr:first-child > td` (1.6rem bold, 1rem
+  vertical padding, verified default-base.css on Erebor) leaks
+  into the nested top-files table, and tr:last-child adds 20px
+  bottom padding. Scoped override: all rows 12px/1.35, uniform
+  padding, #1 bold only (iol-tile-top), sorted ev/s desc. Main
+  summary shares initTile, fixed with it. Preview harness now
+  reproduces the Dynamix leak rule as a regression fixture.

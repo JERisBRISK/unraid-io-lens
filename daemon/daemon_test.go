@@ -314,3 +314,23 @@ func TestValidateStatePath(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryPointCarriesIOPS(t *testing.T) {
+	snap := Snapshot{Time: time.Unix(1700000000, 0), Disks: []DiskRate{
+		{Device: "disk1", ReadMBs: 12.5, WriteMBs: 3, ReadIOPS: 320, WriteIOPS: 18},
+		{Device: "cache", ReadMBs: 0, WriteMBs: 797.45, ReadIOPS: 0, WriteIOPS: 5200},
+	}}
+	hp := historyPoint(snap)
+	if got := hp.Disks["disk1"]; got != [2]float64{12.5, 3} {
+		t.Fatalf("disks[disk1] = %v, want [12.5 3]", got)
+	}
+	if got := hp.IOPS["disk1"]; got != [2]float64{320, 18} {
+		t.Fatalf("iops[disk1] = %v, want [320 18]", got)
+	}
+	if got := hp.IOPS["cache"]; got != [2]float64{0, 5200} {
+		t.Fatalf("iops[cache] = %v, want [0 5200]", got)
+	}
+	if !hp.Time.Equal(snap.Time) {
+		t.Fatalf("time = %v, want %v", hp.Time, snap.Time)
+	}
+}

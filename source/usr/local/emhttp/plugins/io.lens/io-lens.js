@@ -625,8 +625,9 @@
       return holder;
     }
     var diskHolder = section('Disks',
-      'Measured — /proc/diskstats deltas. Sparkline: read / write ' +
-      'MB/s (Settings colors) over the daemon history ring.', 'iol-disks');
+      'Measured — /proc/diskstats deltas. Click a card to graph it: ' +
+      'read / write over the daemon history ring (Settings colors).',
+      'iol-disks');
     var readsHolder = section('Heaviest reads',
       'Attributed — fanotify/smbstatus join, ranked by coalesced read ' +
       'events in the window (not bytes; see Processes for measured rates).', 'iol-reads');
@@ -1045,6 +1046,230 @@
 
     var diskCards = {}, groups = {};
 
+    /* ---- expanded disk graph (layout B: cards left, graph right) ----
+       Cards stack in two columns on the left (odd count: left column
+       gets the extra); the selected disk's large chart fills the
+       remaining width and is always visible. Narrow screens stack
+       the graph below the cards. Selection: ?disk= deep link wins,
+       else busiest disk at first snapshot, then sticky — live polls
+       never move the user's pick. Metric (IOPS default / MB/s)
+       persists in localStorage. */
+    var diskLayout = el('div', 'iol-disk-layout');
+    var diskCardsBox = el('div', 'iol-disk-cards');
+    var graphPanel = el('div', 'iol-disk-graph');
+    var graphHead = el('div', 'iol-graph-head');
+    var graphTitle = el('span', 'iol-graph-title', '—');
+    var graphRange = el('span', 'iol-graph-range');
+    var graphToggle = el('span', 'iol-graph-toggle');
+    var metricBtns = {};
+    ['iops', 'mbs'].forEach(function (m) {
+      var b = el('button', 'iol-graph-metric',
+        m === 'iops' ? 'IOPS' : 'MB/s');
+      b.type = 'button';
+      b.addEventListener('click', function () {
+        graphMetric = m;
+        try { localStorage.setItem('iolens.diskGraphMetric', m); }
+        catch (e) { /* private mode: session-only choice */ }
+        if (lastSnap) renderDiskGraph(lastSnap);
+      });
+      metricBtns[m] = b;
+      graphToggle.appendChild(b);
+    });
+    graphHead.appendChild(graphTitle);
+    graphHead.appendChild(graphRange);
+    graphHead.appendChild(graphToggle);
+    var graphLegend = el('div', 'iol-graph-legend');
+    var graphBox = el('div', 'iol-graph-box');
+    var graphTip = el('div', 'iol-graph-tip');
+    graphTip.style.display = 'none';
+    graphBox.appendChild(graphTip);
+    var graphStats = el('div', 'iol-graph-stats');
+    graphPanel.appendChild(graphHead);
+    graphPanel.appendChild(graphLegend);
+    graphPanel.appendChild(graphBox);
+    graphPanel.appendChild(graphStats);
+    diskLayout.appendChild(diskCardsBox);
+    diskLayout.appendChild(graphPanel);
+    diskHolder.appendChild(diskLayout);
+
+    var selectedDisk = wantDisk || null;
+    var graphMetric = 'iops';
+    try {
+      if (localStorage.getItem('iolens.diskGraphMetric') === 'mbs')
+        graphMetric = 'mbs';
+    } catch (e) { /* keep default */ }
+
+    function selectDisk(name) {
+      selectedDisk = name;
+      Object.keys(diskCards).forEach(function (k) {
+        diskCards[k].classList.toggle('iol-selected', k === name);
+        diskCards[k].setAttribute('aria-pressed',
+          k === name ? 'true' : 'false');
+      });
+      if (lastSnap) renderDiskGraph(lastSnap);
+    }
+
+    function niceMax(v) {
+      if (!(v > 0)) return 1;
+      var pow = Math.pow(10, Math.floor(Math.log10(v)));
+      var n = v / pow;
+      return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow;
+    }
+    function fmtAxis(v) {
+      if (v >= 1000) return String(Math.round(v));
+      if (v >= 10) return String(Math.round(v * 10) / 10).replace(/\.0$/, '');
+      return String(Math.round(v * 100) / 100);
+    }
+
+    function renderDiskGraph(snap) {
+      var unit = graphMetric === 'iops' ? 'IOPS' : 'MB/s';
+      Object.keys(metricBtns).forEach(function (m) {
+        metricBtns[m].classList.toggle('iol-on', m === graphMetric);
+      });
+      graphTitle.textContent = selectedDisk || '—';
+      graphLegend.textContent = '';
+      [['Read ' + unit, colors.read], ['Write ' + unit, colors.write]]
+        .forEach(function (pair) {
+          var s = el('span', 'iol-graph-key', '— ' + pair[0]);
+          s.style.color = pair[1];
+          graphLegend.appendChild(s);
+        });
+      var hist = arr(snap.history);
+      var hasIOPS = hist.some(function (h) {
+        return h.iops && h.iops[selectedDisk];
+      });
+      var pts = hist.map(function (h) {
+        var src = graphMetric === 'iops' ? h.iops : h.disks;
+        var d = src && src[selectedDisk];
+        return { t: new Date(h.time).getTime(),
+                 r: d ? (d[0] || 0) : 0, w: d ? (d[1] || 0) : 0 };
+      });
+      // Drop leading points with no time (defensive; daemon always sets it).
+      pts = pts.filter(function (p) { return isFinite(p.t); });
+      var W = 640, H = 340, L = 52, R = 10, T = 10, B = 30;
+      var iw = W - L - R, ih = H - T - B;
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+      svg.setAttribute('class', 'iol-graph-svg');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', (selectedDisk || 'disk') + ' ' +
+        unit + ' history graph');
+      function svgEl(tag, attrs, text) {
+        var n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        Object.keys(attrs || {}).forEach(function (k) {
+          n.setAttribute(k, attrs[k]);
+        });
+        if (text !== undefined) n.textContent = text;
+        svg.appendChild(n);
+        return n;
+      }
+      var max = 0, sumR = 0, sumW = 0, peakR = 0, peakW = 0;
+      pts.forEach(function (p) {
+        max = Math.max(max, p.r, p.w);
+        sumR += p.r; sumW += p.w;
+        peakR = Math.max(peakR, p.r); peakW = Math.max(peakW, p.w);
+      });
+      var yMax = niceMax(max);
+      for (var gi = 0; gi <= 4; gi++) {
+        var gy = T + ih * gi / 4;
+        svgEl('line', { x1: L, y1: gy, x2: W - R, y2: gy,
+                        'class': 'iol-graph-grid' });
+        svgEl('text', { x: L - 6, y: gy + 3, 'text-anchor': 'end',
+                        'class': 'iol-graph-axis' },
+              fmtAxis(yMax * (1 - gi / 4)));
+      }
+      var t0 = pts.length ? pts[0].t : Date.now();
+      var t1 = pts.length ? pts[pts.length - 1].t : Date.now();
+      if (t1 <= t0) t1 = t0 + 1000;
+      var spanMin = (t1 - t0) / 60000;
+      graphRange.textContent = pts.length < 2 ? 'collecting history…'
+        : 'last ' + (spanMin >= 90
+            ? (spanMin / 60).toFixed(1).replace(/\.0$/, '') + ' hours'
+            : Math.max(1, Math.round(spanMin)) + ' minutes');
+      for (var xi = 0; xi <= 4; xi++) {
+        var frac = xi / 4;
+        var minsAgo = spanMin * (1 - frac);
+        var label = xi === 4 ? 'now'
+          : minsAgo >= 90 ? '-' + (minsAgo / 60).toFixed(1)
+              .replace(/\.0$/, '') + 'h'
+          : '-' + Math.round(minsAgo) + 'm';
+        svgEl('text', { x: L + iw * frac, y: H - 8,
+          'text-anchor': xi === 0 ? 'start' : xi === 4 ? 'end' : 'middle',
+          'class': 'iol-graph-axis' }, label);
+      }
+      function xOf(p) { return L + (p.t - t0) / (t1 - t0) * iw; }
+      function yOf(v) { return T + ih - (v / yMax) * ih; }
+      if (pts.length >= 2) {
+        [['r', colors.read], ['w', colors.write]].forEach(function (s) {
+          svgEl('polyline', { fill: 'none', stroke: s[1],
+            'stroke-width': 1.8,
+            points: pts.map(function (p) {
+              return xOf(p).toFixed(1) + ',' + yOf(p[s[0]]).toFixed(1);
+            }).join(' ') });
+        });
+      }
+      // Hover: nearest point, crosshair + tooltip with clock + values.
+      var hoverLine = svgEl('line', { y1: T, y2: T + ih,
+        'class': 'iol-graph-hover', visibility: 'hidden' });
+      var hoverR = svgEl('circle', { r: 3.5, fill: colors.read,
+        visibility: 'hidden' });
+      var hoverW = svgEl('circle', { r: 3.5, fill: colors.write,
+        visibility: 'hidden' });
+      var overlay = svgEl('rect', { x: L, y: T, width: iw, height: ih,
+        fill: 'transparent' });
+      overlay.addEventListener('mousemove', function (ev) {
+        if (pts.length < 2) return;
+        var rect = svg.getBoundingClientRect();
+        var vx = (ev.clientX - rect.left) / rect.width * W;
+        var best = pts[0], bd = Infinity;
+        pts.forEach(function (p) {
+          var d = Math.abs(xOf(p) - vx);
+          if (d < bd) { bd = d; best = p; }
+        });
+        var bx = xOf(best);
+        hoverLine.setAttribute('x1', bx); hoverLine.setAttribute('x2', bx);
+        hoverLine.setAttribute('visibility', 'visible');
+        hoverR.setAttribute('cx', bx);
+        hoverR.setAttribute('cy', yOf(best.r));
+        hoverR.setAttribute('visibility', 'visible');
+        hoverW.setAttribute('cx', bx);
+        hoverW.setAttribute('cy', yOf(best.w));
+        hoverW.setAttribute('visibility', 'visible');
+        graphTip.textContent = fmtTime(new Date(best.t)) +
+          ' · read ' + fmtAxis(best.r) + ' · write ' +
+          fmtAxis(best.w) + ' ' + unit;
+        graphTip.style.display = 'block';
+        var boxRect = graphBox.getBoundingClientRect();
+        var px = ev.clientX - boxRect.left;
+        graphTip.style.left = Math.min(px + 12,
+          Math.max(0, boxRect.width - graphTip.offsetWidth - 4)) + 'px';
+        graphTip.style.top = Math.max(0,
+          ev.clientY - boxRect.top - 30) + 'px';
+      });
+      overlay.addEventListener('mouseleave', function () {
+        hoverLine.setAttribute('visibility', 'hidden');
+        hoverR.setAttribute('visibility', 'hidden');
+        hoverW.setAttribute('visibility', 'hidden');
+        graphTip.style.display = 'none';
+      });
+      // Swap svg in place (tooltip div stays as sibling on top).
+      var old = graphBox.querySelector('svg');
+      if (old) old.remove();
+      graphBox.insertBefore(svg, graphTip);
+      if (graphMetric === 'iops' && hist.length && !hasIOPS) {
+        graphStats.textContent = 'This daemon predates IOPS history — ' +
+          'update the plugin, or switch to MB/s.';
+      } else if (pts.length) {
+        graphStats.textContent =
+          'Read: avg ' + fmtAxis(sumR / pts.length) + ' · peak ' +
+          fmtAxis(peakR) + ' ' + unit + '   |   Write: avg ' +
+          fmtAxis(sumW / pts.length) + ' · peak ' + fmtAxis(peakW) +
+          ' ' + unit;
+      } else {
+        graphStats.textContent = 'No history yet.';
+      }
+    }
+
     function renderDisks(snap) {
       var disks = arr(snap.disks).slice().sort(diskSort);
       var seen = {};
@@ -1053,6 +1278,21 @@
         var card = diskCards[d.device];
         if (!card) {
           card = el('div', 'iol-disk');
+          card.title = 'Graph ' + d.device;
+          card.setAttribute('role', 'button');
+          card.setAttribute('tabindex', '0');
+          card.setAttribute('aria-pressed',
+            d.device === selectedDisk ? 'true' : 'false');
+          (function (name) {
+            card.addEventListener('click', function () {
+              selectDisk(name);
+            });
+            card.addEventListener('keydown', function (ev) {
+              if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault(); selectDisk(name);
+              }
+            });
+          })(d.device);
           card.appendChild(el('div', 'iol-disk-name', d.device));
           card.appendChild(el('div', 'iol-disk-rates'));
           var util = el('div', 'iol-util'); util.appendChild(el('div'));
@@ -1060,8 +1300,7 @@
           card.appendChild(el('div', 'iol-spark'));
           if (d.device === wantDisk) card.classList.add('iol-highlight');
           diskCards[d.device] = card;
-          diskHolder.classList.add('iol-disks');
-          diskHolder.appendChild(card);
+          diskCardsBox.appendChild(card);
         }
         var rates = card.querySelector('.iol-disk-rates');
         rates.textContent = '';
@@ -1085,6 +1324,28 @@
       Object.keys(diskCards).forEach(function (k) {
         if (!seen[k]) { diskCards[k].remove(); delete diskCards[k]; }
       });
+      // Two card columns, column-major: first ceil(n/2) cards fill
+      // the left column (odd count: left gets the extra).
+      diskCardsBox.style.gridTemplateRows =
+        'repeat(' + Math.max(1, Math.ceil(disks.length / 2)) + ', auto)';
+      // Default selection: busiest disk (total MB/s, IOPS tie-break)
+      // at first snapshot or if the selected disk vanished. A user
+      // click (or ?disk=) is sticky across polls.
+      if (!selectedDisk || !seen[selectedDisk]) {
+        var busiest = null, bestScore = -1;
+        disks.forEach(function (d) {
+          var score = ((d.read_mbs || 0) + (d.write_mbs || 0)) * 100000 +
+            (d.read_iops || 0) + (d.write_iops || 0);
+          if (score > bestScore) { bestScore = score; busiest = d.device; }
+        });
+        selectedDisk = busiest;
+      }
+      Object.keys(diskCards).forEach(function (k) {
+        diskCards[k].classList.toggle('iol-selected', k === selectedDisk);
+        diskCards[k].setAttribute('aria-pressed',
+          k === selectedDisk ? 'true' : 'false');
+      });
+      renderDiskGraph(snap);
     }
 
     function renderByDisk(snap) {
@@ -1420,6 +1681,8 @@
         if (filesBody.children[i] !== tr) {
           filesBody.insertBefore(tr, filesBody.children[i] || null);
         }
+        // #1 by ev/s is bold only — same size/height as every row.
+        tr.classList.toggle('iol-tile-top', i === 0);
         var isRead = (r.reads || 0) >= (r.writes || 0);
         tr._badge.textContent = isRead ? 'R' : 'W';
         tr._badge.className = 'iol-badge ' +

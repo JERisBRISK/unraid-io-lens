@@ -12,8 +12,9 @@ on which disk, at what rate, and where the requests are coming from
 
 - **Dashboard tile** with per-disk read/write rates and the current
   heaviest reader and writer.
-- **Full page** under Settings → User Utilities: disk cards with
-  60-minute sparklines, ranked Heaviest Reads / Heaviest Writes tables,
+- **Full page** under Settings → User Utilities: disk cards (two columns) beside a large
+  expanded graph of the selected disk — time × IOPS (MB/s toggle),
+  60-minute history, click a card to switch — plus ranked Heaviest Reads / Heaviest Writes tables,
   activity grouped by disk, and a Metadata events list — renames
   (old → new), creates, and deletes with disk and source, so bulk
   renames stop looking like unexplained disk grinding.

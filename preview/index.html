@@ -17,6 +17,12 @@
   .preview-tile { width: 460px; max-width: 100%; border: 1px solid #3a3a3a;
     border-collapse: collapse; background: #262626; }
   .preview-tile td { padding: 10px 14px; }
+  /* Reproduce Dynamix default-base.css tile-header row leak
+     (table.dashboard tr:first-child > td) so the plugin's scoped
+     override for its nested top-files table is regression-tested. */
+  .preview-tile tr:first-child > td { padding-top: 1rem;
+    padding-bottom: 1rem; font-size: 1.6rem; font-weight: bold; }
+  .preview-tile tr:last-child > td { padding-bottom: 20px; }
   .tile-header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
   .tile-header-left { display: flex; gap: 1rem; align-items: start; }
   .tile-header-main { margin: 0 0 .5rem; font-size: 16px; line-height: 1;
@@ -97,6 +103,15 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         var copy = JSON.parse(JSON.stringify(j));
         copy.time = new Date().toISOString();
         copy.window_sec = previewWindow;
+        // Stretch the 90 synthetic history points across the last
+        // 60 minutes (the real ring at 2s) so graph axes read true.
+        if (copy.history && copy.history.length > 1) {
+          var end = Date.now(), span = 60 * 60 * 1000;
+          copy.history.forEach(function (h, i) {
+            h.time = new Date(end - span +
+              span * i / (copy.history.length - 1)).toISOString();
+          });
+        }
         copy.disks.forEach(function (d) {
           d.read_mbs = +(d.read_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
           d.write_mbs = +(d.write_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);

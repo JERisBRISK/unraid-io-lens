@@ -23,10 +23,60 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .iolens .iol-refresh-value { font-variant-numeric: tabular-nums; min-width: 62px; }
 .iolens .iol-status { opacity: .8; }
 .iolens .iol-warn { color: #e03131; font-weight: 600; }
-.iolens .iol-disks { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Layout B: disk cards in two columns left (column-major, odd count
+   left gets the extra), expanded graph right, always visible.
+   Narrow screens stack the graph below the cards. */
+.iolens .iol-disk-layout { display: flex; gap: 12px; align-items: stretch; }
+.iolens .iol-disk-cards { display: grid; grid-auto-flow: column;
+  grid-template-columns: 1fr 1fr; gap: 8px; width: 460px; flex: none;
+  align-content: start; }
 .iolens .iol-disk { border: 1px solid var(--iol-border); border-radius: 6px;
-  padding: 8px 10px; min-width: 150px; flex: 1 1 150px; max-width: 220px; }
+  padding: 8px 10px; min-width: 0; cursor: pointer; }
 .iolens .iol-disk.iol-highlight { outline: 2px solid var(--iol-accent); }
+.iolens .iol-disk.iol-selected { outline: 2px solid var(--iol-accent);
+  outline-offset: -1px; }
+.iolens .iol-disk:focus-visible { outline: 2px solid var(--iol-accent);
+  outline-offset: 1px; }
+.iolens .iol-disk-graph { flex: 1; min-width: 0;
+  border: 1px solid var(--iol-border); border-radius: 6px;
+  padding: 10px 12px; }
+.iolens .iol-graph-head { display: flex; align-items: baseline; gap: 12px;
+  flex-wrap: wrap; }
+.iolens .iol-graph-title { font-weight: 700; font-size: 14px;
+  text-transform: capitalize; }
+.iolens .iol-graph-range { opacity: .65; font-size: 11px; }
+.iolens .iol-graph-toggle { margin-left: auto; display: inline-flex; }
+.iolens .iol-graph-metric { border: 1px solid var(--iol-border);
+  background: none; color: inherit; padding: 3px 10px; font-size: 12px; }
+.iolens .iol-graph-metric:first-child { border-radius: 4px 0 0 4px; }
+.iolens .iol-graph-metric:last-child { border-radius: 0 4px 4px 0;
+  border-left: none; }
+.iolens .iol-graph-metric.iol-on { background: var(--iol-accent);
+  border-color: var(--iol-accent); color: #fff; font-weight: 700; }
+.iolens .iol-graph-legend { font-size: 11px; margin: 6px 0 2px;
+  display: flex; gap: 16px; }
+.iolens .iol-graph-box { position: relative; }
+.iolens .iol-graph-svg { display: block; width: 100%; height: auto; }
+.iolens .iol-graph-grid { stroke: var(--iol-border); stroke-width: 1;
+  opacity: .55; }
+.iolens .iol-graph-axis { fill: currentColor; opacity: .6; font-size: 11px;
+  font-variant-numeric: tabular-nums; }
+.iolens .iol-graph-hover { stroke: currentColor; opacity: .45;
+  stroke-dasharray: 3 3; }
+.iolens .iol-graph-tip { position: absolute; pointer-events: none;
+  background: #222; color: #fff; padding: 3px 8px; border-radius: 4px;
+  font-size: 11px; white-space: nowrap; z-index: 5;
+  font-variant-numeric: tabular-nums; }
+.iolens .iol-graph-stats { opacity: .85; font-size: 12px; margin-top: 4px;
+  font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .iolens .iol-disk-layout { flex-direction: column; }
+  .iolens .iol-disk-cards { width: 100%; }
+}
+@media (max-width: 520px) {
+  .iolens .iol-disk-cards { grid-template-columns: 1fr;
+    grid-auto-flow: row; }
+}
 .iolens .iol-disk-name { font-weight: 700; text-transform: capitalize; }
 .iolens .iol-disk-rates { display: flex; flex-wrap: wrap; gap: 4px 14px;
   align-items: baseline; font-variant-numeric: tabular-nums; }
@@ -136,7 +186,18 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile table.iol-tile-files { width: 100%; border-collapse: collapse;
   font-size: 12px; }
 .iolens-tile table.iol-tile-files td { padding: 2.5px 4px; white-space: nowrap;
-  overflow: hidden; }
+  overflow: hidden; font-size: 12px; line-height: 1.35; }
+/* Dynamix leaks its tile-header row style into our nested table:
+   table.dashboard tr:first-child > td is 1.6rem bold with 1rem
+   vertical padding (verified default-base.css on Erebor), and
+   tr:last-child > td adds 20px bottom padding. The top-files list
+   is a clean uniform list sorted by ev/s desc; #1 is bold only,
+   same size and row height as the rest (Jer, 2026-12-22). */
+.iolens-tile table.iol-tile-files tr:first-child > td,
+.iolens-tile table.iol-tile-files tr:last-child > td {
+  padding-top: 2.5px; padding-bottom: 2.5px;
+  font-size: 12px; font-weight: normal; }
+.iolens-tile table.iol-tile-files tr.iol-tile-top > td { font-weight: 700; }
 .iolens-tile td.iol-tile-name { max-width: 0; width: 100%;
   text-overflow: ellipsis; }
 .iolens-tile td.iol-tile-disk { opacity: .8; font-size: 11px; }

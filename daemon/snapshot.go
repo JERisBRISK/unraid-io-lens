@@ -36,10 +36,13 @@ type Snapshot struct {
 	History        []HistoryPoint  `json:"history,omitempty"`
 }
 
-// HistoryPoint is one interval of per-disk rates for sparklines.
+// HistoryPoint is one interval of per-disk rates for sparklines and
+// the expanded disk graph. IOPS is additive (2026.12.22r): older UIs
+// ignore it, newer UIs tolerate its absence from an older daemon.
 type HistoryPoint struct {
 	Time  time.Time             `json:"time"`
 	Disks map[string][2]float64 `json:"disks"` // name -> [read MB/s, write MB/s]
+	IOPS  map[string][2]float64 `json:"iops,omitempty"` // name -> [read IOPS, write IOPS]
 }
 
 func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
@@ -132,9 +135,12 @@ func writeSnapshotAtomic(path string, snap Snapshot) error {
 }
 
 func historyPoint(snap Snapshot) HistoryPoint {
-	hp := HistoryPoint{Time: snap.Time, Disks: make(map[string][2]float64)}
+	hp := HistoryPoint{Time: snap.Time,
+		Disks: make(map[string][2]float64),
+		IOPS:  make(map[string][2]float64)}
 	for _, d := range snap.Disks {
 		hp.Disks[d.Device] = [2]float64{d.ReadMBs, d.WriteMBs}
+		hp.IOPS[d.Device] = [2]float64{d.ReadIOPS, d.WriteIOPS}
 	}
 	return hp
 }
