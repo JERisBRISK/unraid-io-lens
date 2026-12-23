@@ -2397,6 +2397,8 @@
     var idleLine = el('div', 'iol-tile-idle');
     idleLine.style.display = 'none';
     var idleText = el('span');
+    idleLine.title = 'Last disk activity above the idle ' +
+      'threshold, and which disk it was on.';
     idleLine.appendChild(idleText);
     /* Collapsed daemon-down line, same footprint as idle: warning,
        short reason, Settings link. No empty LED/file box. */
@@ -2579,7 +2581,8 @@
     function quietText(withVersion) {
       return (withVersion ? verPrefix() : '') + 'all disks quiet' + (lastActive
         ? ' · last activity ' + fmtTime(lastActive.time) +
-          ' (' + lastActive.what + ')' : '');
+          ' on ' + lastActive.device + ' (' + lastActive.dir +
+          ')' : '');
     }
     function setIdle(idle, rowCount) {
       // Ranked-by note only means something with rows under it.
@@ -2620,9 +2623,9 @@
       if (total > IDLE_ENTER_MBS && busiest) {
         lastActive = {
           time: new Date(snap.time),
-          what: busiest.device + ' ' +
-            ((busiest.read_mbs || 0) >= (busiest.write_mbs || 0)
-              ? 'read' : 'write')
+          device: busiest.device,
+          dir: (busiest.read_mbs || 0) >= (busiest.write_mbs || 0)
+            ? 'read' : 'write'
         };
       }
       idleMode = idleMode ? total <= IDLE_EXIT_MBS
