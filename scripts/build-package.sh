@@ -96,6 +96,14 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Metadata events show full timestamps in two copyable
+  columns, Time (local) with timezone label and Time (UTC),
+  newest first.
+- Arrows inverted to disk-centric: read is up (data coming
+  up off the disk), write is down (data going down onto
+  it), everywhere: section icons, disk cards, tile/Main
+  counters, graph legend, Diagnostics chips, Settings
+  color labels. Colors unchanged.
 - Section icons on every full-page heading (Settings, Disks,
   Heaviest reads/writes, By disk, Metadata, Processes, SMB,
   Diagnostics, Support), monochrome line style.

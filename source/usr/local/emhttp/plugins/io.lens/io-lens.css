@@ -467,3 +467,5 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 @media (max-width: 640px) {
   .iolens .iol-setting-colors { grid-template-columns: 1fr; }
 }
+
+.iolens table.iol-table td.iol-meta-time { white-space: nowrap; }

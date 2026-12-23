@@ -46,6 +46,8 @@ or Mover).
 - **Pause and click-to-copy** everywhere: one View refresh rate (pause =
   0) governs the tile, Main summary, and full page; click a cell, row,
   or table to copy it for sharing in a support post.
+Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is data going down onto it.
+
 - **Color presets and custom colors** for read/write accents, stored in
   plugin config on flash.
 - **Settings data readout and file viewer**: exact paths and sizes for

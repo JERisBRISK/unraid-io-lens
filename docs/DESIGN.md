@@ -218,7 +218,9 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Icon is a generated placeholder pending Jer's pick.
 - Dashboard tile = concept **A2a** (Jer, 2026-12-22): per-disk LED
   cells (parity/data/cache/flash as reported), read/write LEDs, %
-  of current total I/O, ↓/↑ MB/s, bottom-up background fill whose
+  of current total I/O, ↑/↓ MB/s (disk-centric arrows:
+  ↑ read is data coming up off the disk, ↓ write is data going
+  down onto it), bottom-up background fill whose
   height is the disk's absolute % share, split read-color (bottom)
   / write-color (above) by ratio. Top-4 most active files
   (reads+writes combined, dominant-direction R/W badge, disk,
@@ -249,8 +251,8 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   diagnostics line — unassigned devices are deliberately not array
   members, and `disks.ini` is the authoritative roster. If
   `disks.ini` is unreadable, all devices pass through rather than
-  blanking the UI. Tile ↓/↑ counters render as fixed halves with a
-  divider (no run-together "↓0↑0", no jitter as digits change).
+  blanking the UI. Tile ↑/↓ counters render as fixed halves with a
+  divider (no run-together "↑0↓0", no jitter as digits change).
 - Pause + refresh control (Jer, 2026-12-22 live feedback): FREEZE
   renamed PAUSE/RESUME with explanatory tooltip; a Refresh slider
   next to it sets view polling to 0/1/2/5/10/30 s (default 2 s,
@@ -284,7 +286,7 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   themes both work; content stays flat/muted with native link color.
   Deliberate divergence: LED disk cells with configured read/write
   fill colors (A2a data display), not native table rows. Live summary
-  (total ↓/↑ MB/s + busiest disk, or "All disks quiet · last
+  (total ↑/↓ MB/s + busiest disk, or "All disks quiet · last
   activity HH:MM") occupies the native subtitle position, so the
   folded header-only tile still reports activity at fixed height.
   Gear → `/Settings/IOLens#iol-settings`; expanded tile footer links

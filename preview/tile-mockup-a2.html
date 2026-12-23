@@ -108,7 +108,7 @@ function tile(id, mode, tip){
       '<div class="fill fill-r" style="height:'+rh+'%"></div>'+
       '<div class="fill fill-w" style="height:'+wh+'%;bottom:'+rh+'%"></div>'+
       '<div class="inner"><div class="dname">'+d.name+'</div><div class="lights">'+dot('r',d.r)+dot('w',d.w)+'</div>'+
-      '<div class="pct">'+pct(d)+'%</div><div class="sub">↓'+d.r+' ↑'+d.w+'</div></div></div>';
+      '<div class="pct">'+pct(d)+'%</div><div class="sub">↑'+d.r+' ↓'+d.w+'</div></div></div>';
   }).join('')+'</div>'+fileRows(FILES)+idle+
   (tip ? '<div class="faketip" style="left:52px;top:118px">'+FILES[1].name+'</div>' : '')+
   '</div>';

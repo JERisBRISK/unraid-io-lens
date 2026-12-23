@@ -65,6 +65,26 @@
     function p(n) { return (n < 10 ? '0' : '') + n; }
     return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   }
+  /* Full date-time with seconds for Metadata events. Daemon emits
+     RFC3339/ISO instants; render the same instant in the browser's
+     local zone (with its label) and in UTC. */
+  function fmtDateTime(d, utc) {
+    if (!d || isNaN(d.getTime())) return '—';
+    var opts = { year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hourCycle: 'h23' };
+    if (utc) opts.timeZone = 'UTC';
+    else opts.timeZoneName = 'shortOffset';
+    var parts = {};
+    new Intl.DateTimeFormat('en-CA', opts).formatToParts(d)
+      .forEach(function (part) { parts[part.type] = part.value; });
+    var zone = utc ? 'UTC' : ((Intl.DateTimeFormat()
+      .resolvedOptions().timeZone || 'local') +
+      (parts.timeZoneName ? ' ' + parts.timeZoneName : ''));
+    return parts.year + '-' + parts.month + '-' + parts.day + ' ' +
+      parts.hour + ':' + parts.minute + ':' + parts.second +
+      ' ' + zone;
+  }
   function arr(v) { return Array.isArray(v) ? v : []; }
   function fmtBytes(v) {
     v = +v || 0;
@@ -363,8 +383,14 @@
     return f(m.path);
   }
   var metaColumns = [
-    { label: 'Time', num: true,
-      value: function (m) { return m.time ? fmtTime(new Date(m.time)) : '—'; } },
+    { label: 'Time (local)', cls: 'iol-meta-time',
+      value: function (m) {
+        return m.time ? fmtDateTime(new Date(m.time), false) : '—';
+      } },
+    { label: 'Time (UTC)', cls: 'iol-meta-time',
+      value: function (m) {
+        return m.time ? fmtDateTime(new Date(m.time), true) : '—';
+      } },
     { label: 'Type', cls: 'iol-meta-type',
       value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); } },
     { label: 'File', cls: 'iol-path',
@@ -835,10 +861,10 @@
         '<path d="M10 16 v16 c0 4.4 9.9 8 22 8 s22-3.6 22-8 V16"/>' +
         '<path d="M10 32 v16 c0 4.4 9.9 8 22 8 s22-3.6 22-8 V32"/>'),
       reads: sectionIcon(
-        '<path d="M32 8 v34 M18 28 l14 14 14-14"/>' +
+        '<path d="M32 42 V8 M18 22 l14-14 14 14"/>' +
         '<path d="M10 52 h44"/>'),
       writes: sectionIcon(
-        '<path d="M32 42 V8 M18 22 l14-14 14 14"/>' +
+        '<path d="M32 8 v34 M18 28 l14 14 14-14"/>' +
         '<path d="M10 52 h44"/>'),
       byDisk: sectionIcon(
         '<rect x="8" y="10" width="20" height="20" rx="4"/>' +
@@ -998,7 +1024,9 @@
 
     /* ---- settings: Main-links toggle + read/write colors ---- */
     var settingsHolder = section('Settings',
-      'Read/write colors apply to LEDs, disk fills, badges, sparklines ' +
+      'Arrows are disk-centric: \u2191 read is data coming up off the ' +
+      'disk, \u2193 write is data going down onto it. Read/write ' +
+      'colors apply to LEDs, disk fills, badges, sparklines ' +
       'and util bars everywhere (tile, this page, Main tab); changes ' +
       'preview live and save immediately. View refresh (last row) ' +
       'repaints all I/O Lens views; daemon collection interval is ' +
@@ -1043,8 +1071,8 @@
       group.appendChild(hex);
       return { group: group, picker: picker, hex: hex };
     }
-    var readField = colorField('Read');
-    var writeField = colorField('Write');
+    var readField = colorField('\u2191 Read');
+    var writeField = colorField('\u2193 Write');
     var swatch = el('span', 'iol-swatch');
     swatch.appendChild(el('span', 'iol-dot iol-dot-r iol-on'));
     swatch.appendChild(el('span', 'iol-badge iol-badge-r', 'R'));
@@ -1932,7 +1960,8 @@
       });
       graphTitle.textContent = selectedDisk || '—';
       graphLegend.textContent = '';
-      [['Read ' + unit, colors.read], ['Write ' + unit, colors.write]]
+      [['\u2191 Read ' + unit, colors.read],
+       ['\u2193 Write ' + unit, colors.write]]
         .forEach(function (pair) {
           var s = el('span', 'iol-graph-key', '— ' + pair[0]);
           s.style.color = pair[1];
@@ -2072,8 +2101,8 @@
           'update the plugin, or switch to MB/s.';
       } else if (pts.length) {
         graphStats.textContent =
-          'Read: avg ' + fmtAxis(sumR / pts.length) + ' · peak ' +
-          fmtAxis(peakR) + ' ' + unit + '   |   Write: avg ' +
+          '\u2191 Read: avg ' + fmtAxis(sumR / pts.length) + ' · peak ' +
+          fmtAxis(peakR) + ' ' + unit + '   |   \u2193 Write: avg ' +
           fmtAxis(sumW / pts.length) + ' · peak ' + fmtAxis(peakW) +
           ' ' + unit;
       } else {
@@ -2126,8 +2155,10 @@
         }
         var rates = card.querySelector('.iol-disk-rates');
         rates.textContent = '';
-        var r = el('span', 'iol-r', '▼ ' + fmtMBs(d.read_mbs));
-        var w = el('span', 'iol-w', '▲ ' + fmtMBs(d.write_mbs));
+        var r = el('span', 'iol-r', '▲ ' + fmtMBs(d.read_mbs));
+        r.title = 'Read: data coming up off the disk';
+        var w = el('span', 'iol-w', '▼ ' + fmtMBs(d.write_mbs));
+        w.title = 'Write: data going down onto the disk';
         rates.appendChild(r); rates.appendChild(w);
         rates.appendChild(el('span', 'iol-disk-unit', 'MB/s'));
         rates.appendChild(el('div', 'iol-disk-sub',
@@ -2317,8 +2348,8 @@
       var others = arr(snap.other_disks);
       if (others.length) {
         others.forEach(function (d) {
-          diagChip(other._body, d.device + ' \u2193' +
-            fmtMBs(d.read_mbs) + ' \u2191' + fmtMBs(d.write_mbs) +
+          diagChip(other._body, d.device + ' \u2191' +
+            fmtMBs(d.read_mbs) + ' \u2193' + fmtMBs(d.write_mbs) +
             ' MB/s');
         });
       } else {
@@ -2383,7 +2414,10 @@
           })),
         function (r) { return r.rel; }, 'No writes attributed in this window.');
       renderByDisk(snap);
-      renderRows(metaTable, arr(snap.metadata),
+      renderRows(metaTable, arr(snap.metadata).slice().sort(
+          function (a, b) {
+            return (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0);
+          }),
         function (m) {
           return m.type + '|' + (m.old || '') + '|' + (m.new || '') +
             '|' + (m.path || '') + '|' + (m.source || '');
@@ -2542,8 +2576,8 @@
       lights.appendChild(c._dotR); lights.appendChild(c._dotW);
       c._pct = el('div', 'iol-led-pct', '0%');
       c._sub = el('div', 'iol-led-sub');
-      c._subR = el('span', 'iol-sub-r', '↓0');
-      c._subW = el('span', 'iol-sub-w', '↑0');
+      c._subR = el('span', 'iol-sub-r', '↑0');
+      c._subW = el('span', 'iol-sub-w', '↓0');
       c._sub.appendChild(c._subR); c._sub.appendChild(c._subW);
       inner.appendChild(c._name); inner.appendChild(lights);
       inner.appendChild(c._pct); inner.appendChild(c._sub);
@@ -2571,9 +2605,10 @@
         dotState(c._dotR, r); dotState(c._dotW, w);
         c._pct.textContent = (total > 0
           ? Math.round(100 * (r + w) / total) : 0) + '%';
-        c._subR.textContent = '↓' + fmtCompact(r);
-        c._subW.textContent = '↑' + fmtCompact(w);
-        c.title = d.device + ': read ' + fmtMBs(r) + ' MB/s, write ' +
+        c._subR.textContent = '↑' + fmtCompact(r);
+        c._subW.textContent = '↓' + fmtCompact(w);
+        c.title = d.device + ': \u2191 read (up off the disk) ' +
+          fmtMBs(r) + ' MB/s, \u2193 write (down onto the disk) ' +
           fmtMBs(w) + ' MB/s, ' + Math.round(d.util_pct || 0) + '% util';
       });
       Object.keys(cells).forEach(function (k) {

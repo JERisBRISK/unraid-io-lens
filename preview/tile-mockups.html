@@ -99,7 +99,7 @@ var a = '<h2>A — LED strip + top 10 (single column, ~440px)</h2>'+
  DISKS.map(function(d){
    function dot(cls,v){ return '<span class="dot '+cls+(v>0?' on':'')+(v>0&&v<10?' dim':'')+'"></span>'; }
    return '<div class="led"><div class="dname">'+d.name+'</div><div class="lights">'+dot('r',d.r)+dot('w',d.w)+'</div>'+
-     '<div class="pct">'+pct(d)+'%</div><div class="sub">↓'+d.r+' ↑'+d.w+'</div></div>';
+     '<div class="pct">'+pct(d)+'%</div><div class="sub">↑'+d.r+' ↓'+d.w+'</div></div>';
  }).join('')+'</div>'+fileRows(FILES,38)+idle+'</div>';
 
 /* Concept B */
@@ -112,7 +112,7 @@ var b = '<h2>B — I/O share bar + top 10 in two columns (double span, ~880px)</
      '<div class="fill-w" style="left:'+rp+'%;width:'+(100-rp)+'%"></div>'+
      (wdt>7?'<label>'+d.name+' '+pct(d)+'%</label>':'')+'</div>';
  }).join('')+'</div><div class="barlegend">'+
- DISKS.map(function(d){return d.name+' '+pct(d)+'% (↓'+d.r+' ↑'+d.w+')';}).join(' · ')+'</div>'+
+ DISKS.map(function(d){return d.name+' '+pct(d)+'% (↑'+d.r+' ↓'+d.w+')';}).join(' · ')+'</div>'+
  '<div class="cols"><div>'+fileRows(FILES.slice(0,5),34)+'</div><div>'+fileRows(FILES.slice(5),34)+'</div></div>'+idle+'</div>';
 
 /* Concept C */
@@ -121,7 +121,7 @@ var c = '<h2>C — Disk cards with % overlay bar + top 10 (single column, ~440px
  '<div class="tile tile-c" id="tile-c">'+head(total+' MB/s total')+'<div class="cards">'+
  DISKS.map(function(d){
    return '<div class="card'+(d.r+d.w===0?' quiet':'')+'"><div class="dname"><span>'+d.name+'</span><span class="pct">'+pct(d)+'%</span></div>'+
-     '<div class="rates"><span class="r">↓'+d.r+'</span> <span class="w">↑'+d.w+'</span> MB/s</div>'+
+     '<div class="rates"><span class="r">↑'+d.r+'</span> <span class="w">↓'+d.w+'</span> MB/s</div>'+
      '<div class="pctbar" style="width:'+pct(d)+'%"></div></div>';
  }).join('')+'</div>'+fileRows(FILES,38)+idle+'</div>';
 
