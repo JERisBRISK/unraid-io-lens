@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23n">
+<!ENTITY version "2026.12.23o">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23n-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23n/io.lens-2026.12.23n-x86_64-1.txz">
-<!ENTITY packageSHA256 "0f219a99cd973240797aa6f731a99dc73628145ce478281dfe816981a8cea008">
-<!ENTITY packageMD5 "531c57e6fa94ec13caeae369d08990d7">
+<!ENTITY package "io.lens-2026.12.23o-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23o/io.lens-2026.12.23o-x86_64-1.txz">
+<!ENTITY packageSHA256 "fde1c36143e86a90c2102983fc5403b71755a1861f3e32a874fe3f147928189e">
+<!ENTITY packageMD5 "8d70adfd2c914be5dd62179cc7a1437b">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,18 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23n
+### 2026.12.23o
+- Sortable table headers on every full-page table (Heaviest
+  reads/writes, By disk, Metadata events, Processes, SMB
+  open files): click a column header to sort by it, click
+  again to invert, arrow shows direction, keyboard
+  accessible with aria-sort. Default sort is each table's
+  leftmost column ascending, except Metadata events whose
+  leftmost time column stays newest-first. The chosen
+  column and direction per table persist in flash config
+  (table_sorts, whitelist-validated in config.php), saved
+  on header click and restored on load. Copy-table follows
+  the displayed order.
 - Settings grid alignment: every row (Color preset, Preview,
   Main tab toggles, Daemon status/collection, Accumulated
   data, View refresh) shares one label column and one control
