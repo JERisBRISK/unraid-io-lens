@@ -756,11 +756,24 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Configurable depth up to 24 hours, bounded by both time and a
   hard size cap, whichever is reached first, because active
   systems generate more attribution data than quiet ones.
-  Cap choices 50 / 100 / 250 MB, default 100 MB (Jer,
-  2026-12-23). No published average Unraid cache-pool size
-  was found; guidance is anecdotal and usage-dependent,
-  commonly 250 GB-1 TB for home systems, so even 250 MB is
-  about 0.1% of a 250 GB pool.
+  Cap is percentage-based with guardrails (Jer, 2026-12-23):
+  choices 0.005% / 0.01% / 0.025% / 0.05% of total pool
+  size, default 0.01%, with the resulting MB shown beside
+  each choice. Effective cap is clamped to 50 MB minimum
+  (below that retention is not useful) and 500 MB maximum
+  for the 24-hour feature. On a 1 TB pool the choices are
+  roughly 50 / 100 / 250 / 500 MB. No published average
+  Unraid cache-pool size was found; guidance is anecdotal
+  and usage-dependent, commonly 250 GB-1 TB for home
+  systems. Percentage of total is not enough on a busy
+  cache day: retention always yields to real work. Before
+  writing a new segment, check free space; effective cap is
+  also limited to free space above a reserve of the greater
+  of 5% of the pool or 10 GB. If free space falls below the
+  reserve, prune oldest retained segments first and pause
+  retained writes until free space recovers above the
+  reserve with hysteresis, rather than competing with file
+  transfers, appdata, or VMs. Do not preallocate the cap.
   Initial sizing from Erebor: a typical active history point is
   about 0.8 KB; at the 2-second collection interval, 24 hours
   is 43,200 points, or roughly 35 MB before metadata/SMB event
