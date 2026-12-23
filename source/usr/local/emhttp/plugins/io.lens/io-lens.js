@@ -2453,6 +2453,11 @@
           graphType = cfg.graph_type;
           graphTypeSel.value = graphType;
         }
+        if (GRAPH_SPANS.some(function (pair) {
+              return pair[0] === String(cfg.graph_span); })) {
+          graphSpanMin = parseInt(cfg.graph_span, 10);
+          graphSpanSel.value = String(graphSpanMin);
+        }
         configuredInterval = nearestCollectStep(
           parseInt(cfg.interval, 10) || 2);
         collectSlider.disabled = false;
@@ -2577,8 +2582,41 @@
           }
         });
     });
+    /* Graph span (2026.12.24b, Jer): advertised 60-minute
+       history, but the axis auto-picked the available span, so
+       a fresh daemon showed only its few minutes with no way
+       to ask for the full hour. Selector 1/5/10/30/60 min,
+       persisted flash graph_span, default 60 (max available);
+       label states actual available vs selected. */
+    var GRAPH_SPANS = [['1', '1m'], ['5', '5m'], ['10', '10m'],
+                       ['30', '30m'], ['60', '60m']];
+    var graphSpanMin = 60;
+    var graphSpanSel = el('select', 'iol-graph-type iol-graph-span');
+    graphSpanSel.title = 'Graph time span (history clears on daemon restart)';
+    graphSpanSel.setAttribute('aria-label', 'Graph time span');
+    GRAPH_SPANS.forEach(function (pair) {
+      var o = el('option', '', pair[1]);
+      o.value = pair[0];
+      graphSpanSel.appendChild(o);
+    });
+    graphSpanSel.value = String(graphSpanMin);
+    graphSpanSel.addEventListener('change', function () {
+      var prev = graphSpanMin;
+      graphSpanMin = parseInt(graphSpanSel.value, 10);
+      if (lastSnap) renderDiskGraph(lastSnap);
+      saveConfig(root, { graph_span: String(graphSpanMin) },
+        function (ok, err) {
+          if (!ok) {
+            graphSpanMin = prev;
+            graphSpanSel.value = String(prev);
+            if (lastSnap) renderDiskGraph(lastSnap);
+            toast(root, 'Graph span save failed: ' + err, 4000);
+          }
+        });
+    });
     graphHead.appendChild(graphTitle);
     graphHead.appendChild(graphRange);
+    graphHead.appendChild(graphSpanSel);
     graphHead.appendChild(graphTypeSel);
     graphHead.appendChild(graphToggle);
     var graphLegend = el('div', 'iol-graph-legend');
@@ -3035,40 +3073,59 @@
       var binMs = Math.ceil(1800 / 140) * spacingSec * 1000;
       var firstT = pts.length ? pts[0].t : Date.now();
       var lastT = pts.length ? pts[pts.length - 1].t : Date.now();
-      var spanSteps = [60, 120, 300, 600, 900, 1800, 2700, 3600,
-                       5400, 7200, 10800, 21600, 43200, 86400];
-      var actualSpanSec = Math.max(1, (lastT - firstT) / 1000);
-      var spanSec = spanSteps[spanSteps.length - 1];
-      for (var si = 0; si < spanSteps.length; si++) {
-        if (spanSteps[si] >= actualSpanSec) {
-          spanSec = spanSteps[si]; break;
-        }
-      }
-      if (!graphSpanSec || graphSpanSpacing !== spacingSec ||
-          actualSpanSec < graphSpanSec / 2) {
-        graphSpanSec = spanSec;
-        graphSpanSpacing = spacingSec;
-      }
-      spanSec = graphSpanSec;
-      var t1 = Math.ceil(lastT / binMs) * binMs;
-      if (t1 <= lastT) t1 += binMs;
+      var actualSpanSec = Math.max(0, (lastT - firstT) / 1000);
+      var spanSec = graphSpanMin * 60;
+      /* Right edge (2026.12.24b, Jer video): quantizing t1 up
+         to the next bar-bin boundary for every graph type left
+         lines/smoothed/area ending up to one bin (26s at a 2s
+         interval) short of "now" — the visible hang-left gap,
+         larger than collection+refresh lag. Only stacked bars
+         need the quantized edge (stable epoch bins, current
+         partial bin at the right). Other types end the domain
+         exactly at the latest history timestamp, so the data
+         touches the now edge; remaining lag is just the
+         collection interval plus view refresh. */
+      var t1 = graphType === 'bars'
+        ? Math.ceil(lastT / binMs) * binMs : lastT;
+      if (graphType === 'bars' && t1 <= lastT) t1 += binMs;
       var t0 = t1 - spanSec * 1000;
       /* Scrolling window: points older than the held span fall
-         off the left edge instead of compressing the axis. */
-      var keepFrom = Math.floor(t0 / binMs) * binMs - binMs;
-      pts = pts.filter(function (p) {
-        return Math.floor(p.t / binMs) * binMs >= keepFrom;
-      });
+         off the left edge instead of compressing the axis.
+         Bars keep whole bins only; other types keep one point
+         before t0 so the clipped line reaches the Y axis. */
+      if (graphType === 'bars') {
+        var keepFrom = Math.floor(t0 / binMs) * binMs - binMs;
+        pts = pts.filter(function (p) {
+          return Math.floor(p.t / binMs) * binMs >= keepFrom;
+        });
+      } else {
+        var firstVisible = pts.findIndex(function (p) {
+          return p.t >= t0; });
+        if (firstVisible > 0) pts = pts.slice(firstVisible - 1);
+        else if (firstVisible === -1 && pts.length > 1)
+          pts = pts.slice(-1);
+      }
       sumR = 0; sumW = 0; peakR = 0; peakW = 0;
+      var statPts = 0;
       pts.forEach(function (p) {
+        if (p.t < t0) return;
+        statPts++;
         sumR += p.r; sumW += p.w;
         peakR = Math.max(peakR, p.r); peakW = Math.max(peakW, p.w);
       });
       var spanMin = spanSec / 60;
-      graphRange.textContent = pts.length < 2 ? 'collecting history…'
-        : 'last ' + (spanMin >= 90
-            ? (spanMin / 60).toFixed(1).replace(/\.0$/, '') + ' hours'
-            : Math.max(1, Math.round(spanMin)) + ' minutes');
+      var availMin = actualSpanSec / 60;
+      graphRange.textContent = pts.length < 2
+        ? 'collecting history… (clears on daemon restart)'
+        : (availMin < spanMin - 0.5
+            ? (availMin < 1
+                ? Math.round(actualSpanSec) + 's'
+                : availMin.toFixed(1).replace(/\.0$/, '') + ' min') +
+              ' available · ' + spanMin + ' min selected' +
+              ' (history clears on daemon restart)'
+            : 'last ' + spanMin + (spanMin === 1 ? ' minute' : ' minutes')) +
+          (graphType === 'bars'
+            ? ' · ' + Math.round(binMs / 1000) + 's bins' : '');
       for (var xi = 0; xi <= 4; xi++) {
         var frac = xi / 4;
         var minsAgo = spanMin * (1 - frac);
@@ -3354,9 +3411,9 @@
       } else if (pts.length) {
         graphStats.textContent =
           (selectedDisks.length > 1 ? 'Combined ' : '') +
-          '\u2191 Read: avg ' + fmtAxis(sumR / pts.length) + ' · peak ' +
+          '\u2191 Read: avg ' + fmtAxis(sumR / Math.max(1, statPts)) + ' · peak ' +
           fmtAxis(peakR) + ' ' + unit + '   |   \u2193 Write: avg ' +
-          fmtAxis(sumW / pts.length) + ' · peak ' + fmtAxis(peakW) +
+          fmtAxis(sumW / Math.max(1, statPts)) + ' · peak ' + fmtAxis(peakW) +
           ' ' + unit;
       } else {
         graphStats.textContent = 'No history yet.';

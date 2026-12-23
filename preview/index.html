@@ -122,7 +122,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                      viewer_open: 'yes', viewer_file: 'state',
                      color_preset: 'classic', custom_presets: [],
                      table_sorts: '', section_states: '',
-                     color_read: '#4caf7d', color_write: '#e8a33d', graph_type: 'lines',
+                     color_read: '#4caf7d', color_write: '#e8a33d', graph_type: 'lines', graph_span: '60',
                      update_in_progress: false,
                      data_files: { config_bytes: 187, log_bytes: 4210,
                                    pid: 12345 } };
@@ -184,6 +184,8 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         localStorage.getItem('iolens.preview.table_sorts') || '';
       previewCfg.graph_type =
         localStorage.getItem('iolens.preview.graph_type') || 'lines';
+      previewCfg.graph_span =
+        localStorage.getItem('iolens.preview.graph_span') || '60';
       previewCfg.section_states =
         localStorage.getItem('iolens.preview.section_states') || '';
     }
@@ -418,6 +420,10 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         if (params.has('graph_type')) {
           try { localStorage.setItem('iolens.preview.graph_type',
             params.get('graph_type')); } catch (e) {}
+        }
+        if (params.has('graph_span')) {
+          try { localStorage.setItem('iolens.preview.graph_span',
+            params.get('graph_span')); } catch (e) {}
         }
         if (params.has('custom_presets')) {
           try {

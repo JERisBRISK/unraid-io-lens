@@ -78,6 +78,7 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
   border-radius: 4px; padding: 3px 6px; font-size: 12px;
   max-width: 100%; }
 .iolens .iol-graph-type + .iol-graph-toggle { margin-left: 0; }
+.iolens .iol-graph-span + .iol-graph-type { margin-left: 0; }
 .iolens .iol-graph-legend { font-size: 11px; margin: 6px 0 2px;
   display: flex; gap: 4px 10px; flex-wrap: wrap; }
 /* Per-disk key pairs grouped in pills (2026.12.23v, Jer;

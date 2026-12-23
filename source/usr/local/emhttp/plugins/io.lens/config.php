@@ -366,6 +366,10 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
     $cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
         ['lines', 'smooth', 'bars', 'area'], true)
         ? $cfg['graph_type'] : 'lines';
+    // Disk graph span minutes (2026.12.24b): whitelist, default 60.
+    $cfg['graph_span'] = in_array((string) ($cfg['graph_span'] ?? ''),
+        ['1', '5', '10', '30', '60'], true)
+        ? (string) $cfg['graph_span'] : '60';
     $cfg['section_states'] =
         iolens_normalize_section_states($cfg['section_states'] ?? '');
     return iolens_normalize_colors($cfg);
@@ -578,6 +582,16 @@ if (isset($_POST['graph_type'])) {
     }
     $cfg['graph_type'] = $_POST['graph_type'];
 }
+if (isset($_POST['graph_span'])) {
+    if (!is_string($_POST['graph_span'])
+        || !in_array($_POST['graph_span'],
+            ['1', '5', '10', '30', '60'], true)) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'bad_graph_span']);
+        exit;
+    }
+    $cfg['graph_span'] = $_POST['graph_span'];
+}
 if (isset($_POST['section_states'])) {
     $states = iolens_validate_section_states($_POST['section_states']);
     if ($states === null) {
@@ -666,6 +680,9 @@ $cfg['table_sorts'] =
 $cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
     ['lines', 'smooth', 'bars', 'area'], true)
     ? $cfg['graph_type'] : 'lines';
+$cfg['graph_span'] = in_array((string) ($cfg['graph_span'] ?? ''),
+    ['1', '5', '10', '30', '60'], true)
+    ? (string) $cfg['graph_span'] : '60';
 $cfg['section_states'] =
     iolens_normalize_section_states($cfg['section_states'] ?? '');
 $cfg = iolens_normalize_colors($cfg);
@@ -674,7 +691,8 @@ foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'viewer_wrap', 'viewer_autorefresh', 'viewer_open',
           'viewer_file',
           'color_preset', 'color_read', 'color_write',
-          'custom_presets_b64', 'table_sorts', 'graph_type', 'section_states'] as $k) {
+          'custom_presets_b64', 'table_sorts', 'graph_type', 'graph_span',
+          'section_states'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';

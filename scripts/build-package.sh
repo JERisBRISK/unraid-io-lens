@@ -98,6 +98,18 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Disk graph span selector (1/5/10/30/60 minutes, persisted
+  in flash config graph_span, default 60): the axis no longer
+  auto-picks the available span, and the label states actual
+  available history versus the selected span, noting history
+  clears on daemon restart.
+- Disk graph right edge touches "now": lines, smoothed, and
+  stacked area now end the time domain at the latest history
+  point instead of quantizing up to the next bar-bin
+  boundary, which left data hanging up to one bin (26s at a
+  2s interval) short of the edge. Stacked bars keep stable
+  epoch bins with the current partial bin at the right, and
+  the range label names the bin width.
 - Full-page section headers are collapsible: chevron button
   with aria-expanded on every section (Settings through
   Support), open/closed persisted in flash config
