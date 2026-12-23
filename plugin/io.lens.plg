@@ -6,8 +6,8 @@
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
 <!ENTITY package "io.lens-2026.12.24d-x86_64-1.txz">
 <!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.24d/io.lens-2026.12.24d-x86_64-1.txz">
-<!ENTITY packageSHA256 "61dd2e1abf2f4018725835edf2d46175af66e9fc15377ab47e69bd2f188b15e3">
-<!ENTITY packageMD5 "ddbdeba10f5d26f701727995a0f0c5cf">
+<!ENTITY packageSHA256 "753cf59df365db6b51cd9b4a511f9622dd0ae491bf60714c0301e422431f2699">
+<!ENTITY packageMD5 "b5aa25ba96505cf9fe16834cdb428217">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
