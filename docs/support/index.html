@@ -43,7 +43,12 @@
   }
   a.btn:hover{filter:brightness(1.12)} a.btn:active{transform:translateY(1px)}
   a.btn.paypal{background:linear-gradient(90deg,#0070ba,#003087)}
+  a.btn.venmo{background:linear-gradient(90deg,#008cff,#0066cc)}
+  a.btn.cashapp{background:linear-gradient(90deg,#00d632,#00a826)}
   a.btn.gofundme{background:linear-gradient(90deg,#00b964,#02a95c)}
+  .paytiles{display:flex;flex-direction:column;gap:10px}
+  .paytiles a.btn{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+  .paytiles .handle{font-weight:600;font-size:.92rem;opacity:.92;white-space:nowrap}
   .fineprint{color:var(--muted);font-size:.88rem;margin-top:14px;text-align:center}
   footer{margin-top:38px;color:var(--muted);font-size:.92rem;text-align:center}
   footer a{color:#d8d8d8}
@@ -74,9 +79,13 @@
   <section class="card">
     <div class="kicker plugin">The plugin</div>
     <h2>Support the plugin</h2>
-    <p>I/O Lens is built and maintained in spare hours. Nothing is gated, nothing nags, and it will stay that way. If it saved you a mystery-drive-grinding headache and you'd like to chip in toward development, a PayPal tip is warmly appreciated.</p>
+    <p>I/O Lens is built and maintained in spare hours. Nothing is gated, nothing nags, and it will stay that way. If it saved you a mystery-drive-grinding headache and you'd like to chip in toward development, a tip via any of these is warmly appreciated.</p>
     <div class="spacer"></div>
-    <a class="btn paypal" href="https://www.paypal.com/paypalme/jeremya">Tip via PayPal</a>
+    <div class="paytiles">
+      <a class="btn paypal" href="https://www.paypal.com/paypalme/jeremya"><span>PayPal</span><span class="handle">paypal.me/jeremya</span></a>
+      <a class="btn venmo" href="https://venmo.com/u/jerisbrisk"><span>Venmo</span><span class="handle">@jerisbrisk</span></a>
+      <a class="btn cashapp" href="https://cash.app/$brisk"><span>Cash App</span><span class="handle">$brisk</span></a>
+    </div>
     <div class="fineprint">Entirely optional. Bug reports and kind words count too.</div>
   </section>
   <section class="card">
