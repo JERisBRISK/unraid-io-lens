@@ -378,18 +378,25 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   artwork; root copy kept for Settings tile/CA URL) and removed the
   inline SVG mark from the full-page toolbar next to Pause — the
   mark now lives in the title bar, tile header, and Main banner.
-- Rename/move capture: NOT in m, next build. Current mask is
-  FAN_ACCESS|MODIFY|OPEN|CLOSE_* only, so renames are invisible
-  (bulk-rename disk activity Jer sees is directory/metadata writes
-  plus opens). FAN_MOVED_FROM/TO, FAN_CREATE/DELETE and FAN_RENAME
-  are directory-entry events: they only deliver to a
-  FAN_REPORT_DFID_NAME group (FAN_RENAME needs
-  FAN_REPORT_DFID_NAME_TARGET, kernel >=5.17), which reports fid
-  info records instead of fds — path resolution then needs
-  open_by_handle_at or a fid->path cache, and shfs's zero fsid
-  likely refuses fid marks at the share layer (disk layer XFS/btrfs
-  should work). Needs a live probe on Erebor first (fid group on
-  /mnt/diskN + /mnt/cache + /mnt/user, rename test, cookie/target
-  pairing, dedupe share vs disk layer), then a separate metadata
-  events list in the snapshot/UI so renames never pollute the
-  heaviest reads/writes ranking.
+- Rename/move capture: probed live on Erebor 2026-12-22 (scratch
+  dirs on cache + appdata share only, cleaned up; disk1 mark-only,
+  untouched). Findings: (1) FAN_REPORT_DFID_NAME and
+  FAN_REPORT_DFID_NAME_TARGET groups take FAN_MARK_FILESYSTEM marks
+  on btrfs cache and XFS disk1; shfs /mnt/user refuses both
+  filesystem (ENODEV) and mount (EINVAL) fid marks — zero fsid, as
+  predicted. (2) Disk layer still sees share-layer operations:
+  rename via /mnt/user/appdata delivered on the cache group with
+  pid=shfs, full old/new names — attribution is "shfs (share)"
+  unless correlated with the fd group's accessor events. (3)
+  FAN_RENAME delivers ONE event with OLD_DFID_NAME + NEW_DFID_NAME
+  + target FID records (same-dir and cross-dir); MOVED_FROM/TO
+  also fire, so subscribe RENAME|CREATE|DELETE only to avoid
+  triple-reporting. No cookie exists in fanotify metadata;
+  RENAME makes pairing unnecessary. (4) Parent path resolution via
+  open_by_handle_at(O_PATH) on the mount fd + /proc/self/fd
+  readlink works on btrfs; deleted parents give ESTALE or a
+  " (deleted)" suffix, so resolve promptly and keep a fid->path
+  cache seeded from resolved events. Design: second fanotify
+  group per disk/cache mount (never shfs), metadata-events list
+  in snapshot/UI (rename old->new, create, delete; disk + source),
+  separate from heaviest reads/writes ranking.
