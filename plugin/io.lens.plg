@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23g">
+<!ENTITY version "2026.12.23h">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23g-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23g/io.lens-2026.12.23g-x86_64-1.txz">
-<!ENTITY packageSHA256 "aa4be5acbe102c4c131403cc12805d97ccec0ca7405a37dd3457525e142dbbf3">
-<!ENTITY packageMD5 "42e610531774037702553846c0e8ebd6">
+<!ENTITY package "io.lens-2026.12.23h-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23h/io.lens-2026.12.23h-x86_64-1.txz">
+<!ENTITY packageSHA256 "d3e6911612437957d991ff964838f01cc6b5ef76627d7d00afb0b9d2d89c3fe3">
+<!ENTITY packageMD5 "e397645caad4d373e62653fdf4c32953">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,14 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23g
+### 2026.12.23h
+- Section icons on every full-page heading (Settings, Disks,
+  Heaviest reads/writes, By disk, Metadata, Processes, SMB,
+  Diagnostics, Support), monochrome line style.
+- Pause control moved to just above Disks, near the data;
+  View refresh slider is now the last Settings row.
+- Colors compressed to two lines: preset, then Preview with
+  Read color and Write color inline.
 - Tile/Main status line (active total, idle, daemon error)
   is center-justified like the footer links above/below it.
 - Tile/Main version now leads the status line itself
