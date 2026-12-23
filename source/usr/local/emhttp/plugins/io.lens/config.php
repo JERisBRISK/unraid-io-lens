@@ -28,6 +28,12 @@
  * daemon binary (same identity check as rc stop); no user
  * input reaches the signal.
  *
+ * POST action=retained_query (feature/extended-history) streams
+ * retained-history JSONL segments with an opaque cursor; see
+ * iolens_retained_query() for the contract. Read-only, dual CSRF,
+ * no path input: the directory comes only from state.json and is
+ * strictly validated.
+ *
  * POST action=get_file&file=state|config|log|pidfile
  * (2026.12.22x) returns one of our own four files for the
  * Settings file viewer, so users need no terminal to inspect
@@ -305,7 +311,7 @@ function iolens_normalize_table_sorts($v) {
 // hand-edited or hostile value can never reach the daemon flag.
 const IOLENS_SECTION_IDS = ['iol-settings', 'iol-disks', 'iol-reads',
     'iol-writes', 'iol-by-disk', 'iol-metadata', 'iol-processes',
-    'iol-smb', 'iol-diagnostics'];
+    'iol-smb', 'iol-retained', 'iol-diagnostics'];
 function iolens_validate_section_states($v) {
     if (!is_string($v)) return null;
     $v = trim($v);
@@ -384,6 +390,524 @@ function iolens_normalize_interval($v) {
     }
     return (string) $best;
 }
+
+/* Retained-history query (feature/extended-history).
+ *
+ * POST action=retained_query, dual CSRF as every POST here.
+ * Params:
+ *   table  reads|writes|metadata|processes|smb|overflow|disks
+ *   from   optional unix seconds, inclusive (record time)
+ *   to     optional unix seconds, inclusive (record time)
+ *   cursor optional opaque cursor from a previous response;
+ *          bound to table/from/to/disk/q, not to limit
+ *   limit  optional 10|25|50|100|500, default 25 (500 export walk)
+ *   disk   optional exact logical disk/device filter
+ *   q      optional case-insensitive substring over the row JSON
+ * Response: {ok, table, limit, from, to, disk, q, rows,
+ *   next_cursor, scanned_records, scanned_bytes, truncated_scan,
+ *   malformed_records, retained:{available,path,pool,segments,
+ *   bytes,segment_bytes,oldest,newest,span_sec}}
+ * Rows are chronological (segment, record, row order as stored),
+ * flattened with time/time_unix/window_sec added. Metadata rows
+ * keep their event time as event_time; duplicates are returned
+ * exactly as stored. Filenames-off aggregates map onto the same
+ * tables with aggregate=true. Scanning is streamed line by line
+ * and strictly capped per request; truncated_scan=true with a
+ * next_cursor means "call again to continue", never silent loss.
+ * The retained directory is taken only from state.json
+ * retained.path and must match the hidden pool directory shape;
+ * no request input reaches a filesystem path. */
+const IOLENS_RETAINED_TABLES = ['reads', 'writes', 'metadata',
+    'processes', 'smb', 'overflow', 'disks'];
+const IOLENS_RETAINED_SCAN_BYTES = 16777216;   // 16 MiB / request
+const IOLENS_RETAINED_SCAN_RECORDS = 10000;    // records / request
+const IOLENS_RETAINED_SCAN_SECONDS = 2.5;      // wall clock / request
+const IOLENS_RETAINED_LINE_BYTES = 16777216;   // one JSONL record
+function iolens_retained_error($status, $error) {
+    http_response_code($status);
+    echo json_encode(['ok' => false, 'error' => $error]);
+    exit;
+}
+function iolens_b64url_encode($raw) {
+    return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
+}
+function iolens_b64url_decode($v) {
+    if (!is_string($v) || $v === '' || strlen($v) > 512
+        || !preg_match('/^[A-Za-z0-9_-]+$/', $v)) return null;
+    $b64 = strtr($v, '-_', '+/');
+    $pad = strlen($b64) % 4;
+    if ($pad === 1) return null;
+    if ($pad) $b64 .= str_repeat('=', 4 - $pad);
+    $raw = base64_decode($b64, true);
+    return $raw === false ? null : $raw;
+}
+function iolens_retained_cursor_encode($segment, $offset, $row,
+                                       $fingerprint) {
+    return iolens_b64url_encode(json_encode([
+        'v' => 1, 's' => $segment, 'o' => $offset,
+        'r' => $row, 'f' => $fingerprint,
+    ]));
+}
+function iolens_retained_cursor_decode($v, $fingerprint) {
+    $raw = iolens_b64url_decode($v);
+    if ($raw === null) return null;
+    $c = json_decode($raw, true);
+    if (!is_array($c) || count($c) !== 5
+        || ($c['v'] ?? null) !== 1
+        || !is_string($c['s'] ?? null)
+        || !preg_match('/^segment-[0-9]{8}T[0-9]{6}\.[0-9]{3}\.jsonl$/',
+                       $c['s'])
+        || !is_int($c['o'] ?? null) || $c['o'] < 0
+        || !is_int($c['r'] ?? null) || $c['r'] < 0
+        || $c['r'] > 200000
+        || !is_string($c['f'] ?? null)
+        || !hash_equals($fingerprint, $c['f'])) {
+        return null;
+    }
+    return $c;
+}
+function iolens_retained_rows($rec, $table) {
+    $list = function ($key) use ($rec) {
+        return isset($rec[$key]) && is_array($rec[$key])
+            ? array_values($rec[$key]) : [];
+    };
+    if ($table === 'reads' || $table === 'writes') {
+        $rows = $list($table);
+        if ($rows) return $rows;
+        // Filenames-off: per-disk/direction aggregates.
+        $dir = $table === 'reads' ? 'read' : 'write';
+        $out = [];
+        foreach ($list('file_agg') as $a) {
+            if (is_array($a) && ($a['dir'] ?? '') === $dir) {
+                $a['aggregate'] = true;
+                $out[] = $a;
+            }
+        }
+        return $out;
+    }
+    if ($table === 'metadata') {
+        $rows = $list('metadata');
+        if ($rows) return $rows;
+        $out = [];
+        foreach ($list('meta_agg') as $a) {
+            if (is_array($a)) {
+                $a['aggregate'] = true;
+                $out[] = $a;
+            }
+        }
+        return $out;
+    }
+    if ($table === 'smb') {
+        $rows = $list('smb_open');
+        if ($rows) return $rows;
+        $agg = isset($rec['smb_agg']) && is_array($rec['smb_agg'])
+            ? $rec['smb_agg'] : [];
+        ksort($agg, SORT_STRING);
+        $out = [];
+        foreach ($agg as $access => $count) {
+            $out[] = ['aggregate' => true,
+                      'access' => (string) $access,
+                      'count' => is_numeric($count)
+                          ? intval($count) : 0];
+        }
+        return $out;
+    }
+    if ($table === 'processes') return $list('processes');
+    if ($table === 'overflow') return $list('overflow');
+    return $list('disks');
+}
+function iolens_retained_disk_match($row, $disk) {
+    if ($disk === null) return true;
+    if (!is_array($row)) return false;
+    if (isset($row['disks']) && is_array($row['disks'])) {
+        return in_array($disk, $row['disks'], true);
+    }
+    foreach (['disk', 'device'] as $key) {
+        if (isset($row[$key]) && is_string($row[$key])) {
+            return $row[$key] === $disk;
+        }
+    }
+    return false;
+}
+function iolens_retained_query() {
+    $deadline = microtime(true) + IOLENS_RETAINED_SCAN_SECONDS;
+    $table = $_POST['table'] ?? '';
+    if (!is_string($table)
+        || !in_array($table, IOLENS_RETAINED_TABLES, true)) {
+        iolens_retained_error(400, 'bad_table');
+    }
+    $limitRaw = $_POST['limit'] ?? '25';
+    if (!is_string($limitRaw)
+        || !in_array($limitRaw, ['10', '25', '50', '100', '500'], true)) {
+        iolens_retained_error(400, 'bad_limit');
+    }
+    $limit = intval($limitRaw);
+    $range = [];
+    foreach (['from', 'to'] as $key) {
+        $v = $_POST[$key] ?? '';
+        if ($v === '' || $v === null) {
+            $range[$key] = null;
+            continue;
+        }
+        if (!is_string($v) || !preg_match('/^[0-9]{1,10}$/', $v)
+            || intval($v) > 4102444800) {
+            iolens_retained_error(400, 'bad_range');
+        }
+        $range[$key] = intval($v);
+    }
+    if ($range['from'] !== null && $range['to'] !== null
+        && $range['from'] > $range['to']) {
+        iolens_retained_error(400, 'bad_range');
+    }
+    $disk = $_POST['disk'] ?? '';
+    if ($disk === '' || $disk === null) {
+        $disk = null;
+    } elseif (!is_string($disk)
+        || !preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/', $disk)
+        || strpos($disk, '..') !== false) {
+        iolens_retained_error(400, 'bad_disk');
+    }
+    $q = $_POST['q'] ?? '';
+    if ($q === null) $q = '';
+    if (!is_string($q) || strlen($q) > 200
+        || preg_match('//u', $q) !== 1
+        || preg_match('/[\x00-\x1F\x7F]/', $q)) {
+        iolens_retained_error(400, 'bad_q');
+    }
+    $fingerprint = substr(hash('sha256', json_encode(
+        [$table, $range['from'], $range['to'], $disk, $q])), 0, 16);
+    $cursor = null;
+    if (isset($_POST['cursor']) && $_POST['cursor'] !== ''
+        && $_POST['cursor'] !== null) {
+        $cursor = iolens_retained_cursor_decode(
+            $_POST['cursor'], $fingerprint);
+        if ($cursor === null) {
+            iolens_retained_error(400, 'bad_cursor');
+        }
+    }
+
+    // Retained directory: state.json only, strict shape, no
+    // symlinked directory, realpath must be the validated path.
+    $statePath = '/var/local/emhttp/plugins/io.lens/state.json';
+    $stateSize = @filesize($statePath);
+    $state = null;
+    if ($stateSize !== false && $stateSize <= 4194304) {
+        $state = json_decode(
+            (string) @file_get_contents($statePath), true);
+    }
+    $ret = is_array($state) && isset($state['retained'])
+        && is_array($state['retained']) ? $state['retained'] : [];
+    $path = $ret['path'] ?? null;
+    if (!is_string($path)
+        || !preg_match('#^/mnt/[A-Za-z0-9_-]+/\.io-lens/history$#',
+                       $path)) {
+        $path = null;
+    }
+    $available = $path !== null && is_dir($path) && !is_link($path)
+        && @realpath($path) === $path;
+    $segments = [];
+    $segmentBytes = 0;
+    if ($available) {
+        $names = @scandir($path);
+        if (is_array($names)) {
+            sort($names, SORT_STRING);
+            foreach ($names as $name) {
+                if (!preg_match(
+                        '/^segment-([0-9]{8}T[0-9]{6})\.[0-9]{3}\.jsonl$/',
+                        $name, $m)) {
+                    continue;
+                }
+                $full = $path . '/' . $name;
+                if (is_link($full) || !is_file($full)) continue;
+                $size = @filesize($full);
+                $mtime = @filemtime($full);
+                if ($size === false) continue;
+                $start = DateTimeImmutable::createFromFormat(
+                    '!Ymd\THis', $m[1],
+                    new DateTimeZone('UTC'));
+                $segments[] = [
+                    'name' => $name, 'size' => $size,
+                    'mtime' => $mtime === false ? null : $mtime,
+                    'start' => $start === false
+                        ? null : $start->getTimestamp(),
+                ];
+                $segmentBytes += $size;
+            }
+        }
+    }
+    $oldest = isset($ret['oldest']) && is_string($ret['oldest'])
+        ? $ret['oldest'] : null;
+    $newest = isset($ret['newest']) && is_string($ret['newest'])
+        ? $ret['newest'] : null;
+    if ($oldest === null && $segments
+        && $segments[0]['start'] !== null) {
+        $oldest = gmdate('Y-m-d\TH:i:s\Z', $segments[0]['start']);
+    }
+    if ($newest === null && $segments) {
+        $lastMtime = null;
+        foreach ($segments as $seg) {
+            if ($seg['mtime'] !== null
+                && ($lastMtime === null
+                    || $seg['mtime'] > $lastMtime)) {
+                $lastMtime = $seg['mtime'];
+            }
+        }
+        if ($lastMtime !== null) {
+            $newest = gmdate('Y-m-d\TH:i:s\Z', $lastMtime);
+        }
+    }
+    $pool = isset($ret['pool']) && is_string($ret['pool'])
+        && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $ret['pool'])
+        ? $ret['pool'] : null;
+    $retainedInfo = [
+        'available' => $available,
+        'path' => $path,
+        'pool' => $pool,
+        'segments' => count($segments),
+        'bytes' => isset($ret['bytes']) && is_numeric($ret['bytes'])
+            ? intval($ret['bytes']) : $segmentBytes,
+        'segment_bytes' => $segmentBytes,
+        'oldest' => $oldest,
+        'newest' => $newest,
+        'span_sec' => isset($ret['span_sec'])
+            && is_numeric($ret['span_sec'])
+            ? floatval($ret['span_sec']) : null,
+    ];
+    $respond = function ($rows, $nextCursor, $scannedRecords,
+                         $scannedBytes, $truncated, $malformed)
+            use ($table, $limit, $range, $disk, $q, $retainedInfo) {
+        echo json_encode([
+            'ok' => true, 'table' => $table, 'limit' => $limit,
+            'from' => $range['from'], 'to' => $range['to'],
+            'disk' => $disk, 'q' => $q, 'rows' => $rows,
+            'next_cursor' => $nextCursor,
+            'scanned_records' => $scannedRecords,
+            'scanned_bytes' => $scannedBytes,
+            'truncated_scan' => $truncated,
+            'malformed_records' => $malformed,
+            'retained' => $retainedInfo,
+        ], JSON_INVALID_UTF8_SUBSTITUTE);
+        exit;
+    };
+    if (!$available || !$segments) {
+        if ($cursor !== null) {
+            iolens_retained_error(409, 'cursor_expired');
+        }
+        $respond([], null, 0, 0, false, 0);
+    }
+
+    $startSeg = 0;
+    $startOffset = 0;
+    $startRow = 0;
+    if ($cursor !== null) {
+        $found = null;
+        foreach ($segments as $i => $seg) {
+            if ($seg['name'] === $cursor['s']) {
+                $found = $i;
+                break;
+            }
+        }
+        if ($found === null) {
+            iolens_retained_error(409, 'cursor_expired');
+        }
+        $startSeg = $found;
+        $startOffset = $cursor['o'];
+        $startRow = $cursor['r'];
+        $segSize = $segments[$startSeg]['size'];
+        if ($startOffset > $segSize
+            || ($startOffset === $segSize && $startRow !== 0)) {
+            iolens_retained_error(400, 'bad_cursor');
+        }
+        if ($startOffset > 0) {
+            // Offset must be a line start.
+            $fh = @fopen($path . '/' . $cursor['s'], 'rb');
+            if ($fh === false) {
+                iolens_retained_error(409, 'cursor_expired');
+            }
+            @fseek($fh, $startOffset - 1);
+            $prev = fread($fh, 1);
+            fclose($fh);
+            if ($prev !== "\n") {
+                iolens_retained_error(400, 'bad_cursor');
+            }
+        }
+    }
+
+    $rows = [];
+    $scannedRecords = 0;
+    $scannedBytes = 0;
+    $malformed = 0;
+    $truncated = false;
+    $nextCursor = null;
+    $done = false;
+    $segCount = count($segments);
+    for ($si = $startSeg; $si < $segCount && !$done; $si++) {
+        $seg = $segments[$si];
+        $offset = $si === $startSeg ? $startOffset : 0;
+        if ($cursor === null && $range['from'] !== null
+            && $seg['mtime'] !== null
+            && $seg['mtime'] < $range['from']) {
+            continue; // whole segment before the range
+        }
+        if ($range['to'] !== null && $seg['start'] !== null
+            && $seg['start'] > $range['to']
+            && !($si === $startSeg && $cursor !== null)) {
+            break; // chronological: nothing later is in range
+        }
+        if ($offset >= $seg['size']) continue;
+        $fh = @fopen($path . '/' . $seg['name'], 'rb');
+        if ($fh === false) continue;
+        if ($offset > 0) @fseek($fh, $offset);
+        $firstRecord = $si === $startSeg && $cursor !== null;
+        while (!$done) {
+            $lineStart = ftell($fh);
+            if ($lineStart === false) break;
+            if ($scannedRecords >= IOLENS_RETAINED_SCAN_RECORDS
+                || $scannedBytes >= IOLENS_RETAINED_SCAN_BYTES
+                || microtime(true) >= $deadline) {
+                $truncated = true;
+                $nextCursor = iolens_retained_cursor_encode(
+                    $seg['name'], $lineStart,
+                    $firstRecord ? $startRow : 0, $fingerprint);
+                $done = true;
+                break;
+            }
+            $line = fgets($fh, IOLENS_RETAINED_LINE_BYTES + 2);
+            if ($line === false) break; // segment EOF
+            $scannedBytes += strlen($line);
+            $hasNewline = substr($line, -1) === "\n";
+            if (!$hasNewline
+                && strlen($line) > IOLENS_RETAINED_LINE_BYTES) {
+                // Oversized record: skip to its newline in
+                // bounded chunks, count it, never decode it.
+                while (!feof($fh)) {
+                    $chunk = fgets($fh, 65537);
+                    if ($chunk === false) break;
+                    $scannedBytes += strlen($chunk);
+                    if (substr($chunk, -1) === "\n") break;
+                    if (microtime(true) >= $deadline) break;
+                }
+                $scannedRecords++;
+                $malformed++;
+                $firstRecord = false;
+                continue;
+            }
+            if (trim($line) === '') {
+                $scannedRecords++;
+                $firstRecord = false;
+                continue;
+            }
+            $rec = json_decode($line, true);
+            if (!is_array($rec)) {
+                if (!$hasNewline && $si === $segCount - 1
+                    && ($seg['mtime'] === null
+                        || time() - $seg['mtime'] < 120)) {
+                    // Partial tail of the active segment: stop
+                    // here and resume at this line once the
+                    // flush completes it. Not a scan truncation.
+                    $nextCursor = iolens_retained_cursor_encode(
+                        $seg['name'], $lineStart,
+                        $firstRecord ? $startRow : 0,
+                        $fingerprint);
+                    $done = true;
+                    break;
+                }
+                $scannedRecords++;
+                $malformed++;
+                $firstRecord = false;
+                continue;
+            }
+            $scannedRecords++;
+            $recTime = isset($rec['time']) && is_string($rec['time'])
+                ? strtotime($rec['time']) : false;
+            if ($recTime === false) {
+                $malformed++;
+                $firstRecord = false;
+                continue;
+            }
+            if ($range['to'] !== null && $recTime > $range['to']) {
+                $done = true; // chronological range end
+                break;
+            }
+            if ($range['from'] !== null
+                && $recTime < $range['from']) {
+                $firstRecord = false;
+                continue;
+            }
+            $rawRows = iolens_retained_rows($rec, $table);
+            $rowStart = $firstRecord ? $startRow : 0;
+            if ($rowStart > count($rawRows)) {
+                fclose($fh);
+                iolens_retained_error(400, 'bad_cursor');
+            }
+            $window = isset($rec['window_sec'])
+                && is_numeric($rec['window_sec'])
+                ? floatval($rec['window_sec']) : null;
+            $rawCount = count($rawRows);
+            for ($ri = $rowStart; $ri < $rawCount; $ri++) {
+                if (($ri & 1023) === 1023
+                    && microtime(true) >= $deadline) {
+                    $truncated = true;
+                    $nextCursor = iolens_retained_cursor_encode(
+                        $seg['name'], $lineStart, $ri,
+                        $fingerprint);
+                    $done = true;
+                    break;
+                }
+                $row = $rawRows[$ri];
+                if (!is_array($row)) continue;
+                if (!iolens_retained_disk_match($row, $disk)) {
+                    continue;
+                }
+                if ($table === 'metadata'
+                    && isset($row['time'])) {
+                    $row['event_time'] = $row['time'];
+                }
+                $row['time'] = $rec['time'];
+                $row['record_time'] = $rec['time'];
+                $row['time_unix'] = $recTime;
+                $row['window_sec'] = $window;
+                if ($q !== '') {
+                    $hay = json_encode($row,
+                        JSON_INVALID_UTF8_SUBSTITUTE);
+                    if ($hay === false
+                        || stripos($hay, $q) === false) {
+                        continue;
+                    }
+                }
+                $rows[] = $row;
+                if (count($rows) >= $limit) {
+                    if ($ri + 1 < $rawCount) {
+                        $nextCursor =
+                            iolens_retained_cursor_encode(
+                                $seg['name'], $lineStart,
+                                $ri + 1, $fingerprint);
+                    } else {
+                        $nextOffset = ftell($fh);
+                        if ($nextOffset !== false
+                            && ($nextOffset < $seg['size']
+                                || $si + 1 < $segCount)) {
+                            $nextCursor =
+                                iolens_retained_cursor_encode(
+                                    $seg['name'],
+                                    $nextOffset === false
+                                        ? $seg['size']
+                                        : $nextOffset,
+                                    0, $fingerprint);
+                        }
+                    }
+                    $done = true;
+                    break;
+                }
+            }
+            $firstRecord = false;
+        }
+        fclose($fh);
+    }
+    $respond($rows, $nextCursor, $scannedRecords, $scannedBytes,
+             $truncated, $malformed);
+}
+
 function iolens_read_cfg($pluginDir, $cfgFile) {
     $cfg = @parse_ini_file($pluginDir . '/default.cfg') ?: [];
     $user = @parse_ini_file($cfgFile);
@@ -465,11 +989,15 @@ if (isset($_POST['action'])) {
     if (!is_string($_POST['action'])
         || !in_array($_POST['action'],
             ['start_daemon', 'stop_daemon', 'restart_daemon',
-             'purge_data',
+             'purge_data', 'retained_query',
              'get_file'], true)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_action']);
         exit;
+    }
+    if ($_POST['action'] === 'retained_query') {
+        // Read-only like get_file: the update lock does not gate it.
+        iolens_retained_query();
     }
     if ($_POST['action'] === 'get_file') {
         // File viewer (2026.12.22x): enum -> fixed path only.

@@ -715,3 +715,28 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-meter-fill{height:100%;width:0;background:var(--iol-write,#e8a33d)}
 .iolens .iol-retained-meter-min{position:absolute;top:0;bottom:0;width:2px;background:var(--iol-read,#4caf7d)}
 @media(max-width:700px){.iolens .iol-retained-slider-row{grid-template-columns:1fr}.iolens .iol-retained-slider-value{overflow-wrap:anywhere}}
+
+/* Retained history explorer: server-cursor query controls. */
+.iolens .iol-retained-explorer-state { opacity: .8; font-size: 12px; margin: 0 0 8px; }
+.iolens .iol-retained-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 0 0 10px; }
+.iolens .iol-retained-presets { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.iolens .iol-retained-preset[aria-pressed="true"] { outline: 2px solid var(--iol-accent); outline-offset: 1px; }
+.iolens .iol-retained-control { display: inline-flex; flex-direction: column; gap: 3px; font-size: 12px; margin: 0; }
+.iolens .iol-retained-control input,
+.iolens .iol-retained-control select { margin: 0; padding: 4px 6px; font-size: 12px; color: inherit; background: none; border: 1px solid var(--iol-border); border-radius: 4px; min-width: 0; }
+.iolens .iol-retained-control input[type="search"] { min-width: 180px; }
+.iolens .iol-retained-controls input:focus-visible,
+.iolens .iol-retained-controls select:focus-visible,
+.iolens .iol-retained-controls button:focus-visible { outline: 2px solid var(--iol-accent); outline-offset: 1px; }
+.iolens .iol-retained-graph-wrap { margin: 0 0 10px; }
+.iolens .iol-retained-graph-title { font-size: 12px; font-weight: 700; margin-bottom: 4px; }
+.iolens .iol-retained-graph { display: block; width: 100%; height: 120px; }
+.iolens .iol-retained-graph-legend { opacity: .75; font-size: 11px; overflow-wrap: anywhere; }
+.iolens .iol-retained-table td { overflow-wrap: anywhere; }
+.iolens .iol-retained-status { opacity: .85; font-size: 12px; overflow-wrap: anywhere; }
+.iolens .iol-retained-progress { width: 140px; max-width: 40vw; }
+@media (max-width: 700px) {
+  .iolens .iol-retained-control { flex: 1 1 140px; }
+  .iolens .iol-retained-control input,
+  .iolens .iol-retained-control select { width: 100%; box-sizing: border-box; }
+}
