@@ -1,14 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <CommunityApplications>
   <Profile>
-    I/O Lens for Unraid: live file read/write activity per disk, with the
-    files, rates, and sources (process, SMB client, Mover) behind your
-    active disks. Dashboard tile, full page under Settings -&gt;
-    User Utilities, Main tab summary and opt-in READS/WRITES deep links,
-    pause and click-to-copy. Read-only daemon, server history in RAM (Pause snapshot in browser localStorage until Resume),
-    no telemetry.
+    Hi, I'm Jeremy Anderson (JERisBRISK), an Unraid user and longtime
+    build/automation engineer. I share tools I build for my own server
+    when they look useful to the wider Unraid community, starting with
+    I/O Lens for answering a simple question: why are my disks active?
   </Profile>
-  <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/source/usr/local/emhttp/plugins/io.lens/io-lens-icon.png</Icon>
+  <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/icon.svg</Icon>
   <DonateLink>https://jerisbrisk.github.io/unraid-io-lens/support/</DonateLink>
   <DonateText>Support I/O Lens or our family</DonateText>
   <WebPage>https://github.com/JERisBRISK/unraid-io-lens</WebPage>

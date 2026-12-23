@@ -7,8 +7,9 @@
   <Support>https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/</Support>
   <Project>https://github.com/JERisBRISK/unraid-io-lens</Project>
   <Overview>Why are my disks active? Live file read/write activity per disk: which files are being touched, at what rate, and what is touching them (process, SMB client, or Mover). Native dashboard tile with the top files, full page under Settings - User Utilities with disk cards, a 60-minute IOPS/MB/s graph with hover file legend, heaviest reads/writes ranked by attributed events per second, metadata rename/create/delete events, processes, SMB open files, and diagnostics. Main tab summary plus opt-in READS/WRITES deep links, pause and click-to-copy. Read-only root daemon with server history in RAM and no telemetry (Pause stores a frozen snapshot in browser localStorage until Resume); sleeping disks stay asleep.</Overview>
-  <DonateLink>https://jerisbrisk.github.io/unraid-io-lens/support/</DonateLink>
-  <DonateText>Support I/O Lens or our family</DonateText>
+  <License>MIT</License>
+  <ReadMe>https://github.com/JERisBRISK/unraid-io-lens#readme</ReadMe>
+  <ExtraSearchTerms>disk activity file activity io monitor fanotify reads writes mover smb</ExtraSearchTerms>
   <Category>Tools:System Tools:Utilities</Category>
   <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/source/usr/local/emhttp/plugins/io.lens/io-lens-icon.png</Icon>
   <!-- Screenshots (synthetic sample data). CA prefers approved image
