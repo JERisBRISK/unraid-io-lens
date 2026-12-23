@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.24d">
+<!ENTITY version "2026.12.24e">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.24d-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.24d/io.lens-2026.12.24d-x86_64-1.txz">
-<!ENTITY packageSHA256 "753cf59df365db6b51cd9b4a511f9622dd0ae491bf60714c0301e422431f2699">
-<!ENTITY packageMD5 "b5aa25ba96505cf9fe16834cdb428217">
+<!ENTITY package "io.lens-2026.12.24e-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.24e/io.lens-2026.12.24e-x86_64-1.txz">
+<!ENTITY packageSHA256 "42e3fbecff242c5bf6c4685ea2c1fa1f8e2ee44dca0bfe8b0dcb110df17979cb">
+<!ENTITY packageMD5 "762e58af5d6eeec17e31167816d98eb1">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -28,12 +28,21 @@ Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.24d
+### 2026.12.24e - 2026-12-23
+- Release notes are grouped by version, newest first,
+  so it is clear which release contains which change.
+  The changelog now lives in plugin/CHANGES.md; future
+  builds add a new section at the top, and the build
+  fails if the version being built has no section.
+
+### 2026.12.24d - 2026-12-23
 - Section headers: clicking anywhere on a full-page section
   header (icon, title, or chevron) expands/collapses it,
   with the same persisted open/closed state. Support at the
   bottom is always open (no toggle) and its paragraph wraps
   naturally to the page width.
+
+### 2026.12.24c - 2026-12-23
 - P1 readiness: many-disk dashboard tile wraps LED cells and
   collapses above 12 disks behind a +N aggregate expand
   button; full-page disk cards scroll in their own box and
@@ -72,10 +81,11 @@ by default.
   2s interval) short of the edge. Stacked bars keep stable
   epoch bins with the current partial bin at the right, and
   the range label names the bin width.
-- Full-page section headers are collapsible: whole header
-  row is a button with aria-expanded on every section
-  (Settings through Diagnostics; Support always open),
-  open/closed persisted in flash config
+
+### 2026.12.24a - 2026-12-23
+- Full-page section headers are collapsible: chevron button
+  with aria-expanded on every section (Settings through
+  Support), open/closed persisted in flash config
   (section_states, whitelist-validated), and anchor deep
   links auto-open their target section.
 - Disk graph lines no longer run over the Y axis labels:
@@ -103,12 +113,16 @@ by default.
   any interval with a byte bound on many-disk systems.
   Multi-device pools show as one logical device in cards
   and history, with member rates in Diagnostics.
+
+### 2026.12.24 - 2026-12-23
 - By disk lists every named disk (parity, data, cache/pool,
   flash), activity or not: it is the jump target of the Main
   READS/WRITES links, so a quiet disk now shows "0 files"
   and expands to the empty note instead of vanishing and
   reading as a broken link. A ?disk= deep link unfolds and
   highlights its disk even when empty.
+
+### 2026.12.23z - 2026-12-23
 - Main tab READS/WRITES links actually appear: with
   main_links enabled they never showed live, because the
   first cell textContent concatenates the status orb help
@@ -120,6 +134,8 @@ by default.
   fallback; annotation runs on the next animation frame
   after each nchan row swap. Opt-in and fail-silent as
   before.
+
+### 2026.12.23y - 2026-12-23
 - Graph file legend no longer shows a section for disks with
   no attributed files at the shown point: empty per-disk
   boxes pushed the graph vertical boundaries around as
@@ -127,6 +143,8 @@ by default.
   into one compact combined note (writeback / parity flush
   or metadata, with rates); if nothing is attributed, that
   note -- or a plain empty line -- is the whole legend body.
+
+### 2026.12.23x - 2026-12-23
 - Stacked bars truly stop rebinning: bin width was derived
   from window_sec, the daemon measured elapsed float, so it
   jittered every poll and epoch bin boundaries shifted
@@ -137,6 +155,8 @@ by default.
   bin boundary at a time. The graph span is also held for
   the session (window scrolls) instead of stepping up and
   compressing every bar as a fresh daemon history grows.
+
+### 2026.12.23w - 2026-12-23
 - Graph hover dots line up with the bars: stacked-bars hover
   now snaps to the nearest bin -- crosshair on the bin-slot
   centre, each dot on its own read/write bar centre at the
@@ -153,6 +173,8 @@ by default.
   color, and clear spacing from the next disk; files under a
   heading belong to that disk only. Top read/write keys stay
   grouped in per-disk pills.
+
+### 2026.12.23v - 2026-12-23
 - Stacked bars no longer reshuffle history every poll: bins
   are epoch-anchored with a fixed width chosen from the
   maximum history ring (13 sample intervals, about 140 bins
@@ -172,6 +194,8 @@ by default.
   the graph are grouped per disk. A selected disk with no
   attributed file still shows its group, with the
   writeback/parity-flush explanation when it is active.
+
+### 2026.12.23u - 2026-12-23
 - Disk graph colors: multi-disk lines were gray-mixed variants
   and hard to tell apart. Each further selected disk now
   hue-rotates both theme colors by a complementary offset
@@ -187,6 +211,8 @@ by default.
   are per direction across the selected disks; hover and
   Combined stats unchanged. The choice persists in flash
   config (graph_type, validated server-side).
+
+### 2026.12.23t - 2026-12-23
 - Pause now freezes one shared snapshot: pausing captures the
   snapshot on screen into browser storage, and the full page,
   dashboard tile, and Main summary all render that same frozen
@@ -203,21 +229,27 @@ by default.
   named in the legend; hover files cover all selected disks
   with the disk named, and avg/peak stats are the combined
   simultaneous sums. Selection persists in browser storage.
+
+### 2026.12.23s - 2026-12-23
 - Installed Plugins list metadata: the plugin README now starts
   with a bold I/O Lens title and a concise description instead
   of a Markdown H1 (which rendered huge, "I/O Lens plugin
   files"), and the .plg carries icon="io-lens-icon.png" plus a
   support link, so the list shows our icon instead of the
   default green puzzle piece.
+
+### 2026.12.23r - 2026-12-23
 - Section anchor links (tile/Main footer, gear) now land on
   the section heading: scroll-margin-top on section headings
   raised from 12px to 76px so the heading clears Dynamix's
   sticky tab bar instead of hiding under it with only the
   first data line visible.
+
+### 2026.12.23q - 2026-12-23
 - Metadata events: renames now split into separate
   File (old name) and File (new name) columns so each can
   be sorted and copied independently (sorting by the new
-  name was impossible when old -> new shared one cell).
+  name was impossible when old -&gt; new shared one cell).
   The old-name column is omitted when no rename is
   retained, and blank on create/delete rows. Copy-table
   TSV carries both headers; a saved meta=file table sort
@@ -232,6 +264,8 @@ by default.
   verified-pid daemon and now also removes the RAM
   state.json so the tile and banner show the stopped state
   (with Start) instead of a stale snapshot.
+
+### 2026.12.23o - 2026-12-23
 - Sortable table headers on every full-page table (Heaviest
   reads/writes, By disk, Metadata events, Processes, SMB
   open files): click a column header to sort by it, click
@@ -265,6 +299,8 @@ by default.
   above the per-file sections, with a horizontal rule
   below the button separating it from State. Confirm and
   CSRF behavior unchanged.
+
+### 2026.12.23l - 2026-12-23
 - Attribution note: spaces around the slashes (parity /
   scrub / metadata / unattributed) and left-aligned
   instead of justified, so narrow/phone widths no longer
@@ -286,6 +322,8 @@ by default.
   and each Read/Write color group (label + picker + hex)
   wraps as one unit on narrow screens. Settings rows
   cannot overflow narrow viewports.
+
+### 2026.12.23i - 2026-12-23
 - Metadata events show full timestamps in two copyable
   columns, Time (local) with timezone label and Time (UTC),
   newest first.
@@ -294,6 +332,8 @@ by default.
   it), everywhere: section icons, disk cards, tile/Main
   counters, graph legend, Diagnostics chips, Settings
   color labels. Colors unchanged.
+
+### 2026.12.23h - 2026-12-23
 - Section icons on every full-page heading (Settings, Disks,
   Heaviest reads/writes, By disk, Metadata, Processes, SMB,
   Diagnostics, Support), monochrome line style.
@@ -303,6 +343,8 @@ by default.
   Read color and Write color inline.
 - Tile/Main status line (active total, idle, daemon error)
   is center-justified like the footer links above/below it.
+
+### 2026.12.23f - 2026-12-23
 - Tile/Main version now leads the status line itself
   (idle: vVERSION - All disks quiet - last activity...;
   active: vVERSION - N MB/s total...), footer version
@@ -311,10 +353,14 @@ by default.
   heading and sharing copy: if money is tight, sharing
   I/O Lens and sharing Elly's GoFundMe both help. Same
   copy on the support page and in the README.
+
+### 2026.12.23e - 2026-12-23
 - Disk cards now read row-major in disk order (Parity, Disk1
   across the top row, then Disk2, Disk3, ... Cache, Flash)
   instead of column-major (Parity, Disk4 across the top).
   Graph-right layout and narrow-screen stacking unchanged.
+
+### 2026.12.23d - 2026-12-23
 - Fix version showing as unknown (and missing banner/tile
   version and asset cache-buster): Dynamix eval()s .page
   content, so __DIR__ pointed at the layout include dir.
@@ -323,9 +369,13 @@ by default.
   (anchor iol-support, tile footer link), linking the
   support page with plugin and family options, replacing
   the PayPal-only footer line.
+
+### 2026.12.23c - 2026-12-23
 - Version now also shown as the first Diagnostics row
   (Plugin group, click-to-copy), and the banner version
   lookup falls back to a document-wide banner search.
+
+### 2026.12.23b and earlier - 2026-12-23
 - Dashboard tile / Main top-files rows pack at the top at
   natural uniform height when only 2-3 files are active;
   the 4-row height reserve moved from the table (which
