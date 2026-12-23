@@ -365,3 +365,31 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   (verified in default-base.css on Erebor), so footer links are now
   1.3rem (scales with the user's custom font size), single row,
   wrapping gracefully on a narrow tile; Main summary matches.
+- Settings one-per-line + title-bar icon (2026.12.22m, Jer): full-page
+  Settings reworked from one crammed flex row to one setting per line
+  (label column left, control right, stacked under 640px): Color
+  preset, Read color, Write color, Preview, Show summary on Main tab,
+  Main tab READS/WRITES links (moved out of the toolbar into
+  Settings), Daemon collection interval (+ restart notice below).
+  Save logic/tooltips unchanged. Title-bar icon fix: Dynamix
+  `tab_title()` resolves a `.png` Icon= under `<plugin>/icons/`, not
+  the plugin root — ours was at the root, so the full-page banner
+  fell back to the fa-th grid glyph. Added `icons/io.lens.png` (same
+  artwork; root copy kept for Settings tile/CA URL) and removed the
+  inline SVG mark from the full-page toolbar next to Pause — the
+  mark now lives in the title bar, tile header, and Main banner.
+- Rename/move capture: NOT in m, next build. Current mask is
+  FAN_ACCESS|MODIFY|OPEN|CLOSE_* only, so renames are invisible
+  (bulk-rename disk activity Jer sees is directory/metadata writes
+  plus opens). FAN_MOVED_FROM/TO, FAN_CREATE/DELETE and FAN_RENAME
+  are directory-entry events: they only deliver to a
+  FAN_REPORT_DFID_NAME group (FAN_RENAME needs
+  FAN_REPORT_DFID_NAME_TARGET, kernel >=5.17), which reports fid
+  info records instead of fds — path resolution then needs
+  open_by_handle_at or a fid->path cache, and shfs's zero fsid
+  likely refuses fid marks at the share layer (disk layer XFS/btrfs
+  should work). Needs a live probe on Erebor first (fid group on
+  /mnt/diskN + /mnt/cache + /mnt/user, rename test, cookie/target
+  pairing, dedupe share vs disk layer), then a separate metadata
+  events list in the snapshot/UI so renames never pollute the
+  heaviest reads/writes ranking.

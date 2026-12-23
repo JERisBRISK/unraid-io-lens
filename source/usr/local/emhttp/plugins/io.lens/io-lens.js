@@ -439,10 +439,6 @@
     return a.rel < b.rel ? -1 : (a.rel > b.rel ? 1 : 0);
   }
 
-  /* I/O Lens mark (io.lens.svg): monochrome currentColor, same
-     artwork as the tile/Main inline SVG and the Icon= PNG. Static
-     trusted markup only — never interpolate daemon strings here. */
-  var IOLENS_ICON_SVG = '<svg class="iol-icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"> <path d="M106 6 L150 6 L150 32 L106 32 Z"/> <rect x="90" y="32" width="76" height="16" rx="8"/> <path d="M110 48 L146 48 L140 74 L116 74 Z"/> <ellipse cx="128" cy="80" rx="16" ry="5.5"/> <rect x="24" y="128" width="86" height="64" rx="6"/> <path d="M38 128 V110 M38 192 V210 M54 128 V110 M54 192 V210 M70 128 V110 M70 192 V210 M86 128 V110 M86 192 V210 M98 128 V110 M98 192 V210"/> <circle cx="40" cy="144" r="4.5" fill="currentColor" stroke="none"/> <path d="M150 98 A62 62 0 0 1 150 222 Z"/> <path d="M150 141 A19 19 0 0 1 150 179"/> <circle cx="150" cy="160" r="3" fill="currentColor" stroke="none"/> <polygon points="117,223 138,242 196,159" fill="currentColor" stroke="none"/> <circle cx="128" cy="232" r="14"/> <circle cx="128" cy="232" r="4.5" fill="currentColor" stroke="none"/> </svg>';
 
   /* ================= full page ================= */
   function initFull(root) {
@@ -466,9 +462,6 @@
 
     root.textContent = '';
     var toolbar = el('div', 'iol-toolbar');
-    var toolbarIcon = el('span', 'iol-toolbar-icon');
-    toolbarIcon.innerHTML = IOLENS_ICON_SVG;
-    toolbar.appendChild(toolbarIcon);
     var pauseBtn = el('button', 'iol-pause-btn');
     pauseBtn.type = 'button';
     var refreshLabel = el('label', 'iol-refresh');
@@ -502,7 +495,6 @@
     toolbar.appendChild(pauseBtn);
     toolbar.appendChild(refreshLabel);
     toolbar.appendChild(status);
-    toolbar.appendChild(mainLinksLabel);
     root.appendChild(toolbar);
 
     var banner = el('div', 'iol-paused-banner');
@@ -616,7 +608,17 @@
       'the measurement window and needs a daemon restart to apply.',
       'iol-settings');
     var setForm = el('div', 'iol-settings');
-    var presetLabel = el('label', '', 'Color preset ');
+    /* One setting per line: label column left, control right
+       (stacked on narrow widths via CSS). */
+    function settingRow(labelText, title) {
+      var row = el('div', 'iol-setting');
+      if (title) row.title = title;
+      row.appendChild(el('span', 'iol-setting-label', labelText));
+      var control = el('span', 'iol-setting-control');
+      row.appendChild(control);
+      setForm.appendChild(row);
+      return control;
+    }
     var presetSel = document.createElement('select');
     presetSel.disabled = true;
     Object.keys(PRESETS).forEach(function (k) {
@@ -624,20 +626,18 @@
       o.value = k;
       presetSel.appendChild(o);
     });
-    presetLabel.appendChild(presetSel);
-    setForm.appendChild(presetLabel);
+    settingRow('Color preset').appendChild(presetSel);
     function colorField(labelText) {
-      var lab = el('label', '', labelText + ' ');
+      var control = settingRow(labelText + ' color');
       var picker = document.createElement('input');
       picker.type = 'color'; picker.disabled = true;
       var hex = document.createElement('input');
       hex.type = 'text'; hex.size = 8; hex.maxLength = 7;
       hex.spellcheck = false; hex.disabled = true;
       hex.setAttribute('aria-label', labelText + ' hex value');
-      lab.appendChild(picker);
-      lab.appendChild(document.createTextNode(' '));
-      lab.appendChild(hex);
-      setForm.appendChild(lab);
+      control.appendChild(picker);
+      control.appendChild(document.createTextNode(' '));
+      control.appendChild(hex);
       return { picker: picker, hex: hex };
     }
     var readField = colorField('Read');
@@ -647,27 +647,41 @@
     swatch.appendChild(el('span', 'iol-badge iol-badge-r', 'R'));
     swatch.appendChild(el('span', 'iol-dot iol-dot-w iol-on'));
     swatch.appendChild(el('span', 'iol-badge iol-badge-w', 'W'));
-    setForm.appendChild(swatch);
-    var mainSummaryLabel = el('label');
-    var mainSummaryBox = document.createElement('input');
-    mainSummaryBox.type = 'checkbox'; mainSummaryBox.disabled = true;
-    mainSummaryLabel.appendChild(mainSummaryBox);
-    mainSummaryLabel.appendChild(document.createTextNode(
-      ' Show I/O Lens summary on Main tab'));
+    settingRow('Preview').appendChild(swatch);
+    var mainSummaryLabel = el('label', 'iol-setting');
     mainSummaryLabel.title = 'Show the compact I/O Lens summary ' +
       'section at the bottom of the Main tab. Turn off to remove it ' +
       'from that page entirely (dashboard tile and this page are ' +
       'unaffected). Reload the Main tab to apply.';
+    mainSummaryLabel.appendChild(el('span', 'iol-setting-label',
+      'Show I/O Lens summary on Main tab'));
+    var mainSummaryBox = document.createElement('input');
+    mainSummaryBox.type = 'checkbox'; mainSummaryBox.disabled = true;
+    var mainSummaryControl = el('span', 'iol-setting-control');
+    mainSummaryControl.appendChild(mainSummaryBox);
+    mainSummaryLabel.appendChild(mainSummaryControl);
     setForm.appendChild(mainSummaryLabel);
+    mainLinksLabel.className = 'iol-setting';
+    mainLinksLabel.textContent = '';
+    mainLinksLabel.appendChild(el('span', 'iol-setting-label',
+      'Main tab READS/WRITES links (opt-in)'));
+    var mainLinksControl = el('span', 'iol-setting-control');
+    mainLinksControl.appendChild(mainLinksBox);
+    mainLinksLabel.appendChild(mainLinksControl);
+    setForm.appendChild(mainLinksLabel);
     /* Daemon collection interval: the daemon's measurement window,
        NOT view repaint. Persisted in config `interval`; the running
        daemon only picks it up on restart, so a mismatch between the
        configured value and the snapshot window shows a restart
        notice with a restart button. */
     var COLLECT_STEPS = [1, 2, 5, 10];
-    var collectLabel = el('label', 'iol-refresh');
-    collectLabel.appendChild(document.createTextNode(
-      'Daemon collection interval: '));
+    var collectControl = settingRow('Daemon collection interval',
+      'How often the daemon collects a snapshot ' +
+      '(its measurement window). Separate from View refresh, which ' +
+      'only repaints. Changing this saves the setting but does not ' +
+      'restart the daemon; a restart notice appears until the ' +
+      'running daemon matches.');
+    collectControl.classList.add('iol-refresh');
     var collectSlider = document.createElement('input');
     collectSlider.type = 'range';
     collectSlider.min = '0';
@@ -678,14 +692,8 @@
       'Daemon collection interval in seconds; restart required ' +
       'to apply');
     var collectValue = el('span', 'iol-refresh-value', '2s');
-    collectLabel.appendChild(collectSlider);
-    collectLabel.appendChild(collectValue);
-    collectLabel.title = 'How often the daemon collects a snapshot ' +
-      '(its measurement window). Separate from View refresh, which ' +
-      'only repaints. Changing this saves the setting but does not ' +
-      'restart the daemon; a restart notice appears until the ' +
-      'running daemon matches.';
-    setForm.appendChild(collectLabel);
+    collectControl.appendChild(collectSlider);
+    collectControl.appendChild(collectValue);
     settingsHolder.appendChild(setForm);
     var restartNotice = el('div', 'iol-restart-notice');
     restartNotice.style.display = 'none';

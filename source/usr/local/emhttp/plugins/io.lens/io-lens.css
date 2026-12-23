@@ -6,8 +6,6 @@
    full-page toolbar (28px). Scoped to our class only. */
 svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .title svg.iol-icon { width: 20px; height: 20px; }
-.iolens .iol-toolbar-icon { display: inline-flex; }
-.iolens .iol-toolbar-icon svg.iol-icon { width: 28px; height: 28px; }
 .iolens { --iol-border: var(--border-color, #8884); --iol-accent: #e8590c;
   --iol-read: #4caf7d; --iol-write: #e8a33d; --iol-muted: var(--text-color, inherit);
   font-size: 13px; }
@@ -86,8 +84,19 @@ a.iolens-main-link:hover { opacity: 1; }
   background: color-mix(in srgb, var(--iol-read) 18%, transparent); }
 .iolens .iol-badge-w { color: var(--iol-write);
   background: color-mix(in srgb, var(--iol-write) 18%, transparent); }
-.iolens .iol-settings { display: flex; flex-wrap: wrap; gap: 14px;
-  align-items: center; margin: 6px 0 4px; }
+.iolens .iol-settings { margin: 6px 0 4px; max-width: 760px; }
+.iolens .iol-setting { display: grid;
+  grid-template-columns: 280px 1fr; gap: 6px 16px;
+  align-items: center; padding: 7px 0;
+  border-bottom: 1px solid var(--iol-border); }
+.iolens .iol-setting:last-child { border-bottom: none; }
+.iolens .iol-setting-label { font-weight: 600; }
+.iolens .iol-setting-control { display: inline-flex; gap: 8px;
+  align-items: center; flex-wrap: wrap; }
+.iolens .iol-setting-control select { min-width: 220px; }
+@media (max-width: 640px) {
+  .iolens .iol-setting { grid-template-columns: 1fr; gap: 4px; }
+}
 .iolens .iol-settings input[type="color"] { width: 38px; height: 24px;
   padding: 0; border: 1px solid var(--iol-border); background: none;
   vertical-align: middle; cursor: pointer; }
