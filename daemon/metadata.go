@@ -60,8 +60,9 @@ const oPath = 0x200000
 const sysOpenByHandleAt = 304
 
 const (
-	metaCap        = 50  // retained recent events in snapshot/UI
-	metaCacheCap   = 512 // fid -> parent path cache entries
+	metaCap        = 50   // retained recent events in snapshot/UI
+	metaPendingCap = 5000 // new-event deltas queued per retained tick
+	metaCacheCap   = 512  // fid -> parent path cache entries
 	metaCoalesceIn = 10 * time.Second
 	metaDedupeIn   = 500 * time.Millisecond
 )
@@ -80,7 +81,8 @@ type MetadataEvent struct {
 	Dir    bool      `json:"dir,omitempty"`
 	Count  int       `json:"count"`
 
-	pid int32 // internal: dedupe/source, not serialized
+	pid int32  // internal: dedupe/source, not serialized
+	seq uint64 // internal: retained delta sequence, not serialized per-event
 }
 
 // fidRecord is one parsed fanotify_event_info_fid record.
@@ -457,13 +459,86 @@ type metadataStore struct {
 	overflows    int
 	mounts       []string // mounts with a live metadata group
 	failed       []string // mounts that refused fid marks
+	// Retained-history delta queue: accepted events since the last
+	// serve tick, coalesced by identity so Count is this tick's
+	// delta, never the live recent-list total repeated.
+	pending      []MetadataEvent
+	pendingIndex map[string]int
+	pendingCap   int
+	pendingDrop  int // events refused at pendingCap since last tick
+	nextSeq      uint64
+	seqFrom      uint64 // first seq queued since last tick
+	seqTo        uint64 // last seq queued since last tick
 }
 
 func newMetadataStore() *metadataStore {
 	return &metadataStore{
 		windowCounts: make(map[string]int),
 		totalCounts:  make(map[string]int),
+		pendingIndex: make(map[string]int),
+		pendingCap:   metaPendingCap,
 	}
+}
+
+func metaPendingKey(ev MetadataEvent) string {
+	return ev.Type + "\x00" + ev.Old + "\x00" + ev.New + "\x00" + ev.Path +
+		"\x00" + ev.Disk + "\x00" + ev.Source + "\x00" + itoa(int(ev.pid)) +
+		"\x00" + map[bool]string{true: "dir", false: "file"}[ev.Dir]
+}
+
+// queueDelta records one accepted occurrence for the next retained
+// record. Identical identities coalesce within the tick; Count is
+// therefore the delta since the previous tick. Distinct identities
+// beyond pendingCap are dropped and counted, never queued silently.
+func (s *metadataStore) queueDelta(ev MetadataEvent) {
+	if s.pendingIndex == nil {
+		s.pendingIndex = make(map[string]int)
+	}
+	if s.pendingCap <= 0 {
+		s.pendingCap = metaPendingCap
+	}
+	key := metaPendingKey(ev)
+	if i, ok := s.pendingIndex[key]; ok {
+		s.pending[i].Count++
+		s.pending[i].Time = ev.Time
+		s.nextSeq++
+		s.seqTo = s.nextSeq
+		if s.seqFrom == 0 {
+			s.seqFrom = s.seqTo
+		}
+		return
+	}
+	if len(s.pending) >= s.pendingCap {
+		s.pendingDrop++
+		s.nextSeq++
+		s.seqTo = s.nextSeq
+		if s.seqFrom == 0 {
+			s.seqFrom = s.seqTo
+		}
+		return
+	}
+	s.nextSeq++
+	if s.seqFrom == 0 {
+		s.seqFrom = s.nextSeq
+	}
+	s.seqTo = s.nextSeq
+	delta := ev
+	delta.Count = 1
+	delta.seq = s.nextSeq
+	s.pendingIndex[key] = len(s.pending)
+	s.pending = append(s.pending, delta)
+}
+
+// drainPending returns and clears the retained delta queue.
+func (s *metadataStore) drainPending() (events []MetadataEvent, dropped int, seqFrom, seqTo uint64) {
+	events = s.pending
+	dropped = s.pendingDrop
+	seqFrom, seqTo = s.seqFrom, s.seqTo
+	s.pending = nil
+	s.pendingIndex = make(map[string]int)
+	s.pendingDrop = 0
+	s.seqFrom, s.seqTo = 0, 0
+	return events, dropped, seqFrom, seqTo
 }
 
 func (s *metadataStore) add(ev MetadataEvent) {
@@ -490,11 +565,13 @@ func (s *metadataStore) add(ev MetadataEvent) {
 			// same name, retry loops) into a count.
 			e.Count++
 			e.Time = ev.Time
+			s.queueDelta(ev)
 			// Move to newest position.
 			s.events = append(append(s.events[:i], s.events[i+1:]...), e)
 			return
 		}
 	}
+	s.queueDelta(ev)
 	e := ev
 	s.events = append(s.events, &e)
 	if len(s.events) > metaCap {
@@ -519,6 +596,11 @@ func (s *metadataStore) purge() {
 	s.events = nil
 	s.windowCounts = make(map[string]int)
 	s.totalCounts = make(map[string]int)
+	s.pending = nil
+	s.pendingIndex = make(map[string]int)
+	s.pendingDrop = 0
+	s.nextSeq = 0
+	s.seqFrom, s.seqTo = 0, 0
 }
 
 func (s *metadataStore) resetWindow() {

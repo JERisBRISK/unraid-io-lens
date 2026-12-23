@@ -28,7 +28,10 @@ type Snapshot struct {
 	// (newest first, capped); counts are this window's totals.
 	Metadata       []MetadataEvent `json:"metadata,omitempty"`
 	MetadataCounts map[string]int  `json:"metadata_counts,omitempty"`
-	MetadataMounts []string        `json:"metadata_mounts,omitempty"`
+	// MetadataDropped is new metadata events refused at the
+	// retained delta-queue cap this tick (diagnostics).
+	MetadataDropped int      `json:"metadata_dropped,omitempty"`
+	MetadataMounts  []string `json:"metadata_mounts,omitempty"`
 	// Mover is present only while Unraid Mover runs: files named
 	// from shfs open fds, or a gap rate when unnamed (mover.go).
 	Mover              *MoverState    `json:"mover,omitempty"`
@@ -58,6 +61,12 @@ type Snapshot struct {
 	allWrites       []*JoinedRow
 	readsTruncated  int
 	writesTruncated int
+	// Retained-only metadata deltas since previous serve tick.
+	retainedMetadata  []MetadataEvent
+	metadataDrained   bool
+	metadataTruncated int
+	metadataSeqFrom   uint64
+	metadataSeqTo     uint64
 }
 
 // MountStatus is Diagnostics' watched/failed/degraded roster.
@@ -174,6 +183,10 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 	}
 	if meta != nil {
 		snap.Metadata = meta.snapshotEvents()
+		snap.retainedMetadata, snap.metadataTruncated,
+			snap.metadataSeqFrom, snap.metadataSeqTo = meta.drainPending()
+		snap.metadataDrained = true
+		snap.MetadataDropped = snap.metadataTruncated
 		if len(meta.windowCounts) > 0 {
 			snap.MetadataCounts = meta.windowCounts
 		}

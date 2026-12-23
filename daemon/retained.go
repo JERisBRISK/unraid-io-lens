@@ -192,10 +192,16 @@ type retainedRecord struct {
 	// Truncation accounting: rows beyond retainedRowCap per
 	// direction, and distinct entries the aggregator refused at
 	// its cap (sampled_dropped). Zero in normal operation.
-	ReadsTruncated  int           `json:"reads_truncated,omitempty"`
-	WritesTruncated int           `json:"writes_truncated,omitempty"`
-	SampledDropped  int           `json:"sampled_dropped,omitempty"`
-	Overflow        []OverflowAgg `json:"overflow,omitempty"`
+	ReadsTruncated  int `json:"reads_truncated,omitempty"`
+	WritesTruncated int `json:"writes_truncated,omitempty"`
+	// Metadata is per-tick new events only. Seq range covers every
+	// accepted occurrence this tick, including coalesced deltas and
+	// queue-cap drops counted in MetadataTruncated.
+	MetadataTruncated int           `json:"metadata_truncated,omitempty"`
+	MetadataSeqFrom   uint64        `json:"metadata_seq_from,omitempty"`
+	MetadataSeqTo     uint64        `json:"metadata_seq_to,omitempty"`
+	SampledDropped    int           `json:"sampled_dropped,omitempty"`
+	Overflow          []OverflowAgg `json:"overflow,omitempty"`
 	// Filenames-off aggregates.
 	FileAgg []retainedFileAgg `json:"file_agg,omitempty"`
 	SMBAgg  map[string]int    `json:"smb_agg,omitempty"`
@@ -229,15 +235,24 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 	rec := retainedRecord{Version: 1, Time: snap.Time,
 		WindowSec: snap.WindowSec, Disks: snap.Disks,
 		Noise: snap.Noise, Overflows: snap.Overflows,
-		ReadsTruncated:  snap.readsTruncated,
-		WritesTruncated: snap.writesTruncated,
-		SampledDropped:  snap.SampledDropped,
-		Overflow:        snap.Overflow}
+		ReadsTruncated:    snap.readsTruncated,
+		WritesTruncated:   snap.writesTruncated,
+		MetadataTruncated: snap.metadataTruncated,
+		MetadataSeqFrom:   snap.metadataSeqFrom,
+		MetadataSeqTo:     snap.metadataSeqTo,
+		SampledDropped:    snap.SampledDropped,
+		Overflow:          snap.Overflow}
+	metadata := snap.retainedMetadata
+	if !snap.metadataDrained {
+		// Manually constructed snapshots (tests/older paths) have
+		// no drained delta queue; fall back to their metadata list.
+		metadata = snap.Metadata
+	}
 	if filenames {
 		rec.Reads, rec.Writes = reads, writes
 		rec.Processes = snap.Processes
 		rec.SMBOpen = snap.SMBOpen
-		rec.Metadata = snap.Metadata
+		rec.Metadata = metadata
 		rec.Mover = snap.Mover
 		return rec
 	}
@@ -300,7 +315,7 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 		}
 	}
 	metaAgg := make(map[string]*retainedMetaAgg)
-	for _, m := range snap.Metadata {
+	for _, m := range metadata {
 		key := m.Disk + "\x00" + m.Type
 		a := metaAgg[key]
 		if a == nil {
