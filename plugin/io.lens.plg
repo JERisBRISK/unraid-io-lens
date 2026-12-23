@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23p">
+<!ENTITY version "2026.12.23q">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23p-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23p/io.lens-2026.12.23p-x86_64-1.txz">
-<!ENTITY packageSHA256 "942d7ffd217e6ab7fbfbdb8b89640f99d88c66626846e90db1a1e4107f794fb2">
-<!ENTITY packageMD5 "e38cffffa18a7c33af207268d32f08b2">
+<!ENTITY package "io.lens-2026.12.23q-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23q/io.lens-2026.12.23q-x86_64-1.txz">
+<!ENTITY packageSHA256 "e3a0a0eb8cdaf4514d3d6ebe35c640d3cc9f83f2e7a85ce6abe34949d3dcc730">
+<!ENTITY packageMD5 "afafaf933e756ebb1686b7737914b93a">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,15 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23p
+### 2026.12.23q
+- Metadata events: renames now split into separate
+  File (old name) and File (new name) columns so each can
+  be sorted and copied independently (sorting by the new
+  name was impossible when old -> new shared one cell).
+  The old-name column is omitted when no rename is
+  retained, and blank on create/delete rows. Copy-table
+  TSV carries both headers; a saved meta=file table sort
+  migrates to file_new.
 - Stop daemon button on the Settings Daemon status line,
   behind a warning dialog (disk activity monitoring ceases
   and I/O Lens will not function properly until the daemon
