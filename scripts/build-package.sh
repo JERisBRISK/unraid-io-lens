@@ -83,19 +83,27 @@ cat > plugin/io.lens.plg <<EOF
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
         pluginURL="&pluginURL;" min="7.2.0"
-        launch="Settings/IOLens">
+        launch="Settings/IOLens" icon="io-lens-icon.png"
+        support="https://github.com/JERisBRISK/unraid-io-lens/issues">
 <DESCRIPTION>
 I/O Lens - why are my disks active? Live file read/write activity
 per disk: which files, at what rate, and where the requests come
-from (process, Docker container, VM, or SMB client). Dashboard
-tile, full page under Settings - User Utilities, Main tab,
-freeze and click-to-copy. Disclosure: installs a read-only root
-daemon (fanotify + /proc + smbstatus, RAM-only history, no
-telemetry, never reads array files). Optional Main tab
-READS/WRITES link injection is opt-in and OFF by default.
+from (process or SMB client, plus Mover and rename/create/delete
+events). Dashboard tile, full page under Settings - User
+Utilities, Main tab summary, pause and click-to-copy. Disclosure:
+installs a read-only root daemon (fanotify + /proc + smbstatus,
+RAM-only history, no telemetry, never reads array files).
+Optional Main tab READS/WRITES link injection is opt-in and OFF
+by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Installed Plugins list metadata: the plugin README now starts
+  with a bold I/O Lens title and a concise description instead
+  of a Markdown H1 (which rendered huge, "I/O Lens plugin
+  files"), and the .plg carries icon="io-lens-icon.png" plus a
+  support link, so the list shows our icon instead of the
+  default green puzzle piece.
 - Section anchor links (tile/Main footer, gear) now land on
   the section heading: scroll-margin-top on section headings
   raised from 12px to 76px so the heading clears Dynamix's
