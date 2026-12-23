@@ -1195,13 +1195,17 @@
     viewerCopyBtn.title = 'Copy the displayed contents';
     var wrapLabel = el('label', 'iol-viewer-check');
     var wrapBox = document.createElement('input');
-    wrapBox.type = 'checkbox';
+    wrapBox.type = 'checkbox'; wrapBox.disabled = true;
+    wrapLabel.title = 'Wrap long lines. Remembered in plugin ' +
+      'config across sessions, reboots and updates.';
     wrapLabel.appendChild(wrapBox);
     wrapLabel.appendChild(document.createTextNode(' Wrap'));
     var autoLabel = el('label', 'iol-viewer-check');
-    autoLabel.title = 'Re-read every 5s while this tab is visible';
+    autoLabel.title = 'Re-read every 5s while this tab is visible. ' +
+      'Remembered in plugin config across sessions, reboots ' +
+      'and updates.';
     var autoBox = document.createElement('input');
-    autoBox.type = 'checkbox';
+    autoBox.type = 'checkbox'; autoBox.disabled = true;
     autoLabel.appendChild(autoBox);
     autoLabel.appendChild(document.createTextNode(' Auto-refresh'));
     viewerBar.appendChild(viewerRefreshBtn);
@@ -1317,8 +1321,31 @@
     viewerCopyBtn.addEventListener('click', function () {
       copyText(root, viewerText);
     });
-    wrapBox.addEventListener('change', function () {
+    /* Wrap / Auto-refresh are server-side user preferences
+       (config viewer_wrap / viewer_autorefresh, 2026.12.22z),
+       initialized in loadConfig below; toggling saves
+       immediately and reverts with a toast on failure. */
+    function applyViewerPrefs() {
       viewerPre.classList.toggle('iol-wrap', wrapBox.checked);
+    }
+    function saveViewerPref(box, key) {
+      box.disabled = true;
+      var fields = {};
+      fields[key] = box.checked ? 'yes' : 'no';
+      saveConfig(root, fields, function (ok, err) {
+        box.disabled = false;
+        if (ok) { toast(root, 'Viewer preference saved'); return; }
+        box.checked = !box.checked;
+        applyViewerPrefs();
+        toast(root, 'Save failed: ' + err, 4000);
+      });
+    }
+    wrapBox.addEventListener('change', function () {
+      applyViewerPrefs();
+      saveViewerPref(wrapBox, 'viewer_wrap');
+    });
+    autoBox.addEventListener('change', function () {
+      saveViewerPref(autoBox, 'viewer_autorefresh');
     });
     setInterval(function () {
       if (autoBox.checked && !document.hidden) loadViewerFile();
@@ -1504,6 +1531,11 @@
         mainLinksBox.disabled = false;
         mainSummaryBox.checked = cfg.main_summary !== 'no';
         mainSummaryBox.disabled = false;
+        wrapBox.checked = cfg.viewer_wrap === 'yes';
+        wrapBox.disabled = false;
+        autoBox.checked = cfg.viewer_autorefresh === 'yes';
+        autoBox.disabled = false;
+        applyViewerPrefs();
         configuredInterval = nearestCollectStep(
           parseInt(cfg.interval, 10) || 2);
         collectSlider.disabled = false;

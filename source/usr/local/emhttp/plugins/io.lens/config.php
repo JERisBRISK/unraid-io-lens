@@ -125,6 +125,13 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
     // Existing installs predate main_summary: default yes.
     $cfg['main_summary'] =
         (($cfg['main_summary'] ?? 'yes') === 'no') ? 'no' : 'yes';
+    // File-viewer preferences (2026.12.22z): server-side so they
+    // survive sessions, reboots and plugin updates. Existing
+    // installs without the keys default no/no.
+    $cfg['viewer_wrap'] =
+        (($cfg['viewer_wrap'] ?? 'no') === 'yes') ? 'yes' : 'no';
+    $cfg['viewer_autorefresh'] =
+        (($cfg['viewer_autorefresh'] ?? 'no') === 'yes') ? 'yes' : 'no';
     $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
     return iolens_normalize_colors($cfg);
 }
@@ -296,6 +303,11 @@ if (isset($_POST['enabled'])) {
 if (isset($_POST['main_summary'])) {
     $cfg['main_summary'] = $_POST['main_summary'] === 'no' ? 'no' : 'yes';
 }
+foreach (['viewer_wrap', 'viewer_autorefresh'] as $k) {
+    if (isset($_POST[$k])) {
+        $cfg[$k] = $_POST[$k] === 'yes' ? 'yes' : 'no';
+    }
+}
 if (isset($_POST['interval'])) {
     $n = intval($_POST['interval']);
     if (!in_array($n, IOLENS_INTERVALS, true)
@@ -342,11 +354,16 @@ $cfg['enabled'] = (($cfg['enabled'] ?? 'yes') === 'no') ? 'no' : 'yes';
 $cfg['main_links'] = (($cfg['main_links'] ?? 'no') === 'yes') ? 'yes' : 'no';
 $cfg['main_summary'] =
     (($cfg['main_summary'] ?? 'yes') === 'no') ? 'no' : 'yes';
+$cfg['viewer_wrap'] =
+    (($cfg['viewer_wrap'] ?? 'no') === 'yes') ? 'yes' : 'no';
+$cfg['viewer_autorefresh'] =
+    (($cfg['viewer_autorefresh'] ?? 'no') === 'yes') ? 'yes' : 'no';
 $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
 $cfg = iolens_normalize_colors($cfg);
 $out = "# I/O Lens configuration. Written by config.php on change.\n";
 foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
+          'viewer_wrap', 'viewer_autorefresh',
           'color_preset', 'color_read', 'color_write'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }

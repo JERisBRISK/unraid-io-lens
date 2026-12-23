@@ -584,8 +584,16 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   scrollable true-case monospace `pre`, size/mtime header,
   Refresh + Copy buttons, Wrap toggle, opt-in Auto-refresh
   (5s, only while the document is visible); manual refresh and
-  tab switch re-read. Clicking an Accumulated-data file section
-  or its path opens that tab (⧉ beside the path copies it).
+  tab switch re-read. Wrap/Auto-refresh are remembered user
+  preferences (2026.12.22z, Jer): server-side config keys
+  `viewer_wrap`/`viewer_autorefresh` (yes/no, default no/no,
+  whitelisted + normalized in config.php, in default.cfg) on
+  flash, so they survive sessions, reboots and updates;
+  toggling saves immediately, failure reverts with a toast.
+  (View refresh rate and disk-graph metric remain
+  localStorage-only for now.) Clicking an Accumulated-data
+  file section or its path opens that tab (⧉ beside the
+  path copies it).
   state.json pretty-prints when whole and parseable, raw
   otherwise. Backend: `config.php` POST `action=get_file` with
   `file` an enum mapped to the four fixed paths (no path input,

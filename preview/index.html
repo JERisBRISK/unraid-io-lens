@@ -94,6 +94,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
   var sample = null;
   var previewCfg = { enabled: 'yes', interval: '2', top: '15',
                      main_links: 'no', main_summary: 'yes',
+                     viewer_wrap: 'no', viewer_autorefresh: 'no',
                      color_preset: 'classic',
                      color_read: '#4caf7d', color_write: '#e8a33d',
                      update_in_progress: false,
@@ -104,6 +105,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
      zeroes accumulated data in later snapshots. */
   if (new URLSearchParams(location.search).get('lock') === '1') {
     previewCfg.update_in_progress = true;
+  }
+  /* ?viewer=1 simulates saved viewer preferences from a prior
+     session (config viewer_wrap/viewer_autorefresh = yes). */
+  if (new URLSearchParams(location.search).get('viewer') === '1') {
+    previewCfg.viewer_wrap = 'yes';
+    previewCfg.viewer_autorefresh = 'yes';
   }
   window.__previewPosts = [];
   var previewPurged = false;
@@ -212,6 +219,14 @@ document.getElementById('preview-fold').addEventListener('click', function () {
             JSON.stringify({ ok: true, detail: 'io-lensd restarted' }),
             { status: 200, headers: { 'Content-Type': 'application/json' } }));
         }
+        if (new URLSearchParams(location.search).get('savefail') === '1'
+            && (params.has('viewer_wrap')
+                || params.has('viewer_autorefresh'))) {
+          return Promise.resolve(new Response(
+            JSON.stringify({ ok: false, error: 'cfg_write_failed' }),
+            { status: 500,
+              headers: { 'Content-Type': 'application/json' } }));
+        }
         params.forEach(function (v, k) { previewCfg[k] = v; });
         return Promise.resolve(new Response(
           JSON.stringify({ ok: true, cfg: previewCfg }),
@@ -223,7 +238,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     return realFetch(url, opts);
   };
 })();
-window.IOLENS_CONFIG = { version: '2026.12.22y', stateUrl: 'state.php', configUrl: 'config.php',
+window.IOLENS_CONFIG = { version: '2026.12.22z', stateUrl: 'state.php', configUrl: 'config.php',
                          fullPageUrl: '#full-page' };
 </script>
 <script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>

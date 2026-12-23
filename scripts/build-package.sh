@@ -96,6 +96,10 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- File viewer Wrap and Auto-refresh are remembered user
+  preferences, stored server-side in plugin config
+  (viewer_wrap / viewer_autorefresh on flash), so they
+  survive sessions, reboots and plugin updates.
 - Asset cache-busting: pages load io-lens.js/css with
   ?v=&lt;version&gt;, so an update cannot leave the browser running
   the previous build's JS/CSS. Banner version made more
