@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.22z">
+<!ENTITY version "2026.12.22aa">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.22z-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22z/io.lens-2026.12.22z-x86_64-1.txz">
-<!ENTITY packageSHA256 "3338e7044ad8a1430d99d2606ef61d6984d7dfca74bb99f606208aae41568f5c">
-<!ENTITY packageMD5 "f167a9a013988274379f5139b47ae48d">
+<!ENTITY package "io.lens-2026.12.22aa-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22aa/io.lens-2026.12.22aa-x86_64-1.txz">
+<!ENTITY packageSHA256 "9bffca7ce2a9d3819da20dbaf309ba2a48451981c9fa9d02b2d14f2b404e0b9e">
+<!ENTITY packageMD5 "49df5f253b1c18af5db04bfc29ee7c1b">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,15 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.22z
+### 2026.12.22aa
+- Diagnostics is its own section (anchor iol-diagnostics,
+  tile footer link): Fanotify counters, events-by-mount
+  chips, metadata mounts/counts, non-array device rates and
+  the attribution note as grouped copyable rows instead of
+  one word-salad line.
+- Horizontal-overflow guards: tables scroll inside their
+  own wrapper, flex/grid children shrink, long words break,
+  so nothing widens the page into a bottom scrollbar.
 - File viewer Wrap and Auto-refresh are remembered user
   preferences, stored server-side in plugin config
   (viewer_wrap / viewer_autorefresh on flash), so they
