@@ -19,9 +19,16 @@ Title="I/O Lens Main links"
  *   header row in thead as <td> cells ("Reads"/"Writes", uppercased
  *   by CSS only).
  * - Device names render spaced: "Parity", "Disk 1", "Cache", "Flash".
+ * - The first cell is view link + status orb with a help <span> +
+ *   device link (/Main/Device?name=disk1, /Main/Flash?name=flash).
+ *   textContent concatenates help and name with NO separator
+ *   ("...spin down deviceDisk 1"), so a \b-anchored name regex
+ *   never matches -- that bug shipped and no links ever appeared
+ *   live. Identify the disk from the device link href instead,
+ *   with an end-anchored text fallback.
  * - Row bodies are replaced wholesale by the nchan device_list
- *   feed, so annotation must re-run on DOM mutation, forever,
- *   not just a few times after load. */
+ *   feed every second, so annotation must re-run on DOM mutation,
+ *   forever, not just a few times after load. */
 $cfgFile = '/boot/config/plugins/io.lens/io.lens.cfg';
 $cfg = @parse_ini_file($cfgFile);
 if (!$cfg || ($cfg['main_links'] ?? 'no') !== 'yes') return;
@@ -30,18 +37,35 @@ if (!$cfg || ($cfg['main_links'] ?? 'no') !== 'yes') return;
 (function () {
   'use strict';
   try {
-    if (!/^\/Main(\/|$)/.test(location.pathname)) return;
+    if (!/^\/main(\/|$)/i.test(location.pathname)) return;
 
-    function diskName(cell) {
+    function diskName(cell, tbodyId) {
       if (!cell) return null;
-      /* First cell holds status icons plus the device name link,
-         e.g. "Disk 1". Normalize "Disk 1" -> "disk1". */
+      /* Primary: the device link href carries the exact internal
+         name, e.g. /Main/Device?name=disk1, /Main/Flash?name=flash,
+         pool rows /Main/Device?name=<pool>. */
+      var links = cell.querySelectorAll('a[href]');
+      for (var i = 0; i < links.length; i++) {
+        var href = links[i].getAttribute('href') || '';
+        var hm = href.match(/\/Main\/(?:Device|Flash)\?name=([A-Za-z0-9_~.-]+)/i);
+        if (!hm) continue;
+        var name = decodeURIComponent(hm[1]).toLowerCase();
+        if (/^(parity\d*|disk\d+|cache\d*|flash)$/.test(name)) return name;
+        /* Named pools: only inside a pool tbody, so unassigned
+           device rows (open_devices) stay unannotated. */
+        if (/^pool_device/.test(tbodyId || '') &&
+            /^[a-z][a-z0-9_-]*$/.test(name)) return name;
+        return null;
+      }
+      /* Fallback: end-anchored spaced name. The help span text is
+         glued to the name with no separator, so anchor at the end
+         ("...down deviceDisk 1" -> disk1), never \b at the start. */
       var text = cell.textContent.replace(/\s+/g, ' ').trim().toLowerCase();
-      var m = text.match(/\b(parity|disk|cache|flash)\s*(\d*)\b/);
+      var m = text.match(/(parity|disk|cache|flash)\s*(\d*)$/);
       if (!m) return null;
-      var name = m[1] + m[2];
-      if (!/^(parity\d*|disk\d+|cache\d*|flash)$/.test(name)) return null;
-      return name;
+      var fallback = m[1] + m[2];
+      if (!/^(parity\d*|disk\d+|cache\d*|flash)$/.test(fallback)) return null;
+      return fallback;
     }
 
     function colIndex(row, wanted) {
@@ -84,7 +108,8 @@ if (!$cfg || ($cfg['main_links'] ?? 'no') !== 'yes') return;
           rows.forEach(function (tr) {
             if (tr === headRow) return;
             if (tr.classList && tr.classList.contains('tr_last')) return;
-            var disk = diskName(tr.children[0]);
+            var disk = diskName(tr.children[0],
+                                tr.parentNode && tr.parentNode.id);
             if (!disk) return;
             ['read', 'write'].forEach(function (dir) {
               if (cols[dir] < 0) return;
@@ -99,9 +124,12 @@ if (!$cfg || ($cfg['main_links'] ?? 'no') !== 'yes') return;
                 (dir === 'read' ? 'reading from ' : 'writing to ') + disk + '?';
               a.textContent = '🔍';
               /* io-lens.css is not loaded on the Main tab. */
-              a.style.marginLeft = '5px';
+              a.style.display = 'inline-block';
+              a.style.marginLeft = '6px';
               a.style.textDecoration = 'none';
-              a.style.opacity = '.75';
+              a.style.opacity = '.85';
+              a.style.fontSize = '12px';
+              a.style.verticalAlign = 'middle';
               cell.appendChild(a);
             });
           });
@@ -113,7 +141,12 @@ if (!$cfg || ($cfg['main_links'] ?? 'no') !== 'yes') return;
     function schedule() {
       if (scheduled) return;
       scheduled = true;
-      setTimeout(function () { scheduled = false; annotate(); }, 50);
+      /* nchan swaps tbody HTML every second; annotate on the next
+         frame so links are present for essentially the whole
+         interval, not after a debounce delay. */
+      var run = function () { scheduled = false; annotate(); };
+      if (window.requestAnimationFrame) requestAnimationFrame(run);
+      else setTimeout(run, 0);
     }
 
     function start() {

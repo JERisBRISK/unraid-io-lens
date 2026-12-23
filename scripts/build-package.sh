@@ -98,6 +98,17 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Main tab READS/WRITES links actually appear: with
+  main_links enabled they never showed live, because the
+  first cell textContent concatenates the status orb help
+  text with the device name ("...spin down deviceDisk 1"),
+  so the word-boundary name regex never matched. The disk
+  is now identified from the device link href
+  (/Main/Device?name=disk1, /Main/Flash?name=flash, named
+  pools inside pool tables), with an end-anchored text
+  fallback; annotation runs on the next animation frame
+  after each nchan row swap. Opt-in and fail-silent as
+  before.
 - Graph file legend no longer shows a section for disks with
   no attributed files at the shown point: empty per-disk
   boxes pushed the graph vertical boundaries around as

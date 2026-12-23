@@ -11,6 +11,7 @@
   table.unraid td { padding: 7px 10px; border-bottom: 1px solid #333; }
   table.unraid thead td { text-transform: uppercase; font-size: 12px; color: #bbb; }
   a { color: #7ab8ff; }
+  a.info span { display: none; }
 </style>
 </head>
 <body>
@@ -18,8 +19,12 @@
   <h2>Main links regression</h2>
   <p>Faithful Dynamix 7.2.9 Main table structure with synthetic data:
      header row as thead &lt;td&gt; cells ("Reads"/"Writes", uppercased
-     by CSS), spaced device names ("Disk 1"), nchan-replaced tbody
-     rows. The harness injects the script extracted verbatim from
+     by CSS), spaced device names ("Disk 1"), first cell exactly as
+     device_info() emits it (view link + status orb whose help
+     &lt;span&gt; text concatenates with the name, no separator:
+     "...spin down deviceDisk 1" -- the regression that hid the
+     links live), device link href /Main/Device?name=disk1,
+     nchan-replaced tbody rows. The harness injects the script extracted verbatim from
      IOLensButtons.page at pathname /Main, then simulates an nchan
      tbody replacement and asserts links appear once per cell.</p>
 
@@ -30,18 +35,18 @@
         <td>Writes</td><td>Errors</td><td>FS</td><td>Size</td><td>Used</td><td>Free</td>
       </tr></thead>
       <tbody id="array_devices">
-        <tr><td><span>●</span> <a href="#">Parity</a></td>
+        <tr><td><a class="view"></a><a class="info"><i class="fa fa-circle orb green-orb"></i><span>Normal operation, device is active<br>Click to spin down device</span></a><a href="/Main/Device?name=parity">Parity</a></td>
             <td><a class="static"><i class="icon-disk icon"></i><span></span></a><em>Synthetic parity (sdc)</em></td>
             <td>38 °C</td>
             <td><span class="diskio">0.0 B/s</span><span class="number"></span></td>
             <td><span class="diskio">0.0 B/s</span><span class="number"></span></td>
             <td>0</td><td></td><td></td><td></td><td></td></tr>
-        <tr><td><span>●</span> <a href="#">Disk 1</a></td>
+        <tr><td><a class="view" href="/Main/Browse?dir=/mnt/disk1"><i class="icon-u-tab" title="Browse /mnt/disk1"></i></a><a class="info"><i class="fa fa-circle orb green-orb"></i><span>Normal operation, device is active<br>Click to spin down device</span></a><a href="/Main/Device?name=disk1">Disk 1</a></td>
             <td><em>Synthetic disk (sdb)</em></td><td>39 °C</td>
             <td><span class="diskio">5.2 MB/s</span><span class="number"></span></td>
             <td><span class="diskio">0.0 B/s</span><span class="number"></span></td>
             <td>0</td><td>xfs</td><td>18 TB</td><td>11 TB</td><td>7 TB</td></tr>
-        <tr><td><span>●</span> <a href="#">Disk 2</a></td>
+        <tr><td><a class="view" href="/Main/Browse?dir=/mnt/disk2"><i class="icon-u-tab" title="Browse /mnt/disk2"></i></a><a class="info"><i class="fa fa-circle orb green-orb"></i><span>Normal operation, device is active<br>Click to spin down device</span></a><a href="/Main/Device?name=disk2">Disk 2</a></td>
             <td><em>Synthetic disk (sdf)</em></td><td>37 °C</td>
             <td><span class="diskio">0.0 B/s</span><span class="number"></span></td>
             <td><span class="diskio">1.1 MB/s</span><span class="number"></span></td>
@@ -60,8 +65,8 @@
         <td>Device</td><td>Identification</td><td>Temp</td><td>Reads</td>
         <td>Writes</td><td>Errors</td><td>FS</td><td>Size</td><td>Used</td><td>Free</td>
       </tr></thead>
-      <tbody id="pool_devices">
-        <tr><td><span>●</span> <a href="#">Cache</a></td>
+      <tbody id="pool_device0">
+        <tr><td><a class="view" href="/Main/Browse?dir=/mnt/cache"><i class="icon-u-tab" title="Browse /mnt/cache"></i></a><a class="info"><i class="fa fa-circle orb green-orb"></i><span>Normal operation, device is active<br>Click to spin down device</span></a><a href="/Main/Device?name=cache">Cache</a></td>
             <td><em>Synthetic cache (nvme1n1)</em></td><td>38 °C</td>
             <td><span class="diskio">2.0 MB/s</span></td>
             <td><span class="diskio">3.0 MB/s</span></td>
@@ -77,7 +82,7 @@
         <td>Writes</td><td>Errors</td><td>FS</td><td>Size</td><td>Used</td><td>Free</td>
       </tr></thead>
       <tbody id="boot_device">
-        <tr><td><span>●</span> <a href="#">Flash</a></td>
+        <tr><td><a class="view"></a><a class="info"><i class="fa fa-circle orb green-orb"></i><span>Normal operation, device is active<br>Click to spin down device</span></a><a href="/Main/Flash?name=flash">Flash</a></td>
             <td><em>Synthetic flash (sda)</em></td><td>*</td>
             <td><span class="diskio">0.0 B/s</span></td>
             <td><span class="diskio">0.0 B/s</span></td>
@@ -92,7 +97,7 @@
         <td>Device</td><td>Identification</td><td>Temp.</td><td>Reads</td>
         <td>Writes</td><td>Errors</td><td>FS</td><td>Size</td><td>Used</td><td>Free</td>
       </tr></thead>
-      <tbody id="unassigned_devices">
+      <tbody id="open_devices">
         <tr><td><span>●</span> Dev 1</td>
             <td><em>Synthetic unassigned (nvme0n1)</em></td><td>29 °C</td>
             <td><span class="diskio">0.0 B/s</span></td>

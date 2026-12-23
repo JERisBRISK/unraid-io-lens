@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23y">
+<!ENTITY version "2026.12.23z">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23y-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23y/io.lens-2026.12.23y-x86_64-1.txz">
-<!ENTITY packageSHA256 "19e4f382cc1f6757dc07f1e0e163a01babbaee80522fc5597046a12fc5f4d2a2">
-<!ENTITY packageMD5 "ac54dfb812b437ae679f69a592747bc2">
+<!ENTITY package "io.lens-2026.12.23z-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23z/io.lens-2026.12.23z-x86_64-1.txz">
+<!ENTITY packageSHA256 "6e03d6b55bd67dd7c4664ed3e3396ecd82656f27a7a1cc31a943e9db209a810b">
+<!ENTITY packageMD5 "f6900953d89983b17409ab25fd082ab8">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -26,7 +26,18 @@ Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23y
+### 2026.12.23z
+- Main tab READS/WRITES links actually appear: with
+  main_links enabled they never showed live, because the
+  first cell textContent concatenates the status orb help
+  text with the device name ("...spin down deviceDisk 1"),
+  so the word-boundary name regex never matched. The disk
+  is now identified from the device link href
+  (/Main/Device?name=disk1, /Main/Flash?name=flash, named
+  pools inside pool tables), with an end-anchored text
+  fallback; annotation runs on the next animation frame
+  after each nchan row swap. Opt-in and fail-silent as
+  before.
 - Graph file legend no longer shows a section for disks with
   no attributed files at the shown point: empty per-disk
   boxes pushed the graph vertical boundaries around as

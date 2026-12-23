@@ -471,6 +471,18 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   is not loaded on Main). Buttons page emission itself was
   verified working with main_links="yes" via PHP CLI render.
   Regression fixture: preview/main-links-test.html.
+  (4) 2026.12.23z, Jer still saw no links live with
+  main_links="yes" (config, Buttons discovery, and PHP emission
+  all verified read-only on Erebor): the first cell's
+  textContent concatenates the status orb help span with the
+  device name, no separator ("...spin down deviceDisk 1"), so
+  the \b-anchored name regex never matched; the fixture had
+  omitted the help span. Disk identity now comes from the
+  device link href (/Main/Device?name=disk1,
+  /Main/Flash?name=flash; named pools only inside pool_device
+  tbodys), with an end-anchored text fallback, rAF annotation
+  after each nchan swap, and the fixture carries faithful
+  device_info() markup.
 
 - Expanded disk graph (2026.12.22r, Jer picked layout B over A
   beneath): full-page Disks cards fill two columns left
