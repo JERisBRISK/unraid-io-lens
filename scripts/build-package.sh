@@ -96,6 +96,14 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Diagnostics is its own section (anchor iol-diagnostics,
+  tile footer link): Fanotify counters, events-by-mount
+  chips, metadata mounts/counts, non-array device rates and
+  the attribution note as grouped copyable rows instead of
+  one word-salad line.
+- Horizontal-overflow guards: tables scroll inside their
+  own wrapper, flex/grid children shrink, long words break,
+  so nothing widens the page into a bottom scrollbar.
 - File viewer Wrap and Auto-refresh are remembered user
   preferences, stored server-side in plugin config
   (viewer_wrap / viewer_autorefresh on flash), so they

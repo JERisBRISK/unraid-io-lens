@@ -620,3 +620,5 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   so every build fetches fresh JS/CSS. Banner version bumped
   from 12px/65% opacity (easy to miss at the far right) to
   13px/90%/600 weight; tile/Main footer version stays small.
+
+- 2026.12.22aa: Diagnostics own section (grouped copyable rows/chips, anchor iol-diagnostics, tile footer link); horizontal-overflow guards (table scroll wrappers, shrinkable flex/grid children, anywhere wrapping) after a tiny bottom scrollbar on the full page.

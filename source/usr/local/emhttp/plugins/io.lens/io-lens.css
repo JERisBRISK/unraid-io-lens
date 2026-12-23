@@ -367,3 +367,45 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   .iolens .iol-viewer { position: static; width: 100%;
     min-width: 0; }
 }
+
+/* Horizontal-overflow guards + Diagnostics section
+   (2026.12.22aa, Jer: tiny bottom scrollbar). Nothing in the
+   plugin may widen the page: tables scroll inside their own
+   wrapper, flex/grid children can shrink, long words break. */
+.iolens { max-width: 100%; }
+.iolens .iol-table-wrap { max-width: 100%; overflow-x: auto;
+  margin-bottom: 6px; }
+.iolens .iol-table-wrap table.iol-table { margin-bottom: 0; }
+.iolens table.iol-table td { overflow-wrap: anywhere; }
+.iolens .iol-disk-layout, .iolens .iol-settings-layout,
+.iolens .iol-graph-main { max-width: 100%; }
+.iolens .iol-disk-cards { width: min(460px, 100%); }
+.iolens .iol-viewer { min-width: min(320px, 100%); }
+.iolens .iol-graph-files { flex-basis: min(260px, 100%); }
+.iolens .iol-diag { overflow-wrap: anywhere; }
+.iolens .iol-diag-grid { display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 10px; }
+.iolens .iol-diag-group { border: 1px solid var(--iol-border);
+  border-radius: 6px; padding: 8px 10px; min-width: 0; }
+.iolens .iol-diag-group-head { font-weight: 700; font-size: 12px;
+  text-transform: uppercase; letter-spacing: .04em; opacity: .85;
+  margin-bottom: 6px; }
+.iolens .iol-diag-group-body { display: flex; flex-wrap: wrap;
+  gap: 4px 8px; align-items: baseline; }
+.iolens .iol-diag-row { display: flex; justify-content: space-between;
+  gap: 12px; width: 100%; padding: 2px 0; }
+.iolens .iol-diag-label { opacity: .8; min-width: 0; }
+.iolens .iol-diag-value { font-variant-numeric: tabular-nums;
+  font-weight: 600; text-align: right; overflow-wrap: anywhere;
+  cursor: copy; }
+.iolens .iol-diag-value:hover { text-decoration: underline dotted; }
+.iolens .iol-diag-chip { border: 1px solid var(--iol-border);
+  border-radius: 10px; padding: 1px 9px; font-size: 12px;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  cursor: copy; }
+.iolens .iol-diag-chip:hover { text-decoration: underline dotted; }
+.iolens .iol-diag-none { opacity: .65; font-style: italic;
+  font-size: 12px; }
+.iolens .iol-diag-note { opacity: .8; font-size: 12px;
+  margin: 10px 0 0; overflow-wrap: anywhere; }

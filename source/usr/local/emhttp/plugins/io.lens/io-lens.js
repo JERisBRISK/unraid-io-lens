@@ -217,7 +217,7 @@
         }
         return;
       }
-      var td = ev.target.closest ? ev.target.closest('td[data-copy]') : null;
+      var td = ev.target.closest ? ev.target.closest('[data-copy]') : null;
       if (td && !window.getSelection().toString()) {
         copyText(root, td.getAttribute('data-copy'));
       }
@@ -268,9 +268,17 @@
     thead.appendChild(htr); table.appendChild(thead);
     table.appendChild(el('tbody'));
     table._iolColumns = columns;
-    return table;
+    /* Scoped horizontal scroll: a table whose min-content (nowrap
+       numeric headers, long sources) exceeds the page width must
+       scroll inside its own box, never widen the whole page
+       (tiny bottom scrollbar, Jer 2026-12-22). */
+    var wrap = el('div', 'iol-table-wrap');
+    wrap.appendChild(table);
+    wrap._iolTable = table;
+    return wrap;
   }
   function renderRows(table, rows, keyOf, emptyText) {
+    if (table._iolTable) table = table._iolTable;
     var tbody = table.querySelector('tbody');
     var columns = table._iolColumns;
     var existing = {};
@@ -816,8 +824,10 @@
     var smbHolder = section('SMB open files',
       'Measured — smbstatus --json. The reliable client attribution when ' +
       'async SMB writes produce no fanotify accessor event.', 'iol-smb');
-    var diag = el('div', 'iol-diag');
-    root.appendChild(diag);
+    var diagHolder = section('Diagnostics',
+      'Measured — daemon counters for this window, grouped so the ' +
+      'numbers can be read (and copied) without word salad.',
+      'iol-diagnostics');
 
     var readsTable = makeTable('Heaviest reads', fileColumns('read'));
     var writesTable = makeTable('Heaviest writes', fileColumns('write'));
@@ -2029,6 +2039,85 @@
     }
 
     var hashScrolled = false;
+    /* Diagnostics as its own section (Jer 2026-12-22): grouped
+       rows/chips instead of one word-salad line. Every value is
+       click-to-copy via [data-copy]. */
+    function diagGroup(title) {
+      var g = el('div', 'iol-diag-group');
+      g.appendChild(el('div', 'iol-diag-group-head', title));
+      var body = el('div', 'iol-diag-group-body');
+      g.appendChild(body);
+      g._body = body;
+      return g;
+    }
+    function diagRow(body, label, value) {
+      var row = el('div', 'iol-diag-row');
+      row.appendChild(el('span', 'iol-diag-label', label));
+      var v = el('span', 'iol-diag-value', String(value));
+      v.setAttribute('data-copy', label + ': ' + value);
+      v.title = 'Click to copy';
+      row.appendChild(v);
+      body.appendChild(row);
+    }
+    function diagChip(body, text) {
+      var c = el('span', 'iol-diag-chip', text);
+      c.setAttribute('data-copy', text);
+      c.title = 'Click to copy';
+      body.appendChild(c);
+    }
+    function renderDiagnostics(snap) {
+      diagHolder.textContent = '';
+      var grid = el('div', 'iol-diag-grid');
+      var fan = diagGroup('Fanotify');
+      diagRow(fan._body, 'Overflows', snap.overflows || 0);
+      diagRow(fan._body, 'Dropped (kernel-context)',
+        snap.dropped_pid0 || 0);
+      diagRow(fan._body, 'System noise (mount-root polling)',
+        snap.system_noise || 0);
+      grid.appendChild(fan);
+      var ev = snap.events_by_mount || {};
+      var evKeys = Object.keys(ev).sort();
+      var evGroup = diagGroup('Events by mount (this window)');
+      if (evKeys.length) {
+        evKeys.forEach(function (k) {
+          diagChip(evGroup._body, k + ' = ' + ev[k]);
+        });
+      } else {
+        evGroup._body.appendChild(el('span', 'iol-diag-none',
+          'No events this window.'));
+      }
+      grid.appendChild(evGroup);
+      var meta = diagGroup('Metadata');
+      var mounts = arr(snap.metadata_mounts);
+      diagRow(meta._body, 'Mounts watched',
+        mounts.length ? mounts.join(', ') : 'none');
+      var mc = snap.metadata_counts || {};
+      var mcKeys = Object.keys(mc).sort();
+      diagRow(meta._body, 'Events this window',
+        mcKeys.length
+          ? mcKeys.map(function (k) { return k + ' = ' + mc[k]; })
+              .join(', ')
+          : 'none');
+      grid.appendChild(meta);
+      var other = diagGroup('Non-array devices');
+      var others = arr(snap.other_disks);
+      if (others.length) {
+        others.forEach(function (d) {
+          diagChip(other._body, d.device + ' \u2193' +
+            fmtMBs(d.read_mbs) + ' \u2191' + fmtMBs(d.write_mbs) +
+            ' MB/s');
+        });
+      } else {
+        other._body.appendChild(el('span', 'iol-diag-none',
+          'None reported.'));
+      }
+      grid.appendChild(other);
+      diagHolder.appendChild(grid);
+      diagHolder.appendChild(el('p', 'iol-diag-note',
+        'Attribution: disk bytes with no file row above are ' +
+        'parity/scrub/metadata/unattributed activity \u2014 the ' +
+        'disk strip is the ground truth.'));
+    }
     function render(snap) {
       lastSnap = snap;
       if (daemonState !== 'running') setDaemonState('running');
@@ -2092,28 +2181,7 @@
       renderRows(smbTable, arr(snap.smb_open),
         function (f) { return f.rel + '|' + f.pid + '|' + (f.access || ''); },
         'No SMB files open.');
-      var ev = snap.events_by_mount || {};
-      var evText = Object.keys(ev).sort().map(function (k) {
-        return k + '=' + ev[k];
-      }).join(' ');
-      var otherText = arr(snap.other_disks).map(function (d) {
-        return d.device + ' ↓' + fmtMBs(d.read_mbs) +
-          ' ↑' + fmtMBs(d.write_mbs) + ' MB/s';
-      }).join(', ');
-      var mc = snap.metadata_counts || {};
-      var mcText = Object.keys(mc).sort().map(function (k) {
-        return k + '=' + mc[k];
-      }).join(' ');
-      diag.textContent = 'Diagnostics: fanotify overflows ' +
-        (snap.overflows || 0) + ' · dropped (kernel-context) ' +
-        (snap.dropped_pid0 || 0) + ' · system noise (mount-root polling) ' +
-        (snap.system_noise || 0) + (evText ? ' · events by mount: ' + evText : '') +
-        (arr(snap.metadata_mounts).length
-          ? ' · metadata mounts: ' + arr(snap.metadata_mounts).join(' ') : '') +
-        (mcText ? ' · metadata this window: ' + mcText : '') +
-        (otherText ? ' · non-array devices: ' + otherText : '') +
-        '. Disk bytes with no file row above are parity/scrub/metadata/' +
-        'unattributed activity — the disk strip is the ground truth.';
+      renderDiagnostics(snap);
     }
 
     viewPoller = poller(function (snap) {
@@ -2161,7 +2229,8 @@
        wraps naturally if the tile is too narrow. */
     [['Full page', ''], ['Reads', '#iol-reads'],
      ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
-     ['Processes', '#iol-processes'], ['SMB', '#iol-smb']
+     ['Processes', '#iol-processes'], ['SMB', '#iol-smb'],
+     ['Diagnostics', '#iol-diagnostics']
     ].forEach(function (pair, i) {
       if (i) nav.appendChild(document.createTextNode(' · '));
       var a = el('a', '', pair[0]);
