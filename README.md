@@ -9,10 +9,10 @@ or Mover).
 
 *Screenshot uses synthetic sample data, not a real server.*
 
-> Status: pre-release. The plugin is developed and tested on the author's
-> own server but is not yet listed in Community Applications. See
-> [Installation](#installation) for what works today and
-> [docs/PUBLISHING.md](docs/PUBLISHING.md) for the release plan.
+> Status: first public release published
+> ([v2026.12.23b](https://github.com/JERisBRISK/unraid-io-lens/releases/tag/v2026.12.23b));
+> not yet listed in Community Applications. Manual install below works
+> today.
 
 ## Features
 
@@ -124,10 +124,9 @@ click Install:
 https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg
 ```
 
-Note: the `.plg` downloads its package (`.txz`) from the matching
-GitHub release asset, so this route works **once a GitHub release exists
-for the version named in the `.plg`**. If no such release has been
-published yet, the download step will fail — build from source instead.
+The `.plg` downloads its package (`.txz`) from the matching
+[GitHub release](https://github.com/JERisBRISK/unraid-io-lens/releases)
+asset and verifies it against the SHA256/MD5 recorded in the `.plg`.
 
 ### Build from source
 
