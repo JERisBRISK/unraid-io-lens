@@ -808,6 +808,17 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   pause/fail closed rather than deleting below the floor,
   and the UI warns that a defended floor can contribute to
   cache-full behavior.
+  Slider coupling: minimum can never exceed maximum.
+  Dragging minimum past maximum pulls maximum up with it;
+  dragging maximum below minimum pulls minimum down with
+  it. The whole retained-history section has its own on/off
+  toggle, default off, and the toggle can be enabled only
+  when a cache pool exists. Without a cache pool the section
+  remains visible but disabled, sliders still expressed as
+  percentages of cache-pool size, with a note that extended
+  history requires a cache pool. With a pool, each percentage
+  also shows the resulting size in parentheses, formatted as
+  MB or GB as appropriate for that pool.
   Optional later niceness, not retention v1: at the low-water
   mark, offer a separate opt-in to request Mover instead of
   only eating retained history. Verified on Erebor's Unraid
