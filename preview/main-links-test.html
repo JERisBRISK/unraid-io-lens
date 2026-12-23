@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>I/O Lens — Main links regression test (synthetic data)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #1c1e21; color: #e8e8e8; }
+  main { padding: 20px; max-width: 980px; }
+  table.unraid { width: 100%; border-collapse: collapse; background: #262626; margin-bottom: 18px; }
+  table.unraid td { padding: 7px 10px; border-bottom: 1px solid #333; }
+  table.unraid thead td { text-transform: uppercase; font-size: 12px; color: #bbb; }
+  a { color: #7ab8ff; }
+</style>
+</head>
+<body>
+<main>
+  <h2>Main links regression</h2>
+  <p>Faithful Dynamix 7.2.9 Main table structure with synthetic data:
+     header row as thead &lt;td&gt; cells ("Reads"/"Writes", uppercased
+     by CSS), spaced device names ("Disk 1"), nchan-replaced tbody
+     rows. The harness injects the script extracted verbatim from
+     IOLensButtons.page at pathname /Main, then simulates an nchan
+     tbody replacement and asserts links appear once per cell.</p>
+
+  <div class="TableContainer">
+    <table class="unraid disk_status">
+      <thead><tr>
+        <td>Device</td><td>Identification</td><td>Temp</td><td>Reads</td>
+        <td>Writes</td><td>Errors</td><td>FS</td><td>Size</td><td>Used</td><td>Free</td>
+      </tr></thead>
+      <tbody id="array_devices">
+        <tr><td><span>●</span> <a href="#">Parity</a></td>
+            <td><a class="static"><i class="icon-disk icon"></i><span></span></a><em>Synthetic parity (sdc)</em></td>
+            <td>38 °C</td>
+            <td><span class="diskio">0.0 B/s</span><span class="number"></span></td>
+            <td><span class="diskio">0.0 B/s</span><span class="number"></span></td>
+            <td>0</td><td></td><td></td><td></td><td></td></tr>
+        <tr><td><span>●</span> <a href="#">Disk 1</a></td>
+            <td><em>Synthetic disk (sdb)</em></td><td>39 °C</td>
+            <td><span class="diskio">5.2 MB/s</span><span class="number"></span></td>
+            <td><span class="diskio">0.0 B/s</span><span class="number"></span></td>
+            <td>0</td><td>xfs</td><td>18 TB</td><td>11 TB</td><td>7 TB</td></tr>
+        <tr><td><span>●</span> <a href="#">Disk 2</a></td>
+            <td><em>Synthetic disk (sdf)</em></td><td>37 °C</td>
+            <td><span class="diskio">0.0 B/s</span><span class="number"></span></td>
+            <td><span class="diskio">1.1 MB/s</span><span class="number"></span></td>
+            <td>0</td><td>xfs</td><td>18 TB</td><td>11 TB</td><td>7 TB</td></tr>
+        <tr class="tr_last"><td></td><td>Array of three devices</td><td>39 °C</td>
+            <td><span class="diskio">5.2 MB/s</span></td>
+            <td><span class="diskio">1.1 MB/s</span></td>
+            <td>0</td><td></td><td>36 TB</td><td>22 TB</td><td>14 TB</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="TableContainer">
+    <table class="unraid disk_status">
+      <thead><tr>
+        <td>Device</td><td>Identification</td><td>Temp</td><td>Reads</td>
+        <td>Writes</td><td>Errors</td><td>FS</td><td>Size</td><td>Used</td><td>Free</td>
+      </tr></thead>
+      <tbody id="pool_devices">
+        <tr><td><span>●</span> <a href="#">Cache</a></td>
+            <td><em>Synthetic cache (nvme1n1)</em></td><td>38 °C</td>
+            <td><span class="diskio">2.0 MB/s</span></td>
+            <td><span class="diskio">3.0 MB/s</span></td>
+            <td>0</td><td>btrfs</td><td>1 TB</td><td>262 GB</td><td>737 GB</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="TableContainer">
+    <table class="unraid disk_status">
+      <thead><tr>
+        <td>Device</td><td>Identification</td><td>Temp</td><td>Reads</td>
+        <td>Writes</td><td>Errors</td><td>FS</td><td>Size</td><td>Used</td><td>Free</td>
+      </tr></thead>
+      <tbody id="boot_device">
+        <tr><td><span>●</span> <a href="#">Flash</a></td>
+            <td><em>Synthetic flash (sda)</em></td><td>*</td>
+            <td><span class="diskio">0.0 B/s</span></td>
+            <td><span class="diskio">0.0 B/s</span></td>
+            <td>0</td><td>vfat</td><td>31 GB</td><td>2 GB</td><td>29 GB</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="TableContainer">
+    <table class="unraid disk_status">
+      <thead><tr>
+        <td>Device</td><td>Identification</td><td>Temp.</td><td>Reads</td>
+        <td>Writes</td><td>Errors</td><td>FS</td><td>Size</td><td>Used</td><td>Free</td>
+      </tr></thead>
+      <tbody id="unassigned_devices">
+        <tr><td><span>●</span> Dev 1</td>
+            <td><em>Synthetic unassigned (nvme0n1)</em></td><td>29 °C</td>
+            <td><span class="diskio">0.0 B/s</span></td>
+            <td><span class="diskio">0.0 B/s</span></td>
+            <td>0</td><td>vfat</td><td>128 GB</td><td></td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
+</main>
+</body>
+</html>

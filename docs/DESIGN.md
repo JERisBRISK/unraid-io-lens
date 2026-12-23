@@ -435,3 +435,21 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   read-only: daemon up since install, log clean, state.json
   advancing every 2s, load ~0 — cause unproven, evidence points
   at browser/webGui request path, not the daemon.
+- Main links never appeared (fixed 2026.12.22p, Jer report):
+  three stacked causes, all verified against Dynamix 7.2.9
+  sources on Erebor. (1) Header selector
+  `tr:first-child td` matches only the FIRST cell of a row
+  (:first-child binds to the td), and Dynamix headers are
+  thead <td> cells ("Reads"/"Writes", CSS-uppercased), so the
+  READS/WRITES columns were never found. (2) Device names
+  render spaced ("Disk 1" via my_disk), the disk regex wanted
+  "disk1". (3) Row bodies are replaced wholesale by the nchan
+  device_list feed, so a bounded retry loop would lose links
+  on refresh. Fix: thead-row header scan with colspan-aware
+  column mapping, spaced-name normalization
+  (Parity/Disk N/Cache/Flash -> parity/diskN/cache/flash,
+  total/unassigned rows skipped), MutationObserver
+  re-annotation (idempotent), inline link styling (io-lens.css
+  is not loaded on Main). Buttons page emission itself was
+  verified working with main_links="yes" via PHP CLI render.
+  Regression fixture: preview/main-links-test.html.

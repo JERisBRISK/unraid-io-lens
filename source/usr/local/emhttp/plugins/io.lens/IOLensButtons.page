@@ -12,7 +12,16 @@ Title="I/O Lens Main links"
  * filtered to that disk, and fails silently if the DOM does not
  * match expectations (Dynamix layout changes have broken this
  * pattern before; it is an enhancement, never a dependency).
- * No Unraid core file is modified. */
+ * No Unraid core file is modified.
+ *
+ * Dynamix Main markup notes (verified against 7.2.9 sources):
+ * - Array/Pool/Boot tables are table.unraid.disk_status with the
+ *   header row in thead as <td> cells ("Reads"/"Writes", uppercased
+ *   by CSS only).
+ * - Device names render spaced: "Parity", "Disk 1", "Cache", "Flash".
+ * - Row bodies are replaced wholesale by the nchan device_list
+ *   feed, so annotation must re-run on DOM mutation, forever,
+ *   not just a few times after load. */
 $cfgFile = '/boot/config/plugins/io.lens/io.lens.cfg';
 $cfg = @parse_ini_file($cfgFile);
 if (!$cfg || ($cfg['main_links'] ?? 'no') !== 'yes') return;
@@ -22,32 +31,66 @@ if (!$cfg || ($cfg['main_links'] ?? 'no') !== 'yes') return;
   'use strict';
   try {
     if (!/^\/Main(\/|$)/.test(location.pathname)) return;
-    var DISK_RE = /^(parity\d*|disk\d+|cache\d*|flash)$/i;
+
+    function diskName(cell) {
+      if (!cell) return null;
+      /* First cell holds status icons plus the device name link,
+         e.g. "Disk 1". Normalize "Disk 1" -> "disk1". */
+      var text = cell.textContent.replace(/\s+/g, ' ').trim().toLowerCase();
+      var m = text.match(/\b(parity|disk|cache|flash)\s*(\d*)\b/);
+      if (!m) return null;
+      var name = m[1] + m[2];
+      if (!/^(parity\d*|disk\d+|cache\d*|flash)$/.test(name)) return null;
+      return name;
+    }
+
+    function colIndex(row, wanted) {
+      /* Logical column index of a header, honouring colspan. */
+      var idx = 0;
+      for (var i = 0; i < row.children.length; i++) {
+        var cell = row.children[i];
+        if (cell.textContent.trim().toUpperCase() === wanted) return idx;
+        idx += cell.colSpan || 1;
+      }
+      return -1;
+    }
+
+    function cellAt(row, logical) {
+      var idx = 0;
+      for (var i = 0; i < row.children.length; i++) {
+        var cell = row.children[i];
+        var span = cell.colSpan || 1;
+        if (logical >= idx && logical < idx + span) {
+          /* Only annotate a cell that starts at the column; a
+             colspan cell spanning it is a placeholder/offline row. */
+          return logical === idx && span === 1 ? cell : null;
+        }
+        idx += span;
+      }
+      return null;
+    }
+
     function annotate() {
       try {
         document.querySelectorAll('table').forEach(function (table) {
-          var headers = table.querySelectorAll('thead th, tr:first-child th, tr:first-child td');
-          var cols = {};
-          headers.forEach(function (th, i) {
-            var t = th.textContent.trim().toUpperCase();
-            if (t === 'READS') cols.read = i;
-            if (t === 'WRITES') cols.write = i;
-          });
-          if (cols.read === undefined && cols.write === undefined) return;
-          table.querySelectorAll('tbody tr, tr').forEach(function (tr) {
-            var cells = tr.children;
-            if (!cells.length) return;
-            var disk = null;
-            for (var i = 0; i < Math.min(cells.length, 4); i++) {
-              var m = cells[i].textContent.trim().match(
-                /\b(parity\d*|disk\d+|cache\d*|flash)\b/i);
-              if (m && DISK_RE.test(m[1])) { disk = m[1].toLowerCase(); break; }
-            }
+          var headRow = table.querySelector('thead tr') ||
+                        table.querySelector('tr');
+          if (!headRow) return;
+          var cols = { read: colIndex(headRow, 'READS'),
+                       write: colIndex(headRow, 'WRITES') };
+          if (cols.read < 0 && cols.write < 0) return;
+          var rows = table.querySelectorAll('tbody tr');
+          if (!rows.length) rows = table.querySelectorAll('tr');
+          rows.forEach(function (tr) {
+            if (tr === headRow) return;
+            if (tr.classList && tr.classList.contains('tr_last')) return;
+            var disk = diskName(tr.children[0]);
             if (!disk) return;
             ['read', 'write'].forEach(function (dir) {
-              var idx = cols[dir];
-              if (idx === undefined || !cells[idx]) return;
-              if (cells[idx].querySelector('a.iolens-main-link')) return;
+              if (cols[dir] < 0) return;
+              var cell = cellAt(tr, cols[dir]);
+              if (!cell) return;
+              if (cell.querySelector('a.iolens-main-link')) return;
               var a = document.createElement('a');
               a.className = 'iolens-main-link';
               a.href = '/Settings/IOLens?disk=' + encodeURIComponent(disk) +
@@ -55,21 +98,40 @@ if (!$cfg || ($cfg['main_links'] ?? 'no') !== 'yes') return;
               a.title = 'I/O Lens: what is ' +
                 (dir === 'read' ? 'reading from ' : 'writing to ') + disk + '?';
               a.textContent = '🔍';
-              cells[idx].appendChild(a);
+              /* io-lens.css is not loaded on the Main tab. */
+              a.style.marginLeft = '5px';
+              a.style.textDecoration = 'none';
+              a.style.opacity = '.75';
+              cell.appendChild(a);
             });
           });
         });
       } catch (e) { /* fail silent */ }
     }
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', annotate);
-    } else annotate();
-    // Main tables refresh in place; re-annotate a few times, then stop.
-    var tries = 0;
-    var iv = setInterval(function () {
+
+    var scheduled = false;
+    function schedule() {
+      if (scheduled) return;
+      scheduled = true;
+      setTimeout(function () { scheduled = false; annotate(); }, 50);
+    }
+
+    function start() {
       annotate();
-      if (++tries >= 15) clearInterval(iv);
-    }, 2000);
+      /* nchan replaces the device table bodies in place on every
+         refresh; watch for that and re-annotate. Idempotent: rows
+         already carrying a link are skipped, so our own appends
+         settle after one extra pass. */
+      try {
+        new MutationObserver(schedule).observe(document.body, {
+          childList: true, subtree: true
+        });
+      } catch (e) { /* fail silent */ }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start);
+    } else start();
   } catch (e) { /* fail silent */ }
 })();
 </script>
