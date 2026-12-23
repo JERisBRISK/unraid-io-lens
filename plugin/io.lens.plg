@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.22y">
+<!ENTITY version "2026.12.22z">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.22y-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22y/io.lens-2026.12.22y-x86_64-1.txz">
-<!ENTITY packageSHA256 "3fb8f6afe9e286f3e1388372d190d2a7b69f5c2a7c1183852d6b90458d9cdd24">
-<!ENTITY packageMD5 "95d275b518bdedd008a71736d62de1b7">
+<!ENTITY package "io.lens-2026.12.22z-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22z/io.lens-2026.12.22z-x86_64-1.txz">
+<!ENTITY packageSHA256 "3338e7044ad8a1430d99d2606ef61d6984d7dfca74bb99f606208aae41568f5c">
+<!ENTITY packageMD5 "f167a9a013988274379f5139b47ae48d">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,11 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.22y
+### 2026.12.22z
+- File viewer Wrap and Auto-refresh are remembered user
+  preferences, stored server-side in plugin config
+  (viewer_wrap / viewer_autorefresh on flash), so they
+  survive sessions, reboots and plugin updates.
 - Asset cache-busting: pages load io-lens.js/css with
   ?v=&lt;version&gt;, so an update cannot leave the browser running
   the previous build's JS/CSS. Banner version made more
