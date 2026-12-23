@@ -2298,6 +2298,13 @@
     var filesTable = el('table', 'iol-tile-files');
     var filesBody = el('tbody');
     filesTable.appendChild(filesBody);
+    /* The 4-row height reserve lives on this wrapper, not the
+       table: min-height on a table is distributed among its
+       rows, so 2-3 files stretched to fill the space. Rows
+       keep natural height and pack at the top; the empty
+       reserve sits below them (Jer, 2026-12-22). */
+    var filesWrap = el('div', 'iol-tile-files-wrap');
+    filesWrap.appendChild(filesTable);
     var foot = el('div', 'iol-tile-foot');
     var footNote = el('span', 'iol-tile-note',
       'Ranked by events/s (attributed)');
@@ -2338,7 +2345,7 @@
     errorLine.appendChild(errorLink);
     root.appendChild(totalLine);
     root.appendChild(leds);
-    root.appendChild(filesTable);
+    root.appendChild(filesWrap);
     root.appendChild(foot);
     root.appendChild(idleLine);
     root.appendChild(errorLine);
@@ -2508,7 +2515,7 @@
     }
     function setIdle(idle) {
       leds.style.display = idle ? 'none' : '';
-      filesTable.style.display = idle ? 'none' : '';
+      filesWrap.style.display = idle ? 'none' : '';
       totalLine.style.display = idle ? 'none' : '';
       idleLine.style.display = idle ? '' : 'none';
       errorLine.style.display = 'none';
@@ -2516,7 +2523,7 @@
     }
     function setError(text) {
       leds.style.display = 'none';
-      filesTable.style.display = 'none';
+      filesWrap.style.display = 'none';
       totalLine.style.display = 'none';
       idleLine.style.display = 'none';
       errorLine.style.display = '';

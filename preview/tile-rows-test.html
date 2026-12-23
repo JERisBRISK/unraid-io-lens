@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>I/O Lens tile rows regression (synthetic)</title>
+<link rel="stylesheet" href="../source/usr/local/emhttp/plugins/io.lens/io-lens.css">
+<style>
+  html { font-size: 62.5%; }
+  body { font-family: system-ui, sans-serif; font-size: 1.3rem;
+    margin: 0; background: #1c1e21; color: #e8e8e8; }
+  .box { width: 460px; max-width: 100%; border: 1px solid #3a3a3a;
+    background: #262626; padding: 10px 14px; margin: 12px; }
+  /* Dynamix tile-header row leak, as in preview/index.html. */
+  .box table tr:first-child > td { padding-top: 1rem;
+    padding-bottom: 1rem; font-size: 1.6rem; font-weight: bold; }
+  .box table tr:last-child > td { padding-bottom: 20px; }
+  a { color: #ffa94d; }
+</style>
+</head>
+<body>
+<div class="box"><div id="iolens-tile"></div></div>
+<div class="box"><div id="iolens-main-summary"></div></div>
+<pre id="results">pending</pre>
+<script>
+/* Regression fixture (build 2026.12.23b): with only 2-3 active
+   files the tile/Main top-files rows stretched to fill the
+   4-row height reserve (min-height on the table distributes
+   among rows). Rows must keep natural uniform height, packed
+   at the top, reserve empty below. ?n=2|3|4 picks row count;
+   measurements land in #results as JSON. Synthetic data only. */
+window.__errors = [];
+window.addEventListener('error', function (e) {
+  window.__errors.push(String(e.message || e.error));
+});
+(function () {
+  var n = Math.min(4, Math.max(1,
+    parseInt(new URLSearchParams(location.search).get('n'), 10) || 2));
+  var names = ['media/Movies/Alpha (2024)/movie.mkv',
+               'media/TV/Bravo/Season 01/episode-01.mkv',
+               'media/Movies/Charlie (2023)/movie.mkv',
+               'isos/delta-installer.iso'];
+  var reads = names.slice(0, n).map(function (rel, i) {
+    return { rel: rel, reads: 400 - i * 100, writes: 0,
+             disks: ['disk' + (i + 1)],
+             sources: ['SMB 192.0.2.10 (user)'] };
+  });
+  var snap = {
+    time: new Date().toISOString(), window_sec: 2,
+    disks: [
+      { device: 'parity', read_mbs: 0, write_mbs: 0, util_pct: 0 },
+      { device: 'disk1', read_mbs: 42.5, write_mbs: 0, util_pct: 31 },
+      { device: 'disk2', read_mbs: 18.2, write_mbs: 0, util_pct: 12 },
+      { device: 'cache', read_mbs: 0, write_mbs: 0, util_pct: 0 }
+    ],
+    reads: reads, writes: [], processes: [], smb_open: []
+  };
+  window.fetch = function (url) {
+    var body = String(url).indexOf('state') !== -1 ? snap
+      : { color_preset: 'classic', color_read: '#4caf7d',
+          color_write: '#e8a33d' };
+    return Promise.resolve(new Response(JSON.stringify(body),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  };
+  window.IOLENS_CONFIG = { version: '2026.12.23b',
+    stateUrl: 'state.php', configUrl: 'config.php',
+    fullPageUrl: '#full-page' };
+})();
+</script>
+<script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>
+<script>
+IOLens.initTile(document.getElementById('iolens-tile'));
+IOLens.initMainSummary(document.getElementById('iolens-main-summary'));
+setTimeout(function () {
+  function measure(rootId) {
+    var root = document.getElementById(rootId);
+    var wrap = root.querySelector('.iol-tile-files-wrap');
+    var rows = Array.prototype.slice.call(
+      root.querySelectorAll('table.iol-tile-files tbody tr'));
+    var wrapRect = wrap.getBoundingClientRect();
+    return {
+      wrapHeight: Math.round(wrapRect.height * 10) / 10,
+      rows: rows.map(function (tr) {
+        var r = tr.getBoundingClientRect();
+        return { top: Math.round((r.top - wrapRect.top) * 10) / 10,
+                 height: Math.round(r.height * 10) / 10 };
+      })
+    };
+  }
+  document.getElementById('results').textContent = JSON.stringify({
+    tile: measure('iolens-tile'),
+    main: measure('iolens-main-summary'),
+    errors: window.__errors
+  });
+}, 900);
+</script>
+</body>
+</html>

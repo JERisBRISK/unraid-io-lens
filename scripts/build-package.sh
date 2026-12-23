@@ -96,6 +96,10 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Dashboard tile / Main top-files rows pack at the top at
+  natural uniform height when only 2-3 files are active;
+  the 4-row height reserve moved from the table (which
+  stretched its rows to fill) to a wrapper below the rows.
 - File viewer close button is a small 28x28 square with
   subtle native styling instead of Dynamix's default wide
   gradient button; reopen bar proportionate. Hover/focus

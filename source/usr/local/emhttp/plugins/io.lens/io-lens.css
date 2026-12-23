@@ -231,8 +231,16 @@ a.iolens-main-link:hover { opacity: 1; }
   overflow: hidden; text-overflow: ellipsis; max-width: 34ch; }
 /* Reserve exactly the 4 top-file rows (21.2px each at 12px/1.35
    + 2.5px padding) so the expanded tile doesn't lurch as the list
-   grows/shrinks between polls (Jer, 2026-12-22: top 4). */
-.iolens-tile table.iol-tile-files { min-height: 85px; }
+   grows/shrinks between polls (Jer, 2026-12-22: top 4). The
+   reserve is on the wrapper, never the table: min-height on a
+   table stretches its rows to fill, so 2-3 files spread out.
+   Rows keep natural uniform height, packed at the top, empty
+   reserve below. */
+.iolens-tile .iol-tile-files-wrap { min-height: 85px;
+  display: flex; flex-direction: column;
+  justify-content: flex-start; align-content: flex-start; }
+.iolens-tile table.iol-tile-files { flex: none; }
+.iolens-tile table.iol-tile-files td { vertical-align: middle; }
 .iolens h3[id] { scroll-margin-top: 12px; }
 .iolens .iol-restart-notice { padding: 6px 10px; margin: 8px 0;
   border: 1px solid var(--iol-accent); border-radius: 4px; }
