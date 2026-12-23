@@ -122,6 +122,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     // writer only writes its whitelisted cfg keys).
     $cfg['update_in_progress'] =
         iolens_update_in_progress($updateLock);
+    // Per-file accumulated-data readout (2026.12.22w): sizes
+    // for the Settings file sections. Fixed paths only, stat
+    // only; null when a file does not exist yet. Pid is the
+    // identity-verified daemon pid, never raw pidfile text.
+    $fileBytes = function ($path) {
+        $size = @filesize($path);
+        return $size === false ? null : $size;
+    };
+    $cfg['data_files'] = [
+        'config_bytes' => $fileBytes($cfgFile),
+        'log_bytes' => $fileBytes('/var/log/io-lensd.log'),
+        'pid' => iolens_daemon_pid($pidFile, $daemonBin),
+    ];
     echo json_encode($cfg);
     exit;
 }

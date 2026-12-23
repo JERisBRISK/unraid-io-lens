@@ -565,3 +565,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   pages embed it in IOLENS_CONFIG; full page puts `v<version>`
   right-justified in the banner strip's empty span.right
   (toolbar fallback), tile/Main footer shows it small.
+
+- Accumulated-data per-file sections (2026.12.22w, Jer): the
+  cluttered one-line summary is gone. Settings shows State /
+  Config / Log / Pidfile sections, each with its own size and
+  relevant detail (state: history points/span/bytes, metadata
+  retained, fid cache; config: flash/persistent note; pidfile:
+  identity-verified pid). Config/log sizes + pid come from
+  config.php GET `data_files` (fixed paths, stat only, null when
+  absent; refreshed with the 10s lock re-check). Path buttons
+  opt out of Dynamix button uppercase (`text-transform: none`)
+  so paths render true-case monospace.

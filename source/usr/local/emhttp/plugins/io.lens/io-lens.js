@@ -679,7 +679,8 @@
        server also refuses with 409 update_in_progress. */
     var updateInProgress = false;
     var statusValue = null, statusStartBtn = null, statusRestartBtn = null;
-    var purgeBtn = null, updateNotice = null, dataReadout = null;
+    var purgeBtn = null, updateNotice = null, dataSections = null,
+        dataFileStats = null;
     function paintDaemonState() {
       var stopped = daemonState === 'stopped';
       daemonBanner.style.display = stopped ? '' : 'none';
@@ -1006,35 +1007,49 @@
       'file. Accumulated data clears on reboot, daemon ' +
       'restart, or purge. Click a path to copy it.');
     var dataBox = el('div', 'iol-data');
-    dataReadout = el('div', 'iol-data-readout',
-      'Waiting for first snapshot…');
-    dataBox.appendChild(dataReadout);
-    var DATA_PATHS = [
-      ['state', '/var/local/emhttp/plugins/io.lens/state.json',
-       'RAM, rewritten each interval'],
-      ['config', '/boot/config/plugins/io.lens/io.lens.cfg',
-       'flash, only persistent file'],
-      ['log', '/var/log/io-lensd.log', 'RAM'],
-      ['pidfile', '/var/run/io-lensd.pid', 'RAM']
+    /* Per-file sections (2026.12.22w): each file carries its
+       own size and the stats relevant to it, instead of one
+       cluttered summary line above a bare path list. */
+    var DATA_FILES = [
+      ['state', 'State',
+       '/var/local/emhttp/plugins/io.lens/state.json',
+       'RAM snapshot, rewritten each collection interval; ' +
+       'history and metadata live inside it.'],
+      ['config', 'Config',
+       '/boot/config/plugins/io.lens/io.lens.cfg',
+       'Flash — the only persistent file. Settings only; ' +
+       'no activity history.'],
+      ['log', 'Log', '/var/log/io-lensd.log',
+       'RAM daemon log.'],
+      ['pidfile', 'Pidfile', '/var/run/io-lensd.pid',
+       'RAM; holds the running daemon pid.']
     ];
-    DATA_PATHS.forEach(function (pair) {
-      var line = el('div', 'iol-data-path');
-      line.appendChild(el('span', 'iol-data-path-label', pair[0]));
-      var b = el('button', 'iol-path-copy', pair[1]);
+    dataSections = {};
+    DATA_FILES.forEach(function (spec) {
+      var sec = el('div', 'iol-data-file');
+      sec.setAttribute('data-iol-file', spec[0]);
+      var head = el('div', 'iol-data-file-head');
+      head.appendChild(el('span', 'iol-data-file-name', spec[1]));
+      var size = el('span', 'iol-data-file-size', '…');
+      head.appendChild(size);
+      sec.appendChild(head);
+      var b = el('button', 'iol-path-copy', spec[2]);
       b.type = 'button';
-      b.title = 'Copy path: ' + pair[1];
-      b.setAttribute('data-iol-path', pair[1]);
+      b.title = 'Copy path: ' + spec[2];
+      b.setAttribute('data-iol-path', spec[2]);
       b.addEventListener('click', function () {
-        copyText(root, pair[1]);
+        copyText(root, spec[2]);
       });
-      line.appendChild(b);
-      line.appendChild(el('span', 'iol-data-path-note', pair[2]));
-      dataBox.appendChild(line);
+      sec.appendChild(b);
+      var detail = el('div', 'iol-data-file-detail', spec[3]);
+      sec.appendChild(detail);
+      dataBox.appendChild(sec);
+      dataSections[spec[0]] = { size: size, detail: detail,
+        note: spec[3] };
     });
     dataBox.appendChild(el('div', 'iol-data-note',
-      'History/metadata: daemon RAM + state.json only — nothing ' +
-      'on array/cache/flash besides config. Clears on reboot, ' +
-      'daemon restart, or purge.'));
+      'Accumulated history/metadata clear on reboot, daemon ' +
+      'restart, or purge.'));
     purgeBtn = el('button', 'iol-purge-btn', 'Purge accumulated data');
     purgeBtn.type = 'button';
     purgeBtn.title = 'Clear the history ring, retained metadata ' +
@@ -1044,8 +1059,21 @@
     dataBox.appendChild(purgeBtn);
     dataControl.parentNode.classList.add('iol-setting-data');
     dataControl.appendChild(dataBox);
+    function paintDataFiles() {
+      if (!dataSections) return;
+      var f = dataFileStats || {};
+      dataSections.config.size.textContent =
+        f.config_bytes == null ? 'not created yet'
+          : fmtBytes(f.config_bytes);
+      dataSections.log.size.textContent =
+        f.log_bytes == null ? 'not created yet'
+          : fmtBytes(f.log_bytes);
+      dataSections.pidfile.size.textContent =
+        f.pid ? 'pid ' + f.pid : 'daemon not running';
+    }
     function paintData(snap) {
-      if (!dataReadout) return;
+      if (!dataSections) return;
+      var sec = dataSections.state;
       var d = (snap && snap.data) || null;
       if (!d) {
         // Older daemon without data stats: derive what we can.
@@ -1053,19 +1081,21 @@
         var span = hist.length > 1
           ? (new Date(hist[hist.length - 1].time) -
              new Date(hist[0].time)) / 1000 : 0;
-        dataReadout.textContent = 'history ' + hist.length +
-          ' points · span ' + fmtSpan(span) + ' · metadata ' +
-          'retained ' + arr(snap && snap.metadata).length +
-          ' (sizes need daemon 2026.12.22u+)';
+        sec.size.textContent = 'size unknown';
+        sec.detail.textContent = sec.note + ' History ' +
+          hist.length + ' points · span ' + fmtSpan(span) +
+          ' · metadata retained ' +
+          arr(snap && snap.metadata).length +
+          ' (sizes need daemon 2026.12.22u+).';
         return;
       }
-      dataReadout.textContent =
-        'state.json ~' + fmtBytes(d.state_bytes) +
-        ' · history ' + (d.history_points || 0) + ' points' +
-        ' · span ' + fmtSpan(d.history_span_sec) +
-        ' · history ~' + fmtBytes(d.history_bytes) +
-        ' · metadata retained ' + (d.metadata_count || 0) +
-        ' · fid cache ' + (d.fid_cache_count || 0) + ' entries';
+      sec.size.textContent = '~' + fmtBytes(d.state_bytes);
+      sec.detail.textContent = sec.note + ' History ' +
+        (d.history_points || 0) + ' points · span ' +
+        fmtSpan(d.history_span_sec) + ' (~' +
+        fmtBytes(d.history_bytes) + ') · metadata retained ' +
+        (d.metadata_count || 0) + ' · fid cache ' +
+        (d.fid_cache_count || 0) + ' entries.';
     }
     var purging = false;
     purgeBtn.addEventListener('click', function () {
@@ -1283,6 +1313,8 @@
     loadConfig(root, function (cfg, preset, read, write) {
       if (cfg) {
         setUpdateInProgress(!!cfg.update_in_progress);
+        dataFileStats = cfg.data_files || null;
+        paintDataFiles();
         mainLinksBox.checked = cfg.main_links === 'yes';
         mainLinksBox.disabled = false;
         mainSummaryBox.checked = cfg.main_summary !== 'no';
@@ -1308,7 +1340,11 @@
       fetch(CONFIG_URL, { cache: 'no-store' })
         .then(function (r) { return r.json(); })
         .then(function (cfg) {
-          if (cfg) setUpdateInProgress(!!cfg.update_in_progress);
+          if (cfg) {
+            setUpdateInProgress(!!cfg.update_in_progress);
+            dataFileStats = cfg.data_files || null;
+            paintDataFiles();
+          }
         })
         .catch(function () { /* keep last known lock state */ });
     }, 10000);

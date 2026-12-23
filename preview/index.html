@@ -33,6 +33,8 @@
     border-radius: 4px; padding: 3px 6px; color: #ccc; }
   h2.preview-h { margin-top: 34px; border-bottom: 1px solid #444; padding-bottom: 4px; }
   a { color: #ffa94d; }
+  /* Dynamix buttons are uppercase; plugin paths must opt out. */
+  button { text-transform: uppercase; letter-spacing: .08em; }
 </style>
 </head>
 <body>
@@ -94,7 +96,9 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                      main_links: 'no', main_summary: 'yes',
                      color_preset: 'classic',
                      color_read: '#4caf7d', color_write: '#e8a33d',
-                     update_in_progress: false };
+                     update_in_progress: false,
+                     data_files: { config_bytes: 187, log_bytes: 4210,
+                                   pid: 12345 } };
   /* Harness hooks (synthetic): ?lock=1 simulates a fresh
      update lock; posts are recorded for assertions; purge
      zeroes accumulated data in later snapshots. */
@@ -183,7 +187,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     return realFetch(url, opts);
   };
 })();
-window.IOLENS_CONFIG = { version: '2026.12.22v', stateUrl: 'state.php', configUrl: 'config.php',
+window.IOLENS_CONFIG = { version: '2026.12.22w', stateUrl: 'state.php', configUrl: 'config.php',
                          fullPageUrl: '#full-page' };
 </script>
 <script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>

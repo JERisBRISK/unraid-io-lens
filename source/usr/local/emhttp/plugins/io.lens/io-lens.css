@@ -279,17 +279,25 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens .iol-mover-stale { font-style: italic; }
 .iolens .iol-data { display: flex; flex-direction: column; gap: 4px;
   min-width: 0; }
-.iolens .iol-data-readout { font-variant-numeric: tabular-nums;
-  font-weight: 600; }
-.iolens .iol-data-path { display: flex; flex-wrap: wrap; gap: 4px 8px;
-  align-items: baseline; font-size: 12px; }
-.iolens .iol-data-path-label { font-weight: 600; min-width: 52px; }
+.iolens .iol-data-file { border-top: 1px solid var(--iol-border);
+  padding: 6px 0 4px; display: flex; flex-direction: column;
+  gap: 2px; min-width: 0; }
+.iolens .iol-data-file:first-child { border-top: none; padding-top: 0; }
+.iolens .iol-data-file-head { display: flex; justify-content: space-between;
+  align-items: baseline; gap: 12px; }
+.iolens .iol-data-file-name { font-weight: 700; }
+.iolens .iol-data-file-size { font-variant-numeric: tabular-nums;
+  font-weight: 600; white-space: nowrap; }
+.iolens .iol-data-file-detail { opacity: .75; font-size: 11px;
+  font-variant-numeric: tabular-nums; }
+/* Paths true-case: Dynamix button styling uppercases button text,
+   which made paths look wrong (2026.12.22w). */
 .iolens .iol-path-copy { font-family: monospace; font-size: 12px;
   background: none; border: none; padding: 0; color: inherit;
-  cursor: copy; text-align: left; word-break: break-all; }
+  cursor: copy; text-align: left; word-break: break-all;
+  text-transform: none; letter-spacing: normal; }
 .iolens .iol-path-copy:hover { text-decoration: underline dotted; }
-.iolens .iol-data-path-note, .iolens .iol-data-note { opacity: .65;
-  font-size: 11px; }
+.iolens .iol-data-note { opacity: .65; font-size: 11px; }
 .iolens .iol-purge-btn { align-self: flex-start; margin-top: 4px; }
 .iolens .iol-purge-btn:disabled { opacity: .5; cursor: default; }
 .iolens .iol-update-notice { padding: 6px 10px; margin: 8px 0;

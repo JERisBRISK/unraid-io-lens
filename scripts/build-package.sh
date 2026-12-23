@@ -100,10 +100,10 @@ READS/WRITES link injection is opt-in and OFF by default.
   reads/writes, by-disk groups, processes, SMB open files),
   freeze + click-to-copy, Main tab, opt-in Main tab links.
 - Daemon serve mode with JSON snapshot; smbstatus attribution.
-- Version shown right-justified in the Settings banner
-  (stamped at build time into version.txt); banner icon
-  fixed via Tag= header (Dynamix tab_title reads Tag,
-  not Icon).
+- Settings Accumulated data readout restructured into
+  per-file sections (state/config/log/pidfile), each with
+  its own size and relevant stats; paths render true-case
+  monospace instead of Dynamix button uppercase.
 </CHANGES>
 <FILE Run="/bin/bash">
 <INLINE><![CDATA[
