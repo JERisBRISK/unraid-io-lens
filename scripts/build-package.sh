@@ -98,6 +98,22 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Graph hover dots line up with the bars: stacked-bars hover
+  now snaps to the nearest bin -- crosshair on the bin-slot
+  centre, each dot on its own read/write bar centre at the
+  cumulative segment top, tooltip reporting the bin means
+  over the bin time range and anchored to the snapped
+  position. Previously hover snapped to the nearest raw
+  history point, so dots sat between the side-by-side bars
+  at raw heights the bin-mean segments never reached.
+  Lines, smoothed lines, and stacked area keep snapping to
+  the exact history point.
+- Graph file legend sections are unmistakable: each selected
+  disk gets its own boxed section with a headed divider,
+  read/write dots, file count, left accent in that disk's
+  color, and clear spacing from the next disk; files under a
+  heading belong to that disk only. Top read/write keys stay
+  grouped in per-disk pills.
 - Stacked bars no longer reshuffle history every poll: bins
   are epoch-anchored with a fixed width chosen from the
   maximum history ring (13 sample intervals, about 140 bins

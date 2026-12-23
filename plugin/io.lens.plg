@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23v">
+<!ENTITY version "2026.12.23w">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23v-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23v/io.lens-2026.12.23v-x86_64-1.txz">
-<!ENTITY packageSHA256 "4e8f16af408e304d60e945c8dd0a6eec3a12ff620e0e0193f731296bf600d391">
-<!ENTITY packageMD5 "cb47632d53e0d47898b1d858b686bb98">
+<!ENTITY package "io.lens-2026.12.23w-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23w/io.lens-2026.12.23w-x86_64-1.txz">
+<!ENTITY packageSHA256 "a926fbdbb7a6a371fd41a9a2816f81f54874ebef2ccc47f3f048598376e231d1">
+<!ENTITY packageMD5 "add4820bf183a4d7fe222d9f7a9d7f49">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -26,7 +26,23 @@ Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23v
+### 2026.12.23w
+- Graph hover dots line up with the bars: stacked-bars hover
+  now snaps to the nearest bin -- crosshair on the bin-slot
+  centre, each dot on its own read/write bar centre at the
+  cumulative segment top, tooltip reporting the bin means
+  over the bin time range and anchored to the snapped
+  position. Previously hover snapped to the nearest raw
+  history point, so dots sat between the side-by-side bars
+  at raw heights the bin-mean segments never reached.
+  Lines, smoothed lines, and stacked area keep snapping to
+  the exact history point.
+- Graph file legend sections are unmistakable: each selected
+  disk gets its own boxed section with a headed divider,
+  read/write dots, file count, left accent in that disk's
+  color, and clear spacing from the next disk; files under a
+  heading belong to that disk only. Top read/write keys stay
+  grouped in per-disk pills.
 - Stacked bars no longer reshuffle history every poll: bins
   are epoch-anchored with a fixed width chosen from the
   maximum history ring (13 sample intervals, about 140 bins

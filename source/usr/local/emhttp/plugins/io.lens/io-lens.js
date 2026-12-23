@@ -2723,8 +2723,16 @@
       graphFiles.appendChild(head);
       var files = point ? arr(point.files) : [];
       selectedDisks.forEach(function (disk, di) {
+        /* Discrete headed section per disk (2026.12.23w): boxed
+           group with its own heading, divider and spacing, so
+           reads/writes can never read as one combined list.
+           Files below a heading belong to that disk only. */
+        var mine = files.filter(function (f) {
+          return (f.disk || selectedDisks[0]) === disk; });
         var group = el('div', 'iol-graph-file-group');
         group.setAttribute('data-disk', disk);
+        group.style.setProperty('--iol-group-color',
+          diskColor(colors.read, di).color);
         var ghead = el('div', 'iol-graph-disk-head');
         [['read', colors.read], ['write', colors.write]]
           .forEach(function (pair) {
@@ -2738,9 +2746,9 @@
             ghead.appendChild(dot);
           });
         ghead.appendChild(el('span', 'iol-graph-disk-name', disk));
+        ghead.appendChild(el('span', 'iol-graph-disk-count',
+          mine.length === 1 ? '1 file' : mine.length + ' files'));
         group.appendChild(ghead);
-        var mine = files.filter(function (f) {
-          return (f.disk || selectedDisks[0]) === disk; });
         if (!mine.length) {
           /* Empty-but-active (2026.12.22u, verified live): after
              a Mover copy finishes, the dest disk keeps reading+
@@ -2993,6 +3001,7 @@
         }
         return sum;
       }
+      var barBins = [];
       if (pts.length >= 2 && graphType === 'bars') {
         /* Epoch-anchored fixed-width bins (see stable-axis note
            above): bin start = floor(t / binMs) * binMs, mean per
@@ -3011,6 +3020,26 @@
         binStarts.forEach(function (bs) {
           var slice = binMap[bs];
           var bx = L + (bs - t0) / (spanSec * 1000) * iw;
+          /* One geometry record per bin, shared by rendering and
+             hover (2026.12.23w): hover previously snapped to the
+             nearest raw point and plotted raw cumulative values,
+             so dots sat between the side-by-side read/write bars
+             and at heights the bin-mean segments never reached.
+             Now the crosshair snaps to the bin-slot centre, each
+             dot to its own bar centre, and dot height to the
+             cumulative bin-mean segment top drawn here. */
+          var bin = { start: bs, end: bs + binMs, slice: slice,
+            centerX: bx + slot / 2,
+            readX: bx + slot * 0.04 + barW / 2,
+            writeX: bx + slot / 2 + slot * 0.04 + barW / 2,
+            cum: {}, totalR: 0, totalW: 0,
+            rep: slice.reduce(function (a, p) {
+              return Math.abs(p.t - (bs + binMs / 2)) <
+                Math.abs(a.t - (bs + binMs / 2)) ? p : a;
+            }) };
+          selectedDisks.forEach(function (disk) {
+            bin.cum[disk] = { r: 0, w: 0 };
+          });
           [['r', colors.read, 0], ['w', colors.write, 1]]
             .forEach(function (s) {
               var cum = 0;
@@ -3032,8 +3061,12 @@
                     'class': 'iol-graph-bar' });
                 }
                 cum += v;
+                bin.cum[disk][s[0]] = cum;
               });
+              if (s[0] === 'r') bin.totalR = cum;
+              else bin.totalW = cum;
             });
+          barBins.push(bin);
         });
       } else if (pts.length >= 2 && graphType === 'area') {
         [['r', colors.read], ['w', colors.write]].forEach(function (s) {
@@ -3092,7 +3125,9 @@
           var att = diskColor(s[1], di);
           hoverDots.push({ disk: disk, dir: s[0],
             node: svgEl('circle', { r: 3.5, fill: att.color,
-              'fill-opacity': att.opacity, visibility: 'hidden' }) });
+              'fill-opacity': att.opacity, visibility: 'hidden',
+              'data-disk': disk, 'data-dir': s[0],
+              'class': 'iol-graph-hover-dot' }) });
         });
       });
       var overlay = svgEl('rect', { x: L, y: T, width: iw, height: ih,
@@ -3101,31 +3136,67 @@
         if (pts.length < 2) return;
         var rect = svg.getBoundingClientRect();
         var vx = (ev.clientX - rect.left) / rect.width * W;
-        var best = pts[0], bd = Infinity;
-        pts.forEach(function (p) {
-          var d = Math.abs(xOf(p) - vx);
-          if (d < bd) { bd = d; best = p; }
-        });
-        var bx = xOf(best);
-        hoverLine.setAttribute('x1', bx); hoverLine.setAttribute('x2', bx);
+        var best, snapX, tipText;
+        if (graphType === 'bars' && barBins.length) {
+          /* Snap to the nearest bin: crosshair on the slot
+             centre, dots on their read/write bar centres at
+             cumulative segment tops, tooltip reporting the bin
+             means over the bin's time range. */
+          var bin = barBins[0], bd = Infinity;
+          barBins.forEach(function (b) {
+            var d = Math.abs(b.centerX - vx);
+            if (d < bd) { bd = d; bin = b; }
+          });
+          best = bin.rep;
+          snapX = bin.centerX;
+          hoverDots.forEach(function (hd) {
+            hd.node.setAttribute('cx',
+              hd.dir === 'r' ? bin.readX : bin.writeX);
+            hd.node.setAttribute('cy',
+              yOf(bin.cum[hd.disk][hd.dir]));
+            hd.node.setAttribute('visibility', 'visible');
+          });
+          tipText = fmtTime(new Date(bin.start)) + '–' +
+            fmtTime(new Date(bin.end)) +
+            ' · read ' + fmtAxis(bin.totalR) + ' · write ' +
+            fmtAxis(bin.totalW) + ' ' + unit +
+            (selectedDisks.length > 1 ? ' (combined)' : '');
+        } else {
+          /* Lines/smoothed/area: snap to the exact history
+             point; dots on the point (cumulative for area). */
+          best = pts[0];
+          var pd = Infinity;
+          pts.forEach(function (p) {
+            var d = Math.abs(xOf(p) - vx);
+            if (d < pd) { pd = d; best = p; }
+          });
+          snapX = xOf(best);
+          hoverDots.forEach(function (hd) {
+            hd.node.setAttribute('cx', snapX);
+            hd.node.setAttribute('cy', yOf(
+              graphType === 'area'
+                ? cumOf(best, hd.disk, hd.dir)
+                : best.per[hd.disk][hd.dir]));
+            hd.node.setAttribute('visibility', 'visible');
+          });
+          tipText = fmtTime(new Date(best.t)) +
+            ' · read ' + fmtAxis(best.r) + ' · write ' +
+            fmtAxis(best.w) + ' ' + unit +
+            (selectedDisks.length > 1 ? ' (combined)' : '');
+        }
+        hoverLine.setAttribute('x1', snapX);
+        hoverLine.setAttribute('x2', snapX);
         hoverLine.setAttribute('visibility', 'visible');
-        hoverDots.forEach(function (hd) {
-          hd.node.setAttribute('cx', bx);
-          hd.node.setAttribute('cy', yOf(
-            (graphType === 'bars' || graphType === 'area')
-              ? cumOf(best, hd.disk, hd.dir)
-              : best.per[hd.disk][hd.dir]));
-          hd.node.setAttribute('visibility', 'visible');
-        });
-        graphTip.textContent = fmtTime(new Date(best.t)) +
-          ' · read ' + fmtAxis(best.r) + ' · write ' +
-          fmtAxis(best.w) + ' ' + unit +
-          (selectedDisks.length > 1 ? ' (combined)' : '');
+        graphTip.textContent = tipText;
         graphTip.style.display = 'block';
+        /* Tooltip anchored to the snapped position, not the
+           raw mouse x, so it moves with the crosshair. */
         var boxRect = graphBox.getBoundingClientRect();
-        var px = ev.clientX - boxRect.left;
-        graphTip.style.left = Math.min(px + 12,
-          Math.max(0, boxRect.width - graphTip.offsetWidth - 4)) + 'px';
+        var px = rect.left - boxRect.left + snapX / W * rect.width;
+        var tipLeft = px + 12;
+        if (tipLeft + graphTip.offsetWidth > boxRect.width - 4)
+          tipLeft = px - graphTip.offsetWidth - 12;
+        graphTip.style.left = Math.max(0, tipLeft) + 'px';
         graphTip.style.top = Math.max(0,
           ev.clientY - boxRect.top - 30) + 'px';
         hoverPoint = best;
