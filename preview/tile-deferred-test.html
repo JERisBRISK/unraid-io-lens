@@ -69,15 +69,42 @@ window.IOLENS_CONFIG = { stateUrl: 'state.php', configUrl: 'config.php',
 <script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>
 <script>
 /* Copied from IOLensDashboard.page — keep in sync. */
+/* The $mytiles tbody above is NOT in the document yet: DashStats
+   echoes it via customTiles() when it renders the dashboard columns,
+   which happens after this page's scripts have executed. Looking up
+   #iolens-tile immediately returns null (that was the stuck
+   "Loading…" bug in 2026.12.22e/f). Defer init until the DOM is
+   parsed, like other $mytiles plugin tiles do. If the tile is
+   dismissed in the Content Manager the element never appears and
+   init is a no-op. */
 (function () {
+  /* Defensive init (2026.12.22h): DashStats hides every tile column
+     (div.tile{display:none}) and reveals them in showContent() at
+     the end of its jQuery-ready handler. Our init must never be able
+     to interfere with that chain, so: schedule with setTimeout(0)
+     after DOMContentLoaded (ready handlers always complete first,
+     whatever the listener registration order), retry briefly for
+     the element, and swallow any init error into the tile itself. */
+  var tries = 0;
   function go() {
     var root = document.getElementById('iolens-tile');
-    if (root) IOLens.initTile(root);
+    if (!root) {
+      if (++tries < 50) setTimeout(go, 200);
+      return; // dismissed in Content Manager: no-op
+    }
+    try {
+      IOLens.initTile(root);
+    } catch (e) {
+      root.textContent = 'I/O Lens failed to start: ' +
+        (e && e.message ? e.message : e);
+      if (window.console) console.error('I/O Lens tile init', e);
+    }
   }
+  function later() { setTimeout(go, 0); }
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', go);
+    document.addEventListener('DOMContentLoaded', later);
   } else {
-    go();
+    later();
   }
 })();
 </script>
