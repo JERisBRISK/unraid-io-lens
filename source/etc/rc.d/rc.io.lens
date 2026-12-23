@@ -58,15 +58,28 @@ io_start() {
     echo "io-lensd binary missing or not executable: ${BIN}" >&2
     return 1
   fi
-  local interval top pid tries
+  local interval top pid tries retained_enabled retained_depth retained_min retained_max retained_filenames
   interval=$(cfg_get interval); top=$(cfg_get top)
+  retained_enabled=$(cfg_get retained_enabled)
+  retained_depth=$(cfg_get retained_depth_hours)
+  retained_min=$(cfg_get retained_min_pct)
+  retained_max=$(cfg_get retained_max_pct)
+  retained_filenames=$(cfg_get retained_filenames)
   # Config values are data, never shell: accept digits only.
   case "$interval" in ''|*[!0-9]*) interval=2 ;; esac
   case "$top" in ''|*[!0-9]*) top=15 ;; esac
   [ "$interval" -ge 1 ] && [ "$interval" -le 60 ] || interval=2
   [ "$top" -ge 1 ] && [ "$top" -le 100 ] || top=15
+  case "$retained_depth" in 1|2|4|8|12|24|72|168) ;; *) retained_depth=24 ;; esac
+  case "$retained_min" in 0|0.005|0.01|0.025|0.05|0.1|0.25|0.5) ;; *) retained_min=0.005 ;; esac
+  case "$retained_max" in 0|0.005|0.01|0.025|0.05|0.1|0.25|0.5) ;; *) retained_max=0.01 ;; esac
+  [ "$retained_enabled" = "yes" ] && retained_enabled=true || retained_enabled=false
+  [ "$retained_filenames" = "no" ] && retained_filenames=false || retained_filenames=true
   mkdir -p "$STATE_DIR" || return 1
   nohup "$BIN" -serve -state "$STATE" -interval "$interval" -top "$top" \
+    -retained="$retained_enabled" -retained-depth-hours "$retained_depth" \
+    -retained-min-percent "$retained_min" -retained-max-percent "$retained_max" \
+    -retained-filenames="$retained_filenames" \
     >>"$LOG" 2>&1 &
   pid=$!
   echo "$pid" > "$PIDFILE" || return 1

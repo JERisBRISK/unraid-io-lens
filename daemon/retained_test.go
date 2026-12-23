@@ -1,0 +1,290 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testRetained(t *testing.T, cfg retainedConfig, total, free int64) (*retainedManager, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), ".io-lens", "history")
+	m := newRetainedManager(cfg)
+	m.rootOverride = dir
+	m.minCapFloor = 1000
+	m.maxCapCeil = 100000
+	m.segmentMax = 600
+	m.reserveFloor = 1000
+	m.statfs = func(string) (int64, int64, error) { return total, free, nil }
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	m.now = func() time.Time { return now }
+	return m, dir
+}
+
+func testSnap(now time.Time) Snapshot {
+	return Snapshot{
+		Time: now, WindowSec: 2,
+		Disks: []DiskRate{{Device: "cache", WriteMBs: 5}},
+		Reads: []*JoinedRow{{Rel: "media/secret-title.mkv", Share: "media",
+			Disks: []string{"disk1"}, Sources: []string{"SMB 192.0.2.9 (alex)"},
+			Reads: 10, LastSeen: now}},
+		Writes: []*JoinedRow{{Rel: "media/new.mkv", Share: "media",
+			Disks: []string{"cache"}, Sources: []string{"smbd"}, Writes: 4, LastSeen: now}},
+		Processes: []ProcRate{{PID: 42, Comm: "smbd", ReadMBs: 3}},
+		SMBOpen: []SMBOpenFile{{Share: "media", Rel: "secret-title.mkv",
+			Client: "192.0.2.9", User: "alex", PID: 42, Access: "R"}},
+		Metadata: []MetadataEvent{{Time: now, Type: "rename",
+			Old: "media/a.mkv", New: "media/b.mkv", Disk: "disk1",
+			Source: "shfs (share)", Count: 2}},
+		Mover: &MoverState{Active: true, RateMBs: 40,
+			Files: []MoverFile{{Rel: "media/new.mkv", From: "cache", To: "disk1"}}},
+	}
+}
+
+func TestRetainedConfigValidate(t *testing.T) {
+	good := retainedConfig{DepthHours: 24, MinPercent: 0.005, MaxPercent: 0.01}
+	if err := good.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []retainedConfig{
+		{DepthHours: 5},
+		{DepthHours: 24, MinPercent: 0.02, MaxPercent: 0.01},
+		{DepthHours: 24, MinPercent: -1},
+		{DepthHours: 24, MaxPercent: 101},
+	} {
+		if err := bad.validate(); err == nil {
+			t.Errorf("expected error for %+v", bad)
+		}
+	}
+}
+
+func TestRetainedCapsClamp(t *testing.T) {
+	m := newRetainedManager(retainedConfig{MinPercent: 0.005, MaxPercent: 0.01})
+	// 1 TB pool: 0.005% = 50 MB, 0.01% = 100 MB (decimal-ish).
+	minCap, maxCap := m.caps(1_000_000_000_000)
+	if minCap != 50_000_000 || maxCap != 100_000_000 {
+		t.Errorf("1TB caps = %d/%d", minCap, maxCap)
+	}
+	// Tiny pool: max floored at 50 MiB.
+	_, maxCap = m.caps(10_000_000_000)
+	if maxCap != retainedMinCap {
+		t.Errorf("tiny pool max = %d, want floor %d", maxCap, retainedMinCap)
+	}
+	// Huge pool: max ceiling 500 MiB, min clamped to max.
+	m2 := newRetainedManager(retainedConfig{MinPercent: 0.05, MaxPercent: 0.05})
+	minCap, maxCap = m2.caps(100_000_000_000_000)
+	if maxCap != retainedMaxCap || minCap != retainedMaxCap {
+		t.Errorf("huge pool caps = %d/%d", minCap, maxCap)
+	}
+	if reserveBytes(1_000_000_000_000) != 50_000_000_000 {
+		t.Error("reserve should be 5% of 1TB")
+	}
+	if reserveBytes(100_000_000_000) != retainedReserveMin {
+		t.Error("reserve should floor at 10GiB")
+	}
+}
+
+func TestDiscoverPool(t *testing.T) {
+	st, ok := discoverPool([]MountStatus{
+		{Path: "/mnt/disk1", Class: "array", Logical: "disk1"},
+		{Path: "/mnt/fast", Class: "pool", Logical: "fast"},
+		{Path: "/mnt/cache", Class: "pool", Logical: "cache"},
+		{Path: "/mnt/user", Class: "share", Logical: "user"},
+	})
+	if !ok || st.Logical != "cache" {
+		t.Errorf("pool = %+v ok=%v", st, ok)
+	}
+	if _, ok := discoverPool([]MountStatus{{Path: "/mnt/disk1", Class: "array"}}); ok {
+		t.Error("array-only must have no pool")
+	}
+}
+
+func TestRetainedDisabledWritesNothingButEstimates(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	m, dir := testRetained(t, retainedConfig{Enabled: false, DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+	st := m.tick(testSnap(now), nil)
+	if st.Enabled || !st.Available || st.Bytes != 0 || st.Segments != 0 {
+		t.Errorf("disabled stats wrong: %+v", st)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("disabled must not create dir, stat err=%v", err)
+	}
+	if st.Estimate.AvgBytesPerDay <= 0 {
+		t.Errorf("estimate must track while disabled: %+v", st.Estimate)
+	}
+}
+
+func TestRetainedAppendAndStats(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+	st := m.tick(testSnap(now), nil)
+	if st.LastError != "" || st.Segments != 1 || st.Bytes <= 0 {
+		t.Fatalf("append stats wrong: %+v", st)
+	}
+	if st.PoolTotal != 1_000_000_000 || st.MaxCapBytes != 100000 {
+		t.Errorf("pool/cap wrong: %+v", st)
+	}
+	segs, _ := m.scanSegments(dir)
+	b, err := os.ReadFile(filepath.Join(dir, segs[0].name))
+	if err != nil || !strings.Contains(string(b), "secret-title.mkv") {
+		t.Errorf("segment content wrong: %v %s", err, b)
+	}
+	var rec retainedRecord
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(b))), &rec); err != nil {
+		t.Fatalf("segment not JSONL record: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, retainedEstimateFn)); err != nil {
+		t.Errorf("estimate not persisted: %v", err)
+	}
+}
+
+func TestRetainedFilenamesOffStrips(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	rec := makeRetainedRecord(testSnap(now), false)
+	b, _ := json.Marshal(rec)
+	s := string(b)
+	for _, leak := range []string{"secret-title", "192.0.2.9", "alex", "media/", "a.mkv", "b.mkv"} {
+		if strings.Contains(s, leak) {
+			t.Errorf("filenames-off record leaks %q: %s", leak, s)
+		}
+	}
+	if len(rec.FileAgg) != 2 || rec.SMBAgg["R"] != 1 || len(rec.MetaAgg) != 1 {
+		t.Errorf("aggregates wrong: %+v", rec)
+	}
+	if len(rec.Processes) != 1 || rec.Processes[0].PID != 0 {
+		t.Errorf("process aggregate wrong: %+v", rec.Processes)
+	}
+	if rec.Mover == nil || len(rec.Mover.Files) != 0 || rec.Mover.RateMBs != 40 {
+		t.Errorf("mover aggregate wrong: %+v", rec.Mover)
+	}
+}
+
+func TestRetainedPressureYieldsToFloorAndPauses(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	// total 1e9: min cap 50000, max cap clamped 100000 (test ceil).
+	// Use percents giving min=1200, max=100000 via overrides below.
+	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
+		MinPercent: 0.00009, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+	// Write several segments under no pressure.
+	for i := 0; i < 8; i++ {
+		m.now = func() time.Time { return now.Add(time.Duration(i) * time.Minute) }
+		st := m.tick(testSnap(now), nil)
+		if st.LastError != "" {
+			t.Fatal(st.LastError)
+		}
+	}
+	segs, _ := m.scanSegments(dir)
+	before := segmentsBytes(segs)
+	if before <= 900 {
+		t.Fatalf("setup: only %d bytes, need > floor", before)
+	}
+	// Pressure: free below reserve (max(5% of 1e9, 10GiB) = 10GiB,
+	// so any free < 10GiB is pressure with this fake total).
+	m.statfs = func(string) (int64, int64, error) { return 1_000_000_000, 1000, nil }
+	m.now = func() time.Time { return now.Add(time.Hour) }
+	st := m.tick(testSnap(now), nil)
+	if !st.Pressure {
+		t.Fatalf("expected pressure: %+v", st)
+	}
+	if st.Bytes > 900+600 { // floor + at most one active segment
+		t.Errorf("did not yield to floor: bytes=%d", st.Bytes)
+	}
+	// Still pressure and at/above floor: paused, no growth.
+	bytesBefore := st.Bytes
+	st = m.tick(testSnap(now), nil)
+	if !st.Paused {
+		t.Errorf("expected paused above floor: %+v", st)
+	}
+	if st.Bytes != bytesBefore {
+		t.Errorf("paused tick grew history: %d -> %d", bytesBefore, st.Bytes)
+	}
+}
+
+func TestRetainedDepthAndCapPrune(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := segmentName(now.Add(-48*time.Hour), 1)
+	if err := os.WriteFile(filepath.Join(dir, old), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := now.Add(-48 * time.Hour)
+	os.Chtimes(filepath.Join(dir, old), past, past)
+	st := m.tick(testSnap(now), nil)
+	if st.LastError != "" {
+		t.Fatal(st.LastError)
+	}
+	if _, err := os.Stat(filepath.Join(dir, old)); !os.IsNotExist(err) {
+		t.Error("depth-expired segment not pruned")
+	}
+}
+
+func TestRetainedPurgeClearsSegmentsAndEstimate(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+	m.tick(testSnap(now), nil)
+	if err := m.purge(nil); err != nil {
+		t.Fatal(err)
+	}
+	segs, _ := m.scanSegments(dir)
+	if len(segs) != 0 {
+		t.Errorf("segments remain after purge: %v", segs)
+	}
+	if _, err := os.Stat(filepath.Join(dir, retainedEstimateFn)); !os.IsNotExist(err) {
+		t.Error("estimate file remains after purge")
+	}
+	st := m.tick(testSnap(now), nil)
+	// Estimate restarts from this tick only.
+	if st.Estimate.ObservedDays > 1 {
+		t.Errorf("estimate not reset: %+v", st.Estimate)
+	}
+}
+
+func TestEstimateRollingWeek(t *testing.T) {
+	var e estimateState
+	t0 := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	for d := 0; d < 7; d++ {
+		e.observe(t0.Add(time.Duration(d)*24*time.Hour), 1000)
+	}
+	est := e.estimate(t0.Add(7*24*time.Hour), 7000, 14000)
+	if est.AvgBytesPerDay < 900 || est.AvgBytesPerDay > 1100 {
+		t.Errorf("avg/day = %v", est.AvgBytesPerDay)
+	}
+	if est.MaxDays < 12 || est.MaxDays > 16 {
+		t.Errorf("max days = %v", est.MaxDays)
+	}
+	// Older than a week falls out.
+	e.observe(t0.Add(14*24*time.Hour), 500)
+	if len(e.Buckets) != 1 {
+		t.Errorf("stale buckets remain: %v", e.Buckets)
+	}
+}
+
+func TestOwnRetainedEventsExcluded(t *testing.T) {
+	agg := newAggregator()
+	now := time.Now()
+	agg.add(FileEvent{Mount: "/mnt/cache", Path: "/mnt/cache/.io-lens/history/segment-x.jsonl",
+		PID: 99, Mask: fanModify, Time: now})
+	agg.add(FileEvent{Mount: "/mnt/cache", Path: "/mnt/cache/media/a.mkv",
+		PID: 99, Mask: fanModify, Time: now})
+	if len(agg.files) != 1 || agg.eventsByMount["/mnt/cache"] != 1 {
+		t.Errorf("own event not excluded: files=%d events=%v", len(agg.files), agg.eventsByMount)
+	}
+	meta := newMetadataStore()
+	meta.add(MetadataEvent{Time: now, Type: "create",
+		Path: ".io-lens/history/segment-x.jsonl", Disk: "cache", Count: 1})
+	meta.add(MetadataEvent{Time: now, Type: "create",
+		Path: "media/a.mkv", Disk: "cache", Count: 1})
+	if len(meta.events) != 1 || meta.windowCounts["create"] != 1 {
+		t.Errorf("own metadata not excluded: %+v", meta.events)
+	}
+}

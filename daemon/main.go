@@ -3,8 +3,10 @@
 // Current milestone: foreground dump mode for validating attribution on
 // a real server. It watches every Unraid mount with fanotify, samples
 // /proc/diskstats and per-process byte counters, and prints the
-// heaviest readers/writers every interval. Read-only: it never opens,
-// stats, or lists array files, so sleeping disks stay asleep.
+// heaviest readers/writers every interval. Read-only toward user
+// data: it never opens, stats, or lists array files, so sleeping
+// disks stay asleep. The only writes are RAM state and, when the
+// user opts in, retained-history segments on the cache pool.
 package main
 
 import (
@@ -27,6 +29,11 @@ func main() {
 	serve := flag.Bool("serve", false, "service mode: write JSON state instead of printing")
 	statePath := flag.String("state", "/var/local/emhttp/plugins/io.lens/state.json",
 		"state JSON path for serve mode (RAM filesystem)")
+	retained := flag.Bool("retained", false, "opt-in retained history on cache pool")
+	retainedDepth := flag.Int("retained-depth-hours", 24, "retained depth: 1,2,4,8,12,24,72,168")
+	retainedMin := flag.Float64("retained-min-percent", 0.005, "guaranteed minimum, percent of pool")
+	retainedMax := flag.Float64("retained-max-percent", 0.01, "opportunistic maximum, percent of pool")
+	retainedNames := flag.Bool("retained-filenames", true, "retain filenames (off = aggregates only)")
 	flag.Parse()
 	if *interval < 1 || *interval > 3600 {
 		fmt.Fprintln(os.Stderr, "interval must be 1..3600 seconds")
@@ -40,6 +47,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "seconds must be >= 0")
 		os.Exit(2)
 	}
+	retainedCfg := retainedConfig{Enabled: *retained, DepthHours: *retainedDepth,
+		MinPercent: *retainedMin, MaxPercent: *retainedMax, Filenames: *retainedNames}
+	if err := retainedCfg.validate(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	retainedMgr := newRetainedManager(retainedCfg)
 	if *serve {
 		if err := validateStatePath(*statePath); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -109,7 +123,10 @@ func main() {
 			mgr.reconcile()
 		case <-purge:
 			purgeAccumulated(&history, meta, mgr.metaWatchers())
-			fmt.Println("purged accumulated data (history, metadata, fid cache)")
+			if err := retainedMgr.purge(mgr.statuses()); err != nil {
+				fmt.Fprintln(os.Stderr, "purge retained:", err)
+			}
+			fmt.Println("purged accumulated data (history, metadata, fid cache, retained)")
 		case <-stop:
 			fmt.Println("\nstopped")
 			return
@@ -130,6 +147,8 @@ func main() {
 				}
 				snap.Data = computeDataStats(history, meta,
 					fidCount, lastStateBytes)
+				retainedStats := retainedMgr.tick(snap, snap.Mounts)
+				snap.Retained = &retainedStats
 				if n, err := writeSnapshotAtomic(*statePath, snap); err != nil {
 					// Log once per distinct error: a persistent
 					// failure must not fill the RAM log.

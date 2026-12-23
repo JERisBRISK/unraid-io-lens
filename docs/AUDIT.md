@@ -168,3 +168,17 @@ stage.
   Processes/SMB rows capped at 200 with truncation counters, history
   byte-bounded. Array-stop and spun-down-restart live tests remain
   pending explicit owner approval; they were not run for this build.
+
+## Feature branch: extended history (unreleased)
+
+On `feature/extended-history`, retained history is opt-in and
+default off. When enabled, the daemon writes only its own
+append-only JSONL segments under a hidden top-level pool
+directory (`/mnt/<pool>/.io-lens/history/`, 0700/0600), never
+inside a user share, so Mover does not move it to array disks.
+Caps are percentage-of-pool with 50-500 MiB guardrails; under
+cache pressure it prunes oldest segments down to the guaranteed
+floor and pauses above it. Purge deletes retained segments.
+Filenames-off stores aggregates only. Export archives are
+generated in the browser; export passwords never leave the tab.
+This branch is not released until Jer verifies and approves merge.

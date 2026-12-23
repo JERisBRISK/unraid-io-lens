@@ -2,6 +2,7 @@ package main
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -46,6 +47,10 @@ func newAggregator() *aggregator {
 }
 
 func (a *aggregator) add(e FileEvent) {
+	// Never attribute our own retained-history writes.
+	if isOwnRetainedRel(strings.TrimPrefix(e.Path, e.Mount)) {
+		return
+	}
 	a.eventsByMount[e.Mount]++
 	if e.PID <= 0 {
 		a.droppedPID0++

@@ -44,6 +44,10 @@ type Snapshot struct {
 	// Data is the accumulated-data readout for Settings
 	// (2026.12.22u): sizes/counts of what the daemon retains.
 	Data *DataStats `json:"data,omitempty"`
+	// Retained is the opt-in cache-pool history readout
+	// (feature/extended-history); present even when disabled so
+	// the UI can show pool availability and the size estimate.
+	Retained *RetainedStats `json:"retained,omitempty"`
 }
 
 // MountStatus is Diagnostics' watched/failed/degraded roster.
@@ -60,7 +64,7 @@ type MountStatus struct {
 
 // DataStats describes accumulated daemon data. All of it lives in
 // daemon RAM plus the RAM state.json rewritten each interval;
-// nothing is written to array/cache/flash besides config. It
+// retained history (opt-in) is reported separately in Retained. It
 // clears on reboot, daemon restart, or Settings purge (SIGUSR1).
 // StateBytes is the previous snapshot's marshaled size (the
 // current one cannot know its own length before marshaling), so

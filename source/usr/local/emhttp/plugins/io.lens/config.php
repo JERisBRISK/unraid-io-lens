@@ -329,6 +329,21 @@ function iolens_normalize_section_states($v) {
     return iolens_validate_section_states(implode(';', $kept)) ?? '';
 }
 const IOLENS_INTERVALS = [1, 2, 5, 10];
+const IOLENS_RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
+const IOLENS_RETAINED_PCTS = ['0','0.005','0.01','0.025','0.05','0.1','0.25','0.5'];
+function iolens_normalize_retained($cfg) {
+    $cfg['retained_enabled'] = (($cfg['retained_enabled'] ?? 'no') === 'yes') ? 'yes' : 'no';
+    $cfg['retained_filenames'] = (($cfg['retained_filenames'] ?? 'yes') === 'no') ? 'no' : 'yes';
+    $d = intval($cfg['retained_depth_hours'] ?? 24);
+    $cfg['retained_depth_hours'] = in_array($d, IOLENS_RETAINED_DEPTHS, true) ? (string)$d : '24';
+    foreach (['retained_min_pct'=>'0.005','retained_max_pct'=>'0.01'] as $k=>$def) {
+        $v = (string)($cfg[$k] ?? $def);
+        $cfg[$k] = in_array($v, IOLENS_RETAINED_PCTS, true) ? $v : $def;
+    }
+    if (floatval($cfg['retained_min_pct']) > floatval($cfg['retained_max_pct']))
+        $cfg['retained_min_pct'] = $cfg['retained_max_pct'];
+    return $cfg;
+}
 function iolens_normalize_interval($v) {
     $n = intval($v);
     $best = 2;
@@ -357,7 +372,7 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
         (($cfg['viewer_open'] ?? 'yes') === 'no') ? 'no' : 'yes';
     $viewerFile = $cfg['viewer_file'] ?? 'state';
     $cfg['viewer_file'] = in_array($viewerFile,
-        ['state', 'config', 'log', 'pidfile'], true)
+        ['state', 'config', 'log', 'pidfile', 'retained'], true)
         ? $viewerFile : 'state';
     $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
     $cfg['table_sorts'] =
@@ -372,6 +387,7 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
         ? (string) $cfg['graph_span'] : '60';
     $cfg['section_states'] =
         iolens_normalize_section_states($cfg['section_states'] ?? '');
+    $cfg = iolens_normalize_retained($cfg);
     return iolens_normalize_colors($cfg);
 }
 
@@ -429,11 +445,37 @@ if (isset($_POST['action'])) {
             'config'  => $cfgFile,
             'log'     => '/var/log/io-lensd.log',
             'pidfile' => $pidFile,
+            'retained' => '',
         ];
         $which = $_POST['file'] ?? '';
         if (!is_string($which) || !isset($files[$which])) {
             http_response_code(400);
             echo json_encode(['ok' => false, 'error' => 'bad_file']);
+            exit;
+        }
+        if ($which === 'retained') {
+            $state = json_decode(@file_get_contents($files['state']), true);
+            $path = $state['retained']['path'] ?? '';
+            if (!is_string($path) || !preg_match('#^/mnt/[A-Za-z0-9_-]+/\.io-lens/history$#', $path)) {
+                echo json_encode(['ok'=>true,'file'=>'retained','path'=>'',
+                    'exists'=>false,'size'=>0,'mtime'=>null,
+                    'content'=>"Retained history is off or no cache pool is available.\n",
+                    'truncated'=>false,'shown_bytes'=>0,'offset'=>0]);
+                exit;
+            }
+            $lines = ["Retained history manifest", "Path: $path", ""];
+            $total = 0; $count = 0;
+            foreach (glob($path . '/segment-*.jsonl') ?: [] as $seg) {
+                $size = @filesize($seg); if ($size === false) continue;
+                $total += $size; $count++;
+                if ($count <= 200) $lines[] = basename($seg) . "\t" . $size . " bytes\t" . date('c', @filemtime($seg) ?: time());
+            }
+            $lines[] = ""; $lines[] = "$count segments, $total bytes total";
+            $content = implode("\n", $lines) . "\n";
+            echo json_encode(['ok'=>true,'file'=>'retained','path'=>$path,
+                'exists'=>true,'size'=>$total,'mtime'=>@filemtime($path) ?: null,
+                'content'=>$content,'truncated'=>$count>200,
+                'shown_bytes'=>strlen($content),'offset'=>0]);
             exit;
         }
         $path = $files[$which];
@@ -555,7 +597,7 @@ if (isset($_POST['viewer_open'])) {
 if (isset($_POST['viewer_file'])) {
     if (!is_string($_POST['viewer_file'])
         || !in_array($_POST['viewer_file'],
-            ['state', 'config', 'log', 'pidfile'], true)) {
+            ['state', 'config', 'log', 'pidfile', 'retained'], true)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_viewer_file']);
         exit;
@@ -611,6 +653,25 @@ if (isset($_POST['interval'])) {
     }
     $cfg['interval'] = (string) $n;
 }
+foreach (['retained_enabled','retained_filenames'] as $k) {
+    if (isset($_POST[$k])) $cfg[$k] = $_POST[$k] === 'yes' ? 'yes' : 'no';
+}
+if (isset($_POST['retained_depth_hours'])) {
+    $n = intval($_POST['retained_depth_hours']);
+    if (!in_array($n, IOLENS_RETAINED_DEPTHS, true) || (string)$n !== trim((string)$_POST['retained_depth_hours'])) {
+        http_response_code(400); echo json_encode(['ok'=>false,'error'=>'bad_retained_depth']); exit;
+    }
+    $cfg['retained_depth_hours'] = (string)$n;
+}
+foreach (['retained_min_pct','retained_max_pct'] as $k) {
+    if (isset($_POST[$k])) {
+        if (!is_string($_POST[$k]) || !in_array($_POST[$k], IOLENS_RETAINED_PCTS, true)) {
+            http_response_code(400); echo json_encode(['ok'=>false,'error'=>'bad_'.$k]); exit;
+        }
+        $cfg[$k] = $_POST[$k];
+    }
+}
+$cfg = iolens_normalize_retained($cfg);
 if (isset($_POST['top'])) {
     $n = intval($_POST['top']);
     $cfg['top'] = (string) max(1, min(100, $n));
@@ -671,7 +732,7 @@ $cfg['viewer_open'] =
     (($cfg['viewer_open'] ?? 'yes') === 'no') ? 'no' : 'yes';
 $viewerFile = $cfg['viewer_file'] ?? 'state';
 $cfg['viewer_file'] = in_array($viewerFile,
-    ['state', 'config', 'log', 'pidfile'], true)
+    ['state', 'config', 'log', 'pidfile', 'retained'], true)
     ? $viewerFile : 'state';
 $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
@@ -692,7 +753,8 @@ foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'viewer_file',
           'color_preset', 'color_read', 'color_write',
           'custom_presets_b64', 'table_sorts', 'graph_type', 'graph_span',
-          'section_states'] as $k) {
+          'section_states', 'retained_enabled', 'retained_depth_hours',
+          'retained_min_pct', 'retained_max_pct', 'retained_filenames'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';

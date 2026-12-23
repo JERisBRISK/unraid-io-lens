@@ -664,3 +664,54 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-graph-svg:focus-visible {
   outline: 2px solid var(--iol-accent); outline-offset: 2px; }
 .iolens .iol-graph-svg { touch-action: pan-y; }
+
+/* Pagination + copy/export (feature/extended-history): controls
+   below every full-page table, outside its horizontal scroll area.
+   Buttons reset Dynamix base-button margins/min-width/gradient. */
+.iolens .iol-table-scroll { max-width: 100%; overflow-x: auto; }
+.iolens .iol-pager { display: flex; flex-wrap: wrap; gap: 6px 10px;
+  align-items: center; margin: 4px 0 10px; font-size: 12px; }
+.iolens .iol-pager-btn, .iolens .iol-export-snap-btn,
+.iolens .iol-export-download {
+  flex: none; margin: 0; min-width: 0; padding: 3px 10px;
+  font-size: 12px; text-transform: none; letter-spacing: normal;
+  white-space: nowrap; }
+.iolens .iol-pager-btn:disabled { opacity: .45; cursor: default; }
+.iolens .iol-pager-btn:focus-visible,
+.iolens .iol-export-snap-btn:focus-visible,
+.iolens .iol-pager select:focus-visible,
+.iolens .iol-export-dialog input:focus-visible,
+.iolens .iol-export-download:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 1px; }
+.iolens .iol-pager-size { display: inline-flex; gap: 5px;
+  align-items: center; }
+.iolens .iol-pager-size select { margin: 0; padding: 2px 4px;
+  font-size: 12px; color: inherit; background: none;
+  border: 1px solid var(--iol-border); border-radius: 4px; }
+.iolens .iol-pager-range, .iolens .iol-pager-page {
+  font-variant-numeric: tabular-nums; opacity: .85;
+  white-space: nowrap; }
+.iolens .iol-export-dialog { max-width: 480px; }
+.iolens .iol-export-row { display: flex; gap: 16px; flex-wrap: wrap;
+  margin: 0 0 10px; }
+.iolens .iol-export-choice { display: inline-flex; gap: 6px;
+  align-items: center; cursor: pointer; margin: 0 0 10px; }
+.iolens .iol-export-row .iol-export-choice { margin-bottom: 0; }
+.iolens .iol-export-pw { display: flex; flex-direction: column;
+  gap: 8px; margin: 0 0 10px; }
+.iolens .iol-export-pw input { width: 100%; box-sizing: border-box;
+  margin: 0; padding: 6px 8px; font-size: 13px; }
+.iolens .iol-export-note { opacity: .75; font-size: 12px;
+  margin: 0 0 10px; text-align: left; }
+.iolens .iol-export-error { color: #e03131; font-weight: 600;
+  margin: 0 0 10px; text-align: left; }
+.iolens .iol-export-error:empty { display: none; }
+
+.iolens .iol-retained{display:grid;gap:.45rem;width:100%}
+.iolens .iol-retained-slider-row{display:grid;grid-template-columns:11rem minmax(12rem,1fr) minmax(10rem,auto);align-items:center;gap:.6rem}
+.iolens .iol-retained-slider{width:100%}
+.iolens .iol-retained-note{opacity:.8}
+.iolens .iol-retained-meter{position:relative;height:.8rem;border:1px solid var(--iol-border,#888);border-radius:.4rem;overflow:hidden;margin:.35rem 0}
+.iolens .iol-retained-meter-fill{height:100%;width:0;background:var(--iol-write,#e8a33d)}
+.iolens .iol-retained-meter-min{position:absolute;top:0;bottom:0;width:2px;background:var(--iol-read,#4caf7d)}
+@media(max-width:700px){.iolens .iol-retained-slider-row{grid-template-columns:1fr}.iolens .iol-retained-slider-value{overflow-wrap:anywhere}}

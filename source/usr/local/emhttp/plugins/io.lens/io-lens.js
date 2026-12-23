@@ -432,6 +432,720 @@
     return lines.join('\n');
   }
 
+
+  /* ---------- pagination, copy/export, snapshot archive ----------
+     Every full-page table shares this path. Sorting always runs on
+     the complete dataset first; renderRows then slices one page.
+     Page sizes persist in localStorage for now, keyed by table
+     kind (all By-disk tables share one size, separate page numbers).
+     Exports are generated entirely in the browser: nothing is
+     written on the server and an export password never leaves it. */
+  var PAGE_SIZES = [10, 25, 50, 100];
+  function tableKind(tableId) {
+    return tableId.indexOf('bydisk-') === 0 ? 'bydisk' : tableId;
+  }
+  function storedPageSize(kind) {
+    try {
+      var v = parseInt(localStorage.getItem(
+        'iolens.pageSize.' + kind), 10);
+      return PAGE_SIZES.indexOf(v) >= 0 ? v : 25;
+    } catch (e) { return 25; }
+  }
+  function storePageSize(kind, size) {
+    try {
+      localStorage.setItem('iolens.pageSize.' + kind, String(size));
+    } catch (e) { /* storage unavailable; size still applies */ }
+  }
+  function rerenderTable(table) {
+    var last = table._iolLast;
+    if (last) renderRows(table, last.rows, last.keyOf, last.emptyText);
+    else paintPagination(table);
+  }
+  function paintPagination(table) {
+    var pager = table._iolPager;
+    if (!pager) return;
+    var total = table._iolTotal || 0;
+    var size = table._iolPageSize || 25;
+    var pages = Math.max(1, Math.ceil(total / size));
+    if (table._iolPage > pages) table._iolPage = pages;
+    if (table._iolPage < 1) table._iolPage = 1;
+    var start = total ? (table._iolPage - 1) * size + 1 : 0;
+    var end = Math.min(total, table._iolPage * size);
+    pager.range.textContent = start + '–' + end + ' of ' + total +
+      ' rows';
+    pager.page.textContent = 'Page ' + table._iolPage + ' of ' + pages;
+    pager.prev.disabled = table._iolPage <= 1;
+    pager.next.disabled = table._iolPage >= pages;
+    pager.select.value = String(size);
+  }
+  function buildPagination(table) {
+    var title = table.getAttribute('data-iol-title') || 'table';
+    var bar = el('div', 'iol-pager');
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', title + ' pagination and export');
+    var copyBtn = el('button', 'iol-pager-btn', 'Copy view');
+    copyBtn.type = 'button';
+    copyBtn.title = 'Copy the current page of ' + title + ' as TSV';
+    copyBtn.setAttribute('aria-label',
+      'Copy current page of ' + title + ' as TSV');
+    copyBtn.addEventListener('click', function () {
+      var root = table.closest('.iolens') || table;
+      copyText(root, tableTSV(table, null));
+    });
+    var exportBtn = el('button', 'iol-pager-btn', 'Export table');
+    exportBtn.type = 'button';
+    exportBtn.title = 'Download all rows of ' + title +
+      ' in the current sort order as CSV';
+    exportBtn.setAttribute('aria-label',
+      'Export all rows of ' + title + ' as CSV');
+    exportBtn.addEventListener('click', function () {
+      downloadBytes(new Blob([utf8Bytes(
+        csvText(tableMatrix(table, table._iolSortedRows || [])))],
+        { type: 'text/csv;charset=utf-8' }),
+        exportSlug(table._iolTableId) + '.csv');
+      var root = table.closest('.iolens') || table;
+      toast(root, 'Exported ' + title);
+    });
+    var sizeLabel = el('label', 'iol-pager-size');
+    sizeLabel.appendChild(document.createTextNode('Rows per page '));
+    var select = document.createElement('select');
+    select.setAttribute('aria-label',
+      'Rows per page for ' + title);
+    PAGE_SIZES.forEach(function (n) {
+      var opt = el('option', '', String(n));
+      opt.value = String(n);
+      select.appendChild(opt);
+    });
+    select.value = String(table._iolPageSize);
+    select.addEventListener('change', function () {
+      var size = parseInt(select.value, 10);
+      if (PAGE_SIZES.indexOf(size) < 0) size = 25;
+      var kind = tableKind(table._iolTableId);
+      storePageSize(kind, size);
+      /* By-disk tables share the size; each keeps its own page
+         number (clamped by renderRows if the size grew). */
+      allSortTables.forEach(function (t) {
+        if (tableKind(t._iolTableId) !== kind) return;
+        t._iolPageSize = size;
+        if (t._iolPager) t._iolPager.select.value = String(size);
+        if (t !== table && t.isConnected) rerenderTable(t);
+      });
+      rerenderTable(table);
+    });
+    sizeLabel.appendChild(select);
+    var range = el('span', 'iol-pager-range', '0–0 of 0 rows');
+    range.setAttribute('aria-live', 'polite');
+    var prev = el('button', 'iol-pager-btn', '‹ Prev');
+    prev.type = 'button';
+    prev.setAttribute('aria-label', 'Previous page of ' + title);
+    prev.addEventListener('click', function () {
+      if (table._iolPage > 1) { table._iolPage--; rerenderTable(table); }
+    });
+    var page = el('span', 'iol-pager-page', 'Page 1 of 1');
+    var next = el('button', 'iol-pager-btn', 'Next ›');
+    next.type = 'button';
+    next.setAttribute('aria-label', 'Next page of ' + title);
+    next.addEventListener('click', function () {
+      var pages = Math.max(1, Math.ceil(
+        (table._iolTotal || 0) / table._iolPageSize));
+      if (table._iolPage < pages) {
+        table._iolPage++; rerenderTable(table);
+      }
+    });
+    bar.appendChild(copyBtn);
+    bar.appendChild(exportBtn);
+    bar.appendChild(sizeLabel);
+    bar.appendChild(range);
+    bar.appendChild(prev);
+    bar.appendChild(page);
+    bar.appendChild(next);
+    table._iolPager = { bar: bar, select: select, range: range,
+      prev: prev, page: page, next: next };
+    paintPagination(table);
+    return bar;
+  }
+  function exportSlug(v) {
+    return String(v || 'table').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'table';
+  }
+  /* Spreadsheet formula injection guard: a filename or username
+     beginning with =, +, -, @ (or tab/CR then one of those) must
+     open as text, never as a formula. */
+  function safeCell(v) {
+    var s = v === null || v === undefined ? '' : String(v);
+    if (/^[\t\r ]*[=+\-@]/.test(s)) s = "'" + s;
+    return s;
+  }
+  function csvText(matrix) {
+    return matrix.map(function (row) {
+      return row.map(function (cell) {
+        var s = safeCell(cell);
+        return /[",\r\n]/.test(s)
+          ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }).join(',');
+    }).join('\r\n') + '\r\n';
+  }
+  function tableMatrix(table, rows) {
+    var matrix = [table._iolColumns.map(function (c) {
+      return c.label;
+    })];
+    (rows || []).forEach(function (row) {
+      matrix.push(table._iolColumns.map(function (c) {
+        return c.copy ? c.copy(row) : c.value(row);
+      }));
+    });
+    return matrix;
+  }
+  function utf8Bytes(str) {
+    if (window.TextEncoder) return new TextEncoder().encode(str);
+    var bin = unescape(encodeURIComponent(str));
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function downloadBytes(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+  function stampName(d) {
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) +
+      '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+
+  /* --- archive writers (store-only ZIP, ustar+gzip) --- */
+  var CRC_TABLE = null;
+  function crc32(bytes) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = [];
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++)
+          c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        CRC_TABLE[n] = c >>> 0;
+      }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++)
+      crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function ByteSink() { this.parts = []; this.length = 0; }
+  ByteSink.prototype.add = function (bytes) {
+    this.parts.push(bytes); this.length += bytes.length;
+  };
+  ByteSink.prototype.u16 = function (v) {
+    this.add(new Uint8Array([v & 255, (v >>> 8) & 255]));
+  };
+  ByteSink.prototype.u32 = function (v) {
+    this.add(new Uint8Array([v & 255, (v >>> 8) & 255,
+      (v >>> 16) & 255, (v >>> 24) & 255]));
+  };
+  ByteSink.prototype.bytes = function () {
+    var out = new Uint8Array(this.length), off = 0;
+    this.parts.forEach(function (part) {
+      out.set(part, off); off += part.length;
+    });
+    return out;
+  };
+  function dosDateTime(d) {
+    var year = Math.max(1980, d.getFullYear());
+    return {
+      time: (d.getHours() << 11) | (d.getMinutes() << 5) |
+        Math.floor(d.getSeconds() / 2),
+      date: ((year - 1980) << 9) | ((d.getMonth() + 1) << 5) |
+        d.getDate()
+    };
+  }
+  /* WinZip AES (AE-2, AES-256) needs PBKDF2-HMAC-SHA1, AES-CTR
+     with a little-endian counter starting at 1, and an
+     HMAC-SHA1 authentication code. WebCrypto is unavailable on
+     plain-HTTP Unraid pages, so the primitives are implemented
+     here in plain JS; the password is used only in this tab. */
+  function sha1(bytes) {
+    var ml = bytes.length;
+    var total = ((ml + 9 + 63) >> 6) << 6;
+    var msg = new Uint8Array(total);
+    msg.set(bytes); msg[ml] = 0x80;
+    var dv = new DataView(msg.buffer);
+    dv.setUint32(total - 4, (ml * 8) >>> 0);
+    dv.setUint32(total - 8, Math.floor(ml / 0x20000000));
+    var h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476,
+      0xC3D2E1F0];
+    var w = new Array(80);
+    function rol(v, n) { return (v << n) | (v >>> (32 - n)); }
+    for (var off = 0; off < total; off += 64) {
+      var i, t;
+      for (i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+      for (i = 16; i < 80; i++)
+        w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+      var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+      for (i = 0; i < 80; i++) {
+        var f, k;
+        if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+        else if (i < 60) {
+          f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC;
+        } else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+        t = (rol(a, 5) + f + e + k + w[i]) | 0;
+        e = d; d = c; c = rol(b, 30); b = a; a = t;
+      }
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0;
+      h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+      h[4] = (h[4] + e) | 0;
+    }
+    var out = new Uint8Array(20), odv = new DataView(out.buffer);
+    h.forEach(function (v, i) { odv.setUint32(i * 4, v >>> 0); });
+    return out;
+  }
+  function hmacSha1(key, data) {
+    var k = key.length > 64 ? sha1(key) : key;
+    var inner = new Uint8Array(64 + data.length);
+    var outer = new Uint8Array(64 + 20);
+    for (var i = 0; i < 64; i++) {
+      var kb = i < k.length ? k[i] : 0;
+      inner[i] = kb ^ 0x36; outer[i] = kb ^ 0x5C;
+    }
+    inner.set(data, 64);
+    outer.set(sha1(inner), 64);
+    return sha1(outer);
+  }
+  function pbkdf2Sha1(password, salt, iterations, dkLen) {
+    var out = new Uint8Array(dkLen), done = 0, block = 1;
+    while (done < dkLen) {
+      var first = new Uint8Array(salt.length + 4);
+      first.set(salt);
+      new DataView(first.buffer).setUint32(salt.length, block);
+      var u = hmacSha1(password, first), t = new Uint8Array(u);
+      for (var i = 1; i < iterations; i++) {
+        u = hmacSha1(password, u);
+        for (var j = 0; j < 20; j++) t[j] ^= u[j];
+      }
+      var take = Math.min(20, dkLen - done);
+      out.set(t.subarray(0, take), done);
+      done += take; block++;
+    }
+    return out;
+  }
+  var AES_SBOX = null;
+  function aesSbox() {
+    if (AES_SBOX) return AES_SBOX;
+    /* Generate the S-box (GF(2^8) inverse + affine transform)
+       instead of embedding a 256-entry table that could carry
+       a transcription error. */
+    var exp = new Uint8Array(512), log = new Uint8Array(256);
+    var x = 1;
+    for (var i = 0; i < 255; i++) {
+      exp[i] = x; log[x] = i;
+      var doubled = ((x << 1) ^ ((x & 0x80) ? 0x11B : 0)) & 0xFF;
+      x = doubled ^ x; // multiply by generator 3
+    }
+    for (i = 255; i < 512; i++) exp[i] = exp[i - 255];
+    AES_SBOX = new Uint8Array(256);
+    for (i = 0; i < 256; i++) {
+      var inv = i === 0 ? 0 : exp[255 - log[i]];
+      var s = inv;
+      s ^= ((inv << 1) | (inv >>> 7)) & 0xFF;
+      s ^= ((inv << 2) | (inv >>> 6)) & 0xFF;
+      s ^= ((inv << 3) | (inv >>> 5)) & 0xFF;
+      s ^= ((inv << 4) | (inv >>> 4)) & 0xFF;
+      AES_SBOX[i] = (s ^ 0x63) & 0xFF;
+    }
+    return AES_SBOX;
+  }
+  function aes256ExpandKey(key) {
+    var sbox = aesSbox(), w = new Uint8Array(240);
+    w.set(key);
+    var rcon = 1;
+    function xtime(v) {
+      return ((v << 1) ^ ((v & 0x80) ? 0x11B : 0)) & 0xFF;
+    }
+    for (var i = 8; i < 60; i++) {
+      var t = [w[(i - 1) * 4], w[(i - 1) * 4 + 1],
+        w[(i - 1) * 4 + 2], w[(i - 1) * 4 + 3]];
+      if (i % 8 === 0) {
+        t = [sbox[t[1]] ^ rcon, sbox[t[2]], sbox[t[3]], sbox[t[0]]];
+        rcon = xtime(rcon);
+      } else if (i % 8 === 4) {
+        t = [sbox[t[0]], sbox[t[1]], sbox[t[2]], sbox[t[3]]];
+      }
+      for (var j = 0; j < 4; j++)
+        w[i * 4 + j] = w[(i - 8) * 4 + j] ^ t[j];
+    }
+    return w;
+  }
+  function aesEncryptBlock(roundKeys, input) {
+    var sbox = aesSbox(), state = new Uint8Array(16);
+    function xtime(v) {
+      return ((v << 1) ^ ((v & 0x80) ? 0x11B : 0)) & 0xFF;
+    }
+    function addRound(round) {
+      for (var i = 0; i < 16; i++)
+        state[i] ^= roundKeys[round * 16 + i];
+    }
+    state.set(input);
+    addRound(0);
+    for (var round = 1; round <= 14; round++) {
+      var i, r, c, tmp = new Uint8Array(16);
+      for (i = 0; i < 16; i++) state[i] = sbox[state[i]];
+      for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++)
+          tmp[c * 4 + r] = state[((c + r) % 4) * 4 + r];
+      state.set(tmp);
+      if (round < 14) {
+        for (c = 0; c < 4; c++) {
+          var a0 = state[c * 4], a1 = state[c * 4 + 1],
+            a2 = state[c * 4 + 2], a3 = state[c * 4 + 3];
+          state[c * 4] = xtime(a0) ^ (xtime(a1) ^ a1) ^ a2 ^ a3;
+          state[c * 4 + 1] = a0 ^ xtime(a1) ^ (xtime(a2) ^ a2) ^ a3;
+          state[c * 4 + 2] = a0 ^ a1 ^ xtime(a2) ^ (xtime(a3) ^ a3);
+          state[c * 4 + 3] = (xtime(a0) ^ a0) ^ a1 ^ a2 ^ xtime(a3);
+        }
+      }
+      addRound(round);
+    }
+    return state;
+  }
+  function winZipAesEncrypt(data, passwordBytes) {
+    if (!window.crypto || !crypto.getRandomValues)
+      throw new Error('Secure random numbers are unavailable ' +
+        'in this browser, so password protection cannot be used.');
+    var salt = new Uint8Array(16);
+    crypto.getRandomValues(salt);
+    var derived = pbkdf2Sha1(passwordBytes, salt, 1000, 66);
+    var encKey = derived.subarray(0, 32);
+    var macKey = derived.subarray(32, 64);
+    var pwVerify = derived.subarray(64, 66);
+    var roundKeys = aes256ExpandKey(encKey);
+    var cipher = new Uint8Array(data.length);
+    var counter = new Uint8Array(16);
+    for (var off = 0; off < data.length; off += 16) {
+      /* Little-endian 128-bit counter, starting at 1. */
+      for (var i = 0; i < 16; i++) {
+        counter[i] = (counter[i] + 1) & 0xFF;
+        if (counter[i] !== 0) break;
+      }
+      var stream = aesEncryptBlock(roundKeys, counter);
+      var take = Math.min(16, data.length - off);
+      for (i = 0; i < take; i++)
+        cipher[off + i] = data[off + i] ^ stream[i];
+    }
+    var auth = hmacSha1(macKey, cipher).subarray(0, 10);
+    var out = new Uint8Array(16 + 2 + cipher.length + 10);
+    out.set(salt, 0); out.set(pwVerify, 16);
+    out.set(cipher, 18); out.set(auth, 18 + cipher.length);
+    return out;
+  }
+  function zipArchive(files, password) {
+    var sink = new ByteSink(), central = [];
+    var dt = dosDateTime(new Date());
+    var passwordBytes = password ? utf8Bytes(password) : null;
+    files.forEach(function (file) {
+      var name = utf8Bytes(file.name);
+      var data = file.data;
+      var crc = crc32(data);
+      var payload = passwordBytes
+        ? winZipAesEncrypt(data, passwordBytes) : data;
+      var offset = sink.length;
+      var extra = new Uint8Array(0);
+      if (passwordBytes) {
+        /* AES extra field 0x9901: AE-2, vendor AE, strength 3
+           (AES-256), actual method 0 (store). */
+        extra = new Uint8Array([0x01, 0x99, 7, 0, 2, 0,
+          0x41, 0x45, 3, 0, 0]);
+      }
+      sink.u32(0x04034B50);
+      sink.u16(passwordBytes ? 51 : 20);
+      sink.u16(0x0800 | (passwordBytes ? 1 : 0)); // UTF-8, encrypted
+      sink.u16(passwordBytes ? 99 : 0);
+      sink.u16(dt.time); sink.u16(dt.date);
+      sink.u32(passwordBytes ? 0 : crc); // AE-2 stores CRC 0
+      sink.u32(payload.length);
+      sink.u32(data.length);
+      sink.u16(name.length); sink.u16(extra.length);
+      sink.add(name); sink.add(extra); sink.add(payload);
+      central.push({ name: name, extra: extra, crc: crc,
+        payload: payload.length, size: data.length, offset: offset });
+    });
+    var centralStart = sink.length;
+    central.forEach(function (entry) {
+      sink.u32(0x02014B50);
+      sink.u16(51); // version made by
+      sink.u16(passwordBytes ? 51 : 20);
+      sink.u16(0x0800 | (passwordBytes ? 1 : 0));
+      sink.u16(passwordBytes ? 99 : 0);
+      sink.u16(dt.time); sink.u16(dt.date);
+      sink.u32(passwordBytes ? 0 : entry.crc);
+      sink.u32(entry.payload);
+      sink.u32(entry.size);
+      sink.u16(entry.name.length); sink.u16(entry.extra.length);
+      sink.u16(0); sink.u16(0); sink.u16(0);
+      sink.u32(0); sink.u32(entry.offset);
+      sink.add(entry.name); sink.add(entry.extra);
+    });
+    var centralSize = sink.length - centralStart;
+    sink.u32(0x06054B50);
+    sink.u16(0); sink.u16(0);
+    sink.u16(central.length); sink.u16(central.length);
+    sink.u32(centralSize);
+    sink.u32(centralStart);
+    sink.u16(0);
+    return sink.bytes();
+  }
+  function tarArchive(files) {
+    var sink = new ByteSink();
+    var mtime = Math.floor(Date.now() / 1000);
+    function field(header, off, len, text) {
+      var bytes = utf8Bytes(text);
+      header.set(bytes.subarray(0, len), off);
+    }
+    function octal(header, off, len, value) {
+      var text = value.toString(8);
+      while (text.length < len - 1) text = '0' + text;
+      field(header, off, len - 1, text);
+    }
+    files.forEach(function (file) {
+      var header = new Uint8Array(512);
+      field(header, 0, 100, file.name);
+      octal(header, 100, 8, 0o644);
+      octal(header, 108, 8, 0);
+      octal(header, 116, 8, 0);
+      octal(header, 124, 12, file.data.length);
+      octal(header, 136, 12, mtime);
+      for (var i = 148; i < 156; i++) header[i] = 0x20;
+      header[156] = 0x30; // regular file
+      field(header, 257, 6, 'ustar');
+      field(header, 263, 2, '00');
+      var sum = 0;
+      for (i = 0; i < 512; i++) sum += header[i];
+      var chk = sum.toString(8);
+      while (chk.length < 6) chk = '0' + chk;
+      field(header, 148, 6, chk);
+      header[154] = 0; header[155] = 0x20;
+      sink.add(header);
+      sink.add(file.data);
+      var pad = (512 - (file.data.length % 512)) % 512;
+      if (pad) sink.add(new Uint8Array(pad));
+    });
+    sink.add(new Uint8Array(1024));
+    return sink.bytes();
+  }
+  function gzipStored(data) {
+    /* Valid gzip using stored DEFLATE blocks: no compression,
+       but dependency-free and readable everywhere. */
+    var sink = new ByteSink();
+    sink.add(new Uint8Array([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255]));
+    for (var off = 0; off < data.length || off === 0; off += 65535) {
+      var take = Math.min(65535, data.length - off);
+      var last = off + take >= data.length;
+      sink.add(new Uint8Array([last ? 1 : 0,
+        take & 255, (take >>> 8) & 255,
+        (~take) & 255, ((~take) >>> 8) & 255]));
+      sink.add(data.subarray(off, off + take));
+      if (last) break;
+    }
+    sink.u32(crc32(data));
+    sink.u32(data.length >>> 0);
+    return sink.bytes();
+  }
+  function snapshotFiles(snap, format, encrypted) {
+    var tables = allSortTables.filter(function (t) {
+      return t.isConnected && t._iolLast;
+    });
+    var seen = {}, files = [], manifestTables = [];
+    tables.forEach(function (table) {
+      var base = exportSlug(table._iolTableId);
+      var name = base + '.csv', n = 2;
+      while (seen[name]) name = base + '-' + (n++) + '.csv';
+      seen[name] = true;
+      var rows = table._iolSortedRows || [];
+      files.push({ name: name, data: utf8Bytes(
+        csvText(tableMatrix(table, rows))) });
+      manifestTables.push({
+        file: name,
+        table: table._iolTableId,
+        title: table.getAttribute('data-iol-title') || '',
+        rows: rows.length,
+        sort: table._iolSort ? {
+          column: table._iolSort.col,
+          direction: table._iolSort.dir > 0 ? 'asc' : 'desc'
+        } : null,
+        page: table._iolPage || 1,
+        page_size: table._iolPageSize || 25
+      });
+    });
+    var manifest = {
+      generated_at: new Date().toISOString(),
+      snapshot_time: snap && snap.time ? snap.time : null,
+      window_sec: snap ? (+snap.window_sec || null) : null,
+      plugin_version: pluginVersion() || null,
+      format: format,
+      encrypted: !!encrypted,
+      provenance: 'Disk/process byte rates are measured; file ' +
+        'rows are attributed by fanotify/smbstatus join and ' +
+        'ranked by coalesced event counts, not byte counts.',
+      privacy: 'This export can contain filenames, share names, ' +
+        'usernames, and client IP addresses. Handle accordingly.',
+      tables: manifestTables
+    };
+    files.push({ name: 'manifest.json', data: utf8Bytes(
+      JSON.stringify(manifest, null, 2) + '\n') });
+    return files;
+  }
+  function openSnapshotExport(root, getSnapshot) {
+    var overlay = el('div', 'iol-dialog-overlay');
+    var box = el('div', 'iol-dialog iol-export-dialog');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', 'iol-export-title');
+    var title = el('div', 'iol-dialog-title', 'Export snapshot');
+    title.id = 'iol-export-title';
+    box.appendChild(title);
+    var warn = el('p', 'iol-dialog-body',
+      'One CSV per table plus a manifest, generated in your ' +
+      'browser. Exports can contain filenames, share names, ' +
+      'usernames, and client IP addresses.');
+    box.appendChild(warn);
+    var formatRow = el('div', 'iol-export-row');
+    formatRow.setAttribute('role', 'radiogroup');
+    formatRow.setAttribute('aria-label', 'Archive format');
+    function formatOption(value, label, checked) {
+      var lab = el('label', 'iol-export-choice');
+      var input = document.createElement('input');
+      input.type = 'radio'; input.name = 'iol-export-format';
+      input.value = value; input.checked = !!checked;
+      lab.appendChild(input);
+      lab.appendChild(document.createTextNode(' ' + label));
+      formatRow.appendChild(lab);
+      return input;
+    }
+    var zipRadio = formatOption('zip', '.zip', true);
+    var tarRadio = formatOption('tar.gz', '.tar.gz', false);
+    box.appendChild(formatRow);
+    var pwLabel = el('label', 'iol-export-choice');
+    var pwBox = document.createElement('input');
+    pwBox.type = 'checkbox';
+    pwLabel.appendChild(pwBox);
+    pwLabel.appendChild(document.createTextNode(
+      ' Password-protect (ZIP AES-256 only)'));
+    box.appendChild(pwLabel);
+    var pwRow = el('div', 'iol-export-pw');
+    var pwInput = document.createElement('input');
+    pwInput.type = 'password';
+    pwInput.placeholder = 'Password';
+    pwInput.setAttribute('aria-label', 'Export password');
+    pwInput.autocomplete = 'new-password';
+    var pwConfirm = document.createElement('input');
+    pwConfirm.type = 'password';
+    pwConfirm.placeholder = 'Confirm password';
+    pwConfirm.setAttribute('aria-label', 'Confirm export password');
+    pwConfirm.autocomplete = 'new-password';
+    pwRow.appendChild(pwInput);
+    pwRow.appendChild(pwConfirm);
+    pwRow.style.display = 'none';
+    box.appendChild(pwRow);
+    var note = el('p', 'iol-export-note',
+      'The password is used only in this browser tab and is ' +
+      'never sent to or stored on the server. ZIP filenames ' +
+      'remain visible; file contents are encrypted.');
+    box.appendChild(note);
+    var error = el('p', 'iol-export-error');
+    error.setAttribute('role', 'alert');
+    box.appendChild(error);
+    var row = el('div', 'iol-dialog-row');
+    var cancelBtn = el('button', 'iol-dialog-cancel', 'Cancel');
+    cancelBtn.type = 'button';
+    var downloadBtn = el('button', 'iol-export-download', 'Download');
+    downloadBtn.type = 'button';
+    row.appendChild(cancelBtn);
+    row.appendChild(downloadBtn);
+    box.appendChild(row);
+    overlay.appendChild(box);
+    var opener = document.activeElement;
+    function syncFormat() {
+      var tar = tarRadio.checked;
+      pwBox.disabled = tar;
+      if (tar) pwBox.checked = false;
+      pwRow.style.display = pwBox.checked && !tar ? '' : 'none';
+      error.textContent = '';
+    }
+    zipRadio.addEventListener('change', syncFormat);
+    tarRadio.addEventListener('change', syncFormat);
+    pwBox.addEventListener('change', syncFormat);
+    function close() {
+      document.removeEventListener('keydown', onKey, true);
+      pwInput.value = ''; pwConfirm.value = '';
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      if (opener && opener.focus) opener.focus();
+    }
+    function focusables() {
+      return Array.prototype.slice.call(box.querySelectorAll(
+        'input:not([disabled]), button:not([disabled])'))
+        .filter(function (n) { return n.offsetParent !== null; });
+    }
+    function onKey(ev) {
+      if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+      if (ev.key === 'Tab') {
+        var items = focusables();
+        if (!items.length) return;
+        var first = items[0], last = items[items.length - 1];
+        if (ev.shiftKey && document.activeElement === first) {
+          ev.preventDefault(); last.focus();
+        } else if (!ev.shiftKey &&
+            document.activeElement === last) {
+          ev.preventDefault(); first.focus();
+        }
+      }
+      if (ev.key === 'Enter' &&
+          document.activeElement !== cancelBtn) {
+        ev.preventDefault(); downloadBtn.click();
+      }
+    }
+    cancelBtn.addEventListener('click', close);
+    overlay.addEventListener('click', function (ev) {
+      if (ev.target === overlay) close();
+    });
+    downloadBtn.addEventListener('click', function () {
+      var format = tarRadio.checked ? 'tar.gz' : 'zip';
+      var password = '';
+      if (pwBox.checked) {
+        if (!pwInput.value) {
+          error.textContent = 'Enter a password, or uncheck ' +
+            'password protection.';
+          pwInput.focus(); return;
+        }
+        if (pwInput.value !== pwConfirm.value) {
+          error.textContent = 'Passwords do not match.';
+          pwConfirm.focus(); return;
+        }
+        password = pwInput.value;
+      }
+      try {
+        var files = snapshotFiles(getSnapshot(), format, !!password);
+        var bytes = format === 'zip'
+          ? zipArchive(files, password)
+          : gzipStored(tarArchive(files));
+        downloadBytes(new Blob([bytes], { type: format === 'zip'
+          ? 'application/zip' : 'application/gzip' }),
+          'io-lens-snapshot-' + stampName(new Date()) + '.' + format);
+        close();
+        toast(root, 'Snapshot exported');
+      } catch (e) {
+        error.textContent = 'Export failed: ' +
+          (e && e.message ? e.message : e);
+      }
+    });
+    document.addEventListener('keydown', onKey, true);
+    root.appendChild(overlay);
+    syncFormat();
+    zipRadio.focus();
+  }
+
   /* ---------- table rendering with keyed row reuse ---------- */
   /* Sortable headers (Jer 2026-12-22): click a column header to
      sort by it, click again to invert; the arrow shows the
@@ -513,6 +1227,7 @@
         return;
       }
       table._iolSort = s;
+      table._iolPage = 1;
       paintSortHeaders(table);
       var last = table._iolLast;
       if (last) renderRows(table, last.rows, last.keyOf,
@@ -566,8 +1281,8 @@
     var thead = el('thead'), htr = el('tr');
     var corner = el('th'); corner.setAttribute('data-nocopy', '');
     var cb = el('button', 'iol-copybtn', '⧉');
-    cb.type = 'button'; cb.title = 'Copy whole table (TSV)';
-    cb.setAttribute('aria-label', 'Copy whole table as TSV');
+    cb.type = 'button'; cb.title = 'Copy view: current page (TSV)';
+    cb.setAttribute('aria-label', 'Copy current page as TSV');
     cb.setAttribute('data-iol-copy', 'table');
     corner.appendChild(cb); htr.appendChild(corner);
     columns.forEach(function (c) {
@@ -596,6 +1311,7 @@
           tableSortState[tableId] = table._iolSort;
         }
         tableSortDirty[tableId] = true;
+        table._iolPage = 1; // sort/direction change: back to page 1
         paintSortHeaders(table);
         var last = table._iolLast;
         if (last) renderRows(table, last.rows, last.keyOf,
@@ -613,6 +1329,10 @@
     table.setAttribute('data-iol-title', title);
     table._iolColumns = columns;
     table._iolTableId = tableId;
+    table._iolPage = 1;
+    table._iolPageSize = storedPageSize(tableKind(tableId));
+    table._iolTotal = 0;
+    table._iolSortedRows = [];
     if (!tableSortState[tableId]) {
       tableSortState[tableId] = defaultTableSort(columns);
     }
@@ -624,9 +1344,13 @@
     /* Scoped horizontal scroll: a table whose min-content (nowrap
        numeric headers, long sources) exceeds the page width must
        scroll inside its own box, never widen the whole page
-       (tiny bottom scrollbar, Jer 2026-12-22). */
+       (tiny bottom scrollbar, Jer 2026-12-22). Pagination and
+       copy/export controls sit below, outside the scroll area. */
     var wrap = el('div', 'iol-table-wrap');
-    wrap.appendChild(table);
+    var scroll = el('div', 'iol-table-scroll');
+    scroll.appendChild(table);
+    wrap.appendChild(scroll);
+    wrap.appendChild(buildPagination(table));
     wrap._iolTable = table;
     return wrap;
   }
@@ -662,6 +1386,15 @@
     table._iolLast = { rows: rows, keyOf: keyOf,
       emptyText: emptyText };
     rows = applyTableSort(table, rows);
+    table._iolSortedRows = rows;
+    table._iolTotal = rows.length;
+    var pageCount = Math.max(1, Math.ceil(
+      rows.length / table._iolPageSize));
+    if (table._iolPage > pageCount) table._iolPage = pageCount;
+    if (table._iolPage < 1) table._iolPage = 1;
+    rows = rows.slice((table._iolPage - 1) * table._iolPageSize,
+      table._iolPage * table._iolPageSize);
+    paintPagination(table);
     var tbody = table.querySelector('tbody');
     var columns = table._iolColumns;
     var existing = {};
@@ -1816,6 +2549,146 @@
     var collectValue = el('span', 'iol-refresh-value', '2s');
     collectControl.appendChild(collectSlider);
     collectControl.appendChild(collectValue);
+    /* Extended retained history (feature branch): opt-in cache-pool
+       history. Settings save to flash; daemon applies on restart. */
+    var RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
+    var RETAINED_PCTS = [0,0.005,0.01,0.025,0.05,0.1,0.25,0.5];
+    var retainedCfg = { retained_enabled:'no', retained_depth_hours:'24',
+      retained_min_pct:'0.005', retained_max_pct:'0.01', retained_filenames:'yes' };
+    var retainedSnap = null;
+    var retainedControl = settingRow('Extended history',
+      'Opt-in retained history on a cache pool, in a hidden ' +
+      '.io-lens directory Mover does not move. Requires a cache ' +
+      'pool and a daemon restart to apply changes.');
+    var retainedBox = el('div', 'iol-retained');
+    var retainedToggleLabel = el('label', 'iol-retained-toggle');
+    var retainedToggle = document.createElement('input');
+    retainedToggle.type = 'checkbox'; retainedToggle.disabled = true;
+    retainedToggleLabel.appendChild(retainedToggle);
+    retainedToggleLabel.appendChild(document.createTextNode(
+      ' Keep extended history on cache pool'));
+    retainedBox.appendChild(retainedToggleLabel);
+    var retainedNote = el('div', 'iol-retained-note',
+      'Without this, I/O Lens keeps 60 minutes in RAM only.');
+    retainedBox.appendChild(retainedNote);
+    function retainedSlider(label, aria) {
+      var row = el('label', 'iol-retained-slider-row');
+      row.appendChild(el('span', 'iol-retained-slider-label', label));
+      var input = document.createElement('input');
+      input.type = 'range'; input.step = '1'; input.disabled = true;
+      input.className = 'iol-retained-slider';
+      input.setAttribute('aria-label', aria);
+      row.appendChild(input);
+      var value = el('span', 'iol-retained-slider-value', '…');
+      row.appendChild(value);
+      retainedBox.appendChild(row);
+      return { input:input, value:value };
+    }
+    var retainedDepth = retainedSlider('Depth', 'Extended history depth');
+    retainedDepth.input.max = String(RETAINED_DEPTHS.length - 1);
+    var retainedMin = retainedSlider('Guaranteed minimum',
+      'Guaranteed minimum retained history, percent of cache pool');
+    var retainedMax = retainedSlider('Opportunistic maximum',
+      'Opportunistic maximum retained history, percent of cache pool');
+    retainedMin.input.max = retainedMax.input.max =
+      String(RETAINED_PCTS.length - 1);
+    var retainedFilesLabel = el('label', 'iol-retained-toggle');
+    var retainedFiles = document.createElement('input');
+    retainedFiles.type = 'checkbox'; retainedFiles.disabled = true;
+    retainedFilesLabel.appendChild(retainedFiles);
+    retainedFilesLabel.appendChild(document.createTextNode(
+      ' Retain filenames (off keeps aggregates only)'));
+    retainedBox.appendChild(retainedFilesLabel);
+    retainedControl.appendChild(retainedBox);
+    function fmtPoolBytes(n) {
+      if (!n) return '';
+      return ' (' + fmtBytes(n) + ')';
+    }
+    function retainedPctLabel(pct) {
+      var total = retainedSnap && retainedSnap.pool_total_bytes;
+      var bytes = total ? total * pct / 100 : 0;
+      var est = retainedSnap && retainedSnap.estimate;
+      var days = est && est.avg_bytes_per_day > 0 && bytes
+        ? ', roughly ' + (bytes / est.avg_bytes_per_day).toFixed(1) +
+          ' days based on last ' +
+          Math.max(0, est.observed_days || 0).toFixed(1) + ' observed days'
+        : '';
+      return pct + '%' + fmtPoolBytes(bytes) + days;
+    }
+    function paintRetained() {
+      var available = !retainedSnap || retainedSnap.available;
+      retainedToggle.checked = retainedCfg.retained_enabled === 'yes';
+      retainedToggle.disabled = !available;
+      retainedFiles.checked = retainedCfg.retained_filenames !== 'no';
+      var on = retainedToggle.checked && available;
+      [retainedDepth, retainedMin, retainedMax].forEach(function (x) {
+        x.input.disabled = !on;
+      });
+      retainedFiles.disabled = !on;
+      retainedDepth.input.value = String(Math.max(0,
+        RETAINED_DEPTHS.indexOf(parseInt(retainedCfg.retained_depth_hours,10))));
+      var dh = RETAINED_DEPTHS[+retainedDepth.input.value];
+      retainedDepth.value.textContent = dh < 24 ? dh + ' hours'
+        : (dh / 24) + (dh === 24 ? ' day' : ' days');
+      retainedMin.input.value = String(Math.max(0,
+        RETAINED_PCTS.indexOf(parseFloat(retainedCfg.retained_min_pct))));
+      retainedMax.input.value = String(Math.max(0,
+        RETAINED_PCTS.indexOf(parseFloat(retainedCfg.retained_max_pct))));
+      retainedMin.value.textContent =
+        retainedPctLabel(RETAINED_PCTS[+retainedMin.input.value]);
+      retainedMax.value.textContent =
+        retainedPctLabel(RETAINED_PCTS[+retainedMax.input.value]);
+      retainedNote.textContent = !available
+        ? 'Extended history requires a cache pool. Sliders show ' +
+          'percentages of cache-pool size.'
+        : 'Pool: ' + ((retainedSnap && retainedSnap.pool) || 'cache') +
+          '. Changes apply after daemon restart. Under cache ' +
+          'pressure, history yields down to the guaranteed minimum.';
+    }
+    function saveRetained() {
+      retainedCfg.retained_enabled = retainedToggle.checked ? 'yes' : 'no';
+      retainedCfg.retained_filenames = retainedFiles.checked ? 'yes' : 'no';
+      retainedCfg.retained_depth_hours =
+        String(RETAINED_DEPTHS[+retainedDepth.input.value]);
+      retainedCfg.retained_min_pct =
+        String(RETAINED_PCTS[+retainedMin.input.value]);
+      retainedCfg.retained_max_pct =
+        String(RETAINED_PCTS[+retainedMax.input.value]);
+      paintRetained();
+      saveConfig(root, retainedCfg, function (ok, err) {
+        toast(root, ok ? 'Extended history saved — restart daemon to apply'
+          : 'Save failed: ' + err, ok ? 3000 : 4000);
+      });
+    }
+    retainedToggle.addEventListener('change', saveRetained);
+    retainedFiles.addEventListener('change', saveRetained);
+    retainedDepth.input.addEventListener('input', function () {
+      retainedCfg.retained_depth_hours =
+        String(RETAINED_DEPTHS[+retainedDepth.input.value]);
+      paintRetained();
+    });
+    retainedDepth.input.addEventListener('change', saveRetained);
+    retainedMin.input.addEventListener('input', function () {
+      if (+retainedMin.input.value > +retainedMax.input.value)
+        retainedMax.input.value = retainedMin.input.value;
+      retainedCfg.retained_min_pct =
+        String(RETAINED_PCTS[+retainedMin.input.value]);
+      retainedCfg.retained_max_pct =
+        String(RETAINED_PCTS[+retainedMax.input.value]);
+      paintRetained();
+    });
+    retainedMax.input.addEventListener('input', function () {
+      if (+retainedMax.input.value < +retainedMin.input.value)
+        retainedMin.input.value = retainedMax.input.value;
+      retainedCfg.retained_min_pct =
+        String(RETAINED_PCTS[+retainedMin.input.value]);
+      retainedCfg.retained_max_pct =
+        String(RETAINED_PCTS[+retainedMax.input.value]);
+      paintRetained();
+    });
+    retainedMin.input.addEventListener('change', saveRetained);
+    retainedMax.input.addEventListener('change', saveRetained);
+    paintRetained();
     /* Accumulated data (2026.12.22u): what the daemon retains,
        where it lives, and a purge that clears it without a
        restart. Paths are exact and click-to-copy. Verified
@@ -1858,7 +2731,9 @@
       ['log', 'Log', '/var/log/io-lensd.log',
        'RAM daemon log.'],
       ['pidfile', 'Pidfile', '/var/run/io-lensd.pid',
-       'RAM; holds the running daemon pid.']
+       'RAM; holds the running daemon pid.'],
+      ['retained', 'Retained', '.io-lens/history',
+       'Cache-pool retained history segment manifest.']
     ];
     dataSections = {};
     DATA_FILES.forEach(function (spec) {
@@ -1899,6 +2774,41 @@
       dataSections[spec[0]] = { size: size, detail: detail,
         note: spec[3] };
     });
+    var retainedDataSec = el('div', 'iol-data-file iol-retained-data');
+    var retainedDataHead = el('div', 'iol-data-file-head');
+    retainedDataHead.appendChild(el('span', 'iol-data-file-name',
+      'Retained history'));
+    var retainedDataSize = el('span', 'iol-data-file-size', 'off');
+    retainedDataHead.appendChild(retainedDataSize);
+    retainedDataSec.appendChild(retainedDataHead);
+    var retainedMeter = el('div', 'iol-retained-meter');
+    var retainedMeterFill = el('div', 'iol-retained-meter-fill');
+    var retainedMeterMin = el('div', 'iol-retained-meter-min');
+    retainedMeter.appendChild(retainedMeterFill);
+    retainedMeter.appendChild(retainedMeterMin);
+    retainedDataSec.appendChild(retainedMeter);
+    var retainedDataDetail = el('div', 'iol-data-file-detail',
+      'Extended history is off; 60 minutes in RAM only.');
+    retainedDataSec.appendChild(retainedDataDetail);
+    var retainedPurgeBtn = el('button', 'iol-purge-btn',
+      'Purge retained history');
+    retainedPurgeBtn.type = 'button';
+    retainedPurgeBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      var r = retainedSnap || {};
+      if (!window.confirm('Purge retained history?\n\n' +
+          fmtBytes(r.bytes || 0) + ' across ' + (r.segments || 0) +
+          ' segments will be deleted. Settings remain.')) return;
+      saveConfig(root, { action:'purge_data' }, function (ok, err) {
+        toast(root, ok ? 'Retained history purged'
+          : 'Purge failed: ' + err, ok ? 3000 : 4000);
+      });
+    });
+    retainedDataSec.appendChild(retainedPurgeBtn);
+    retainedDataSec.addEventListener('click', function () {
+      openFileViewer('retained', true);
+    });
+    dataBox.appendChild(retainedDataSec);
     dataControl.parentNode.classList.add('iol-setting-data');
     dataControl.appendChild(dataBox);
     function paintDataFiles() {
@@ -1914,6 +2824,29 @@
         f.pid ? 'pid ' + f.pid : 'daemon not running';
     }
     function paintData(snap) {
+      if (snap && snap.retained) {
+        retainedSnap = snap.retained;
+        paintRetained();
+        var r = retainedSnap;
+        retainedDataSize.textContent = r.enabled
+          ? fmtBytes(r.bytes || 0) : 'off';
+        var max = r.max_cap_bytes || 1;
+        retainedMeterFill.style.width =
+          Math.min(100, 100 * (r.bytes || 0) / max) + '%';
+        retainedMeterMin.style.left =
+          Math.min(100, 100 * (r.min_cap_bytes || 0) / max) + '%';
+        retainedDataDetail.textContent = !r.available
+          ? 'Requires a cache pool.'
+          : (r.path || '') + ' · actual ' + fmtBytes(r.bytes || 0) +
+            ' · guaranteed ' + fmtBytes(r.min_cap_bytes || 0) +
+            ' · maximum ' + fmtBytes(r.max_cap_bytes || 0) +
+            ' · ' + (r.segments || 0) + ' segments · span ' +
+            ((r.span_sec || 0) / 3600).toFixed(1) + ' hours' +
+            (r.pressure ? ' · cache pressure' : '') +
+            (r.paused ? ' · paused above floor' : '') +
+            (r.last_error ? ' · ' + r.last_error : '');
+        retainedPurgeBtn.disabled = !(r.bytes > 0);
+      }
       if (!dataSections) return;
       var sec = dataSections.state;
       var d = (snap && snap.data) || null;
@@ -2366,6 +3299,18 @@
     /* Pause control just above Disks, near the data it freezes. */
     var pauseBar = el('div', 'iol-toolbar iol-pause-bar');
     pauseBar.appendChild(pauseBtn);
+    var exportSnapBtn = el('button', 'iol-export-snap-btn',
+      'Export snapshot');
+    exportSnapBtn.type = 'button';
+    exportSnapBtn.title = 'Download every table as CSV files ' +
+      'plus a manifest, as .zip or .tar.gz, optionally ' +
+      'password-protected (ZIP AES-256).';
+    exportSnapBtn.setAttribute('aria-label',
+      'Export snapshot archive of all tables');
+    exportSnapBtn.addEventListener('click', function () {
+      openSnapshotExport(root, function () { return lastSnap; });
+    });
+    pauseBar.appendChild(exportSnapBtn);
     pauseBar.appendChild(status);
     root.insertBefore(pauseBar, disksH3);
 
@@ -2554,6 +3499,11 @@
         mainLinksBox.checked = cfg.main_links === 'yes';
         mainLinksBox.disabled = false;
         mainSummaryBox.checked = cfg.main_summary !== 'no';
+        ['retained_enabled','retained_depth_hours','retained_min_pct',
+         'retained_max_pct','retained_filenames'].forEach(function (k) {
+          if (cfg[k] != null) retainedCfg[k] = String(cfg[k]);
+        });
+        paintRetained();
         mainSummaryBox.disabled = false;
         wrapBox.checked = cfg.viewer_wrap === 'yes';
         wrapBox.disabled = false;
@@ -2562,7 +3512,7 @@
         applyViewerPrefs();
         /* Restore viewer open/closed + last file (ab). Set
            loaded only after applying, so restore never saves. */
-        if (['state', 'config', 'log', 'pidfile']
+        if (['state', 'config', 'log', 'pidfile', 'retained']
             .indexOf(cfg.viewer_file) !== -1) {
           viewerFile = cfg.viewer_file;
           paintViewerTabs();

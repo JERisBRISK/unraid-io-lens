@@ -467,6 +467,10 @@ func newMetadataStore() *metadataStore {
 }
 
 func (s *metadataStore) add(ev MetadataEvent) {
+	if isOwnRetainedRel(ev.Old) || isOwnRetainedRel(ev.New) ||
+		isOwnRetainedRel(ev.Path) {
+		return
+	}
 	s.windowCounts[ev.Type]++
 	s.totalCounts[ev.Type]++
 	// Dedupe: the same operation can deliver on two mounts of one
