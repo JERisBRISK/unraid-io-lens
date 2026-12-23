@@ -96,6 +96,13 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Section icons on every full-page heading (Settings, Disks,
+  Heaviest reads/writes, By disk, Metadata, Processes, SMB,
+  Diagnostics, Support), monochrome line style.
+- Pause control moved to just above Disks, near the data;
+  View refresh slider is now the last Settings row.
+- Colors compressed to two lines: preset, then Preview with
+  Read color and Write color inline.
 - Tile/Main status line (active total, idle, daemon error)
   is center-justified like the footer links above/below it.
 - Tile/Main version now leads the status line itself

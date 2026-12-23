@@ -621,7 +621,6 @@
     var pauseBtn = el('button', 'iol-pause-btn');
     pauseBtn.type = 'button';
     var refreshLabel = el('label', 'iol-refresh');
-    refreshLabel.appendChild(document.createTextNode('View refresh: '));
     var refreshSlider = document.createElement('input');
     refreshSlider.type = 'range';
     refreshSlider.min = '0';
@@ -648,9 +647,9 @@
       'READS/WRITES counters on the Main tab, jumping here filtered ' +
       'to that disk. Off by default because it modifies Unraid\'s ' +
       'Main tab; fail-silent if that layout changes.';
-    toolbar.appendChild(pauseBtn);
-    toolbar.appendChild(refreshLabel);
-    toolbar.appendChild(status);
+    /* Pause + status sit just above Disks (near the data view);
+       View refresh slider is the last Settings row. Toolbar
+       remains as the version-banner fallback anchor. */
     root.appendChild(toolbar);
     showVersionInBanner(root);
 
@@ -819,35 +818,81 @@
       root.appendChild(holder);
       return holder;
     }
+    function sectionIcon(paths) {
+      return '<svg viewBox="0 0 64 64" fill="none" ' +
+        'stroke="currentColor" stroke-width="3.4" ' +
+        'stroke-linecap="round" stroke-linejoin="round" ' +
+        'aria-hidden="true">' + paths + '</svg>';
+    }
+    var ICONS = {
+      settings: sectionIcon(
+        '<circle cx="32" cy="32" r="8"/>' +
+        '<path stroke-width="6" d="M32 10 v8 M32 46 v8 M10 32 h8 ' +
+        'M46 32 h8 M16.5 16.5 l5.5 5.5 M42 42 l5.5 5.5 ' +
+        'M47.5 16.5 L42 22 M22 42 l-5.5 5.5"/>'),
+      disks: sectionIcon(
+        '<ellipse cx="32" cy="16" rx="22" ry="8"/>' +
+        '<path d="M10 16 v16 c0 4.4 9.9 8 22 8 s22-3.6 22-8 V16"/>' +
+        '<path d="M10 32 v16 c0 4.4 9.9 8 22 8 s22-3.6 22-8 V32"/>'),
+      reads: sectionIcon(
+        '<path d="M32 8 v34 M18 28 l14 14 14-14"/>' +
+        '<path d="M10 52 h44"/>'),
+      writes: sectionIcon(
+        '<path d="M32 42 V8 M18 22 l14-14 14 14"/>' +
+        '<path d="M10 52 h44"/>'),
+      byDisk: sectionIcon(
+        '<rect x="8" y="10" width="20" height="20" rx="4"/>' +
+        '<rect x="36" y="10" width="20" height="20" rx="4"/>' +
+        '<rect x="8" y="38" width="20" height="18" rx="4"/>' +
+        '<rect x="36" y="38" width="20" height="18" rx="4"/>' +
+        '<circle cx="18" cy="20" r="3" fill="currentColor" stroke="none"/>' +
+        '<circle cx="46" cy="47" r="3" fill="currentColor" stroke="none"/>'),
+      metadata: sectionIcon(
+        '<path d="M10 10 h24 l20 20 -24 24 -20-20 Z"/>' +
+        '<circle cx="21" cy="21" r="4"/>'),
+      processes: sectionIcon(
+        '<rect x="18" y="18" width="28" height="28" rx="4"/>' +
+        '<rect x="27" y="27" width="10" height="10"/>' +
+        '<path d="M24 18 V8 M32 18 V8 M40 18 V8 M24 56 v-10 ' +
+        'M32 56 v-10 M40 56 v-10 M18 24 H8 M18 32 H8 M18 40 H8 ' +
+        'M56 24 h-10 M56 32 h-10 M56 40 h-10"/>'),
+      smb: sectionIcon(
+        '<path d="M8 18 a4 4 0 0 1 4-4 h12 l6 8 h22 a4 4 0 0 1 4 4 ' +
+        'v22 a4 4 0 0 1-4 4 H12 a4 4 0 0 1-4-4 Z"/>' +
+        '<path d="M8 30 h48"/>'),
+      diagnostics: sectionIcon(
+        '<rect x="8" y="10" width="48" height="44" rx="6"/>' +
+        '<path d="M14 34 h10 l5-12 8 22 5-10 h8"/>')
+    };
     var diskHolder = section('Disks',
       'Measured — /proc/diskstats deltas. Click a card to graph it: ' +
       'read / write over the daemon history ring (Settings colors).',
-      'iol-disks');
+      'iol-disks', ICONS.disks);
     var readsHolder = section('Heaviest reads',
       'Attributed — fanotify/smbstatus join, ranked by coalesced read ' +
-      'events in the window (not bytes; see Processes for measured rates).', 'iol-reads');
+      'events in the window (not bytes; see Processes for measured rates).', 'iol-reads', ICONS.reads);
     var writesHolder = section('Heaviest writes',
       'Attributed — fanotify/smbstatus join, ranked by coalesced write ' +
-      'events in the window (not bytes; see Processes for measured rates).', 'iol-writes');
+      'events in the window (not bytes; see Processes for measured rates).', 'iol-writes', ICONS.writes);
     var byDiskHolder = section('By disk',
       'Attributed — same rows grouped by the disk(s) they touched. ' +
-      'A directory browse can touch every disk at once.', 'iol-by-disk');
+      'A directory browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
     var metaHolder = section('Metadata events',
       'Measured — fanotify directory-entry events at the disk layer: ' +
       'renames (old → new), creates, deletes, most recent first. ' +
       'Share operations report source “shfs (share)”. Metadata is ' +
       'not byte I/O, so these never enter the heaviest lists above.',
-      'iol-metadata');
+      'iol-metadata', ICONS.metadata);
     var procHolder = section('Processes',
       'Measured — /proc/<pid>/io deltas for processes seen touching files. ' +
-      'Syscall bytes (Read/Write) vs block-device bytes (Block R/W).', 'iol-processes');
+      'Syscall bytes (Read/Write) vs block-device bytes (Block R/W).', 'iol-processes', ICONS.processes);
     var smbHolder = section('SMB open files',
       'Measured — smbstatus --json. The reliable client attribution when ' +
-      'async SMB writes produce no fanotify accessor event.', 'iol-smb');
+      'async SMB writes produce no fanotify accessor event.', 'iol-smb', ICONS.smb);
     var diagHolder = section('Diagnostics',
       'Measured — daemon counters for this window, grouped so the ' +
       'numbers can be read (and copied) without word salad.',
-      'iol-diagnostics');
+      'iol-diagnostics', ICONS.diagnostics);
     var supportIcon =
       '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" ' +
       'stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" ' +
@@ -955,10 +1000,10 @@
     var settingsHolder = section('Settings',
       'Read/write colors apply to LEDs, disk fills, badges, sparklines ' +
       'and util bars everywhere (tile, this page, Main tab); changes ' +
-      'preview live and save immediately. View refresh (toolbar) ' +
+      'preview live and save immediately. View refresh (last row) ' +
       'repaints all I/O Lens views; daemon collection interval is ' +
       'the measurement window and needs a daemon restart to apply.',
-      'iol-settings');
+      'iol-settings', ICONS.settings);
     var setForm = el('div', 'iol-settings');
     /* One setting per line: label column left, control right
        (stacked on narrow widths via CSS). */
@@ -978,19 +1023,25 @@
       o.value = k;
       presetSel.appendChild(o);
     });
-    settingRow('Color preset').appendChild(presetSel);
+    var presetControl = settingRow('Color preset');
+    presetControl.parentNode.classList.add('iol-setting-colors');
+    presetControl.appendChild(presetSel);
+    /* Colors in two lines (Jer): preset row, then one Preview
+       row carrying swatch + Read color + Write color inline. */
     function colorField(labelText) {
-      var control = settingRow(labelText + ' color');
+      var group = el('span', 'iol-color-group');
+      group.appendChild(el('span', 'iol-color-label',
+        labelText + ' color'));
       var picker = document.createElement('input');
       picker.type = 'color'; picker.disabled = true;
+      picker.setAttribute('aria-label', labelText + ' color picker');
       var hex = document.createElement('input');
       hex.type = 'text'; hex.size = 8; hex.maxLength = 7;
       hex.spellcheck = false; hex.disabled = true;
       hex.setAttribute('aria-label', labelText + ' hex value');
-      control.appendChild(picker);
-      control.appendChild(document.createTextNode(' '));
-      control.appendChild(hex);
-      return { picker: picker, hex: hex };
+      group.appendChild(picker);
+      group.appendChild(hex);
+      return { group: group, picker: picker, hex: hex };
     }
     var readField = colorField('Read');
     var writeField = colorField('Write');
@@ -999,7 +1050,11 @@
     swatch.appendChild(el('span', 'iol-badge iol-badge-r', 'R'));
     swatch.appendChild(el('span', 'iol-dot iol-dot-w iol-on'));
     swatch.appendChild(el('span', 'iol-badge iol-badge-w', 'W'));
-    settingRow('Preview').appendChild(swatch);
+    var previewControl = settingRow('Preview');
+    previewControl.parentNode.classList.add('iol-setting-colors');
+    previewControl.appendChild(swatch);
+    previewControl.appendChild(readField.group);
+    previewControl.appendChild(writeField.group);
     var mainSummaryLabel = el('label', 'iol-setting');
     mainSummaryLabel.title = 'Show the compact I/O Lens summary ' +
       'section at the bottom of the Main tab. Turn off to remove it ' +
@@ -1227,6 +1282,14 @@
         }
       });
     });
+    /* View refresh: last Settings row (Jer). Shared localStorage
+       rate governing all views; 0 = paused. */
+    var refreshControl = settingRow('View refresh',
+      'How often I/O Lens views refresh from the daemon ' +
+      'snapshot: this page, the dashboard tile, and the Main ' +
+      'tab summary. 0 = paused. View refresh only; the daemon ' +
+      'keeps collecting at its own interval either way.');
+    refreshControl.appendChild(refreshLabel);
     /* Settings two columns (2026.12.22x, Jer): rows left, file
        viewer right in the empty space, sticky; narrow screens
        stack the viewer below. Viewer reads our own four files
@@ -1605,6 +1668,11 @@
      settingsHolder.previousSibling, settingsHolder].forEach(function (n) {
       root.insertBefore(n, disksH3);
     });
+    /* Pause control just above Disks, near the data it freezes. */
+    var pauseBar = el('div', 'iol-toolbar iol-pause-bar');
+    pauseBar.appendChild(pauseBtn);
+    pauseBar.appendChild(status);
+    root.insertBefore(pauseBar, disksH3);
 
     function syncColorFields(read, write) {
       readField.picker.value = read; readField.hex.value = read;

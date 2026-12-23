@@ -459,3 +459,11 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-section-icon { display: inline-flex; flex: none; }
 .iolens .iol-section-icon svg { width: 30px; height: 30px; display: block; }
 .iolens .iol-support-body { opacity: .85; font-size: 13px; margin: 4px 0 0; max-width: 72ch; }
+.iolens .iol-pause-bar { margin: 14px 0 2px; }
+.iolens .iol-color-group { display: inline-flex; gap: 6px;
+  align-items: center; flex-wrap: wrap; }
+.iolens .iol-color-label { font-weight: 600; }
+.iolens .iol-setting-colors { grid-template-columns: 110px 1fr; }
+@media (max-width: 640px) {
+  .iolens .iol-setting-colors { grid-template-columns: 1fr; }
+}
