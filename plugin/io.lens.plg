@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23a">
+<!ENTITY version "2026.12.23b">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23a-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23a/io.lens-2026.12.23a-x86_64-1.txz">
-<!ENTITY packageSHA256 "7cccf4da35545e307d5493c0bc9bdec058f3bcf44a846ac334be333aa3305461">
-<!ENTITY packageMD5 "20b53a30cbc70a4c7798d1862c87e446">
+<!ENTITY package "io.lens-2026.12.23b-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23b/io.lens-2026.12.23b-x86_64-1.txz">
+<!ENTITY packageSHA256 "2b4f32c45551e7cb55b7e77270b341eeb61b3afd53bc6369c7be575149ea0727">
+<!ENTITY packageMD5 "5d139c2f3fdff98bd010cc7116ff63c3">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,11 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23a
+### 2026.12.23b
+- Dashboard tile / Main top-files rows pack at the top at
+  natural uniform height when only 2-3 files are active;
+  the 4-row height reserve moved from the table (which
+  stretched its rows to fill) to a wrapper below the rows.
 - File viewer close button is a small 28x28 square with
   subtle native styling instead of Dynamix's default wide
   gradient button; reopen bar proportionate. Hover/focus
