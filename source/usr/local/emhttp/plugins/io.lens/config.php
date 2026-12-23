@@ -96,10 +96,129 @@ function iolens_valid_hex($v) {
     return is_string($v) && preg_match('/^#[0-9a-fA-F]{6}$/', $v)
         ? strtolower($v) : null;
 }
+// Saved custom color presets (2026.12.23n, Jer): named
+// read/write sets the user saves from the Color preset line, shown
+// in the preset dropdown. Stored in flash cfg as
+// custom_presets_b64: base64url(JSON array of
+// {name, read, write}), so a name can never break ini quoting
+// or inject cfg lines. GET returns the decoded custom_presets
+// array; POST accepts custom_presets as a JSON string and
+// validates every entry. Selection state is
+// color_preset = 'saved:<base64url(name)>'. Max 12 presets;
+// a duplicate name (case-insensitive) overwrites.
+const IOLENS_MAX_CUSTOM_PRESETS = 12;
+function iolens_sanitize_preset_name($v) {
+    if (!is_string($v)) return null;
+    $name = preg_replace('/\s+/u', ' ', trim($v));
+    if ($name === null || $name === '') return null;
+    $len = function_exists('mb_strlen')
+        ? mb_strlen($name, 'UTF-8') : strlen($name);
+    if ($len < 1 || $len > 40) return null;
+    // No control chars or ini/HTML-significant punctuation.
+    if (preg_match('/[\x00-\x1F\x7F"\'\\=;#<>\[\]]/u', $name)) {
+        return null;
+    }
+    return $name;
+}
+function iolens_b64url_encode($raw) {
+    return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
+}
+function iolens_b64url_decode($v) {
+    if (!is_string($v) || $v === ''
+        || !preg_match('/^[A-Za-z0-9_-]+$/', $v)) return null;
+    $pad = strlen($v) % 4;
+    if ($pad) $v .= str_repeat('=', 4 - $pad);
+    $raw = base64_decode(strtr($v, '-_', '+/'), true);
+    return $raw === false ? null : $raw;
+}
+// Validate a decoded preset list; null on any invalid entry
+// (POST rejects), so hand-edited cfg entries that fail are
+// dropped by the normalize path below instead.
+function iolens_validate_custom_presets($list) {
+    if (!is_array($list)) return null;
+    if (count($list) > IOLENS_MAX_CUSTOM_PRESETS) return null;
+    $out = [];
+    $seen = [];
+    foreach ($list as $entry) {
+        if (!is_array($entry)) return null;
+        $name = iolens_sanitize_preset_name($entry['name'] ?? null);
+        $read = iolens_valid_hex($entry['read'] ?? null);
+        $write = iolens_valid_hex($entry['write'] ?? null);
+        if ($name === null || $read === null || $write === null) {
+            return null;
+        }
+        $key = function_exists('mb_strtolower')
+            ? mb_strtolower($name, 'UTF-8') : strtolower($name);
+        if (isset($seen[$key])) {
+            $out[$seen[$key]] = ['name' => $name, 'read' => $read,
+                                  'write' => $write];
+        } else {
+            $seen[$key] = count($out);
+            $out[] = ['name' => $name, 'read' => $read,
+                      'write' => $write];
+        }
+    }
+    return $out;
+}
+// Hand-edited cfg: decode what we can, drop invalid entries,
+// cap at the max. Never fails.
+function iolens_normalize_custom_presets($cfg) {
+    $list = $cfg['custom_presets'] ?? null;
+    if (!is_array($list)) {
+        $raw = iolens_b64url_decode($cfg['custom_presets_b64'] ?? '');
+        $list = $raw === null ? [] : json_decode($raw, true);
+        if (!is_array($list)) $list = [];
+    }
+    $clean = [];
+    foreach (array_slice($list, 0, IOLENS_MAX_CUSTOM_PRESETS)
+             as $entry) {
+        if (!is_array($entry)) continue;
+        $name = iolens_sanitize_preset_name($entry['name'] ?? null);
+        $read = iolens_valid_hex($entry['read'] ?? null);
+        $write = iolens_valid_hex($entry['write'] ?? null);
+        if ($name === null || $read === null || $write === null) {
+            continue;
+        }
+        $clean[] = ['name' => $name, 'read' => $read,
+                    'write' => $write];
+    }
+    // Dedupe case-insensitively, last wins.
+    $clean = iolens_validate_custom_presets($clean) ?? [];
+    $cfg['custom_presets'] = $clean;
+    $cfg['custom_presets_b64'] = $clean
+        ? iolens_b64url_encode(json_encode($clean)) : '';
+    return $cfg;
+}
+function iolens_saved_preset_name($preset, $customPresets) {
+    if (!is_string($preset)
+        || strpos($preset, 'saved:') !== 0) return null;
+    $name = iolens_b64url_decode(substr($preset, 6));
+    if ($name === null) return null;
+    foreach ($customPresets as $entry) {
+        if ($entry['name'] === $name) return $name;
+    }
+    return null;
+}
 function iolens_normalize_colors($cfg) {
+    $cfg = iolens_normalize_custom_presets($cfg);
     $preset = $cfg['color_preset'] ?? 'classic';
-    if (!isset(IOLENS_PRESETS[$preset])) $preset = 'classic';
-    [$defRead, $defWrite] = IOLENS_PRESETS[$preset];
+    $defRead = $defWrite = null;
+    if (isset(IOLENS_PRESETS[$preset])) {
+        [$defRead, $defWrite] = IOLENS_PRESETS[$preset];
+    } elseif (iolens_saved_preset_name(
+            $preset, $cfg['custom_presets']) !== null) {
+        foreach ($cfg['custom_presets'] as $entry) {
+            if ('saved:' . iolens_b64url_encode($entry['name'])
+                    === $preset) {
+                $defRead = $entry['read'];
+                $defWrite = $entry['write'];
+            }
+        }
+    } else {
+        // Unknown or deleted saved preset: keep the explicit
+        // colors, fall back to unsaved Custom.
+        $preset = 'custom';
+    }
     $cfg['color_preset'] = $preset;
     $cfg['color_read'] = iolens_valid_hex($cfg['color_read'] ?? null)
         ?? $defRead ?? IOLENS_PRESETS['classic'][0];
@@ -136,9 +255,10 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
     // installs default open on state.
     $cfg['viewer_open'] =
         (($cfg['viewer_open'] ?? 'yes') === 'no') ? 'no' : 'yes';
-    $cfg['viewer_file'] = in_array($cfg['viewer_file'] ?? 'state',
+    $viewerFile = $cfg['viewer_file'] ?? 'state';
+    $cfg['viewer_file'] = in_array($viewerFile,
         ['state', 'config', 'log', 'pidfile'], true)
-        ? $cfg['viewer_file'] : 'state';
+        ? $viewerFile : 'state';
     $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
     return iolens_normalize_colors($cfg);
 }
@@ -342,14 +462,30 @@ if (isset($_POST['top'])) {
     $n = intval($_POST['top']);
     $cfg['top'] = (string) max(1, min(100, $n));
 }
+if (isset($_POST['custom_presets'])) {
+    $decoded = is_string($_POST['custom_presets'])
+        ? json_decode($_POST['custom_presets'], true) : null;
+    $validated = iolens_validate_custom_presets($decoded);
+    if ($validated === null) {
+        http_response_code(400);
+        echo json_encode(['ok' => false,
+                          'error' => 'bad_custom_presets']);
+        exit;
+    }
+    $cfg['custom_presets'] = $validated;
+    $cfg = iolens_normalize_custom_presets($cfg);
+}
 if (isset($_POST['color_preset'])) {
-    if (!is_string($_POST['color_preset'])
-        || !isset(IOLENS_PRESETS[$_POST['color_preset']])) {
+    $preset = $_POST['color_preset'];
+    if (!is_string($preset)
+        || (!isset(IOLENS_PRESETS[$preset])
+            && iolens_saved_preset_name(
+                $preset, $cfg['custom_presets']) === null)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_color_preset']);
         exit;
     }
-    $cfg['color_preset'] = $_POST['color_preset'];
+    $cfg['color_preset'] = $preset;
 }
 foreach (['color_read', 'color_write'] as $k) {
     if (isset($_POST[$k])) {
@@ -380,9 +516,10 @@ $cfg['viewer_autorefresh'] =
     (($cfg['viewer_autorefresh'] ?? 'no') === 'yes') ? 'yes' : 'no';
 $cfg['viewer_open'] =
     (($cfg['viewer_open'] ?? 'yes') === 'no') ? 'no' : 'yes';
-$cfg['viewer_file'] = in_array($cfg['viewer_file'] ?? 'state',
+$viewerFile = $cfg['viewer_file'] ?? 'state';
+$cfg['viewer_file'] = in_array($viewerFile,
     ['state', 'config', 'log', 'pidfile'], true)
-    ? $cfg['viewer_file'] : 'state';
+    ? $viewerFile : 'state';
 $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
 $cfg = iolens_normalize_colors($cfg);
@@ -390,7 +527,8 @@ $out = "# I/O Lens configuration. Written by config.php on change.\n";
 foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'viewer_wrap', 'viewer_autorefresh', 'viewer_open',
           'viewer_file',
-          'color_preset', 'color_read', 'color_write'] as $k) {
+          'color_preset', 'color_read', 'color_write',
+          'custom_presets_b64'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';

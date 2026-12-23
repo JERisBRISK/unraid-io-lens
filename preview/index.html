@@ -106,7 +106,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                      main_links: 'no', main_summary: 'yes',
                      viewer_wrap: 'no', viewer_autorefresh: 'no',
                      viewer_open: 'yes', viewer_file: 'state',
-                     color_preset: 'classic',
+                     color_preset: 'classic', custom_presets: [],
                      color_read: '#4caf7d', color_write: '#e8a33d',
                      update_in_progress: false,
                      data_files: { config_bytes: 187, log_bytes: 4210,
@@ -127,6 +127,13 @@ document.getElementById('preview-fold').addEventListener('click', function () {
   if (new URLSearchParams(location.search).get('viewerclosed') === '1') {
     previewCfg.viewer_open = 'no';
     previewCfg.viewer_file = 'log';
+  }
+  if (new URLSearchParams(location.search).get('savedpreset') === '1') {
+    previewCfg.custom_presets = [{ name: 'Night Owl',
+      read: '#582bd4', write: '#fbd789' }];
+    previewCfg.color_preset = 'saved:TmlnaHQgT3ds';
+    previewCfg.color_read = '#582bd4';
+    previewCfg.color_write = '#fbd789';
   }
   window.__previewPosts = [];
   /* ?swaporder=1 regression (2026.12.23k): alternate the input
@@ -254,6 +261,13 @@ document.getElementById('preview-fold').addEventListener('click', function () {
             JSON.stringify({ ok: false, error: 'cfg_write_failed' }),
             { status: 500,
               headers: { 'Content-Type': 'application/json' } }));
+        }
+        if (params.has('custom_presets')) {
+          try {
+            previewCfg.custom_presets =
+              JSON.parse(params.get('custom_presets'));
+          } catch (e) { /* keep prior */ }
+          params.delete('custom_presets');
         }
         params.forEach(function (v, k) { previewCfg[k] = v; });
         return Promise.resolve(new Response(

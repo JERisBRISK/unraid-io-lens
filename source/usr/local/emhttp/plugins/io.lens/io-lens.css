@@ -539,3 +539,23 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
    the control column is too narrow for one line. */
 
 .iolens table.iol-table td.iol-meta-time { white-space: nowrap; }
+
+/* Save As / Delete saved color presets (2026.12.23n): small
+   native-ish buttons on the Preview line; inline name form
+   wraps to its own line under the pickers. */
+.iolens .iol-saveas-btn, .iolens .iol-delete-preset-btn,
+.iolens .iol-saveas-confirm, .iolens .iol-saveas-cancel {
+  flex: none; margin: 0; min-width: 0; padding: 3px 10px;
+  font-size: 12px; text-transform: none; letter-spacing: normal; }
+.iolens .iol-saveas-form { display: inline-flex; gap: 8px;
+  align-items: center; flex-wrap: wrap; flex: 1 1 100%;
+  min-width: 0; }
+.iolens .iol-saveas-label { display: inline-flex; gap: 6px;
+  align-items: center; font-weight: 600; }
+.iolens .iol-saveas-label input[type="text"] {
+  width: 22ch; max-width: 100%; box-sizing: border-box; margin: 0; }
+/* Preset line binds dropdown + Save As + Delete together;
+   the dropdown shrinks before the buttons wrap on mobile. */
+.iolens .iol-setting-control select { flex: 1 1 160px; }
+.iolens .iol-delete-preset-btn:disabled { opacity: .45;
+  cursor: default; }

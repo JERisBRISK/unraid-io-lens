@@ -242,7 +242,15 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   injection), normalizes on read/write. Colors drive LEDs, fills,
   R/W badges, sparkline series, and util-bar split on tile, full
   page, and Main tab via `--iol-read`/`--iol-write` CSS variables;
-  settings preview live and persist on change.
+  settings preview live and persist on change. Save As
+  (2026.12.23n, Jer): name the current set as a saved preset
+  in the dropdown (max 12, duplicate overwrites after
+  confirm, Delete for a selected saved preset); persisted on
+  flash as `custom_presets_b64` (base64url JSON array of
+  name/read/write, name 1-40 chars sanitized, colors strict
+  `#rrggbb`, all validated in config.php; selection is
+  `color_preset=saved:<base64url(name)>`, editing colors
+  returns to unsaved Custom).
 - Disk roster (2026-12-22 live feedback): tile cells and the
   full-page disk strip show only devices named in `disks.ini`
   (parity, diskN, cache pools, flash). Everything else the kernel

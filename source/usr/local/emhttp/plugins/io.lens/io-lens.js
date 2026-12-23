@@ -130,11 +130,14 @@
       .then(function (r) { return r.json(); })
       .then(function (cfg) {
         cfg = cfg || {};
-        var preset = PRESETS[cfg.color_preset] ? cfg.color_preset : 'classic';
+        var preset = (PRESETS[cfg.color_preset]
+          || /^saved:[A-Za-z0-9_-]+$/.test(cfg.color_preset || ''))
+          ? cfg.color_preset : 'classic';
+        var builtin = PRESETS[preset] || PRESETS.classic;
         var read = validHex(cfg.color_read) ||
-          (PRESETS[preset].read || PRESETS.classic.read);
+          (builtin.read || PRESETS.classic.read);
         var write = validHex(cfg.color_write) ||
-          (PRESETS[preset].write || PRESETS.classic.write);
+          (builtin.write || PRESETS.classic.write);
         applyColors(root, read, write);
         if (cb) cb(cfg, preset, read, write);
       })
@@ -1091,6 +1094,39 @@
     previewControl.appendChild(swatch);
     previewControl.appendChild(readField.group);
     previewControl.appendChild(writeField.group);
+    /* Save As (2026.12.23n, Jer): name the current read/write
+       colors as a saved preset, persisted in flash config
+       (custom_presets). Buttons live on the Color preset line
+       beside the dropdown they act on; Delete is enabled only
+       when a saved preset is selected. Inline name form, not
+       a browser prompt. */
+    var saveAsBtn = el('button', 'iol-saveas-btn', 'Save As');
+    saveAsBtn.type = 'button'; saveAsBtn.disabled = true;
+    saveAsBtn.title = 'Save the current read/write colors as a ' +
+      'named preset in the Color preset dropdown';
+    var deletePresetBtn = el('button', 'iol-delete-preset-btn',
+      'Delete');
+    deletePresetBtn.type = 'button'; deletePresetBtn.disabled = true;
+    deletePresetBtn.title = 'Delete the selected saved preset';
+    presetControl.appendChild(saveAsBtn);
+    presetControl.appendChild(deletePresetBtn);
+    var saveAsForm = el('span', 'iol-saveas-form');
+    saveAsForm.style.display = 'none';
+    var saveAsLabel = el('label', 'iol-saveas-label',
+      'Preset name');
+    var saveAsInput = document.createElement('input');
+    saveAsInput.type = 'text'; saveAsInput.maxLength = 40;
+    saveAsInput.setAttribute('aria-label', 'Saved preset name');
+    saveAsLabel.appendChild(saveAsInput);
+    var saveAsConfirm = el('button', 'iol-saveas-confirm', 'Save');
+    saveAsConfirm.type = 'button';
+    var saveAsCancel = el('button', 'iol-saveas-cancel', 'Cancel');
+    saveAsCancel.type = 'button';
+    saveAsForm.appendChild(saveAsLabel);
+    saveAsForm.appendChild(saveAsConfirm);
+    saveAsForm.appendChild(saveAsCancel);
+    presetControl.appendChild(saveAsForm);
+    var savedPresets = [];
     var mainSummaryLabel = el('label', 'iol-setting');
     mainSummaryLabel.title = 'Show the compact I/O Lens summary ' +
       'section at the bottom of the Main tab. Turn off to remove it ' +
@@ -1719,13 +1755,144 @@
         else toast(root, 'Color save failed: ' + err, 4000);
       });
     }
+    /* Saved presets: dropdown value saved:<base64url(name)>;
+       names render via textContent (option text), never HTML. */
+    function savedKey(name) {
+      return 'saved:' + btoa(unescape(encodeURIComponent(name)))
+        .replace(/\+/g, '-').replace(/\//g, '_')
+        .replace(/=+$/, '');
+    }
+    function sanitizePresetName(v) {
+      var name = String(v || '').replace(/\s+/g, ' ').trim();
+      if (!name || name.length > 40) return null;
+      if (/[\u0000-\u001f\u007f"'\\=;#<>\[\]]/.test(name)) {
+        return null;
+      }
+      return name;
+    }
+    function rebuildPresetOptions(selected) {
+      presetSel.textContent = '';
+      Object.keys(PRESETS).forEach(function (k) {
+        if (k === 'custom') return;
+        var o = el('option', '', PRESETS[k].label);
+        o.value = k;
+        presetSel.appendChild(o);
+      });
+      savedPresets.forEach(function (entry) {
+        var o = el('option', '', entry.name);
+        o.value = savedKey(entry.name);
+        presetSel.appendChild(o);
+      });
+      var custom = el('option', '', PRESETS.custom.label);
+      custom.value = 'custom';
+      presetSel.appendChild(custom);
+      presetSel.value = selected || 'custom';
+      if (presetSel.selectedIndex < 0) presetSel.value = 'custom';
+      paintDeletePreset();
+    }
+    function selectedSavedPreset() {
+      var found = null;
+      savedPresets.forEach(function (entry) {
+        if (savedKey(entry.name) === presetSel.value) found = entry;
+      });
+      return found;
+    }
+    function paintDeletePreset() {
+      deletePresetBtn.disabled = !selectedSavedPreset();
+    }
+    function persistPresets(list, presetValue, done) {
+      saveConfig(root, {
+        custom_presets: JSON.stringify(list),
+        color_preset: presetValue,
+        color_read: colors.read,
+        color_write: colors.write
+      }, done);
+    }
+    saveAsBtn.addEventListener('click', function () {
+      saveAsForm.style.display = '';
+      var current = selectedSavedPreset();
+      saveAsInput.value = current ? current.name : '';
+      saveAsInput.focus();
+      saveAsInput.select();
+    });
+    function closeSaveAs() {
+      saveAsForm.style.display = 'none';
+      saveAsBtn.focus();
+    }
+    saveAsCancel.addEventListener('click', closeSaveAs);
+    saveAsInput.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        saveAsConfirm.click();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeSaveAs();
+      }
+    });
+    saveAsConfirm.addEventListener('click', function () {
+      var name = sanitizePresetName(saveAsInput.value);
+      if (!name) {
+        toast(root, 'Preset name: 1-40 chars, no quotes or ' +
+          'control characters', 4000);
+        saveAsInput.focus();
+        return;
+      }
+      var existing = -1;
+      savedPresets.forEach(function (entry, i) {
+        if (entry.name.toLowerCase() === name.toLowerCase()) {
+          existing = i;
+        }
+      });
+      if (existing >= 0 && !window.confirm(
+          'Overwrite saved preset "' + savedPresets[existing].name +
+          '" with the current colors?')) return;
+      if (existing < 0 && savedPresets.length >= 12) {
+        toast(root, 'Maximum 12 saved presets; delete one first',
+          4000);
+        return;
+      }
+      var list = savedPresets.slice();
+      var entry = { name: name, read: colors.read,
+                    write: colors.write };
+      if (existing >= 0) list[existing] = entry;
+      else list.push(entry);
+      persistPresets(list, savedKey(name), function (ok, err) {
+        if (!ok) {
+          toast(root, 'Preset save failed: ' + err, 4000);
+          return;
+        }
+        savedPresets = list;
+        rebuildPresetOptions(savedKey(name));
+        saveAsForm.style.display = 'none';
+        toast(root, 'Preset "' + name + '" saved');
+      });
+    });
+    deletePresetBtn.addEventListener('click', function () {
+      var current = selectedSavedPreset();
+      if (!current) return;
+      if (!window.confirm('Delete saved preset "' + current.name +
+          '"? Current colors stay as Custom.')) return;
+      var list = savedPresets.filter(function (entry) {
+        return entry !== current;
+      });
+      persistPresets(list, 'custom', function (ok, err) {
+        if (!ok) {
+          toast(root, 'Preset delete failed: ' + err, 4000);
+          return;
+        }
+        savedPresets = list;
+        rebuildPresetOptions('custom');
+        toast(root, 'Preset "' + current.name + '" deleted');
+      });
+    });
     presetSel.addEventListener('change', function () {
-      var p = PRESETS[presetSel.value];
+      var p = PRESETS[presetSel.value] || selectedSavedPreset();
       if (p && p.read) {
         applyColors(root, p.read, p.write);
         syncColorFields(colors.read, colors.write);
         if (lastSnap && !isPaused()) render(lastSnap);
       }
+      paintDeletePreset();
       persistColors();
     });
     [['read', readField], ['write', writeField]].forEach(function (pair) {
@@ -1737,6 +1904,7 @@
                     which === 'write' ? hex : colors.write);
         f.picker.value = hex; f.hex.value = hex;
         presetSel.value = 'custom';
+        paintDeletePreset();
         if (lastSnap && !isPaused()) render(lastSnap);
       }
       f.picker.addEventListener('input', function () { preview(f.picker.value); });
@@ -1779,11 +1947,18 @@
         syncCollectUI();
         updateRestartNotice();
         presetSel.disabled = false;
+        saveAsBtn.disabled = false;
+        savedPresets = Array.isArray(cfg.custom_presets)
+          ? cfg.custom_presets.filter(function (entry) {
+              return entry && sanitizePresetName(entry.name)
+                && validHex(entry.read) && validHex(entry.write);
+            }).slice(0, 12)
+          : [];
         [readField, writeField].forEach(function (f) {
           f.picker.disabled = false; f.hex.disabled = false;
         });
       }
-      presetSel.value = preset;
+      rebuildPresetOptions(preset);
       syncColorFields(read, write);
       if (lastSnap && !isPaused()) render(lastSnap);
     });

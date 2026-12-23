@@ -103,6 +103,12 @@ READS/WRITES link injection is opt-in and OFF by default.
   closed. Controls fill the control column so dropdown,
   sliders and daemon buttons line up with the Accumulated
   data subsection right edge instead of stretching full-page.
+- Save As for colors: name the current read/write set as a
+  saved preset in the Color preset dropdown (max 12,
+  duplicate name overwrites after confirm, Delete button for
+  a selected saved preset). Persisted in flash config as
+  custom_presets_b64 (base64url JSON, validated server-side);
+  editing colors returns to unsaved Custom.
 - File viewer reopen bar removed: the viewer exists only
   while a file is being viewed. It opens by clicking an
   Accumulated-data file/path and closes with the close
