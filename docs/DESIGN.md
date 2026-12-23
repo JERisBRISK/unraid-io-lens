@@ -898,3 +898,9 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   12, and 24 hours, then 3 and 7 days (Jer, 2026-12-23).
   With the feature off, the default remains 60 minutes in
   RAM only; enabling it defaults to 24 hours.
+  Accumulated-data/file-viewer callout: show the retained
+  history pool and exact directory path, total size, segment
+  count, retained span, guaranteed/opportunistic caps, and
+  pressure state beside the existing RAM/flash/log files.
+  Clicking it opens a bounded segment listing/manifest in
+  the viewer rather than dumping raw segment contents.
