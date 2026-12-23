@@ -819,6 +819,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   history requires a cache pool. With a pool, each percentage
   also shows the resulting size in parentheses, formatted as
   MB or GB as appropriate for that pool.
+  Slider UX: stack vertically, guaranteed minimum on top
+  and opportunistic maximum below, exact same width, units,
+  stops, and gradations, so alignment and coupled movement
+  are visually obvious while dragging either thumb.
   Optional later niceness, not retention v1: at the low-water
   mark, offer a separate opt-in to request Mover instead of
   only eating retained history. Verified on Erebor's Unraid
