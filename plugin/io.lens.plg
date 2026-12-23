@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.22k">
+<!ENTITY version "2026.12.22l">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.22k-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22k/io.lens-2026.12.22k-x86_64-1.txz">
-<!ENTITY packageSHA256 "c6b0a6a69cb6ccbc9b3f2ea089d66bcf82e0d4050c8b0b715e4b297bcbde4d8c">
-<!ENTITY packageMD5 "417af52e8fff9d4e2f2c03fa7a501fcf">
+<!ENTITY package "io.lens-2026.12.22l-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22l/io.lens-2026.12.22l-x86_64-1.txz">
+<!ENTITY packageSHA256 "63cff7234ed3399b1a481533cf4c879e951353b500d32f0575c2cbf37d1f2f37">
+<!ENTITY packageMD5 "48a64fd294abe2c791c1dbd445ef67d7">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,7 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.22k
+### 2026.12.22l
 - Dashboard tile, full page (disk strip + sparklines, heaviest
   reads/writes, by-disk groups, processes, SMB open files),
   freeze + click-to-copy, Main tab, opt-in Main tab links.
