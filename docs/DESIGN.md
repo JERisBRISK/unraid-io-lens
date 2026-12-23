@@ -904,3 +904,9 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   pressure state beside the existing RAM/flash/log files.
   Clicking it opens a bounded segment listing/manifest in
   the viewer rather than dumping raw segment contents.
+  Purge retained history button in that callout, one click
+  plus confirmation naming size and retained span. Retained
+  history survives restart unlike the RAM ring. Confirmation
+  states settings remain; purge removes retained segments,
+  RAM history, metadata/fid caches, and rolling estimate
+  statistics, then collection restarts cleanly if enabled.
