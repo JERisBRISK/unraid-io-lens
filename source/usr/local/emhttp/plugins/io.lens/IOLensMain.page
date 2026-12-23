@@ -17,17 +17,19 @@ Tag="io-lens-icon.png"
  * without the key default to enabled. */
 $cfg = @parse_ini_file('/boot/config/plugins/io.lens/io.lens.cfg');
 if ($cfg && ($cfg['main_summary'] ?? 'yes') === 'no') return;
+$iolVersion = trim(@file_get_contents(__DIR__ . '/version.txt') ?: '');
+$iolAssetV = $iolVersion !== '' ? '?v=' . rawurlencode($iolVersion) : '';
 ?>
 <div class="title"><span class="left inline-flex flex-row items-center gap-1"><svg class="iol-icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"> <path d="M106 6 L150 6 L150 32 L106 32 Z"/> <rect x="90" y="32" width="76" height="16" rx="8"/> <path d="M110 48 L146 48 L140 74 L116 74 Z"/> <ellipse cx="128" cy="80" rx="16" ry="5.5"/> <rect x="24" y="128" width="86" height="64" rx="6"/> <path d="M38 128 V110 M38 192 V210 M54 128 V110 M54 192 V210 M70 128 V110 M70 192 V210 M86 128 V110 M86 192 V210 M98 128 V110 M98 192 V210"/> <circle cx="40" cy="144" r="4.5" fill="currentColor" stroke="none"/> <path d="M150 98 A62 62 0 0 1 150 222 Z"/> <path d="M150 141 A19 19 0 0 1 150 179"/> <circle cx="150" cy="160" r="3" fill="currentColor" stroke="none"/> <polygon points="117,223 138,242 196,159" fill="currentColor" stroke="none"/> <circle cx="128" cy="232" r="14"/> <circle cx="128" cy="232" r="4.5" fill="currentColor" stroke="none"/> </svg>I/O Lens</span><span class="right inline-flex flex-row items-center gap-1"></span></div>
-<link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
+<link rel="stylesheet" href="/plugins/io.lens/io-lens.css<?= $iolAssetV ?>">
 <div id="iolens-main-summary">Loading…</div>
 <script>
 window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
   stateUrl: '/plugins/io.lens/state.php',
   configUrl: '/plugins/io.lens/config.php',
   fullPageUrl: '/Settings/IOLens',
-  version: <?= json_encode(trim(@file_get_contents(__DIR__ . '/version.txt') ?: '')) ?>
+  version: <?= json_encode($iolVersion) ?>
 };
 </script>
-<script src="/plugins/io.lens/io-lens.js"></script>
+<script src="/plugins/io.lens/io-lens.js<?= $iolAssetV ?>"></script>
 <script>IOLens.initMainSummary(document.getElementById('iolens-main-summary'));</script>

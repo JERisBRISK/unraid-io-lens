@@ -10,8 +10,12 @@ Tag="io-lens-icon.png"
 global $var;
 $csrf = isset($var['csrf_token']) ? $var['csrf_token'] : '';
 $iolVersion = trim(@file_get_contents(__DIR__ . '/version.txt') ?: '');
+/* Cache-buster: without it the browser keeps serving the previous
+   build's io-lens.js/css after an update (banner version went
+   missing that way in 2026.12.22x). */
+$iolAssetV = $iolVersion !== '' ? '?v=' . rawurlencode($iolVersion) : '';
 ?>
-<link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
+<link rel="stylesheet" href="/plugins/io.lens/io-lens.css<?= $iolAssetV ?>">
 <div id="iolens-app">Loading I/O Lens…</div>
 <script>
 window.IOLENS_CONFIG = {
@@ -22,5 +26,5 @@ window.IOLENS_CONFIG = {
   version: <?= json_encode($iolVersion) ?>
 };
 </script>
-<script src="/plugins/io.lens/io-lens.js"></script>
+<script src="/plugins/io.lens/io-lens.js<?= $iolAssetV ?>"></script>
 <script>IOLens.initFull(document.getElementById('iolens-app'));</script>

@@ -16,6 +16,8 @@ Tag="io-lens-icon.png"
    tr:gt(0), persisting state in dashboard_settings.json. The live
    summary sits in the native subtitle position so the folded tile
    (header only, like USERS/TAILSCALE) still reports activity. */
+$iolVersion = trim(@file_get_contents(__DIR__ . '/version.txt') ?: '');
+$iolAssetV = $iolVersion !== '' ? '?v=' . rawurlencode($iolVersion) : '';
 $mytiles['io.lens']['column1'] = <<<EOT
 <tbody title="I/O Lens">
 <tr><td>
@@ -40,16 +42,16 @@ $mytiles['io.lens']['column1'] = <<<EOT
 </tbody>
 EOT;
 ?>
-<link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
+<link rel="stylesheet" href="/plugins/io.lens/io-lens.css<?= $iolAssetV ?>">
 <script>
 window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
   stateUrl: '/plugins/io.lens/state.php',
   configUrl: '/plugins/io.lens/config.php',
   fullPageUrl: '/Settings/IOLens',
-  version: <?= json_encode(trim(@file_get_contents(__DIR__ . '/version.txt') ?: '')) ?>
+  version: <?= json_encode($iolVersion) ?>
 };
 </script>
-<script src="/plugins/io.lens/io-lens.js"></script>
+<script src="/plugins/io.lens/io-lens.js<?= $iolAssetV ?>"></script>
 <script>
 /* The $mytiles tbody above is NOT in the document yet: DashStats
    echoes it via customTiles() when it renders the dashboard columns,

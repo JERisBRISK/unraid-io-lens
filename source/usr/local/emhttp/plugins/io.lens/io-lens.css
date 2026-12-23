@@ -309,7 +309,11 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens .iol-setting-data { align-items: start; }
 .iolens .iol-setting-data .iol-setting-label { padding-top: 1px; }
 
-.iolens .iol-version, div.title .iol-version { opacity: .65; font-size: 12px; font-variant-numeric: tabular-nums; }
+.iolens .iol-version { opacity: .75; font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Banner version (2026.12.22y): far-right 12px at 65% was easy
+   to miss entirely; modest bump so it reads at a glance. */
+div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
+  font-variant-numeric: tabular-nums; }
 .iolens .iol-tile-version { margin-left: 8px; }
 
 /* Settings two columns + file viewer (2026.12.22x, Jer): rows

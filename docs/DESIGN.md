@@ -601,3 +601,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   only, so a hostile filename cannot inject markup (harness
   regression: `<img onerror>` / `<script>` filename strings
   stay inert text).
+
+- Asset cache-busting + banner version legibility
+  (2026.12.22y): after the x update Jer still saw no version
+  in the banner — the browser was running the previous
+  build's cached io-lens.js, because pages loaded
+  io-lens.js/css with no cache-buster. All three pages that
+  load external assets (full, dashboard, Main; Buttons is
+  inline-only) now append `?v=<version.txt>` to both URLs,
+  so every build fetches fresh JS/CSS. Banner version bumped
+  from 12px/65% opacity (easy to miss at the far right) to
+  13px/90%/600 weight; tile/Main footer version stays small.

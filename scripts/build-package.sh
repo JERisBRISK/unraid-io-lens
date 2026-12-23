@@ -96,6 +96,10 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Asset cache-busting: pages load io-lens.js/css with
+  ?v=<version>, so an update cannot leave the browser running
+  the previous build's JS/CSS. Banner version made more
+  legible (13px, 90% opacity).
 - Dashboard tile, full page (disk strip + sparklines, heaviest
   reads/writes, by-disk groups, processes, SMB open files),
   freeze + click-to-copy, Main tab, opt-in Main tab links.
