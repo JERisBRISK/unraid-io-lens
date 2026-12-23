@@ -1,4 +1,4 @@
-# Release workflow (PROPOSED process — see docs/PUBLISHING.md).
+# Release workflow (see docs/PUBLISHING.md).
 #
 # Trigger: pushing a version tag, e.g. v2026.12.23 or v2026.12.23a.
 # It builds the package exactly the way a local build does
@@ -34,6 +34,7 @@ jobs:
       # build-package.sh defaults to a local Go path, then PATH;
       # pin it to the setup-go toolchain explicitly.
       GO: go
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Validate tag format
         run: |
@@ -98,6 +99,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
+          # The build left a regenerated .plg unstaged in the tree
+          # (already stashed in $RUNNER_TEMP); discard it so the
+          # checkout cannot fail on local modifications if main
+          # advanced past the tag.
+          git checkout -- plugin/io.lens.plg
           git checkout -B main origin/main
           cp "$RUNNER_TEMP/io.lens.plg" plugin/io.lens.plg
           if git diff --quiet -- plugin/io.lens.plg; then
