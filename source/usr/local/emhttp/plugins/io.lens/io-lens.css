@@ -73,6 +73,11 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
   z-index: 1; }
 .iolens .iol-graph-toggle .iol-graph-metric:focus-visible {
   outline: 2px solid var(--iol-accent); outline-offset: 1px; z-index: 2; }
+.iolens .iol-graph-type { margin-left: auto; background: none;
+  color: inherit; border: 1px solid var(--iol-border);
+  border-radius: 4px; padding: 3px 6px; font-size: 12px;
+  max-width: 100%; }
+.iolens .iol-graph-type + .iol-graph-toggle { margin-left: 0; }
 .iolens .iol-graph-legend { font-size: 11px; margin: 6px 0 2px;
   display: flex; gap: 4px 16px; flex-wrap: wrap; }
 .iolens .iol-graph-box { position: relative; }

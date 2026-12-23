@@ -122,7 +122,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                      viewer_open: 'yes', viewer_file: 'state',
                      color_preset: 'classic', custom_presets: [],
                      table_sorts: '',
-                     color_read: '#4caf7d', color_write: '#e8a33d',
+                     color_read: '#4caf7d', color_write: '#e8a33d', graph_type: 'lines',
                      update_in_progress: false,
                      data_files: { config_bytes: 187, log_bytes: 4210,
                                    pid: 12345 } };
@@ -142,6 +142,18 @@ document.getElementById('preview-fold').addEventListener('click', function () {
   if (new URLSearchParams(location.search).get('viewerclosed') === '1') {
     previewCfg.viewer_open = 'no';
     previewCfg.viewer_file = 'log';
+  }
+  /* ?preset=colorblind|mono (2026.12.23u): graph per-disk
+     color variants under those presets. */
+  var presetHook = new URLSearchParams(location.search).get('preset');
+  if (presetHook === 'colorblind') {
+    previewCfg.color_preset = 'colorblind';
+    previewCfg.color_read = '#56b4e9';
+    previewCfg.color_write = '#e69f00';
+  } else if (presetHook === 'mono') {
+    previewCfg.color_preset = 'mono';
+    previewCfg.color_read = '#e8e8e8';
+    previewCfg.color_write = '#8a8a8a';
   }
   if (new URLSearchParams(location.search).get('savedpreset') === '1') {
     previewCfg.custom_presets = [{ name: 'Night Owl',
@@ -170,6 +182,8 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     if (!actionShots) {
       previewCfg.table_sorts =
         localStorage.getItem('iolens.preview.table_sorts') || '';
+      previewCfg.graph_type =
+        localStorage.getItem('iolens.preview.graph_type') || 'lines';
     }
   } catch (e) { /* storage unavailable */ }
   window.__previewPosts = [];
@@ -338,6 +352,10 @@ document.getElementById('preview-fold').addEventListener('click', function () {
             JSON.stringify({ ok: false, error: 'cfg_write_failed' }),
             { status: 500,
               headers: { 'Content-Type': 'application/json' } }));
+        }
+        if (params.has('graph_type')) {
+          try { localStorage.setItem('iolens.preview.graph_type',
+            params.get('graph_type')); } catch (e) {}
         }
         if (params.has('custom_presets')) {
           try {

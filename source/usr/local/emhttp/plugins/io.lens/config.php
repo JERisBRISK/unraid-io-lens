@@ -337,6 +337,10 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
     $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
     $cfg['table_sorts'] =
         iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
+    // Disk graph type (2026.12.23u): whitelist, default lines.
+    $cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
+        ['lines', 'smooth', 'bars', 'area'], true)
+        ? $cfg['graph_type'] : 'lines';
     return iolens_normalize_colors($cfg);
 }
 
@@ -537,6 +541,16 @@ if (isset($_POST['table_sorts'])) {
     }
     $cfg['table_sorts'] = $sorts;
 }
+if (isset($_POST['graph_type'])) {
+    if (!is_string($_POST['graph_type'])
+        || !in_array($_POST['graph_type'],
+            ['lines', 'smooth', 'bars', 'area'], true)) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'bad_graph_type']);
+        exit;
+    }
+    $cfg['graph_type'] = $_POST['graph_type'];
+}
 if (isset($_POST['interval'])) {
     $n = intval($_POST['interval']);
     if (!in_array($n, IOLENS_INTERVALS, true)
@@ -613,13 +627,16 @@ $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
 $cfg['table_sorts'] =
     iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
+$cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
+    ['lines', 'smooth', 'bars', 'area'], true)
+    ? $cfg['graph_type'] : 'lines';
 $cfg = iolens_normalize_colors($cfg);
 $out = "# I/O Lens configuration. Written by config.php on change.\n";
 foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'viewer_wrap', 'viewer_autorefresh', 'viewer_open',
           'viewer_file',
           'color_preset', 'color_read', 'color_write',
-          'custom_presets_b64', 'table_sorts'] as $k) {
+          'custom_presets_b64', 'table_sorts', 'graph_type'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';

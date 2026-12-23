@@ -98,6 +98,21 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Disk graph colors: multi-disk lines were gray-mixed variants
+  and hard to tell apart. Each further selected disk now
+  hue-rotates both theme colors by a complementary offset
+  (180/90/270/45 degrees, saturation/lightness preserved);
+  the first disk keeps your exact colors. Colorblind-safe
+  keeps its blue/orange families (small nudges + lightness
+  steps) and Monochrome steps lightness. Legend swatches
+  match the lines exactly.
+- Disk graph types: a selector beside IOPS/MB/s offers Lines
+  (jagged), Lines (smoothed, monotone cubic so it never dips
+  below zero), Stacked bars (read/write stacks side by side,
+  binned for a full history ring) and Stacked area. Stacks
+  are per direction across the selected disks; hover and
+  Combined stats unchanged. The choice persists in flash
+  config (graph_type, validated server-side).
 - Pause now freezes one shared snapshot: pausing captures the
   snapshot on screen into browser storage, and the full page,
   dashboard tile, and Main summary all render that same frozen

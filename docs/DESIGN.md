@@ -681,3 +681,17 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   (gray-mixed, lower-opacity) variants of the theme colors,
   named in the legend; hover files span selected disks; stats
   avg/peak are of the combined simultaneous series.
+
+- Graph colors + types (2026.12.23u, Jer): gray-mixed
+  attenuation was too hard to tell apart, so each further
+  selected disk hue-rotates both base colors by a complementary
+  offset (180/90/270/45... degrees, saturation/lightness
+  preserved; first disk keeps the exact user colors).
+  Colorblind-safe keeps blue/orange families with small hue
+  nudges + lightness steps; near-gray bases step lightness.
+  Legend/lines/hover dots share the variant function. Graph
+  type selector beside IOPS/MB/s: Lines (jagged), Lines
+  (smoothed, monotone cubic, never below zero), Stacked bars
+  (read/write stacks side by side, binned to 140 groups),
+  Stacked area (per-direction stacks). Persisted to flash
+  config `graph_type`, whitelist-validated in config.php.

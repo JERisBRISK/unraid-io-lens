@@ -159,7 +159,8 @@
     mono:       { label: 'Monochrome (light / gray)', read: '#e8e8e8', write: '#8a8a8a' },
     custom:     { label: 'Custom',                    read: null,      write: null }
   };
-  var colors = { read: PRESETS.classic.read, write: PRESETS.classic.write };
+  var colors = { read: PRESETS.classic.read, write: PRESETS.classic.write,
+                 preset: 'classic' };
   function validHex(v) {
     return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)
       ? v.toLowerCase() : null;
@@ -186,6 +187,7 @@
           (builtin.read || PRESETS.classic.read);
         var write = validHex(cfg.color_write) ||
           (builtin.write || PRESETS.classic.write);
+        colors.preset = preset;
         applyColors(root, read, write);
         if (cb) cb(cfg, preset, read, write);
       })
@@ -1312,7 +1314,7 @@
       'Measured — /proc/diskstats deltas. Click a card to graph it; ' +
       'ctrl/cmd+click toggles disks, shift+click selects a range. ' +
       'Read / write over the daemon history ring (Settings colors, ' +
-      'attenuated per additional disk).',
+      'hue-shifted per additional disk so lines stay distinct).',
       'iol-disks', ICONS.disks);
     var readsHolder = section('Heaviest reads',
       'Attributed — fanotify/smbstatus join; the heaviest files by ' +
@@ -2318,6 +2320,7 @@
     });
     presetSel.addEventListener('change', function () {
       var p = PRESETS[presetSel.value] || selectedSavedPreset();
+      colors.preset = presetSel.value;
       if (p && p.read) {
         applyColors(root, p.read, p.write);
         syncColorFields(colors.read, colors.write);
@@ -2335,6 +2338,7 @@
                     which === 'write' ? hex : colors.write);
         f.picker.value = hex; f.hex.value = hex;
         presetSel.value = 'custom';
+        colors.preset = 'custom';
         paintDeletePreset();
         if (lastSnap && !isPaused()) render(lastSnap);
       }
@@ -2373,6 +2377,11 @@
         viewerPrefsLoaded = true;
         if (viewerOpen) loadViewerFile();
         applyPersistedTableSorts(cfg.table_sorts);
+        if (GRAPH_TYPES.some(function (pair) {
+              return pair[0] === cfg.graph_type; })) {
+          graphType = cfg.graph_type;
+          graphTypeSel.value = graphType;
+        }
         configuredInterval = nearestCollectStep(
           parseInt(cfg.interval, 10) || 2);
         collectSlider.disabled = false;
@@ -2463,8 +2472,43 @@
       metricBtns[m] = b;
       graphToggle.appendChild(b);
     });
+    /* Graph type (2026.12.23u, Jer): jagged lines, smoothed
+       lines, stacked bars, stacked area. Persisted to flash
+       config graph_type (validated server-side), restored on
+       load like table sorts. */
+    var GRAPH_TYPES = [
+      ['lines', 'Lines (jagged)'],
+      ['smooth', 'Lines (smoothed)'],
+      ['bars', 'Stacked bars'],
+      ['area', 'Stacked area']
+    ];
+    var graphType = 'lines';
+    var graphTypeSel = el('select', 'iol-graph-type');
+    graphTypeSel.title = 'Graph type';
+    graphTypeSel.setAttribute('aria-label', 'Graph type');
+    GRAPH_TYPES.forEach(function (pair) {
+      var o = el('option', '', pair[1]);
+      o.value = pair[0];
+      graphTypeSel.appendChild(o);
+    });
+    graphTypeSel.value = graphType;
+    graphTypeSel.addEventListener('change', function () {
+      var prev = graphType;
+      graphType = graphTypeSel.value;
+      if (lastSnap) renderDiskGraph(lastSnap);
+      saveConfig(root, { graph_type: graphType },
+        function (ok, err) {
+          if (!ok) {
+            graphType = prev;
+            graphTypeSel.value = prev;
+            if (lastSnap) renderDiskGraph(lastSnap);
+            toast(root, 'Graph type save failed: ' + err, 4000);
+          }
+        });
+    });
     graphHead.appendChild(graphTitle);
     graphHead.appendChild(graphRange);
+    graphHead.appendChild(graphTypeSel);
     graphHead.appendChild(graphToggle);
     var graphLegend = el('div', 'iol-graph-legend');
     var graphBox = el('div', 'iol-graph-box');
@@ -2522,21 +2566,76 @@
           selectedDisks.length + ' disks)';
       return selectedDisks.join(' + ');
     }
-    /* Attenuated theme variants per selected disk: each further
-       disk mixes its read/write color toward neutral gray and
-       drops opacity, so lines stay in-theme but distinguishable.
-       The legend swatches carry the same attenuated colors. */
-    function attenuate(hex, i) {
+    /* Per-disk theme variants (2026.12.23u, Jer: gray-mixed
+       attenuation was too hard to tell apart). The first disk
+       keeps the user's exact read/write colors. Each further
+       disk hue-rotates BOTH base colors by the same offset from
+       a complementary spread (180, 90, 270, 45, ... degrees),
+       preserving saturation and lightness, so the read/write
+       relationship survives while disks land in clearly
+       different hue families. Colorblind-safe keeps its blue /
+       orange families (small hue nudges + lightness steps);
+       near-gray bases (Monochrome, gray customs) step lightness
+       instead, since hue rotation is invisible there. Legend
+       swatches, lines, and hover dots share this function. */
+    function diskColor(hex, i) {
       if (!i) return { color: hex, opacity: 1 };
       var m = /^#([0-9a-f]{6})$/i.exec(hex || '');
-      if (!m) return { color: hex, opacity: Math.max(0.35, 1 - i * 0.16) };
+      if (!m) return { color: hex, opacity: 1 };
       var n = parseInt(m[1], 16);
-      var f = Math.min(0.68, i * 0.2);
-      function mix(c) { return Math.round(c + (128 - c) * f); }
-      var r = mix((n >> 16) & 255), g = mix((n >> 8) & 255),
-          b = mix(n & 255);
-      return { color: 'rgb(' + r + ',' + g + ',' + b + ')',
-               opacity: Math.max(0.4, 1 - i * 0.13) };
+      var r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255,
+          b = (n & 255) / 255;
+      var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      var l = (mx + mn) / 2, d = mx - mn;
+      var sat = d === 0 ? 0
+        : d / (1 - Math.abs(2 * l - 1) || 1);
+      var hue = 0;
+      if (d) {
+        if (mx === r) hue = 60 * (((g - b) / d) % 6);
+        else if (mx === g) hue = 60 * ((b - r) / d + 2);
+        else hue = 60 * ((r - g) / d + 4);
+      }
+      if (hue < 0) hue += 360;
+      /* Lightness steps walk away from the nearest edge so
+         near-white / near-black bases never clamp into
+         duplicates (Monochrome read is 91% light). */
+      function steppedLight(scale) {
+        var steps = l > 0.72
+          ? [0, -0.15, -0.3, -0.45, -0.58, -0.68, -0.76]
+          : l < 0.28
+            ? [0, 0.15, 0.3, 0.45, 0.58, 0.68, 0.76]
+            : [0, -0.16, 0.13, -0.3, 0.25, -0.42, 0.36];
+        var dl = i < steps.length ? steps[i]
+          : steps[steps.length - 1] +
+            (i - steps.length + 1) * (l > 0.5 ? -0.06 : 0.06);
+        return Math.min(0.92, Math.max(0.12,
+          l + dl * (scale || 1)));
+      }
+      if (sat < 0.12) {
+        return { color: 'hsl(' + Math.round(hue) + ' ' +
+                   Math.round(sat * 100) + '% ' +
+                   Math.round(steppedLight() * 100) + '%)',
+                 opacity: 1 };
+      }
+      if (colors.preset === 'colorblind') {
+        var nudges = [0, -14, 14, -26, 26, -36, 36];
+        var nh = hue + (i < nudges.length ? nudges[i]
+          : (i % 2 ? -14 : 14));
+        return { color: 'hsl(' + Math.round((nh + 360) % 360) +
+                   ' ' + Math.round(Math.max(sat, 0.55) * 100) +
+                   '% ' + Math.round(Math.min(0.52, steppedLight(0.4)) * 100) + '%)',
+                 opacity: 1 };
+      }
+      var offsets = [0, 180, 90, 270, 45, 225, 135, 315,
+                     22.5, 202.5, 112.5, 292.5];
+      var off = i < offsets.length ? offsets[i]
+        : (i * 137.508) % 360;
+      var nl = Math.min(0.7, Math.max(0.4, l));
+      return { color: 'hsl(' +
+                 Math.round((hue + off) % 360) + ' ' +
+                 Math.round(Math.max(sat, 0.5) * 100) + '% ' +
+                 Math.round(nl * 100) + '%)',
+               opacity: 1 };
     }
     var graphMetric = 'iops';
     try {
@@ -2657,7 +2756,7 @@
       selectedDisks.forEach(function (disk, di) {
         [['\u2191', colors.read], ['\u2193', colors.write]]
           .forEach(function (pair) {
-            var att = attenuate(pair[1], di);
+            var att = diskColor(pair[1], di);
             var label = selectedDisks.length > 1
               ? disk + ' ' + pair[0] + ' ' +
                 (pair[0] === '\u2191' ? 'Read' : 'Write')
@@ -2676,7 +2775,7 @@
       });
       /* Aggregate across selected disks: r/w are the simultaneous
          sums (so avg and peak are of the combined series), while
-         per-disk series are kept for the attenuated lines. */
+         per-disk series are kept for the hue-shifted lines. */
       var pts = hist.map(function (h) {
         var src = graphMetric === 'iops' ? h.iops : h.disks;
         var pt = { t: new Date(h.time).getTime(), r: 0, w: 0,
@@ -2753,18 +2852,139 @@
       }
       function xOf(p) { return L + (p.t - t0) / (t1 - t0) * iw; }
       function yOf(v) { return T + ih - (v / yMax) * ih; }
-      if (pts.length >= 2) {
+      /* Series rendering by graph type. Stacked types stack the
+         selected disks separately per direction (read stack and
+         write stack), so direction stays readable and the stack
+         top is the combined total the stats/hover report.
+         Smoothed lines use monotone cubic interpolation
+         (Fritsch-Carlson): the curve stays between neighbouring
+         values, so it never overshoots below zero. */
+      function smoothPath(xy) {
+        var n = xy.length;
+        if (n < 3) return 'M' + xy.map(function (q) {
+          return q[0].toFixed(1) + ' ' + q[1].toFixed(1);
+        }).join(' L');
+        var dx = [], slope = [], m = [];
+        for (var i = 0; i < n - 1; i++) {
+          dx[i] = xy[i + 1][0] - xy[i][0] || 1;
+          slope[i] = (xy[i + 1][1] - xy[i][1]) / dx[i];
+        }
+        m[0] = slope[0]; m[n - 1] = slope[n - 2];
+        for (var j = 1; j < n - 1; j++)
+          m[j] = slope[j - 1] * slope[j] <= 0 ? 0
+            : (slope[j - 1] + slope[j]) / 2;
+        for (var k = 0; k < n - 1; k++) {
+          if (slope[k] === 0) { m[k] = 0; m[k + 1] = 0; continue; }
+          var a = m[k] / slope[k], b = m[k + 1] / slope[k];
+          var h = Math.hypot(a, b);
+          if (h > 3) { m[k] = 3 * a / h * slope[k];
+                       m[k + 1] = 3 * b / h * slope[k]; }
+        }
+        var d = 'M' + xy[0][0].toFixed(1) + ' ' +
+          xy[0][1].toFixed(1);
+        for (var q = 0; q < n - 1; q++) {
+          var c1x = xy[q][0] + dx[q] / 3;
+          var c1y = xy[q][1] + m[q] * dx[q] / 3;
+          var c2x = xy[q + 1][0] - dx[q] / 3;
+          var c2y = xy[q + 1][1] - m[q + 1] * dx[q] / 3;
+          var base = T + ih;
+          d += ' C' + c1x.toFixed(1) + ' ' +
+            Math.min(base, c1y).toFixed(1) + ', ' +
+            c2x.toFixed(1) + ' ' +
+            Math.min(base, c2y).toFixed(1) + ', ' +
+            xy[q + 1][0].toFixed(1) + ' ' +
+            xy[q + 1][1].toFixed(1);
+        }
+        return d;
+      }
+      function cumOf(p, disk, dir) {
+        var sum = 0;
+        for (var i = 0; i < selectedDisks.length; i++) {
+          sum += p.per[selectedDisks[i]][dir];
+          if (selectedDisks[i] === disk) break;
+        }
+        return sum;
+      }
+      if (pts.length >= 2 && graphType === 'bars') {
+        /* Bin to at most 140 bar groups (mean per disk/dir) so
+           a full 1800-point ring stays legible and light. */
+        var bins = Math.min(140, pts.length);
+        var per = pts.length / bins;
+        var slot = iw / bins;
+        var barW = Math.max(1, slot * 0.42);
+        for (var bi = 0; bi < bins; bi++) {
+          var from = Math.floor(bi * per);
+          var to = Math.max(from + 1, Math.floor((bi + 1) * per));
+          var slice = pts.slice(from, to);
+          [['r', colors.read, 0], ['w', colors.write, 1]]
+            .forEach(function (s) {
+              var cum = 0;
+              selectedDisks.forEach(function (disk, di) {
+                var v = slice.reduce(function (acc, p) {
+                  return acc + p.per[disk][s[0]];
+                }, 0) / slice.length;
+                if (v > 0) {
+                  var att = diskColor(s[1], di);
+                  svgEl('rect', {
+                    x: (L + bi * slot + s[2] * slot / 2 +
+                        slot * 0.04).toFixed(1),
+                    y: yOf(cum + v).toFixed(1),
+                    width: barW.toFixed(1),
+                    height: Math.max(0.6,
+                      yOf(cum) - yOf(cum + v)).toFixed(1),
+                    fill: att.color, 'fill-opacity': 0.85,
+                    'data-disk': disk, 'data-dir': s[0],
+                    'class': 'iol-graph-bar' });
+                }
+                cum += v;
+              });
+            });
+        }
+      } else if (pts.length >= 2 && graphType === 'area') {
+        [['r', colors.read], ['w', colors.write]].forEach(function (s) {
+          selectedDisks.forEach(function (disk, di) {
+            var att = diskColor(s[1], di);
+            var top = pts.map(function (p) {
+              return xOf(p).toFixed(1) + ',' +
+                yOf(cumOf(p, disk, s[0])).toFixed(1);
+            });
+            var bottom = pts.slice().reverse().map(function (p) {
+              return xOf(p).toFixed(1) + ',' +
+                yOf(cumOf(p, disk, s[0]) -
+                    p.per[disk][s[0]]).toFixed(1);
+            });
+            svgEl('polygon', { fill: att.color,
+              'fill-opacity': 0.45, stroke: att.color,
+              'stroke-width': 1,
+              'data-disk': disk, 'data-dir': s[0],
+              'class': 'iol-graph-area',
+              points: top.concat(bottom).join(' ') });
+          });
+        });
+      } else if (pts.length >= 2) {
         selectedDisks.forEach(function (disk, di) {
           [['r', colors.read], ['w', colors.write]].forEach(function (s) {
-            var att = attenuate(s[1], di);
-            svgEl('polyline', { fill: 'none', stroke: att.color,
-              'stroke-opacity': att.opacity,
-              'stroke-width': di === 0 ? 1.8 : 1.5,
-              'data-disk': disk, 'data-dir': s[0],
-              points: pts.map(function (p) {
-                return xOf(p).toFixed(1) + ',' +
-                  yOf(p.per[disk][s[0]]).toFixed(1);
-              }).join(' ') });
+            var att = diskColor(s[1], di);
+            if (graphType === 'smooth') {
+              svgEl('path', { fill: 'none', stroke: att.color,
+                'stroke-opacity': att.opacity,
+                'stroke-width': di === 0 ? 1.8 : 1.5,
+                'data-disk': disk, 'data-dir': s[0],
+                'class': 'iol-graph-line',
+                d: smoothPath(pts.map(function (p) {
+                  return [xOf(p), yOf(p.per[disk][s[0]])];
+                })) });
+            } else {
+              svgEl('polyline', { fill: 'none', stroke: att.color,
+                'stroke-opacity': att.opacity,
+                'stroke-width': di === 0 ? 1.8 : 1.5,
+                'data-disk': disk, 'data-dir': s[0],
+                'class': 'iol-graph-line',
+                points: pts.map(function (p) {
+                  return xOf(p).toFixed(1) + ',' +
+                    yOf(p.per[disk][s[0]]).toFixed(1);
+                }).join(' ') });
+            }
           });
         });
       }
@@ -2774,7 +2994,7 @@
       var hoverDots = [];
       selectedDisks.forEach(function (disk, di) {
         [['r', colors.read], ['w', colors.write]].forEach(function (s) {
-          var att = attenuate(s[1], di);
+          var att = diskColor(s[1], di);
           hoverDots.push({ disk: disk, dir: s[0],
             node: svgEl('circle', { r: 3.5, fill: att.color,
               'fill-opacity': att.opacity, visibility: 'hidden' }) });
@@ -2796,7 +3016,10 @@
         hoverLine.setAttribute('visibility', 'visible');
         hoverDots.forEach(function (hd) {
           hd.node.setAttribute('cx', bx);
-          hd.node.setAttribute('cy', yOf(best.per[hd.disk][hd.dir]));
+          hd.node.setAttribute('cy', yOf(
+            (graphType === 'bars' || graphType === 'area')
+              ? cumOf(best, hd.disk, hd.dir)
+              : best.per[hd.disk][hd.dir]));
           hd.node.setAttribute('visibility', 'visible');
         });
         graphTip.textContent = fmtTime(new Date(best.t)) +
