@@ -178,3 +178,7 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile.iol-paused .iol-tile-idle { font-style: italic; }
 .iolens .iol-meta-type { font-variant: small-caps; letter-spacing: .04em;
   white-space: nowrap; opacity: .9; }
+.iolens .iol-daemon-banner { padding: 8px 10px; margin: 8px 0;
+  border: 1px solid #e03131; border-radius: 4px; font-weight: 600; }
+.iolens .iol-daemon-status { font-variant-numeric: tabular-nums; }
+.iolens-tile .iol-tile-error { opacity: .95; font-weight: 600; }

@@ -521,6 +521,90 @@
 
     var banner = el('div', 'iol-paused-banner');
     root.appendChild(banner);
+    /* Daemon-down banner: shown when the state endpoint errors
+       (503 daemon_not_running, timeout, or network), cleared on the
+       next good snapshot. Start button posts action=start_daemon. */
+    var daemonBanner = el('div', 'iol-daemon-banner');
+    daemonBanner.style.display = 'none';
+    var daemonBannerText = el('span');
+    var startBtn = el('button', 'iol-start-btn', 'Start daemon');
+    startBtn.type = 'button';
+    startBtn.title = 'Start the I/O Lens daemon via its rc script.';
+    daemonBanner.appendChild(daemonBannerText);
+    daemonBanner.appendChild(document.createTextNode(' '));
+    daemonBanner.appendChild(startBtn);
+    root.appendChild(daemonBanner);
+    var daemonState = 'unknown'; // unknown | running | stopped
+    var daemonDetail = '';
+    var statusValue = null, statusStartBtn = null, statusRestartBtn = null;
+    function paintDaemonState() {
+      var stopped = daemonState === 'stopped';
+      daemonBanner.style.display = stopped ? '' : 'none';
+      if (stopped) {
+        daemonBannerText.textContent = '⚠️ I/O Lens daemon is ' +
+          'stopped' + (daemonDetail ? ' (' + daemonDetail + ')' : '') +
+          '. Start it here, or check Settings below.';
+      }
+      if (statusValue) {
+        statusValue.textContent = daemonState === 'running'
+          ? '● Running'
+          : stopped ? '⚠️ Stopped' +
+              (daemonDetail ? ' (' + daemonDetail + ')' : '')
+          : '… Checking';
+        statusValue.classList.toggle('iol-warn', stopped);
+      }
+      if (statusStartBtn) statusStartBtn.disabled = !stopped;
+      if (statusRestartBtn) {
+        statusRestartBtn.disabled = daemonState !== 'running';
+      }
+    }
+    function setDaemonState(state, detail) {
+      daemonState = state;
+      daemonDetail = detail || '';
+      paintDaemonState();
+    }
+    function waitForSnapshot(done) {
+      var tries = 0;
+      (function check() {
+        fetch(STATE_URL, { cache: 'no-store' })
+          .then(function (r) { return r.json().then(function (j) {
+            return { ok: r.ok, body: j }; }); })
+          .then(function (res) {
+            if (res.ok && res.body && !res.body.error) {
+              setDaemonState('running');
+              if (!isPaused() || !lastSnap) render(res.body);
+              done(true);
+              return;
+            }
+            throw new Error('not yet');
+          })
+          .catch(function () {
+            if (++tries < 20) { setTimeout(check, 1000); return; }
+            done(false);
+          });
+      })();
+    }
+    function daemonAction(action, verb) {
+      [startBtn, statusStartBtn, statusRestartBtn].forEach(function (b) {
+        if (b) b.disabled = true;
+      });
+      saveConfig(root, { action: action }, function (ok, err) {
+        if (!ok) {
+          paintDaemonState();
+          toast(root, verb + ' failed: ' + err, 4000);
+          return;
+        }
+        toast(root, 'Daemon ' + verb.toLowerCase() + 'ing…');
+        waitForSnapshot(function (seen) {
+          paintDaemonState();
+          toast(root, seen ? 'Daemon running'
+            : verb + ' sent; snapshot not seen yet', seen ? 2500 : 4000);
+        });
+      });
+    }
+    startBtn.addEventListener('click', function () {
+      daemonAction('start_daemon', 'Start');
+    });
 
     function section(title, prov, id) {
       var h = el('h3', '', title);
@@ -699,6 +783,25 @@
     mainLinksControl.appendChild(mainLinksBox);
     mainLinksLabel.appendChild(mainLinksControl);
     setForm.appendChild(mainLinksLabel);
+    var statusControl = settingRow('Daemon status',
+      'Whether the I/O Lens daemon is producing snapshots. ' +
+      'Start/Restart run the daemon rc script via config.php ' +
+      '(CSRF-gated, fixed command).');
+    statusValue = el('span', 'iol-daemon-status', '… Checking');
+    statusStartBtn = el('button', 'iol-start-btn', 'Start daemon');
+    statusStartBtn.type = 'button';
+    statusRestartBtn = el('button', 'iol-restart-btn', 'Restart daemon');
+    statusRestartBtn.type = 'button';
+    statusControl.appendChild(statusValue);
+    statusControl.appendChild(statusStartBtn);
+    statusControl.appendChild(statusRestartBtn);
+    statusStartBtn.addEventListener('click', function () {
+      daemonAction('start_daemon', 'Start');
+    });
+    statusRestartBtn.addEventListener('click', function () {
+      daemonAction('restart_daemon', 'Restart');
+    });
+    paintDaemonState();
     /* Daemon collection interval: the daemon's measurement window,
        NOT view repaint. Persisted in config `interval`; the running
        daemon only picks it up on restart, so a mismatch between the
@@ -1042,6 +1145,7 @@
     var hashScrolled = false;
     function render(snap) {
       lastSnap = snap;
+      if (daemonState !== 'running') setDaemonState('running');
       if (snap.window_sec) {
         runningWindow = +snap.window_sec;
         updateRestartNotice();
@@ -1114,8 +1218,12 @@
       },
       function (err) {
         if (isPaused() && lastSnap) return;
-        status.textContent = 'Daemon not running / waiting for first ' +
-          'snapshot' + (err && err.detail ? ' (' + err.detail + ')' : '') + '…';
+        var detail = err && err.error === 'daemon_not_running'
+          ? 'no snapshot file'
+          : (err && err.detail) || (err && err.error) || '';
+        setDaemonState('stopped', detail);
+        status.textContent = '⚠️ Daemon not running / waiting for ' +
+          'first snapshot' + (detail ? ' (' + detail + ')' : '') + '…';
         status.classList.add('iol-warn');
       }, refreshSec * 1000);
   }
@@ -1154,11 +1262,24 @@
     foot.appendChild(nav);
     var idleLine = el('div', 'iol-tile-idle');
     idleLine.style.display = 'none';
+    var idleText = el('span');
+    idleLine.appendChild(idleText);
+    /* Collapsed daemon-down line, same footprint as idle: warning,
+       short reason, Settings link. No empty LED/file box. */
+    var errorLine = el('div', 'iol-tile-idle iol-tile-error');
+    errorLine.style.display = 'none';
+    var errorText = el('span');
+    var errorLink = el('a', '', 'Settings');
+    errorLink.href = FULL_URL + '#iol-settings';
+    errorLine.appendChild(errorText);
+    errorLine.appendChild(document.createTextNode(' · '));
+    errorLine.appendChild(errorLink);
     root.appendChild(totalLine);
     root.appendChild(leds);
     root.appendChild(filesTable);
     root.appendChild(foot);
     root.appendChild(idleLine);
+    root.appendChild(errorLine);
     loadConfig(root, null);
     /* Shared view refresh (localStorage, set on the full page):
        governs this tile / Main summary too. Watch it once a second
@@ -1166,7 +1287,7 @@
        the poller interval is updated in place. Paused state is
        shown in the summary/total/idle lines, never a dead tile. */
     var refreshSec = storedRefreshSec();
-    var summaryBase = '', totalBase = '', idleBase = '';
+    var summaryBase = '', totalBase = '', idleBase = '', errorBase = '';
     var totalError = false;
     var tilePoller = null;
     function paintPaused() {
@@ -1181,7 +1302,8 @@
         totalLine.textContent = totalBase + (paused ? suffix
           : (totalError ? ' — retrying…' : ''));
       }
-      if (idleBase) idleLine.textContent = idleBase + suffix;
+      if (idleBase) idleText.textContent = idleBase + suffix;
+      if (errorBase) errorText.textContent = errorBase + suffix;
     }
     setInterval(function () {
       var sec = storedRefreshSec();
@@ -1318,7 +1440,17 @@
       filesTable.style.display = idle ? 'none' : '';
       totalLine.style.display = idle ? 'none' : '';
       idleLine.style.display = idle ? '' : 'none';
+      errorLine.style.display = 'none';
       if (idle) { idleBase = quietText(); paintPaused(); }
+    }
+    function setError(text) {
+      leds.style.display = 'none';
+      filesTable.style.display = 'none';
+      totalLine.style.display = 'none';
+      idleLine.style.display = 'none';
+      errorLine.style.display = '';
+      errorBase = text;
+      paintPaused();
     }
     tilePoller = poller(function (snap) {
       var disks = arr(snap.disks);
@@ -1347,6 +1479,7 @@
         renderDisks(snap, total);
       }
       totalError = false;
+      errorBase = '';
       totalBase = fmtMBs(total) + ' MB/s total · % = share ' +
         'of current I/O';
       summaryBase = idleMode ? quietText()
@@ -1356,13 +1489,16 @@
       paintPaused();
     }, function (err) {
       idleMode = false;
-      setIdle(false);
-      var why = err && (err.detail || err.error);
-      summaryBase = 'Daemon not running';
       totalError = true;
-      totalBase = 'Daemon not running / waiting for first ' +
-        'snapshot' + (why ? ' (' + why + ')' : '');
-      paintPaused();
+      var msg = err && err.error === 'daemon_not_running'
+        ? '⚠️ Daemon not running — retrying…'
+        : err && err.error === 'timeout'
+          ? '⚠️ Daemon not responding (state request timed out) ' +
+            '— retrying…'
+          : '⚠️ Daemon unreachable — retrying…';
+      summaryBase = msg;
+      totalBase = msg;
+      setError(msg);
       leds.textContent = ''; cells = {};
       filesBody.textContent = ''; fileRows = {};
     }, refreshSec * 1000);

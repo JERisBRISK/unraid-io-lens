@@ -351,9 +351,13 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   inlined in the dashboard tile header (replacing fa-search), the
   Main summary banner (replacing fa-th), and the full-page toolbar.
   Dynamix `Icon=` slots (Settings tile, page banners) use
-  `io.lens.png`, the same artwork rendered 256px in mid-gray
-  (#8c8c8c) on transparency so it reads on both dark and light
-  themes; CA wrapper Icon URL points at that PNG on raw GitHub.
+  `io.lens.png`, the same artwork rendered 256px; CA wrapper Icon
+  URL points at that PNG on raw GitHub. (o: PNG artwork pure white
+  like native plugin icons — Dynamix has no light-theme img
+  filter/invert, and even the white theme keeps dark tile
+  backgrounds, --dashboard-background-color #303030, so white is
+  correct in both themes; the earlier mid-gray read as washed-out
+  beside native icons.)
   Tile footer nav links enlarged per Jer: 11px -> 16px (old size
   ~8.25pt + 4pt) in two rows (Full page/Reads/Writes, then
   By disk/Processes/SMB) with padded tap targets; the
@@ -418,3 +422,16 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   seventh would wrap/churn the tile Jer asked to keep calm).
   Dump mode prints the same list. Pause/refresh govern it like
   every other full-page table.
+- Daemon-down UX + white icon (2026.12.22o, Jer): tile/Main error
+  state collapses like idle — one line "⚠️ Daemon not running —
+  retrying… · Settings" (timeout/network worded distinctly), no
+  empty LED/file box; subtitle matches; auto-recovers next good
+  snapshot. Full page shows a warning banner "⚠️ I/O Lens daemon
+  is stopped" with Start daemon button, cleared on next snapshot;
+  Settings gains a Daemon status row (Running/Stopped + Start/
+  Restart). Backend `action=start_daemon` joins restart_daemon:
+  same dual CSRF, whitelist map to fixed rc verb, no user input
+  in command. Transient 2026-12-22 18:14 timeout investigated
+  read-only: daemon up since install, log clean, state.json
+  advancing every 2s, load ~0 — cause unproven, evidence points
+  at browser/webGui request path, not the daemon.

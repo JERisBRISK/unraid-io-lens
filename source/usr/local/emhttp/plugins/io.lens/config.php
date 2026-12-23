@@ -13,11 +13,12 @@
  * Config persists on flash: /boot/config/plugins/io.lens/io.lens.cfg
  * (written only on change, per DESIGN.md safety rules).
  *
- * POST action=restart_daemon (same CSRF checks) restarts our own
- * daemon via its fixed rc script path so a changed collection
- * interval takes effect. No user input reaches the command; it is
- * the only exec in this endpoint and is intended, CSRF-gated
- * functionality (see docs/AUDIT.md). */
+ * POST action=start_daemon|restart_daemon (same CSRF checks)
+ * starts/restarts our own daemon via its fixed rc script path
+ * (start from the daemon-down banner; restart so a changed
+ * collection interval takes effect). No user input reaches the
+ * command; these are the only execs in this endpoint and are
+ * intended, CSRF-gated functionality (see docs/AUDIT.md). */
 header('Content-Type: application/json');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 
@@ -93,19 +94,24 @@ if ($expected === '' || !hash_equals($expected, $given)) {
     exit;
 }
 if (isset($_POST['action'])) {
-    if ($_POST['action'] !== 'restart_daemon') {
+    // Whitelist: action -> fixed rc argument. No user input reaches
+    // the command beyond this lookup.
+    $actions = ['start_daemon' => 'start',
+                'restart_daemon' => 'restart'];
+    if (!is_string($_POST['action'])
+        || !isset($actions[$_POST['action']])) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_action']);
         exit;
     }
-    // Fixed absolute path, fixed argument, no user input: restart
-    // our own daemon so it re-reads the collection interval.
+    $verb = $actions[$_POST['action']];
     $out = [];
     $rc = 1;
-    exec('/etc/rc.d/rc.io.lens restart 2>&1', $out, $rc);
+    exec('/etc/rc.d/rc.io.lens ' . $verb . ' 2>&1', $out, $rc);
     if ($rc !== 0) {
         http_response_code(500);
-        echo json_encode(['ok' => false, 'error' => 'restart_failed',
+        echo json_encode(['ok' => false,
+                          'error' => $verb . '_failed',
                           'detail' => trim(implode(' ', $out))]);
         exit;
     }
