@@ -855,8 +855,17 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   clamp it if the dataset shrinks, and re-sort fresh rows
   into place. Controls show rows-per-page, row range, total,
   previous/next, and page x of y, keyboard accessible with
-  aria labels. Page size choices and persistence, copy-table
-  scope (current page versus all rows), and whether By-disk
-  tables share one page size are open UX decisions. Retained
+  aria labels. Page size choices and persistence and whether
+  By-disk tables share one page size are open UX decisions.
+  Copy/export (Jer, 2026-12-23): each table gets Copy view
+  for the current page and Export table for all rows in the
+  current sort order. A separate Export snapshot downloads a
+  zip with one CSV or TSV file per table, plus a manifest
+  carrying timestamp, plugin version, sort/page state, and
+  measured-versus-attributed provenance. Generate the zip in
+  the browser so export writes nothing on the server; escape
+  CSV/TSV correctly, guard spreadsheet formula injection,
+  and warn that exports can contain filenames, share names,
+  usernames, and client IPs. Retained
   history pagination must be server-side/cursor-based so a
   24-hour audit is never loaded into the browser at once.
