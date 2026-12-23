@@ -132,6 +132,13 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
         (($cfg['viewer_wrap'] ?? 'no') === 'yes') ? 'yes' : 'no';
     $cfg['viewer_autorefresh'] =
         (($cfg['viewer_autorefresh'] ?? 'no') === 'yes') ? 'yes' : 'no';
+    // Viewer open/closed + last file (2026.12.23): existing
+    // installs default open on state.
+    $cfg['viewer_open'] =
+        (($cfg['viewer_open'] ?? 'yes') === 'no') ? 'no' : 'yes';
+    $cfg['viewer_file'] = in_array($cfg['viewer_file'] ?? 'state',
+        ['state', 'config', 'log', 'pidfile'], true)
+        ? $cfg['viewer_file'] : 'state';
     $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
     return iolens_normalize_colors($cfg);
 }
@@ -308,6 +315,19 @@ foreach (['viewer_wrap', 'viewer_autorefresh'] as $k) {
         $cfg[$k] = $_POST[$k] === 'yes' ? 'yes' : 'no';
     }
 }
+if (isset($_POST['viewer_open'])) {
+    $cfg['viewer_open'] = $_POST['viewer_open'] === 'no' ? 'no' : 'yes';
+}
+if (isset($_POST['viewer_file'])) {
+    if (!is_string($_POST['viewer_file'])
+        || !in_array($_POST['viewer_file'],
+            ['state', 'config', 'log', 'pidfile'], true)) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'bad_viewer_file']);
+        exit;
+    }
+    $cfg['viewer_file'] = $_POST['viewer_file'];
+}
 if (isset($_POST['interval'])) {
     $n = intval($_POST['interval']);
     if (!in_array($n, IOLENS_INTERVALS, true)
@@ -358,12 +378,18 @@ $cfg['viewer_wrap'] =
     (($cfg['viewer_wrap'] ?? 'no') === 'yes') ? 'yes' : 'no';
 $cfg['viewer_autorefresh'] =
     (($cfg['viewer_autorefresh'] ?? 'no') === 'yes') ? 'yes' : 'no';
+$cfg['viewer_open'] =
+    (($cfg['viewer_open'] ?? 'yes') === 'no') ? 'no' : 'yes';
+$cfg['viewer_file'] = in_array($cfg['viewer_file'] ?? 'state',
+    ['state', 'config', 'log', 'pidfile'], true)
+    ? $cfg['viewer_file'] : 'state';
 $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
 $cfg = iolens_normalize_colors($cfg);
 $out = "# I/O Lens configuration. Written by config.php on change.\n";
 foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
-          'viewer_wrap', 'viewer_autorefresh',
+          'viewer_wrap', 'viewer_autorefresh', 'viewer_open',
+          'viewer_file',
           'color_preset', 'color_read', 'color_write'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }

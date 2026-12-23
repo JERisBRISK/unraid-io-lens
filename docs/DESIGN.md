@@ -142,7 +142,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   ca.unraid.net/submit → Validate → Scan → manual review (plugins are
   always manually reviewed). Root daemon + Main tab injection must be
   disclosed plainly in the submission.
-- Versioning: Unraid date versions (YYYY.MM.DD[.letter]).
+- Versioning: Unraid date versions (YYYY.MM.DD[.letter]). Letters must sort after
+  earlier same-day builds, so when they exhaust (z, then aa
+  sorts before z lexically) the date rolls to the next day:
+  2026.12.22z -> 2026.12.23.
 
 ## Milestones
 
@@ -590,6 +593,12 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   whitelisted + normalized in config.php, in default.cfg) on
   flash, so they survive sessions, reboots and updates;
   toggling saves immediately, failure reverts with a toast.
+  Viewer open/closed and last file are likewise remembered
+  (2026.12.23, Jer): `viewer_open` (yes/no, default yes)
+  and `viewer_file` (state/config/log/pidfile enum, default
+  state); a ‹ button left of the title closes it to a compact
+  reopen bar (settings expand), clicking an Accumulated-data
+  file or a tab opens/switches and saves.
   (View refresh rate and disk-graph metric remain
   localStorage-only for now.) Clicking an Accumulated-data
   file section or its path opens that tab (⧉ beside the

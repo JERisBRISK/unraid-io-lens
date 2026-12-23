@@ -95,6 +95,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
   var previewCfg = { enabled: 'yes', interval: '2', top: '15',
                      main_links: 'no', main_summary: 'yes',
                      viewer_wrap: 'no', viewer_autorefresh: 'no',
+                     viewer_open: 'yes', viewer_file: 'state',
                      color_preset: 'classic',
                      color_read: '#4caf7d', color_write: '#e8a33d',
                      update_in_progress: false,
@@ -111,6 +112,11 @@ document.getElementById('preview-fold').addEventListener('click', function () {
   if (new URLSearchParams(location.search).get('viewer') === '1') {
     previewCfg.viewer_wrap = 'yes';
     previewCfg.viewer_autorefresh = 'yes';
+  }
+  /* ?viewerclosed=1 simulates saved closed viewer on log. */
+  if (new URLSearchParams(location.search).get('viewerclosed') === '1') {
+    previewCfg.viewer_open = 'no';
+    previewCfg.viewer_file = 'log';
   }
   window.__previewPosts = [];
   var previewPurged = false;
@@ -238,7 +244,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     return realFetch(url, opts);
   };
 })();
-window.IOLENS_CONFIG = { version: '2026.12.22aa', stateUrl: 'state.php', configUrl: 'config.php',
+window.IOLENS_CONFIG = { version: '2026.12.23', stateUrl: 'state.php', configUrl: 'config.php',
                          fullPageUrl: '#full-page' };
 </script>
 <script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>

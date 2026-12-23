@@ -329,6 +329,18 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-viewer-head { display: flex; align-items: center;
   gap: 12px; flex-wrap: wrap; }
 .iolens .iol-viewer-title { font-weight: 700; font-size: 14px; }
+.iolens .iol-viewer-close { font-size: 18px; line-height: 1;
+  padding: 0 6px; background: none; border: 1px solid var(--iol-border);
+  border-radius: 4px; color: inherit; cursor: pointer;
+  text-transform: none; letter-spacing: normal; }
+.iolens .iol-viewer-reopen { flex: 0 0 auto; position: sticky;
+  top: 12px; }
+.iolens .iol-viewer-reopen-btn { font-size: 12px; padding: 6px 10px;
+  border: 1px solid var(--iol-border); border-radius: 4px;
+  background: none; color: inherit; cursor: pointer;
+  text-transform: none; letter-spacing: normal; white-space: nowrap; }
+.iolens .iol-settings-layout.iol-viewer-closed .iol-settings-col {
+  max-width: none; flex: 1 1 auto; }
 .iolens .iol-viewer-tabs { display: inline-flex; margin-left: auto; }
 .iolens .iol-viewer-tab { border: 1px solid var(--iol-border);
   background: none; color: inherit; padding: 3px 10px;

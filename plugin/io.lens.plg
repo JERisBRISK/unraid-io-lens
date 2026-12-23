@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.22aa">
+<!ENTITY version "2026.12.23">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.22aa-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22aa/io.lens-2026.12.22aa-x86_64-1.txz">
-<!ENTITY packageSHA256 "9bffca7ce2a9d3819da20dbaf309ba2a48451981c9fa9d02b2d14f2b404e0b9e">
-<!ENTITY packageMD5 "49df5f253b1c18af5db04bfc29ee7c1b">
+<!ENTITY package "io.lens-2026.12.23-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23/io.lens-2026.12.23-x86_64-1.txz">
+<!ENTITY packageSHA256 "31fa6aa1f8e6c8c5aace32dc64fe34dd3c71a40f887dea7dd49ecedb60b04146">
+<!ENTITY packageMD5 "d117244af2328b96aefac43788fb79e7">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,12 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.22aa
+### 2026.12.23
+- File viewer can be closed with the button left of its
+  title and reopened from a compact bar; clicking an
+  Accumulated-data file opens it. Open/closed and the last
+  viewed file are remembered in plugin config on flash
+  (viewer_open / viewer_file).
 - Diagnostics is its own section (anchor iol-diagnostics,
   tile footer link): Fanotify counters, events-by-mount
   chips, metadata mounts/counts, non-array device rates and

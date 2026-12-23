@@ -96,6 +96,11 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- File viewer can be closed with the button left of its
+  title and reopened from a compact bar; clicking an
+  Accumulated-data file opens it. Open/closed and the last
+  viewed file are remembered in plugin config on flash
+  (viewer_open / viewer_file).
 - Diagnostics is its own section (anchor iol-diagnostics,
   tile footer link): Fanotify counters, events-by-mount
   chips, metadata mounts/counts, non-array device rates and

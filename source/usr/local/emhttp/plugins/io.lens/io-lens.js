@@ -1189,6 +1189,12 @@
     var viewer = el('div', 'iol-viewer');
     viewer.setAttribute('aria-label', 'I/O Lens file viewer');
     var viewerHead = el('div', 'iol-viewer-head');
+    var viewerCloseBtn = el('button', 'iol-viewer-close', '‹');
+    viewerCloseBtn.type = 'button';
+    viewerCloseBtn.title = 'Close the file viewer (remembered; ' +
+      'clicking a file below reopens it)';
+    viewerCloseBtn.setAttribute('aria-label', 'Close file viewer');
+    viewerHead.appendChild(viewerCloseBtn);
     viewerHead.appendChild(el('span', 'iol-viewer-title',
       'File viewer'));
     var viewerTabs = el('span', 'iol-viewer-tabs');
@@ -1229,11 +1235,21 @@
     var viewerPre = el('pre', 'iol-viewer-pre', 'Loading…');
     viewerPre.setAttribute('data-iol-viewer-pre', '');
     viewer.appendChild(viewerPre);
+    var viewerReopen = el('div', 'iol-viewer-reopen');
+    var viewerReopenBtn = el('button', 'iol-viewer-reopen-btn',
+      'File viewer ›');
+    viewerReopenBtn.type = 'button';
+    viewerReopenBtn.title = 'Open the file viewer';
+    viewerReopen.appendChild(viewerReopenBtn);
+    viewerReopen.style.display = 'none';
     settingsLayout.appendChild(settingsCol);
     settingsLayout.appendChild(viewer);
+    settingsLayout.appendChild(viewerReopen);
     settingsHolder.appendChild(settingsLayout);
 
     var viewerFile = 'state';
+    var viewerOpen = true;
+    var viewerPrefsLoaded = false;
     var viewerText = '';
     var viewerLoading = false;
     var viewerTabBtns = {};
@@ -1318,10 +1334,57 @@
           viewerPre.textContent = 'Could not read file: network error.';
         });
     }
+    function saveViewerFields(fields, revert) {
+      saveConfig(root, fields, function (ok, err) {
+        if (ok) { toast(root, 'Viewer preference saved'); return; }
+        if (revert) revert();
+        toast(root, 'Save failed: ' + err, 4000);
+      });
+    }
+    function paintViewerOpen() {
+      viewer.style.display = viewerOpen ? '' : 'none';
+      viewerReopen.style.display = viewerOpen ? 'none' : '';
+      settingsLayout.classList.toggle('iol-viewer-closed',
+        !viewerOpen);
+    }
+    function setViewerOpen(open, save) {
+      var prev = viewerOpen;
+      viewerOpen = open;
+      paintViewerOpen();
+      if (open) loadViewerFile();
+      if (save && viewerPrefsLoaded) {
+        saveViewerFields(
+          { viewer_open: open ? 'yes' : 'no' },
+          function () { viewerOpen = prev; paintViewerOpen(); });
+      }
+    }
+    viewerCloseBtn.addEventListener('click', function () {
+      setViewerOpen(false, true);
+    });
+    viewerReopenBtn.addEventListener('click', function () {
+      setViewerOpen(true, true);
+    });
     function openFileViewer(which, scroll) {
+      var prevFile = viewerFile;
+      var wasOpen = viewerOpen;
       viewerFile = which;
       paintViewerTabs();
+      if (!viewerOpen) {
+        viewerOpen = true;
+        paintViewerOpen();
+      }
       loadViewerFile();
+      if (viewerPrefsLoaded
+          && (which !== prevFile || !wasOpen)) {
+        var fields = { viewer_file: which };
+        if (!wasOpen) fields.viewer_open = 'yes';
+        saveViewerFields(fields, function () {
+          viewerFile = prevFile;
+          viewerOpen = wasOpen;
+          paintViewerTabs();
+          paintViewerOpen();
+        });
+      }
       if (scroll && viewer.scrollIntoView) {
         viewer.scrollIntoView({ behavior: 'smooth',
           block: 'nearest' });
@@ -1358,7 +1421,9 @@
       saveViewerPref(autoBox, 'viewer_autorefresh');
     });
     setInterval(function () {
-      if (autoBox.checked && !document.hidden) loadViewerFile();
+      if (viewerOpen && autoBox.checked && !document.hidden) {
+        loadViewerFile();
+      }
     }, 5000);
     paintViewerTabs();
     loadViewerFile();
@@ -1546,6 +1611,17 @@
         autoBox.checked = cfg.viewer_autorefresh === 'yes';
         autoBox.disabled = false;
         applyViewerPrefs();
+        /* Restore viewer open/closed + last file (ab). Set
+           loaded only after applying, so restore never saves. */
+        if (['state', 'config', 'log', 'pidfile']
+            .indexOf(cfg.viewer_file) !== -1) {
+          viewerFile = cfg.viewer_file;
+          paintViewerTabs();
+        }
+        viewerOpen = cfg.viewer_open !== 'no';
+        paintViewerOpen();
+        viewerPrefsLoaded = true;
+        if (viewerOpen) loadViewerFile();
         configuredInterval = nearestCollectStep(
           parseInt(cfg.interval, 10) || 2);
         collectSlider.disabled = false;
