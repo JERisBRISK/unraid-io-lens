@@ -46,14 +46,30 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .iolens .iol-graph-title { font-weight: 700; font-size: 14px;
   text-transform: capitalize; }
 .iolens .iol-graph-range { opacity: .65; font-size: 11px; }
-.iolens .iol-graph-toggle { margin-left: auto; display: inline-flex; }
-.iolens .iol-graph-metric { border: 1px solid var(--iol-border);
-  background: none; color: inherit; padding: 3px 10px; font-size: 12px; }
-.iolens .iol-graph-metric:first-child { border-radius: 4px 0 0 4px; }
-.iolens .iol-graph-metric:last-child { border-radius: 0 4px 4px 0;
-  border-left: none; }
-.iolens .iol-graph-metric.iol-on { background: var(--iol-accent);
-  border-color: var(--iol-accent); color: #fff; font-weight: 700; }
+.iolens .iol-graph-toggle { margin-left: auto; display: inline-flex;
+  gap: 0; flex: none; }
+/* Segmented control: reset Dynamix base-button margins/min-width/
+   gradient (they made the halves overlap and hid the divider on
+   phones). Both halves always carry a full border; the shared
+   edge is the first button's right border, so it shows in both
+   selected states with no negative-margin tricks. */
+.iolens .iol-graph-toggle .iol-graph-metric {
+  border: 1px solid var(--iol-border);
+  background: none; background-image: none; color: inherit;
+  padding: 3px 10px; margin: 0; min-width: 0; box-sizing: border-box;
+  font-size: 12px; font-weight: normal; letter-spacing: normal;
+  text-transform: none; white-space: nowrap; flex: none;
+  position: relative; cursor: pointer; }
+.iolens .iol-graph-toggle .iol-graph-metric:first-child {
+  border-radius: 4px 0 0 4px; }
+.iolens .iol-graph-toggle .iol-graph-metric:last-child {
+  border-radius: 0 4px 4px 0; border-left: none; }
+.iolens .iol-graph-toggle .iol-graph-metric.iol-on {
+  background: var(--iol-accent); background-image: none;
+  border-color: var(--iol-accent); color: #fff; font-weight: 700;
+  z-index: 1; }
+.iolens .iol-graph-toggle .iol-graph-metric:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 1px; z-index: 2; }
 .iolens .iol-graph-legend { font-size: 11px; margin: 6px 0 2px;
   display: flex; gap: 16px; }
 .iolens .iol-graph-box { position: relative; }
@@ -140,21 +156,39 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens .iol-settings { margin: 6px 0 4px; max-width: 760px; }
 .iolens .iol-setting { display: grid;
   grid-template-columns: 280px 1fr; gap: 6px 16px;
-  align-items: center; padding: 7px 0;
+  align-items: center; padding: 7px 0; min-width: 0;
   border-bottom: 1px solid var(--iol-border); }
 .iolens .iol-setting:last-child { border-bottom: none; }
-.iolens .iol-setting-label { font-weight: 600; }
-.iolens .iol-setting-control { display: inline-flex; gap: 8px;
-  align-items: center; flex-wrap: wrap; }
-.iolens .iol-setting-control select { min-width: 220px; }
+.iolens .iol-setting-label { font-weight: 600; min-width: 0; }
+.iolens .iol-setting-control { display: flex; gap: 8px 14px;
+  align-items: center; flex-wrap: wrap;
+  min-width: 0; max-width: 100%; }
+.iolens .iol-setting-control select { min-width: 220px;
+  max-width: 100%; box-sizing: border-box; }
 @media (max-width: 640px) {
   .iolens .iol-setting { grid-template-columns: 1fr; gap: 4px; }
+  .iolens .iol-setting-control select { min-width: 0; width: 100%; }
 }
-.iolens .iol-settings input[type="color"] { width: 38px; height: 24px;
-  padding: 0; border: 1px solid var(--iol-border); background: none;
+/* Color fields: Dynamix/iOS form styles otherwise stretch the
+   hex text boxes full-width and render the color input as a
+   wide oval on phones (Jer screenshot). Fixed sizes, scoped
+   specificity, no flex growth. */
+.iolens .iol-settings .iol-color-group input[type="color"] {
+  flex: none; width: 44px; height: 28px;
+  min-width: 44px; max-width: 44px;
+  min-height: 28px; max-height: 28px;
+  padding: 0; margin: 0; box-sizing: border-box;
+  border: 1px solid var(--iol-border); border-radius: 4px;
+  background: none; -webkit-appearance: none; appearance: none;
   vertical-align: middle; cursor: pointer; }
-.iolens .iol-settings input[type="text"] { font-family: monospace;
-  vertical-align: middle; }
+.iolens .iol-settings .iol-color-group input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 2px; }
+.iolens .iol-settings .iol-color-group input[type="color"]::-webkit-color-swatch {
+  border: none; border-radius: 2px; }
+.iolens .iol-settings .iol-color-group input[type="text"] {
+  flex: none; width: 9ch; min-width: 0; max-width: 9ch;
+  box-sizing: border-box; margin: 0;
+  font-family: monospace; vertical-align: middle; }
 .iolens .iol-swatch { display: inline-flex; gap: 5px; align-items: center; }
 
 /* Dashboard tile A2a: LED strip with absolute-% background fill.
@@ -298,7 +332,7 @@ a.iolens-main-link:hover { opacity: 1; }
   gap: 2px; min-width: 0; }
 .iolens .iol-data-file:first-child { border-top: none; padding-top: 0; }
 .iolens .iol-data-file-head { display: flex; justify-content: space-between;
-  align-items: baseline; gap: 12px; }
+  align-items: baseline; gap: 12px; min-width: 0; }
 .iolens .iol-data-file-name { font-weight: 700; }
 .iolens .iol-data-file-size { font-variant-numeric: tabular-nums;
   font-weight: 600; white-space: nowrap; }
@@ -307,8 +341,9 @@ a.iolens-main-link:hover { opacity: 1; }
 /* Paths true-case: Dynamix button styling uppercases button text,
    which made paths look wrong (2026.12.22w). */
 .iolens .iol-path-copy { font-family: monospace; font-size: 12px;
-  background: none; border: none; padding: 0; color: inherit;
-  cursor: copy; text-align: left; word-break: break-all;
+  background: none; border: none; padding: 0; margin: 0;
+  color: inherit; cursor: copy; text-align: left;
+  word-break: break-all; min-width: 0; max-width: 100%;
   text-transform: none; letter-spacing: normal; }
 .iolens .iol-path-copy:hover { text-decoration: underline dotted; }
 .iolens .iol-data-note { opacity: .65; font-size: 11px; }
@@ -460,9 +495,12 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-section-icon svg { width: 30px; height: 30px; display: block; }
 .iolens .iol-support-body { opacity: .85; font-size: 13px; margin: 4px 0 0; max-width: 72ch; }
 .iolens .iol-pause-bar { margin: 14px 0 2px; }
+/* Each Read/Write color group wraps as one unit on narrow
+   screens: label + picker + hex never split across lines. */
 .iolens .iol-color-group { display: inline-flex; gap: 6px;
-  align-items: center; flex-wrap: wrap; }
-.iolens .iol-color-label { font-weight: 600; }
+  align-items: center; flex-wrap: nowrap; flex: 0 1 auto;
+  min-width: 0; max-width: 100%; }
+.iolens .iol-color-label { font-weight: 600; white-space: nowrap; }
 .iolens .iol-setting-colors { grid-template-columns: 110px 1fr; }
 @media (max-width: 640px) {
   .iolens .iol-setting-colors { grid-template-columns: 1fr; }

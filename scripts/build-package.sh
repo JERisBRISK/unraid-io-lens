@@ -96,6 +96,16 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Graph IOPS / MB/s segmented toggle: Dynamix base-button
+  margins and gradient reset, both halves carry full
+  borders with a visible shared divider in either selected
+  state, no overlap.
+- Mobile color settings fixed: hex inputs are a fixed
+  9ch monospace instead of stretched full-width, color
+  pickers are a fixed 44x28 instead of a wide iOS oval,
+  and each Read/Write color group (label + picker + hex)
+  wraps as one unit on narrow screens. Settings rows
+  cannot overflow narrow viewports.
 - Metadata events show full timestamps in two copyable
   columns, Time (local) with timezone label and Time (UTC),
   newest first.
