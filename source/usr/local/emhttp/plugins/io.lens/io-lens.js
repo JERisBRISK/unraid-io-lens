@@ -1250,6 +1250,50 @@
       cancelBtn.focus();
     }
 
+    /* Collapsible sections (Jer P1): chevron button in every
+       full-page header, aria-expanded, keyboard native via
+       <button>, open/closed persisted in flash config
+       section_states. Deep-link anchors auto-open their target
+       (applySectionStates + hash handling) without rewriting
+       the saved preference. */
+    var sectionStates = {};
+    var sectionEls = {};
+    function paintSection(id) {
+      var rec = sectionEls[id];
+      if (!rec) return;
+      var closed = sectionStates[id] === 'closed';
+      rec.btn.setAttribute('aria-expanded', closed ? 'false' : 'true');
+      rec.btn.textContent = closed ? '▸' : '▾';
+      rec.btn.title = (closed ? 'Expand ' : 'Collapse ') + rec.title;
+      if (rec.prov) rec.prov.style.display = closed ? 'none' : '';
+      rec.holder.style.display = closed ? 'none' : '';
+    }
+    function saveSectionStates() {
+      var value = Object.keys(sectionStates).sort().map(function (k) {
+        return k + ':' + sectionStates[k];
+      }).join(';');
+      postConfig({ section_states: value }).catch(function () {
+        toast(root, 'Save failed: section state');
+      });
+    }
+    function applySectionStates(value) {
+      String(value || '').split(';').forEach(function (entry) {
+        var m = /^(iol-[a-z-]+):(open|closed)$/.exec(entry.trim());
+        if (m) sectionStates[m[1]] = m[2];
+      });
+      /* Anchor deep link auto-opens its target for this view. */
+      var hash = decodeURIComponent(location.hash.slice(1));
+      if (sectionEls[hash]) sectionStates[hash] = 'open';
+      if (wantDisk) sectionStates['iol-by-disk'] = 'open';
+      Object.keys(sectionEls).forEach(paintSection);
+    }
+    window.addEventListener('hashchange', function () {
+      var hash = decodeURIComponent(location.hash.slice(1));
+      if (sectionEls[hash]) {
+        sectionStates[hash] = 'open';
+        paintSection(hash);
+      }
+    });
     function section(title, prov, id, iconSvg) {
       var h = el('h3', iconSvg ? 'iol-section-h' : '');
       if (iconSvg) {
@@ -1259,10 +1303,35 @@
       }
       h.appendChild(document.createTextNode(title));
       if (id) h.id = id;
+      var btn = null;
+      if (id) {
+        btn = el('button', 'iol-section-toggle', '▾');
+        btn.type = 'button';
+        btn.setAttribute('aria-expanded', 'true');
+        btn.setAttribute('aria-controls', id + '-body');
+        btn.setAttribute('aria-label', 'Collapse ' + title);
+        h.appendChild(btn);
+      }
       root.appendChild(h);
-      if (prov) root.appendChild(el('p', 'iol-prov', prov));
+      var provEl = prov ? el('p', 'iol-prov', prov) : null;
+      if (provEl) root.appendChild(provEl);
       var holder = el('div');
+      if (id) holder.id = id + '-body';
       root.appendChild(holder);
+      if (id && btn) {
+        sectionEls[id] = { btn: btn, prov: provEl, holder: holder,
+                           title: title };
+        btn.addEventListener('click', function () {
+          sectionStates[id] =
+            sectionStates[id] === 'closed' ? 'open' : 'closed';
+          btn.setAttribute('aria-label',
+            (sectionStates[id] === 'closed' ? 'Expand ' : 'Collapse ') +
+            title);
+          paintSection(id);
+          saveSectionStates();
+        });
+        paintSection(id);
+      }
       return holder;
     }
     function sectionIcon(paths) {
@@ -2378,6 +2447,7 @@
         viewerPrefsLoaded = true;
         if (viewerOpen) loadViewerFile();
         applyPersistedTableSorts(cfg.table_sorts);
+        applySectionStates(cfg.section_states);
         if (GRAPH_TYPES.some(function (pair) {
               return pair[0] === cfg.graph_type; })) {
           graphType = cfg.graph_type;
@@ -2881,7 +2951,12 @@
       });
       // Drop leading points with no time (defensive; daemon always sets it).
       pts = pts.filter(function (p) { return isFinite(p.t); });
-      var W = 640, H = 340, L = 52, R = 10, T = 10, B = 30;
+      /* Compact left margin: Y labels are short (<=4 chars), so
+         the axis sits close to the labels and the plot gets the
+         width. All series are clipped to the plot rect below:
+         points kept from one bin before t0 (stable bins) used
+         to draw left of the Y axis, over the labels. */
+      var W = 640, H = 340, L = 40, R = 10, T = 10, B = 30;
       var iw = W - L - R, ih = H - T - B;
       var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
@@ -2898,6 +2973,15 @@
         svg.appendChild(n);
         return n;
       }
+      var clipId = 'iol-plot-clip-' + Math.random().toString(36).slice(2, 8);
+      var defs = svgEl('defs', {});
+      var clip = document.createElementNS('http://www.w3.org/2000/svg', 'clipPath');
+      clip.setAttribute('id', clipId);
+      var clipRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      clipRect.setAttribute('x', L); clipRect.setAttribute('y', T);
+      clipRect.setAttribute('width', iw); clipRect.setAttribute('height', ih);
+      clip.appendChild(clipRect); defs.appendChild(clip);
+      var plotClip = 'url(#' + clipId + ')';
       var max = 0, sumR = 0, sumW = 0, peakR = 0, peakW = 0;
       pts.forEach(function (p) {
         max = Math.max(max, p.r, p.w);
@@ -3108,7 +3192,7 @@
                     fill: att.color, 'fill-opacity': 0.85,
                     'data-disk': disk, 'data-dir': s[0],
                     'data-bin': bs,
-                    'class': 'iol-graph-bar' });
+                    'clip-path': plotClip, 'class': 'iol-graph-bar' });
                 }
                 cum += v;
                 bin.cum[disk][s[0]] = cum;
@@ -3135,7 +3219,7 @@
               'fill-opacity': 0.45, stroke: att.color,
               'stroke-width': 1,
               'data-disk': disk, 'data-dir': s[0],
-              'class': 'iol-graph-area',
+              'clip-path': plotClip, 'class': 'iol-graph-area',
               points: top.concat(bottom).join(' ') });
           });
         });
@@ -3148,7 +3232,7 @@
                 'stroke-opacity': att.opacity,
                 'stroke-width': di === 0 ? 1.8 : 1.5,
                 'data-disk': disk, 'data-dir': s[0],
-                'class': 'iol-graph-line',
+                'clip-path': plotClip, 'class': 'iol-graph-line',
                 d: smoothPath(pts.map(function (p) {
                   return [xOf(p), yOf(p.per[disk][s[0]])];
                 })) });
@@ -3157,7 +3241,7 @@
                 'stroke-opacity': att.opacity,
                 'stroke-width': di === 0 ? 1.8 : 1.5,
                 'data-disk': disk, 'data-dir': s[0],
-                'class': 'iol-graph-line',
+                'clip-path': plotClip, 'class': 'iol-graph-line',
                 points: pts.map(function (p) {
                   return xOf(p).toFixed(1) + ',' +
                     yOf(p.per[disk][s[0]]).toFixed(1);
@@ -3177,7 +3261,7 @@
             node: svgEl('circle', { r: 3.5, fill: att.color,
               'fill-opacity': att.opacity, visibility: 'hidden',
               'data-disk': disk, 'data-dir': s[0],
-              'class': 'iol-graph-hover-dot' }) });
+              'clip-path': plotClip, 'class': 'iol-graph-hover-dot' }) });
         });
       });
       var overlay = svgEl('rect', { x: L, y: T, width: iw, height: ih,
@@ -3532,7 +3616,28 @@
         snap.dropped_pid0 || 0);
       diagRow(fan._body, 'System noise (mount-root polling)',
         snap.system_noise || 0);
+      if (snap.sampled_dropped) diagRow(fan._body,
+        'Sampled out at aggregation cap', snap.sampled_dropped);
+      if (snap.processes_truncated) diagRow(fan._body,
+        'Process rows truncated', snap.processes_truncated);
+      if (snap.smb_truncated) diagRow(fan._body,
+        'SMB rows truncated', snap.smb_truncated);
       grid.appendChild(fan);
+      var mountGroup = diagGroup('Mounts (watched / degraded)');
+      var mountRows = arr(snap.mounts);
+      if (mountRows.length) {
+        mountRows.forEach(function (m) {
+          diagChip(mountGroup._body, m.path + ' [' + (m.class || '?') +
+            ' -> ' + (m.logical || '?') + '] watch=' + m.watch +
+            ' metadata=' + (m.metadata || 'n/a') +
+            (m.degraded ? ' — ' + m.degraded : ''));
+        });
+      } else {
+        mountGroup._body.appendChild(el('span', 'iol-diag-none',
+          'No mounts watched. Array stopped? The daemon keeps ' +
+          'checking and will pick mounts up when they appear.'));
+      }
+      grid.appendChild(mountGroup);
       var ev = snap.events_by_mount || {};
       var evKeys = Object.keys(ev).sort(naturalCmp);
       var evGroup = diagGroup('Events by mount (this window)');
@@ -3561,13 +3666,20 @@
       var others = arr(snap.other_disks).slice().sort(function (a, b) {
         return naturalCmp(a.device, b.device);
       });
+      arr(snap.disks).forEach(function (d) {
+        arr(d.members).forEach(function (mem) {
+          diagChip(other._body, d.device + ' member ' + mem.device +
+            ' \u2191' + fmtMBs(mem.read_mbs) + ' \u2193' +
+            fmtMBs(mem.write_mbs) + ' MB/s');
+        });
+      });
       if (others.length) {
         others.forEach(function (d) {
           diagChip(other._body, d.device + ' \u2191' +
             fmtMBs(d.read_mbs) + ' \u2193' + fmtMBs(d.write_mbs) +
             ' MB/s');
         });
-      } else {
+      } else if (!other._body.children.length) {
         other._body.appendChild(el('span', 'iol-diag-none',
           'None reported.'));
       }

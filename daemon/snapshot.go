@@ -31,15 +31,31 @@ type Snapshot struct {
 	MetadataMounts []string        `json:"metadata_mounts,omitempty"`
 	// Mover is present only while Unraid Mover runs: files named
 	// from shfs open fds, or a gap rate when unnamed (mover.go).
-	Mover       *MoverState    `json:"mover,omitempty"`
-	Noise       int            `json:"system_noise"`
-	Overflows   int            `json:"overflows"`
-	DroppedPID0 int            `json:"dropped_pid0"`
-	Events      map[string]int `json:"events_by_mount"`
-	History     []HistoryPoint `json:"history,omitempty"`
+	Mover              *MoverState    `json:"mover,omitempty"`
+	Mounts             []MountStatus  `json:"mounts,omitempty"`
+	SampledDropped     int            `json:"sampled_dropped,omitempty"`
+	ProcessesTruncated int            `json:"processes_truncated,omitempty"`
+	SMBTruncated       int            `json:"smb_truncated,omitempty"`
+	Noise              int            `json:"system_noise"`
+	Overflows          int            `json:"overflows"`
+	DroppedPID0        int            `json:"dropped_pid0"`
+	Events             map[string]int `json:"events_by_mount"`
+	History            []HistoryPoint `json:"history,omitempty"`
 	// Data is the accumulated-data readout for Settings
 	// (2026.12.22u): sizes/counts of what the daemon retains.
 	Data *DataStats `json:"data,omitempty"`
+}
+
+// MountStatus is Diagnostics' watched/failed/degraded roster.
+type MountStatus struct {
+	Path     string `json:"path"`
+	Device   string `json:"device,omitempty"`
+	FSType   string `json:"fstype,omitempty"`
+	Class    string `json:"class,omitempty"`
+	Logical  string `json:"logical,omitempty"`
+	Watch    string `json:"watch"`              // filesystem|mount|failed|skipped
+	Metadata string `json:"metadata,omitempty"` // filesystem|mount|failed|n/a
+	Degraded string `json:"degraded,omitempty"`
 }
 
 // DataStats describes accumulated daemon data. All of it lives in
@@ -139,6 +155,7 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 	snap := Snapshot{
 		Time: time.Now(), WindowSec: elapsed, Overflows: overflows,
 		DroppedPID0: agg.droppedPID0, Events: agg.eventsByMount,
+		SampledDropped: agg.droppedSampled,
 	}
 	if meta != nil {
 		snap.Metadata = meta.snapshotEvents()
@@ -165,10 +182,18 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 		}
 	}
 	sortProcRates(snap.Processes)
-	rows, noise := joinFiles(agg, sourceLabel)
+	if len(snap.Processes) > 200 {
+		snap.ProcessesTruncated = len(snap.Processes) - 200
+		snap.Processes = snap.Processes[:200]
+	}
+	rows, noise := joinFiles(agg, cachedSourceLabel)
 	snap.Noise = noise
-	if st, err := fetchSMBStatus(); err == nil {
+	if st, ok := smbCached.get(); ok {
 		snap.SMBOpen = st.Open
+		if len(snap.SMBOpen) > 200 {
+			snap.SMBTruncated = len(snap.SMBOpen) - 200
+			snap.SMBOpen = snap.SMBOpen[:200]
+		}
 		enrichWithSMB(rows, st)
 	}
 	if mover := detectMover(); mover != nil {
@@ -333,4 +358,49 @@ func shfsBlockWrite(procs []ProcRate) float64 {
 		}
 	}
 	return rate
+}
+
+// historyPolicy: target 60 minutes at any interval. At 1s, append
+// every 2nd tick (1800 points); at 10s, 360 points. Byte bound trims
+// oldest points on many-disk systems where each point is wide.
+func historyEvery(interval int) int {
+	if interval < 2 {
+		return 2
+	}
+	return 1
+}
+func historyCapPoints(interval int) int {
+	step := interval * historyEvery(interval)
+	n := 3600 / step
+	if n > 1800 {
+		n = 1800
+	}
+	if n < 60 {
+		n = 60
+	}
+	return n
+}
+
+const historyMaxBytes = 4 << 20
+
+func trimHistory(h []HistoryPoint, interval int) []HistoryPoint {
+	if cap := historyCapPoints(interval); len(h) > cap {
+		h = h[len(h)-cap:]
+	}
+	for len(h) > 60 {
+		// Estimate: fixed + per-disk rates/iops + files. Avoid
+		// marshaling the whole ring just to measure it.
+		est := 0
+		for _, p := range h {
+			est += 120 + len(p.Disks)*90
+			for _, fs := range p.Files {
+				est += len(fs) * 220
+			}
+		}
+		if est <= historyMaxBytes {
+			break
+		}
+		h = h[len(h)/10+1:]
+	}
+	return h
 }

@@ -121,7 +121,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                      viewer_wrap: 'no', viewer_autorefresh: 'no',
                      viewer_open: 'yes', viewer_file: 'state',
                      color_preset: 'classic', custom_presets: [],
-                     table_sorts: '',
+                     table_sorts: '', section_states: '',
                      color_read: '#4caf7d', color_write: '#e8a33d', graph_type: 'lines',
                      update_in_progress: false,
                      data_files: { config_bytes: 187, log_bytes: 4210,
@@ -184,6 +184,8 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         localStorage.getItem('iolens.preview.table_sorts') || '';
       previewCfg.graph_type =
         localStorage.getItem('iolens.preview.graph_type') || 'lines';
+      previewCfg.section_states =
+        localStorage.getItem('iolens.preview.section_states') || '';
     }
   } catch (e) { /* storage unavailable */ }
   /* ?legend=1 (2026.12.23v): grouped-by-disk graph file legend
@@ -425,6 +427,10 @@ document.getElementById('preview-fold').addEventListener('click', function () {
           params.delete('custom_presets');
         }
         params.forEach(function (v, k) { previewCfg[k] = v; });
+        if (params.has('section_states')) {
+          try { localStorage.setItem('iolens.preview.section_states',
+            params.get('section_states')); } catch (e) {}
+        }
         if (params.has('table_sorts')) {
           try {
             localStorage.setItem('iolens.preview.table_sorts',

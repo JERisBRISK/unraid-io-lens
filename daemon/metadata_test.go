@@ -217,8 +217,8 @@ func TestRelToMountAndJoin(t *testing.T) {
 }
 
 func TestMetaConvertUnresolvedParent(t *testing.T) {
-	// mountFd -1: open_by_handle_at fails, name kept with … parent.
-	w := &metaWatcher{mount: "/mnt/cache", mountFd: -1, cache: newFidCache()}
+	// Nonexistent mount: on-demand open fails, name kept with … parent.
+	w := &metaWatcher{mount: "/nonexistent/cache", logical: "cache", cache: newFidCache()}
 	h := []byte{1, 2, 3, 4}
 	buf := buildMetaEvent(fanRename, 999999,
 		buildFidRecord(fanInfoOldDFIDName, h, "before.txt"),

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -287,5 +288,37 @@ func enrichWithSMB(rows []*JoinedRow, st SMBStatus) {
 			r.Sources = kept
 		}
 		sort.Strings(r.Sources)
+	}
+}
+
+// smbCache refreshes smbstatus off the event-drain path, at most
+// every 5s. Snapshot assembly reads the last good result and never
+// blocks on a subprocess (3s timeout) while fanotify queues fill.
+type smbCache struct {
+	mu sync.Mutex
+	st SMBStatus
+	ok bool
+	at time.Time
+}
+
+var smbCached smbCache
+
+func (c *smbCache) get() (SMBStatus, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.st, c.ok
+}
+func (c *smbCache) refreshLoop(stop <-chan struct{}) {
+	for {
+		if st, err := fetchSMBStatus(); err == nil {
+			c.mu.Lock()
+			c.st, c.ok, c.at = st, true, time.Now()
+			c.mu.Unlock()
+		}
+		select {
+		case <-stop:
+			return
+		case <-time.After(5 * time.Second):
+		}
 	}
 }

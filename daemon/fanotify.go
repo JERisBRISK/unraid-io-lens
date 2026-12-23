@@ -41,11 +41,13 @@ const eventMask = fanAccess | fanModify | fanOpen |
 // Identical events coalesce in the kernel queue, so Mask is a set of
 // things that happened, not a count of operations.
 type FileEvent struct {
-	Time  time.Time
-	Mount string // mountpoint whose group reported it (disk attribution)
-	Mask  uint64
-	PID   int32
-	Path  string
+	Time    time.Time
+	Mount   string // mountpoint whose group reported it (disk attribution)
+	Class   string
+	Logical string
+	Mask    uint64
+	PID     int32
+	Path    string
 }
 
 func (e FileEvent) IsRead() bool  { return e.Mask&fanAccess != 0 }
@@ -91,6 +93,7 @@ func parseEventMetadata(buf []byte) (eventLen int, mask uint64, fd int32, pid in
 // gives unambiguous disk attribution and isolates queue overflows.
 type watcher struct {
 	mount string
+	info  Mount
 	fd    int
 	// markKind is "filesystem" (superblock-wide: sees bind mounts in
 	// other namespaces, e.g. Docker containers) or "mount" (only this
@@ -98,7 +101,8 @@ type watcher struct {
 	markKind string
 }
 
-func newWatcher(mount string) (*watcher, error) {
+func newWatcherMount(info Mount) (*watcher, error) {
+	mount := info.Path
 	fd, _, errno := syscall.Syscall(syscall.SYS_FANOTIFY_INIT,
 		uintptr(fanCloexec), 0, 0) // blocking reads; one goroutine per mount
 	if fd == ^uintptr(0) {
@@ -119,7 +123,7 @@ func newWatcher(mount string) (*watcher, error) {
 			fd, cand.flags, uintptr(eventMask), uintptr(atFdcwd),
 			uintptr(unsafe.Pointer(path)), 0)
 		if errno == 0 {
-			return &watcher{mount: mount, fd: int(fd), markKind: cand.kind}, nil
+			return &watcher{mount: mount, info: info, fd: int(fd), markKind: cand.kind}, nil
 		}
 	}
 	syscall.Close(int(fd))
@@ -149,10 +153,12 @@ func (w *watcher) run(out chan<- FileEvent) {
 				}
 				syscall.Close(int(efd))
 			}
-			out <- FileEvent{Time: now, Mount: w.mount, Mask: mask, PID: pid, Path: path}
+			out <- FileEvent{Time: now, Mount: w.mount, Class: w.info.Class, Logical: w.info.Logical, Mask: mask, PID: pid, Path: path}
 			off += eventLen
 		}
 	}
 }
 
 func (w *watcher) close() { syscall.Close(w.fd) }
+
+func newWatcher(mount string) (*watcher, error) { return newWatcherMount(Mount{Path: mount}) }

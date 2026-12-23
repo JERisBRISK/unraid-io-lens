@@ -11,8 +11,18 @@ import (
 // Mount is a filesystem we may watch.
 type Mount struct {
 	Device string `json:"device"`
-	Path   string
-	FSType string
+	Path   string `json:"path"`
+	FSType string `json:"fstype"`
+	// Class: array|pool|share|exclusive|unassigned|nested|dataset|flash.
+	Class string `json:"class,omitempty"`
+	// Logical is the UI disk/pool/share name this mount attributes to.
+	Logical string `json:"logical,omitempty"`
+	// MajorMinor identifies the superblock in mountinfo; duplicate
+	// views (binds, subvolumes, datasets, exclusive shares) share it.
+	MajorMinor string `json:"-"`
+	Root       string `json:"-"`
+	Degraded   string `json:"degraded,omitempty"`
+	Watch      bool   `json:"watch"`
 }
 
 // discoverMounts reads /proc/mounts (no disk access) and returns the
@@ -28,18 +38,35 @@ func discoverMounts(procMounts string) ([]Mount, error) {
 	defer f.Close()
 	var mounts []Mount
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) < 3 {
-			continue
+		var dev, path, fstype, majorMinor, root string
+		if strings.Contains(procMounts, "mountinfo") {
+			sep := -1
+			for i, f := range fields {
+				if f == "-" {
+					sep = i
+					break
+				}
+			}
+			if sep < 0 || len(fields) < sep+3 || len(fields) < 5 {
+				continue
+			}
+			majorMinor, root = fields[2], unescapeMount(fields[3])
+			path, fstype, dev = unescapeMount(fields[4]), fields[sep+1], fields[sep+2]
+		} else {
+			if len(fields) < 3 {
+				continue
+			}
+			dev, path, fstype = fields[0], unescapeMount(fields[1]), fields[2]
 		}
-		dev, path, fstype := fields[0], unescapeMount(fields[1]), fields[2]
 		if !strings.HasPrefix(path, "/mnt/") || path == "/mnt/user0" {
 			continue
 		}
 		switch fstype {
 		case "xfs", "btrfs", "zfs", "ext4", "fuse.shfs", "ntfs3", "vfat", "exfat":
-			mounts = append(mounts, Mount{Device: dev, Path: path, FSType: fstype})
+			mounts = append(mounts, Mount{Device: dev, Path: path, FSType: fstype, MajorMinor: majorMinor, Root: root, Watch: true})
 		}
 	}
 	sort.Slice(mounts, func(i, j int) bool { return mounts[i].Path < mounts[j].Path })
@@ -150,12 +177,14 @@ func parseDiskstats(path string) (map[string]DiskStat, error) {
 // DiskRate is a per-device rate over a sampling interval. Sectors are
 // 512 bytes by kernel definition, regardless of physical sector size.
 type DiskRate struct {
-	Device    string  `json:"device"`
-	ReadMBs   float64 `json:"read_mbs"`
-	WriteMBs  float64 `json:"write_mbs"`
-	ReadIOPS  float64 `json:"read_iops"`
-	WriteIOPS float64 `json:"write_iops"`
-	UtilPct   float64 `json:"util_pct"`
+	Device       string     `json:"device"`
+	Members      []DiskRate `json:"members,omitempty"` // pool members, Diagnostics
+	memberDevice string
+	ReadMBs      float64 `json:"read_mbs"`
+	WriteMBs     float64 `json:"write_mbs"`
+	ReadIOPS     float64 `json:"read_iops"`
+	WriteIOPS    float64 `json:"write_iops"`
+	UtilPct      float64 `json:"util_pct"`
 }
 
 // partitionParent returns the whole-disk name for a partition device,
@@ -209,9 +238,33 @@ func splitNamedRates(rates []DiskRate, deviceName map[string]string) (named, oth
 	if len(deviceName) == 0 {
 		return rates, nil
 	}
+	namedIdx := make(map[string]int)
 	for _, r := range rates {
 		if name, ok := deviceName[r.Device]; ok {
+			member := r
 			r.Device = name
+			if i, dup := namedIdx[name]; dup {
+				// Multi-device pool: one logical device in cards/
+				// history; members retained for Diagnostics.
+				n := &named[i]
+				if len(n.Members) == 0 {
+					first := *n
+					first.Members = nil
+					first.Device = n.memberDevice
+					n.Members = append(n.Members, first)
+				}
+				n.ReadMBs += r.ReadMBs
+				n.WriteMBs += r.WriteMBs
+				n.ReadIOPS += r.ReadIOPS
+				n.WriteIOPS += r.WriteIOPS
+				if r.UtilPct > n.UtilPct {
+					n.UtilPct = r.UtilPct
+				}
+				n.Members = append(n.Members, member)
+				continue
+			}
+			r.memberDevice = member.Device
+			namedIdx[name] = len(named)
 			named = append(named, r)
 		} else {
 			other = append(other, r)

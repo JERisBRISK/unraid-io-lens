@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 var ipv4Re = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
@@ -129,4 +131,36 @@ func sortProcRates(rates []ProcRate) {
 		}
 		return rates[i].PID < rates[j].PID
 	})
+}
+
+// labelCache bounds /proc comm/cmdline reads: joinFiles may resolve
+// thousands of pids per window on a busy system. Entries expire so
+// pid reuse cannot pin a stale label for long; size is capped.
+type labelCache struct {
+	mu sync.Mutex
+	m  map[int32]labelEntry
+}
+type labelEntry struct {
+	label string
+	until time.Time
+}
+
+var labels = &labelCache{m: make(map[int32]labelEntry)}
+
+func cachedSourceLabel(pid int32) string {
+	now := time.Now()
+	labels.mu.Lock()
+	if e, ok := labels.m[pid]; ok && now.Before(e.until) {
+		labels.mu.Unlock()
+		return e.label
+	}
+	labels.mu.Unlock()
+	label := sourceLabel(pid)
+	labels.mu.Lock()
+	if len(labels.m) >= 4096 {
+		labels.m = make(map[int32]labelEntry)
+	}
+	labels.m[pid] = labelEntry{label, now.Add(30 * time.Second)}
+	labels.mu.Unlock()
+	return label
 }

@@ -128,9 +128,13 @@ Privacy and safety properties, by design:
 
 - **No telemetry, no network calls.** The daemon never phones home;
   the web UI talks only to your own server.
-- **History is RAM-only** (a 60-minute ring). Nothing about your file
-  activity is written to disk; the only persisted data is your plugin
-  settings on flash and the daemon's own log.
+- **History is RAM-only on the server** (target 60 minutes, byte-bounded
+  on many-disk systems). Nothing about your file activity is written to
+  array/cache/flash; persisted data is your plugin settings on flash and
+  the daemon's own RAM log. One browser exception: Pause stores the
+  frozen snapshot (filenames, SMB user/client) in that browser's
+  localStorage until you Resume, so every view shows the same frozen
+  data. Redact state/log copies before posting them publicly.
 - **Sleeping disks stay asleep.** The daemon never opens, stats, or
   lists files on the array — it only receives events for activity that
   is already happening.
@@ -141,9 +145,13 @@ Privacy and safety properties, by design:
   collection interval (1/2/5/10 s) changes, plus the data Purge
   described above.
 
+Attribution limits, honestly: SMB clients and Mover copies are named;
+NFS clients, Docker containers, and VMs are not yet identified beyond
+the host process name. Parity/scrub/metadata activity is rates-only.
+
 ## Requirements
 
-- Unraid **7.2.0 or newer** (the dashboard tile uses the current native
+- Unraid **7.2.0 or newer** (developed and verified on 7.2.9) (the dashboard tile uses the current native
   tile structure).
 - x86_64. No Docker container, no extra dependencies.
 

@@ -44,11 +44,20 @@ func joinFiles(agg *aggregator, labelOf func(pid int32) string) (rows []*JoinedR
 			noise += f.Reads + f.Writes + f.Opens
 			continue
 		}
-		row, ok := byRel[rel]
+		// Namespace join keys: share-layer and array/pool disk-layer
+		// views of one share file join; exclusive/unassigned/nested/
+		// dataset views are separate namespaces so an identical
+		// relative path elsewhere cannot merge into the share row.
+		ns := "share"
+		if f.Class != "" && f.Class != "share" && f.Class != "array" && f.Class != "pool" {
+			ns = f.Class + ":" + f.Mount
+		}
+		key := ns + "\x00" + rel
+		row, ok := byRel[key]
 		if !ok {
 			share, _, _ := strings.Cut(rel, "/")
 			row = &JoinedRow{Rel: rel, Share: share}
-			byRel[rel] = row
+			byRel[key] = row
 		}
 		if f.Dir {
 			row.Dir = true
@@ -66,26 +75,30 @@ func joinFiles(agg *aggregator, labelOf func(pid int32) string) (rows []*JoinedR
 			row.LastSeen = f.LastSeen
 		}
 		if f.Mount == "/mnt/user" {
-			shareReads[rel] += f.Reads
-			shareWrites[rel] += f.Writes
+			shareReads[key] += f.Reads
+			shareWrites[key] += f.Writes
 			if label := labelOf(f.PID); label != "" && label != "shfs" {
 				row.Sources = appendUnique(row.Sources, label)
 			}
 		} else {
-			diskReads[rel] += f.Reads
-			diskWrites[rel] += f.Writes
-			row.Disks = appendUnique(row.Disks, mountBase(f.Mount))
+			diskReads[key] += f.Reads
+			diskWrites[key] += f.Writes
+			diskName := f.Logical
+			if diskName == "" {
+				diskName = mountBase(f.Mount)
+			}
+			row.Disks = appendUnique(row.Disks, diskName)
 			// Direct-disk access (no shfs): the accessor is the source.
 			if label := labelOf(f.PID); label != "" && label != "shfs" {
 				row.Sources = appendUnique(row.Sources, label)
 			}
 		}
 	}
-	for rel, row := range byRel {
-		if diskReads[rel]+diskWrites[rel] > 0 {
-			row.Reads, row.Writes = diskReads[rel], diskWrites[rel]
+	for key, row := range byRel {
+		if diskReads[key]+diskWrites[key] > 0 {
+			row.Reads, row.Writes = diskReads[key], diskWrites[key]
 		} else {
-			row.Reads, row.Writes = shareReads[rel], shareWrites[rel]
+			row.Reads, row.Writes = shareReads[key], shareWrites[key]
 		}
 		sort.Strings(row.Disks)
 		sort.Strings(row.Sources)

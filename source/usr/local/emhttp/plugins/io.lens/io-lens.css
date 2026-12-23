@@ -630,3 +630,11 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-dialog-row button { flex: none; margin: 0;
   min-width: 0; }
 .iolens .iol-dialog-stop { border-color: #e03131; }
+
+.iolens .iol-section-toggle { margin-left: auto; min-width: 32px; width: 32px;
+  height: 32px; padding: 0; margin-top: 0; margin-bottom: 0;
+  background: transparent; border: 1px solid var(--iol-border, #555);
+  border-radius: 4px; color: inherit; font-size: 16px; line-height: 1;
+  letter-spacing: 0; text-transform: none; cursor: pointer; flex: none; }
+.iolens .iol-section-toggle:focus-visible { outline: 2px solid currentColor;
+  outline-offset: 2px; }

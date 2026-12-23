@@ -1,4 +1,11 @@
 {
+  "mounts": [
+    {"path": "/mnt/disk1", "device": "/dev/md1p1", "fstype": "xfs", "class": "array", "logical": "disk1", "watch": "filesystem", "metadata": "filesystem"},
+    {"path": "/mnt/cache", "device": "/dev/nvme1n1p1", "fstype": "btrfs", "class": "pool", "logical": "cache", "watch": "filesystem", "metadata": "filesystem"},
+    {"path": "/mnt/user/media", "device": "/dev/nvme1n1p1", "fstype": "btrfs", "class": "exclusive", "logical": "media", "watch": "skipped", "metadata": "n/a", "degraded": "duplicate superblock view of /mnt/cache; not watched separately (would double-report)"},
+    {"path": "/mnt/user", "device": "shfs", "fstype": "fuse.shfs", "class": "share", "logical": "user", "watch": "filesystem", "metadata": "n/a"}
+  ],
+  "sampled_dropped": 3,
  "time": "2026-12-22T22:44:47.460710+00:00",
  "window_sec": 2.0,
  "disks": [

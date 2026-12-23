@@ -47,79 +47,22 @@ func main() {
 		}
 	}
 
-	var mounts []Mount
+	var fixed []Mount
 	if *mountList != "" {
 		for _, p := range strings.Split(*mountList, ",") {
-			mounts = append(mounts, Mount{Path: strings.TrimSpace(p)})
-		}
-	} else {
-		var err error
-		mounts, err = discoverMounts("/proc/mounts")
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "discover mounts:", err)
-			os.Exit(1)
+			fixed = append(fixed, Mount{Path: strings.TrimSpace(p), Watch: true})
 		}
 	}
-	deviceName := make(map[string]string)
-	if disks, err := parseDisksINI("/var/local/emhttp/disks.ini"); err == nil && len(disks) > 0 {
-		fmt.Print("disks.ini:")
-		for _, d := range disks {
-			deviceName[d.Device] = d.Name
-			fmt.Printf(" %s=%s(%s%s)", d.Name, d.Device, d.Type,
-				map[bool]string{true: ",spundown", false: ""}[d.Spundown])
-		}
-		fmt.Println()
-	}
-
 	events := make(chan FileEvent, 8192)
-	var watchers []*watcher
-	for _, m := range mounts {
-		w, err := newWatcher(m.Path)
-		if err != nil {
-			fmt.Printf("watch %-16s FAILED: %v\n", m.Path, err)
-			continue
-		}
-		fmt.Printf("watch %-16s ok (%s %s, %s mark)\n", m.Path, m.Device, m.FSType, w.markKind)
-		watchers = append(watchers, w)
-		go w.run(events)
-	}
-	if len(watchers) == 0 {
-		fmt.Fprintln(os.Stderr, "no mounts could be watched (need root / CAP_SYS_ADMIN)")
-		os.Exit(1)
-	}
-	defer func() {
-		for _, w := range watchers {
-			w.close()
-		}
-	}()
-
-	// Metadata (rename/create/delete) groups: disk/cache mounts
-	// only, never shfs. A mount refusing fid marks is skipped
-	// fail-silent; reads/writes capture is unaffected.
 	meta := newMetadataStore()
 	metaEvents := make(chan MetadataEvent, 4096)
 	metaOverflows := make(chan struct{}, 16)
-	var metaWatchers []*metaWatcher
-	for _, m := range mounts {
-		if isShfsMount(m) {
-			continue
-		}
-		mw, err := newMetaWatcher(m.Path)
-		if err != nil {
-			fmt.Printf("metadata %-16s skipped: %v\n", m.Path, err)
-			meta.failed = append(meta.failed, mountBase(m.Path))
-			continue
-		}
-		fmt.Printf("metadata %-16s ok (%s mark)\n", m.Path, mw.markKind)
-		meta.mounts = append(meta.mounts, mountBase(m.Path))
-		metaWatchers = append(metaWatchers, mw)
-		go mw.run(metaEvents, metaOverflows)
-	}
-	defer func() {
-		for _, w := range metaWatchers {
-			w.close()
-		}
-	}()
+	mgr := newMountManager(fixed, events, metaEvents, metaOverflows, meta)
+	mgr.reconcile()
+	defer mgr.close()
+	smbStop := make(chan struct{})
+	defer close(smbStop)
+	go smbCached.refreshLoop(smbStop)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
@@ -137,6 +80,8 @@ func main() {
 	}
 	ticker := time.NewTicker(time.Duration(*interval) * time.Second)
 	defer ticker.Stop()
+	reconcileTicker := time.NewTicker(5 * time.Second)
+	defer reconcileTicker.Stop()
 
 	agg := newAggregator()
 	prevStats, _ := parseDiskstats("/proc/diskstats")
@@ -146,7 +91,7 @@ func main() {
 	var history []HistoryPoint
 	lastStateBytes := 0
 	lastStateErr := ""
-	const historyCap = 1800 // 60 min at 2s interval
+	tickCount := 0
 
 	for {
 		select {
@@ -160,8 +105,10 @@ func main() {
 			meta.add(e)
 		case <-metaOverflows:
 			meta.overflows++
+		case <-reconcileTicker.C:
+			mgr.reconcile()
 		case <-purge:
-			purgeAccumulated(&history, meta, metaWatchers)
+			purgeAccumulated(&history, meta, mgr.metaWatchers())
 			fmt.Println("purged accumulated data (history, metadata, fid cache)")
 		case <-stop:
 			fmt.Println("\nstopped")
@@ -170,14 +117,15 @@ func main() {
 			elapsed := now.Sub(lastReport).Seconds()
 			lastReport = now
 			if *serve {
-				snap := buildSnapshot(agg, meta, prevStats, prevProc, elapsed, *topN, overflows, deviceName)
-				history = append(history, historyPoint(snap))
-				if len(history) > historyCap {
-					history = history[len(history)-historyCap:]
+				snap := buildSnapshot(agg, meta, prevStats, prevProc, elapsed, *topN, overflows, mgr.deviceName)
+				snap.Mounts = mgr.statuses()
+				tickCount++
+				if tickCount%historyEvery(*interval) == 0 || len(history) == 0 {
+					history = trimHistory(append(history, historyPoint(snap)), *interval)
 				}
 				snap.History = history
 				fidCount := 0
-				for _, w := range metaWatchers {
+				for _, w := range mgr.metaWatchers() {
 					fidCount += w.cacheLen()
 				}
 				snap.Data = computeDataStats(history, meta,
@@ -194,7 +142,7 @@ func main() {
 					lastStateBytes = n
 				}
 			} else {
-				report(agg, meta, prevStats, prevProc, elapsed, *topN, overflows, deviceName, *raw)
+				report(agg, meta, prevStats, prevProc, elapsed, *topN, overflows, mgr.deviceName, *raw)
 			}
 			prevStats, _ = parseDiskstats("/proc/diskstats")
 			prevProc = snapshotProcs(agg)
@@ -305,7 +253,7 @@ func report(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
 		return
 	}
 
-	rows, noise := joinFiles(agg, sourceLabel)
+	rows, noise := joinFiles(agg, cachedSourceLabel)
 	if st, err := fetchSMBStatus(); err != nil {
 		fmt.Printf("-- SMB open files unavailable: %v\n", err)
 	} else {

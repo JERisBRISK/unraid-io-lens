@@ -84,7 +84,7 @@ on anything except `/proc/mounts` and the state temp file; no
 `os.Stat`/`Lstat` except the smbstatus binary check; no network code
 at all (no sockets, no HTTP client, no telemetry); no writes to
 `/boot`, `/mnt`, or any share; history is a bounded in-RAM ring
-(1800 points).
+(target 60 min, <=1800 points, byte-trimmed on many-disk systems).
 
 Residual notes: event channel is bounded (8192); under extreme load
 watcher goroutines block and the kernel coalesces/overflows — counts
@@ -146,3 +146,22 @@ package) and the `.plg` in `plugins-removed/`. Everything else —
 daemon, pages, rc script, RAM state, pidfile — is gone. The array,
 shares, other plugins, and Unraid core files are untouched at every
 stage.
+
+## P0 readiness (2026.12.24a)
+
+- Mount/roster reconciliation every 5s from `/proc/self/mountinfo`
+  (fallback `/proc/mounts`) + `disks.ini`: watchers are added/removed
+  as the array, pools, exclusive shares, and unassigned devices come
+  and go; zero mounts keeps the daemon alive. Diagnostics lists each
+  mount's class, logical name, watch/metadata mark kind, and degraded
+  reason. Duplicate superblock views (binds, subvolumes, exclusive
+  shares) are not watched separately, avoiding double-reporting.
+- Metadata parent resolution no longer holds a mount fd (which could
+  make array unmount return EBUSY): the mount directory is opened on
+  demand per cache miss and closed immediately.
+- Bounded busy-system behavior: 20,000 distinct aggregation entries
+  per window with a visible sampled-out counter, process-label cache,
+  `smbstatus` refreshed off the drain path at most every 5s,
+  Processes/SMB rows capped at 200 with truncation counters, history
+  byte-bounded. Array-stop and spun-down-restart live tests remain
+  pending explicit owner approval; they were not run for this build.

@@ -224,18 +224,23 @@ func (c *fidCache) len() int {
 }
 
 // metaWatcher owns one FAN_REPORT_DFID_NAME_TARGET group on one
-// disk/cache mount, plus a mount fd for handle resolution (O_RDONLY: an O_PATH mount fd makes open_by_handle_at fail on btrfs, verified live).
+// disk/cache mount. No mount fd is held: a permanently open mount
+// directory can make array unmount return EBUSY. Handle resolution
+// opens the mount on demand (O_RDONLY: an O_PATH mount fd makes
+// open_by_handle_at fail on btrfs, verified live) and closes it
+// immediately.
 type metaWatcher struct {
 	mount    string
+	logical  string
 	fd       int
-	mountFd  int
 	markKind string
 	cache    *fidCache
 	// resolveErrLogged dedupes parent-resolution failure logs.
 	resolveErrLogged bool
 }
 
-func newMetaWatcher(mount string) (*metaWatcher, error) {
+func newMetaWatcherMount(info Mount) (*metaWatcher, error) {
+	mount := info.Path
 	fd, _, errno := syscall.Syscall(syscall.SYS_FANOTIFY_INIT,
 		uintptr(fanCloexec|fanReportDFIDNameTarget), 0, 0)
 	if fd == ^uintptr(0) {
@@ -255,13 +260,11 @@ func newMetaWatcher(mount string) (*metaWatcher, error) {
 			fd, cand.flags, uintptr(metaEventMask), uintptr(atFdcwd),
 			uintptr(unsafe.Pointer(pathPtr)), 0)
 		if markErr == 0 {
-			mfd, err := syscall.Open(mount,
-				syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
-			if err != nil {
-				syscall.Close(int(fd))
-				return nil, fmt.Errorf("open mount %s: %w", mount, err)
+			logical := info.Logical
+			if logical == "" {
+				logical = mountBase(mount)
 			}
-			return &metaWatcher{mount: mount, fd: int(fd), mountFd: mfd,
+			return &metaWatcher{mount: mount, logical: logical, fd: int(fd),
 				markKind: cand.kind, cache: newFidCache()}, nil
 		}
 	}
@@ -284,9 +287,10 @@ func (w *metaWatcher) cacheLen() int {
 	return w.cache.len()
 }
 
-func (w *metaWatcher) close() {
-	syscall.Close(w.fd)
-	syscall.Close(w.mountFd)
+func (w *metaWatcher) close() { syscall.Close(w.fd) }
+
+func newMetaWatcher(mount string) (*metaWatcher, error) {
+	return newMetaWatcherMount(Mount{Path: mount})
 }
 
 // resolveParent turns a parent-directory fid record into a path
@@ -299,9 +303,15 @@ func (w *metaWatcher) resolveParent(r fidRecord) (string, bool) {
 	if len(r.handle) == 0 {
 		return "", false
 	}
+	mountFd, err := syscall.Open(w.mount,
+		syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return "", false
+	}
 	fd, _, errno := syscall.Syscall(sysOpenByHandleAt,
-		uintptr(w.mountFd), uintptr(unsafe.Pointer(&r.handle[0])),
+		uintptr(mountFd), uintptr(unsafe.Pointer(&r.handle[0])),
 		uintptr(oPath|syscall.O_CLOEXEC))
+	syscall.Close(mountFd)
 	if fd == ^uintptr(0) {
 		if !w.resolveErrLogged {
 			w.resolveErrLogged = true
@@ -364,7 +374,7 @@ func metaSource(pid int32) string {
 // paths promptly (deleted parents go stale fast).
 func (w *metaWatcher) convert(raw rawMetaEvent, now time.Time) (MetadataEvent, bool) {
 	ev := MetadataEvent{
-		Time: now, Disk: mountBase(w.mount), Count: 1,
+		Time: now, Disk: w.logical, Count: 1,
 		Dir: raw.mask&fanOndir != 0, pid: raw.pid,
 		Source: metaSource(raw.pid),
 	}

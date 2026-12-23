@@ -10,6 +10,8 @@ import (
 // not operations; byte rates come from process counters.
 type FileAgg struct {
 	Mount     string
+	Class     string
+	Logical   string
 	Path      string
 	PID       int32
 	Comm      string
@@ -27,15 +29,19 @@ type aggregator struct {
 	// Diagnostics: raw events per mount, and events dropped because
 	// the accessor pid was 0/kernel (async writeback, io_uring) or
 	// the path could not be resolved.
-	eventsByMount map[string]int
-	droppedPID0   int
-	droppedNoPath int
+	eventsByMount  map[string]int
+	droppedPID0    int
+	droppedNoPath  int
+	droppedSampled int // new distinct entries refused at cap
+	capEntries     int
 }
+
+const aggregatorCap = 20000
 
 func newAggregator() *aggregator {
 	return &aggregator{
 		files: make(map[string]*FileAgg), pids: make(map[int32]bool),
-		eventsByMount: make(map[string]int),
+		eventsByMount: make(map[string]int), capEntries: aggregatorCap,
 	}
 }
 
@@ -52,7 +58,15 @@ func (a *aggregator) add(e FileEvent) {
 	key := e.Mount + "\x00" + e.Path + "\x00" + itoa(int(e.PID))
 	f, ok := a.files[key]
 	if !ok {
-		f = &FileAgg{Mount: e.Mount, Path: e.Path, PID: e.PID, FirstSeen: e.Time}
+		if a.capEntries > 0 && len(a.files) >= a.capEntries {
+			// Bounded busy-system behavior: existing entries keep
+			// counting; new distinct files are sampled out and
+			// the refusal is visible in Diagnostics, never silent.
+			a.droppedSampled++
+			return
+		}
+		f = &FileAgg{Mount: e.Mount, Class: e.Class, Logical: e.Logical,
+			Path: e.Path, PID: e.PID, FirstSeen: e.Time}
 		a.files[key] = f
 	}
 	if e.IsRead() {

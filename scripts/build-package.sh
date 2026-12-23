@@ -98,6 +98,36 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Full-page section headers are collapsible: chevron button
+  with aria-expanded on every section (Settings through
+  Support), open/closed persisted in flash config
+  (section_states, whitelist-validated), and anchor deep
+  links auto-open their target section.
+- Disk graph lines no longer run over the Y axis labels:
+  compact left margin brings the axis left, and every graph
+  type (lines, smoothed, stacked bars, stacked area) is
+  clipped to the plot area so data starts at the axis.
+- P0 readiness for other servers: mount and disk roster are
+  reconciled every 5 seconds, so array start/stop, pool and
+  unassigned-device changes, and exclusive shares are picked
+  up without a daemon restart, and zero mounts no longer
+  exits the daemon. Diagnostics lists every mount with its
+  class (array/pool/share/exclusive/unassigned/nested/
+  dataset), logical name, watch and metadata mark kind, and
+  any degraded reason; duplicate superblock views (bind
+  mounts, subvolumes, exclusive shares) are not watched
+  separately, so events are not double-reported. Metadata
+  parent resolution no longer holds a mount fd open, which
+  could block array unmount.
+- Bounded on busy systems: aggregation caps at 20,000
+  distinct files per window with a visible sampled-out
+  counter in Diagnostics, process labels are cached,
+  smbstatus refreshes off the event path at most every
+  5 seconds, Processes and SMB rows cap at 200 with
+  truncation counters, and history targets 60 minutes at
+  any interval with a byte bound on many-disk systems.
+  Multi-device pools show as one logical device in cards
+  and history, with member rates in Diagnostics.
 - By disk lists every named disk (parity, data, cache/pool,
   flash), activity or not: it is the jump target of the Main
   READS/WRITES links, so a quiet disk now shows "0 files"

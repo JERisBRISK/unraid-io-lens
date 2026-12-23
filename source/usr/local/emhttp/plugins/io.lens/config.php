@@ -303,6 +303,31 @@ function iolens_normalize_table_sorts($v) {
 }
 // Daemon collection interval: only these steps are accepted, so a
 // hand-edited or hostile value can never reach the daemon flag.
+const IOLENS_SECTION_IDS = ['iol-settings', 'iol-disks', 'iol-reads',
+    'iol-writes', 'iol-by-disk', 'iol-metadata', 'iol-processes',
+    'iol-smb', 'iol-diagnostics', 'iol-support'];
+function iolens_validate_section_states($v) {
+    if (!is_string($v)) return null;
+    $v = trim($v);
+    if ($v === '') return '';
+    $out = [];
+    foreach (explode(';', $v) as $entry) {
+        if (!preg_match('/^([a-z0-9-]+):(open|closed)$/', trim($entry), $m)
+            || !in_array($m[1], IOLENS_SECTION_IDS, true)) return null;
+        $out[$m[1]] = $m[1] . ':' . $m[2];
+    }
+    ksort($out);
+    return implode(';', $out);
+}
+function iolens_normalize_section_states($v) {
+    if (!is_string($v)) return '';
+    $kept = [];
+    foreach (explode(';', $v) as $entry) {
+        $clean = iolens_validate_section_states(trim($entry));
+        if ($clean !== null && $clean !== '') $kept[] = $clean;
+    }
+    return iolens_validate_section_states(implode(';', $kept)) ?? '';
+}
 const IOLENS_INTERVALS = [1, 2, 5, 10];
 function iolens_normalize_interval($v) {
     $n = intval($v);
@@ -341,6 +366,8 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
     $cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
         ['lines', 'smooth', 'bars', 'area'], true)
         ? $cfg['graph_type'] : 'lines';
+    $cfg['section_states'] =
+        iolens_normalize_section_states($cfg['section_states'] ?? '');
     return iolens_normalize_colors($cfg);
 }
 
@@ -551,6 +578,15 @@ if (isset($_POST['graph_type'])) {
     }
     $cfg['graph_type'] = $_POST['graph_type'];
 }
+if (isset($_POST['section_states'])) {
+    $states = iolens_validate_section_states($_POST['section_states']);
+    if ($states === null) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'bad_section_states']);
+        exit;
+    }
+    $cfg['section_states'] = $states;
+}
 if (isset($_POST['interval'])) {
     $n = intval($_POST['interval']);
     if (!in_array($n, IOLENS_INTERVALS, true)
@@ -630,13 +666,15 @@ $cfg['table_sorts'] =
 $cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
     ['lines', 'smooth', 'bars', 'area'], true)
     ? $cfg['graph_type'] : 'lines';
+$cfg['section_states'] =
+    iolens_normalize_section_states($cfg['section_states'] ?? '');
 $cfg = iolens_normalize_colors($cfg);
 $out = "# I/O Lens configuration. Written by config.php on change.\n";
 foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'viewer_wrap', 'viewer_autorefresh', 'viewer_open',
           'viewer_file',
           'color_preset', 'color_read', 'color_write',
-          'custom_presets_b64', 'table_sorts', 'graph_type'] as $k) {
+          'custom_presets_b64', 'table_sorts', 'graph_type', 'section_states'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';
