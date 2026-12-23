@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.22x">
+<!ENTITY version "2026.12.22y">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.22x-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22x/io.lens-2026.12.22x-x86_64-1.txz">
-<!ENTITY packageSHA256 "50bffcf5b44290f7880c7d3ad972b142cc41a63635d3d1c40f7f4e79c133c2fb">
-<!ENTITY packageMD5 "dc4b946709224529501d4e2989d88915">
+<!ENTITY package "io.lens-2026.12.22y-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.22y/io.lens-2026.12.22y-x86_64-1.txz">
+<!ENTITY packageSHA256 "3fb8f6afe9e286f3e1388372d190d2a7b69f5c2a7c1183852d6b90458d9cdd24">
+<!ENTITY packageMD5 "95d275b518bdedd008a71736d62de1b7">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,11 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.22x
+### 2026.12.22y
+- Asset cache-busting: pages load io-lens.js/css with
+  ?v=<version>, so an update cannot leave the browser running
+  the previous build's JS/CSS. Banner version made more
+  legible (13px, 90% opacity).
 - Dashboard tile, full page (disk strip + sparklines, heaviest
   reads/writes, by-disk groups, processes, SMB open files),
   freeze + click-to-copy, Main tab, opt-in Main tab links.
