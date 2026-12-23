@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23">
+<!ENTITY version "2026.12.23a">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23/io.lens-2026.12.23-x86_64-1.txz">
-<!ENTITY packageSHA256 "31fa6aa1f8e6c8c5aace32dc64fe34dd3c71a40f887dea7dd49ecedb60b04146">
-<!ENTITY packageMD5 "d117244af2328b96aefac43788fb79e7">
+<!ENTITY package "io.lens-2026.12.23a-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23a/io.lens-2026.12.23a-x86_64-1.txz">
+<!ENTITY packageSHA256 "7cccf4da35545e307d5493c0bc9bdec058f3bcf44a846ac334be333aa3305461">
+<!ENTITY packageMD5 "20b53a30cbc70a4c7798d1862c87e446">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,11 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23
+### 2026.12.23a
+- File viewer close button is a small 28x28 square with
+  subtle native styling instead of Dynamix's default wide
+  gradient button; reopen bar proportionate. Hover/focus
+  states, title and aria labels retained.
 - File viewer can be closed with the button left of its
   title and reopened from a compact bar; clicking an
   Accumulated-data file opens it. Open/closed and the last
