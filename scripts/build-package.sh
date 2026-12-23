@@ -96,6 +96,9 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Version now also shown as the first Diagnostics row
+  (Plugin group, click-to-copy), and the banner version
+  lookup falls back to a document-wide banner search.
 - Dashboard tile / Main top-files rows pack at the top at
   natural uniform height when only 2-3 files are active;
   the 4-row height reserve moved from the table (which

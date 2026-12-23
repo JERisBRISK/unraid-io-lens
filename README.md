@@ -188,6 +188,13 @@ When reporting a problem, the Diagnostics section and the Settings file
 viewer (state/log tabs) are the most useful things to copy into your
 report — pause first, then click to copy.
 
+## Support development
+
+I/O Lens is free and open source, with nothing gated. If it helped
+you find what was grinding your disks, you can
+[support development via PayPal](https://www.paypal.com/paypalme/jeremya)
+— entirely optional.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

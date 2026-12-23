@@ -564,14 +564,28 @@
         }
         node = node.parentElement;
       }
-      if (title && title.textContent.indexOf('I/O Lens') !== -1) {
-        var right = title.querySelector('span.right');
-        if (right && !right.querySelector('.iol-version')) {
-          var span = el('span', 'iol-version', 'v' + v);
-          span.title = 'I/O Lens version ' + v;
-          right.appendChild(span);
-          return;
+      if (!title || title.textContent.indexOf('I/O Lens') === -1) {
+        // Sibling walk can miss when Dynamix wraps the banner
+        // differently; fall back to any banner naming us.
+        var titles = document.querySelectorAll('div.title');
+        for (var i = 0; i < titles.length; i++) {
+          if (titles[i].textContent.indexOf('I/O Lens') !== -1) {
+            title = titles[i];
+            break;
+          }
         }
+      }
+      if (title && title.textContent.indexOf('I/O Lens') !== -1 &&
+          !title.querySelector('.iol-version')) {
+        var span = el('span', 'iol-version', 'v' + v);
+        span.title = 'I/O Lens version ' + v;
+        var right = title.querySelector('span.right');
+        if (right) right.appendChild(span);
+        else {
+          span.style.float = 'right';
+          title.appendChild(span);
+        }
+        return;
       }
     } catch (e) { /* fall through to toolbar */ }
     var tb = root.querySelector('.iol-toolbar');
@@ -828,6 +842,18 @@
       'Measured — daemon counters for this window, grouped so the ' +
       'numbers can be read (and copied) without word salad.',
       'iol-diagnostics');
+    var supportFoot = el('p', 'iol-support-foot');
+    supportFoot.appendChild(document.createTextNode(
+      'I/O Lens is free and open source. If it helped you find ' +
+      'what was grinding your disks, you can '));
+    var donateA = el('a', '', 'support development via PayPal');
+    donateA.href = 'https://www.paypal.com/paypalme/jeremya';
+    donateA.target = '_blank';
+    donateA.rel = 'noopener noreferrer';
+    supportFoot.appendChild(donateA);
+    supportFoot.appendChild(document.createTextNode(
+      ' — entirely optional, nothing is gated.'));
+    root.appendChild(supportFoot);
 
     var readsTable = makeTable('Heaviest reads', fileColumns('read'));
     var writesTable = makeTable('Heaviest writes', fileColumns('write'));
@@ -2145,6 +2171,10 @@
     function renderDiagnostics(snap) {
       diagHolder.textContent = '';
       var grid = el('div', 'iol-diag-grid');
+      var plug = diagGroup('Plugin');
+      diagRow(plug._body, 'Version',
+        pluginVersion() ? 'v' + pluginVersion() : 'unknown');
+      grid.appendChild(plug);
       var fan = diagGroup('Fanotify');
       diagRow(fan._body, 'Overflows', snap.overflows || 0);
       diagRow(fan._body, 'Dropped (kernel-context)',

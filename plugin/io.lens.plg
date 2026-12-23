@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23b">
+<!ENTITY version "2026.12.23c">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23b-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23b/io.lens-2026.12.23b-x86_64-1.txz">
-<!ENTITY packageSHA256 "2662dfaea146c33a6682b8fa3b948df7323285723558b1c26c0df425f0c2ad83">
-<!ENTITY packageMD5 "afd4a1b16ee78a2d9f6fe54513293445">
+<!ENTITY package "io.lens-2026.12.23c-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23c/io.lens-2026.12.23c-x86_64-1.txz">
+<!ENTITY packageSHA256 "81ff255b8ce1518cd1b3c40431b4e88bb7dc627cdaf69d9311f13a5fd096a4f7">
+<!ENTITY packageMD5 "9aa10665879d1a0d65c2d5f6a92e5a14">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,10 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23b
+### 2026.12.23c
+- Version now also shown as the first Diagnostics row
+  (Plugin group, click-to-copy), and the banner version
+  lookup falls back to a document-wide banner search.
 - Dashboard tile / Main top-files rows pack at the top at
   natural uniform height when only 2-3 files are active;
   the 4-row height reserve moved from the table (which
