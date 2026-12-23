@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23f">
+<!ENTITY version "2026.12.23g">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23f-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23f/io.lens-2026.12.23f-x86_64-1.txz">
-<!ENTITY packageSHA256 "0f5f0aa442e2e5a19b220bcd6eb3eddc97f14a2803a0a3a9a79b8429646ca2a2">
-<!ENTITY packageMD5 "cd61fb249db8378f7118c574e92c6c4d">
+<!ENTITY package "io.lens-2026.12.23g-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23g/io.lens-2026.12.23g-x86_64-1.txz">
+<!ENTITY packageSHA256 "aa4be5acbe102c4c131403cc12805d97ccec0ca7405a37dd3457525e142dbbf3">
+<!ENTITY packageMD5 "42e610531774037702553846c0e8ebd6">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,9 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23f
+### 2026.12.23g
+- Tile/Main status line (active total, idle, daemon error)
+  is center-justified like the footer links above/below it.
 - Tile/Main version now leads the status line itself
   (idle: vVERSION - All disks quiet - last activity...;
   active: vVERSION - N MB/s total...), footer version
