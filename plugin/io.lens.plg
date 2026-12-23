@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23m">
+<!ENTITY version "2026.12.23n">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23m-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23m/io.lens-2026.12.23m-x86_64-1.txz">
-<!ENTITY packageSHA256 "0df581441feea9d4a91820372e3dee6d8a25cc3367cbbbabc48d139c255e5894">
-<!ENTITY packageMD5 "e26f91b1595013897087e85608923556">
+<!ENTITY package "io.lens-2026.12.23n-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23n/io.lens-2026.12.23n-x86_64-1.txz">
+<!ENTITY packageSHA256 "0f219a99cd973240797aa6f731a99dc73628145ce478281dfe816981a8cea008">
+<!ENTITY packageMD5 "531c57e6fa94ec13caeae369d08990d7">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,24 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23m
+### 2026.12.23n
+- Settings grid alignment: every row (Color preset, Preview,
+  Main tab toggles, Daemon status/collection, Accumulated
+  data, View refresh) shares one label column and one control
+  column capped at 820px, whether the file viewer is open or
+  closed. Controls fill the control column so dropdown,
+  sliders and daemon buttons line up with the Accumulated
+  data subsection right edge instead of stretching full-page.
+- Save As for colors: name the current read/write set as a
+  saved preset in the Color preset dropdown (max 12,
+  duplicate name overwrites after confirm, Delete button for
+  a selected saved preset). Persisted in flash config as
+  custom_presets_b64 (base64url JSON, validated server-side);
+  editing colors returns to unsaved Custom.
+- File viewer reopen bar removed: the viewer exists only
+  while a file is being viewed. It opens by clicking an
+  Accumulated-data file/path and closes with the close
+  button; open/file preferences are still persisted.
 - Accumulated data: the clear-on-reboot note and Purge
   accumulated data button moved to the top of the section,
   above the per-file sections, with a horizontal rule
