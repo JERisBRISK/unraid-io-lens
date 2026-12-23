@@ -627,7 +627,13 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   `table_sorts` (semicolon entries table=column:asc|desc,
   table/column/dir whitelist-validated in config.php, max
   32), saved on header click, restored on load; copy-table
-  follows the displayed order. Clicking an Accumulated-data
+  follows the displayed order. Metadata renames split into
+  separate File (old name) / File (new name) columns
+  (2026.12.23q, Jer) so each sorts/copies independently; the
+  old-name column is omitted when no rename is retained and
+  blank on create/delete rows. A saved meta=file sort
+  migrates to file_new in both UI and config.php.
+  Clicking an Accumulated-data
   file section or its path opens that tab (⧉ beside the
   path copies it).
   state.json pretty-prints when whole and parseable, raw

@@ -335,17 +335,29 @@
       var m = /^([a-z0-9][a-z0-9_-]*)=([a-z0-9_]+):(asc|desc)$/
         .exec(entry.trim());
       if (!m || tableSortDirty[m[1]]) return;
-      tableSortState[m[1]] = { col: m[2],
+      /* Back-compat (2026.12.23q): Metadata's single File column
+         split into file_old/file_new; a saved meta=file sort
+         meant the displayed name, so migrate it to file_new. */
+      var col = (m[1] === 'meta' && m[2] === 'file')
+        ? 'file_new' : m[2];
+      tableSortState[m[1]] = { col: col,
         dir: m[3] === 'asc' ? 1 : -1 };
     });
     allSortTables.forEach(function (table) {
       var s = tableSortState[table._iolTableId];
       if (!s) return;
-      /* Ignore a persisted column this table no longer has. */
+      /* A persisted column may be temporarily absent (Metadata
+         File (old name) when no renames are retained): keep it
+         in tableSortState so it returns with the column, but
+         fall back to the default sort while it is hidden. */
       var known = table._iolColumns.some(function (c) {
         return c.id === s.col;
       });
-      if (!known) return;
+      if (!known) {
+        table._iolSort = defaultTableSort(table._iolColumns);
+        paintSortHeaders(table);
+        return;
+      }
       table._iolSort = s;
       paintSortHeaders(table);
       var last = table._iolLast;
@@ -395,16 +407,8 @@
         }
       });
   }
-  function makeTable(title, columns, tableId) {
-    var table = el('table', 'iol-table');
-    table.setAttribute('data-iol-title', title);
-    table._iolColumns = columns;
-    table._iolTableId = tableId;
-    if (!tableSortState[tableId]) {
-      tableSortState[tableId] = defaultTableSort(columns);
-    }
-    table._iolSort = tableSortState[tableId];
-    allSortTables.push(table);
+  function buildTableHead(table) {
+    var columns = table._iolColumns, tableId = table._iolTableId;
     var thead = el('thead'), htr = el('tr');
     var corner = el('th'); corner.setAttribute('data-nocopy', '');
     var cb = el('button', 'iol-copybtn', '⧉');
@@ -428,6 +432,7 @@
         var cur = table._iolSort;
         if (cur && cur.col === c.id) {
           cur.dir = -cur.dir;
+          tableSortState[tableId] = cur;
         } else {
           /* First click on a column: strings A→Z; numbers and
              dates largest/newest first. */
@@ -445,7 +450,20 @@
       th.appendChild(btn);
       htr.appendChild(th);
     });
-    thead.appendChild(htr); table.appendChild(thead);
+    thead.appendChild(htr);
+    return thead;
+  }
+  function makeTable(title, columns, tableId) {
+    var table = el('table', 'iol-table');
+    table.setAttribute('data-iol-title', title);
+    table._iolColumns = columns;
+    table._iolTableId = tableId;
+    if (!tableSortState[tableId]) {
+      tableSortState[tableId] = defaultTableSort(columns);
+    }
+    table._iolSort = tableSortState[tableId];
+    allSortTables.push(table);
+    table.appendChild(buildTableHead(table));
     table.appendChild(el('tbody'));
     paintSortHeaders(table);
     /* Scoped horizontal scroll: a table whose min-content (nowrap
@@ -456,6 +474,30 @@
     wrap.appendChild(table);
     wrap._iolTable = table;
     return wrap;
+  }
+  /* Swap a table's column set in place (Metadata File (old name)
+     appears only while a rename is retained). Header rebuilds,
+     body rows are dropped (cell counts change), and a sort on a
+     now-hidden column falls back to the default while its saved
+     choice is retained for when the column returns. */
+  function setTableColumns(wrap, columns) {
+    var table = wrap._iolTable || wrap;
+    var same = table._iolColumns.length === columns.length &&
+      table._iolColumns.every(function (c, i) {
+        return c.id === columns[i].id &&
+          c.label === columns[i].label;
+      });
+    if (same) return;
+    table._iolColumns = columns;
+    var oldHead = table.querySelector('thead');
+    table.replaceChild(buildTableHead(table), oldHead);
+    table.querySelector('tbody').textContent = '';
+    var saved = tableSortState[table._iolTableId];
+    var known = saved && columns.some(function (c) {
+      return c.id === saved.col;
+    });
+    table._iolSort = known ? saved : defaultTableSort(columns);
+    paintSortHeaders(table);
   }
   function renderRows(table, rows, keyOf, emptyText) {
     if (table._iolTable) table = table._iolTable;
@@ -562,41 +604,62 @@
       value: function (p) { return fmtMBs(p.block_write_mbs); },
       sort: function (p) { return p.block_write_mbs || 0; } }
   ];
-  /* Metadata events: rename old -> new, create, delete. Paths are
-     mount-relative share/.../name; display shortens, copy/title
-     keep the full form. Separate from byte I/O ranking by design. */
-  function metaWhat(m, full) {
-    var f = full ? function (p) { return p || ''; } : shortPath;
-    if (m.type === 'rename') return f(m.old) + ' → ' + f(m.new);
-    return f(m.path);
+  /* Metadata events (2026.12.23q): renames split into separate
+     File (old name) / File (new name) columns so each sorts and
+     copies independently — sorting by the new name was impossible
+     when "old -> new" shared one cell. The old-name column is
+     omitted entirely when no rename is retained; create/delete
+     rows leave it blank. Paths are mount-relative
+     share/.../name; display shortens, copy/title keep full form.
+     Separate from byte I/O ranking by design. */
+  function metaOld(m) {
+    return m.type === 'rename' ? (m.old || '') : '';
   }
-  var metaColumns = [
-    { id: 'time_local', label: 'Time (local)', cls: 'iol-meta-time', sortType: 'date',
-      value: function (m) {
-        return m.time ? fmtDateTime(new Date(m.time), false) : '—';
-      },
-      sort: function (m) { return Date.parse(m.time) || 0; } },
-    { id: 'time_utc', label: 'Time (UTC)', cls: 'iol-meta-time', sortType: 'date',
-      value: function (m) {
-        return m.time ? fmtDateTime(new Date(m.time), true) : '—';
-      },
-      sort: function (m) { return Date.parse(m.time) || 0; } },
-    { id: 'type', label: 'Type', cls: 'iol-meta-type',
-      value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); },
-      sort: function (m) { return m.type || ''; } },
-    { id: 'file', label: 'File', cls: 'iol-path',
-      value: function (m) { return metaWhat(m, false); },
-      copy: function (m) { return metaWhat(m, true); },
-      title: function (m) { return metaWhat(m, true); },
-      sort: function (m) { return metaWhat(m, true); } },
-    { id: 'disk', label: 'Disk', value: function (m) { return m.disk || '—'; },
-      sort: function (m) { return m.disk || ''; } },
-    { id: 'source', label: 'Source', value: function (m) { return m.source || '—'; },
-      sort: function (m) { return m.source || ''; } },
-    { id: 'count', label: 'Count', num: true,
-      value: function (m) { return String(m.count || 1); },
-      sort: function (m) { return m.count || 1; } }
-  ];
+  function metaNew(m) {
+    return m.type === 'rename' ? (m.new || '') : (m.path || '');
+  }
+  function metaColumns(hasRename) {
+    var cols = [
+      { id: 'time_local', label: 'Time (local)', cls: 'iol-meta-time', sortType: 'date',
+        value: function (m) {
+          return m.time ? fmtDateTime(new Date(m.time), false) : '—';
+        },
+        sort: function (m) { return Date.parse(m.time) || 0; } },
+      { id: 'time_utc', label: 'Time (UTC)', cls: 'iol-meta-time', sortType: 'date',
+        value: function (m) {
+          return m.time ? fmtDateTime(new Date(m.time), true) : '—';
+        },
+        sort: function (m) { return Date.parse(m.time) || 0; } },
+      { id: 'type', label: 'Type', cls: 'iol-meta-type',
+        value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); },
+        sort: function (m) { return m.type || ''; } }
+    ];
+    if (hasRename) {
+      cols.push({ id: 'file_old', label: 'File (old name)', cls: 'iol-path',
+        value: function (m) {
+          var p = metaOld(m); return p ? shortPath(p) : '';
+        },
+        copy: function (m) { return metaOld(m); },
+        title: function (m) { return metaOld(m); },
+        sort: function (m) { return metaOld(m); } });
+    }
+    cols.push(
+      { id: 'file_new', label: 'File (new name)', cls: 'iol-path',
+        value: function (m) {
+          var p = metaNew(m); return p ? shortPath(p) : '';
+        },
+        copy: function (m) { return metaNew(m); },
+        title: function (m) { return metaNew(m); },
+        sort: function (m) { return metaNew(m); } },
+      { id: 'disk', label: 'Disk', value: function (m) { return m.disk || '—'; },
+        sort: function (m) { return m.disk || ''; } },
+      { id: 'source', label: 'Source', value: function (m) { return m.source || '—'; },
+        sort: function (m) { return m.source || ''; } },
+      { id: 'count', label: 'Count', num: true,
+        value: function (m) { return String(m.count || 1); },
+        sort: function (m) { return m.count || 1; } });
+    return cols;
+  }
   var smbColumns = [
     { id: 'client', label: 'Client', value: function (f) { return f.client || '—'; },
       sort: function (f) { return f.client || ''; } },
@@ -1188,7 +1251,8 @@
       'A directory browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
     var metaHolder = section('Metadata events',
       'Measured — fanotify directory-entry events at the disk layer: ' +
-      'renames (old → new), creates, deletes, most recent first. ' +
+      'renames (old and new name in separate columns), ' +
+      'creates, deletes, most recent first. ' +
       'Share operations report source “shfs (share)”. Metadata is ' +
       'not byte I/O, so these never enter the heaviest lists above.',
       'iol-metadata', ICONS.metadata);
@@ -1236,7 +1300,7 @@
 
     var readsTable = makeTable('Heaviest reads', fileColumns('read'), 'reads');
     var writesTable = makeTable('Heaviest writes', fileColumns('write'), 'writes');
-    var metaTable = makeTable('Metadata events', metaColumns, 'meta');
+    var metaTable = makeTable('Metadata events', metaColumns(false), 'meta');
     var procTable = makeTable('Processes', procColumns, 'proc');
     var smbTable = makeTable('SMB open files', smbColumns, 'smb');
     readsHolder.appendChild(readsTable);
@@ -2878,7 +2942,10 @@
           })),
         function (r) { return r.rel; }, 'No writes attributed in this window.');
       renderByDisk(snap);
-      renderRows(metaTable, arr(snap.metadata).slice().sort(
+      var metaRows = arr(snap.metadata);
+      setTableColumns(metaTable, metaColumns(metaRows.some(
+        function (m) { return m.type === 'rename'; })));
+      renderRows(metaTable, metaRows.slice().sort(
           function (a, b) {
             var d = (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0);
             if (d) return d;

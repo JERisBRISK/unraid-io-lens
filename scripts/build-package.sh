@@ -96,6 +96,14 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Metadata events: renames now split into separate
+  File (old name) and File (new name) columns so each can
+  be sorted and copied independently (sorting by the new
+  name was impossible when old -> new shared one cell).
+  The old-name column is omitted when no rename is
+  retained, and blank on create/delete rows. Copy-table
+  TSV carries both headers; a saved meta=file table sort
+  migrates to file_new.
 - Stop daemon button on the Settings Daemon status line,
   behind a warning dialog (disk activity monitoring ceases
   and I/O Lens will not function properly until the daemon

@@ -239,8 +239,8 @@ function iolens_normalize_colors($cfg) {
 const IOLENS_TABLE_SORT_COLUMNS = [
     'file' => ['file', 'disks', 'source', 'events', 'other',
                'last_seen'],
-    'meta' => ['time_local', 'time_utc', 'type', 'file', 'disk',
-               'source', 'count'],
+    'meta' => ['time_local', 'time_utc', 'type', 'file_old',
+               'file_new', 'disk', 'source', 'count'],
     'proc' => ['process', 'pid', 'read_mbs', 'write_mbs',
                'block_read', 'block_write'],
     'smb'  => ['client', 'user', 'share', 'file', 'access',
@@ -272,12 +272,17 @@ function iolens_validate_table_sorts($v) {
             return null;
         }
         $kind = iolens_table_sort_kind($m[1]);
+        // Back-compat (2026.12.23q): Metadata's single File
+        // column split into file_old/file_new; migrate a saved
+        // meta=file sort to file_new (the displayed name).
+        $col = ($m[1] === 'meta' && $m[2] === 'file')
+            ? 'file_new' : $m[2];
         if ($kind === null
-            || !in_array($m[2],
+            || !in_array($col,
                 IOLENS_TABLE_SORT_COLUMNS[$kind], true)) {
             return null;
         }
-        $out[$m[1]] = $m[1] . '=' . $m[2] . ':' . $m[3];
+        $out[$m[1]] = $m[1] . '=' . $col . ':' . $m[3];
     }
     ksort($out);
     return implode(';', $out);

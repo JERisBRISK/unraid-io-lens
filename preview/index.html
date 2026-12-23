@@ -148,6 +148,10 @@ document.getElementById('preview-fold').addEventListener('click', function () {
      every poll; rendered order must stay deterministic. */
   var swapOrder = new URLSearchParams(location.search)
     .get('swaporder') === '1';
+  /* ?norenames=1 (2026.12.23q): metadata without renames, so
+     the File (old name) column must be omitted. */
+  var noRenames = new URLSearchParams(location.search)
+    .get('norenames') === '1';
   var swapTick = 0;
   var previewPurged = false;
   var previewStopped = false; // stop_daemon simulation (2026.12.23p)
@@ -176,6 +180,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
             h.time = new Date(end - span +
               span * i / (copy.history.length - 1)).toISOString();
           });
+        }
+        if (noRenames) {
+          copy.metadata = copy.metadata.filter(function (m) {
+            return m.type !== 'rename';
+          });
+          copy.metadata_counts = { create: 1, delete: 1 };
         }
         if (previewPurged) {
           copy.history = [];

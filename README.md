@@ -28,7 +28,8 @@ or Mover).
     attributed file events, with share-relative path (full path on
     hover), disk, and source.
   - Activity grouped **by disk**, a **Metadata events** list (renames
-    old → new, creates, deletes, with disk and source), a **Processes**
+    with old and new name in separate sortable columns, creates,
+    deletes, with disk and source), a **Processes**
     table, and **SMB open files** (client, user, share per open file).
   - **Mover copies are named** where possible, by pairing the source
     and `.partial` destination from shfs open file descriptors — Mover's
