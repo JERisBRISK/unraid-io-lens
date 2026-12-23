@@ -96,6 +96,11 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Accumulated data: the clear-on-reboot note and Purge
+  accumulated data button moved to the top of the section,
+  above the per-file sections, with a horizontal rule
+  below the button separating it from State. Confirm and
+  CSRF behavior unchanged.
 - Attribution note: spaces around the slashes (parity /
   scrub / metadata / unattributed) and left-aligned
   instead of justified, so narrow/phone widths no longer

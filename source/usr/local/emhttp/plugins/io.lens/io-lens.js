@@ -1169,6 +1169,20 @@
       'restart, or purge. Click a file to view it in the ' +
       'file viewer; ⧉ copies its path.');
     var dataBox = el('div', 'iol-data');
+    /* Purge control at the top of the section (2026.12.23m),
+       above the per-file sections, with a rule separating it
+       from State below. Confirm/CSRF behavior unchanged. */
+    dataBox.appendChild(el('div', 'iol-data-note',
+      'Accumulated history/metadata clear on reboot, daemon ' +
+      'restart, or purge.'));
+    purgeBtn = el('button', 'iol-purge-btn', 'Purge accumulated data');
+    purgeBtn.type = 'button';
+    purgeBtn.title = 'Clear the history ring, retained metadata ' +
+      'events, and the fid path cache in the running daemon ' +
+      '(SIGUSR1 via config.php). No restart; collection ' +
+      'continues; config is untouched.';
+    dataBox.appendChild(purgeBtn);
+    dataBox.appendChild(el('hr', 'iol-data-rule'));
     /* Per-file sections (2026.12.22w): each file carries its
        own size and the stats relevant to it, instead of one
        cluttered summary line above a bare path list. */
@@ -1225,16 +1239,6 @@
       dataSections[spec[0]] = { size: size, detail: detail,
         note: spec[3] };
     });
-    dataBox.appendChild(el('div', 'iol-data-note',
-      'Accumulated history/metadata clear on reboot, daemon ' +
-      'restart, or purge.'));
-    purgeBtn = el('button', 'iol-purge-btn', 'Purge accumulated data');
-    purgeBtn.type = 'button';
-    purgeBtn.title = 'Clear the history ring, retained metadata ' +
-      'events, and the fid path cache in the running daemon ' +
-      '(SIGUSR1 via config.php). No restart; collection ' +
-      'continues; config is untouched.';
-    dataBox.appendChild(purgeBtn);
     dataControl.parentNode.classList.add('iol-setting-data');
     dataControl.appendChild(dataBox);
     function paintDataFiles() {

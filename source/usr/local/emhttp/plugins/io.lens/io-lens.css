@@ -351,6 +351,14 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens .iol-path-copy:hover { text-decoration: underline dotted; }
 .iolens .iol-data-note { opacity: .65; font-size: 11px; }
 .iolens .iol-purge-btn { align-self: flex-start; margin-top: 4px; }
+/* Rule below the purge button, above State (2026.12.23m):
+   explicit border/margins so Dynamix hr defaults cannot
+   double it; State's own top border is suppressed. */
+.iolens .iol-data-rule { border: none;
+  border-top: 1px solid var(--iol-border);
+  margin: 6px 0 2px; height: 0; width: 100%; }
+.iolens .iol-data-rule + .iol-data-file { border-top: none;
+  padding-top: 0; }
 .iolens .iol-purge-btn:disabled { opacity: .5; cursor: default; }
 .iolens .iol-update-notice { padding: 6px 10px; margin: 8px 0;
   border: 1px solid var(--iol-accent); border-radius: 4px;
