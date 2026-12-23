@@ -38,8 +38,7 @@ const (
 	retainedDirName    = ".io-lens"
 	retainedSubdir     = "history"
 	retainedEstimateFn = "estimate.json"
-	retainedMinCap     = 50 << 20  // 50 MiB floor for the max cap
-	retainedMaxCap     = 500 << 20 // 500 MiB ceiling for the max cap
+	retainedMinCap     = 50 << 20  // 50 MiB floor for the max total cap
 	retainedReserveMin = 10 << 30  // 10 GiB free-space reserve floor
 	retainedFlushBytes = 256 << 10 // RAM batch size threshold
 	retainedBufferCap  = 4 << 20   // hard RAM batch bound on errors
@@ -53,6 +52,8 @@ const (
 type retainedConfig struct {
 	Enabled    bool
 	DepthHours int
+	// MinPercent/MaxPercent are percent of pool per day of depth.
+	// Total cap = percent/day * depth days; see caps().
 	MinPercent float64
 	MaxPercent float64
 	Filenames  bool
@@ -64,8 +65,8 @@ func (c retainedConfig) validate() error {
 	default:
 		return fmt.Errorf("retained depth must be 1,2,4,8,12,24,72 or 168 hours")
 	}
-	if c.MinPercent < 0 || c.MaxPercent < 0 || c.MinPercent > 100 || c.MaxPercent > 100 {
-		return fmt.Errorf("retained percents must be 0..100")
+	if c.MinPercent < 0 || c.MaxPercent < 0 || c.MinPercent > 0.1 || c.MaxPercent > 0.1 {
+		return fmt.Errorf("retained percents per day must be 0..0.1")
 	}
 	if c.MinPercent > c.MaxPercent {
 		return fmt.Errorf("retained min percent must not exceed max percent")
@@ -75,26 +76,32 @@ func (c retainedConfig) validate() error {
 
 // RetainedStats is the snapshot readout for Settings/UI.
 type RetainedStats struct {
-	Enabled     bool      `json:"enabled"`
-	Available   bool      `json:"available"` // a pool mount exists
-	Pool        string    `json:"pool,omitempty"`
-	Path        string    `json:"path,omitempty"`
-	Bytes       int64     `json:"bytes"`
-	Segments    int       `json:"segments"`
-	Oldest      time.Time `json:"oldest,omitempty"`
-	Newest      time.Time `json:"newest,omitempty"`
-	SpanSec     float64   `json:"span_sec"`
-	DepthHours  int       `json:"depth_hours"`
-	Filenames   bool      `json:"filenames"`
-	MinPercent  float64   `json:"min_percent"`
-	MaxPercent  float64   `json:"max_percent"`
-	MinCapBytes int64     `json:"min_cap_bytes"`
-	MaxCapBytes int64     `json:"max_cap_bytes"`
-	PoolTotal   int64     `json:"pool_total_bytes,omitempty"`
-	PoolFree    int64     `json:"pool_free_bytes,omitempty"`
-	Reserve     int64     `json:"reserve_bytes,omitempty"`
-	Pressure    bool      `json:"pressure"`
-	Paused      bool      `json:"paused"`
+	Enabled    bool      `json:"enabled"`
+	Available  bool      `json:"available"` // a pool mount exists
+	Pool       string    `json:"pool,omitempty"`
+	Path       string    `json:"path,omitempty"`
+	Bytes      int64     `json:"bytes"`
+	Segments   int       `json:"segments"`
+	Oldest     time.Time `json:"oldest,omitempty"`
+	Newest     time.Time `json:"newest,omitempty"`
+	SpanSec    float64   `json:"span_sec"`
+	DepthHours int       `json:"depth_hours"`
+	Filenames  bool      `json:"filenames"`
+	// MinPercent/MaxPercent are percent of pool per day.
+	MinPercent       float64 `json:"min_percent"`
+	MaxPercent       float64 `json:"max_percent"`
+	MinPercentPerDay float64 `json:"min_percent_per_day"`
+	MaxPercentPerDay float64 `json:"max_percent_per_day"`
+	DepthDays        float64 `json:"depth_days"`
+	MinPerDayBytes   int64   `json:"min_per_day_bytes"`
+	MaxPerDayBytes   int64   `json:"max_per_day_bytes"`
+	MinCapBytes      int64   `json:"min_cap_bytes"` // total for depth
+	MaxCapBytes      int64   `json:"max_cap_bytes"` // total for depth
+	PoolTotal        int64   `json:"pool_total_bytes,omitempty"`
+	PoolFree         int64   `json:"pool_free_bytes,omitempty"`
+	Reserve          int64   `json:"reserve_bytes,omitempty"`
+	Pressure         bool    `json:"pressure"`
+	Paused           bool    `json:"paused"`
 	// Bytes is total retained bytes: on-disk segments plus the
 	// RAM batch below. BufferedBytes is the not-yet-flushed part.
 	BufferedBytes   int64     `json:"buffered_bytes"`
@@ -408,7 +415,6 @@ type retainedManager struct {
 	// Test/override hooks; zero values use production defaults.
 	rootOverride string // exact history dir, bypasses pool discovery
 	minCapFloor  int64
-	maxCapCeil   int64
 	reserveFloor int64
 	segmentMax   int64
 	seq          int
@@ -469,23 +475,28 @@ func (m *retainedManager) historyDir(statuses []MountStatus) (dir, pool string, 
 	return filepath.Join(st.Path, retainedDirName, retainedSubdir), st.Logical, true
 }
 
+func (m *retainedManager) depthDays() float64 {
+	if m.cfg.DepthHours <= 0 {
+		return 1
+	}
+	return float64(m.cfg.DepthHours) / 24
+}
+
+// caps returns total byte caps for the configured depth:
+// percent-of-pool per day * depth days. No byte ceiling; the
+// percentage stop itself is the bound. Max total has a 50 MiB
+// floor so short depths on small pools remain useful.
 func (m *retainedManager) caps(total int64) (minCap, maxCap int64) {
 	floor := m.minCapFloor
 	if floor == 0 {
 		floor = retainedMinCap
 	}
-	ceil := m.maxCapCeil
-	if ceil == 0 {
-		ceil = retainedMaxCap
-	}
-	maxCap = int64(float64(total) * m.cfg.MaxPercent / 100)
+	days := m.depthDays()
+	maxCap = int64(float64(total) * m.cfg.MaxPercent / 100 * days)
 	if maxCap < floor {
 		maxCap = floor
 	}
-	if maxCap > ceil {
-		maxCap = ceil
-	}
-	minCap = int64(float64(total) * m.cfg.MinPercent / 100)
+	minCap = int64(float64(total) * m.cfg.MinPercent / 100 * days)
 	if minCap > maxCap {
 		minCap = maxCap
 	}
@@ -493,6 +504,11 @@ func (m *retainedManager) caps(total int64) (minCap, maxCap int64) {
 		minCap = 0
 	}
 	return minCap, maxCap
+}
+
+func (m *retainedManager) perDayBytes(total int64) (minPerDay, maxPerDay int64) {
+	return int64(float64(total) * m.cfg.MinPercent / 100),
+		int64(float64(total) * m.cfg.MaxPercent / 100)
 }
 
 func reserveBytes(total int64) int64 {
@@ -670,7 +686,10 @@ func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string
 		Enabled: m.cfg.Enabled, Available: hasPool, Pool: pool,
 		DepthHours: m.cfg.DepthHours, Filenames: m.cfg.Filenames,
 		MinPercent: m.cfg.MinPercent, MaxPercent: m.cfg.MaxPercent,
-		BufferedBytes: m.bufferedBytes, BufferedRecords: len(m.buffer),
+		MinPercentPerDay: m.cfg.MinPercent,
+		MaxPercentPerDay: m.cfg.MaxPercent,
+		DepthDays:        m.depthDays(),
+		BufferedBytes:    m.bufferedBytes, BufferedRecords: len(m.buffer),
 		DroppedRecords: m.droppedRecords, DroppedBytes: m.droppedBytes,
 		LastFlush: m.lastFlush, LastSync: m.lastSync,
 	}
@@ -686,6 +705,7 @@ func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string
 			}
 		}
 		st.MinCapBytes, st.MaxCapBytes = m.caps(st.PoolTotal)
+		st.MinPerDayBytes, st.MaxPerDayBytes = m.perDayBytes(st.PoolTotal)
 		st.Reserve = m.reserve(st.PoolTotal)
 		st.Pressure = st.PoolTotal > 0 && st.PoolFree <= st.Reserve
 	}

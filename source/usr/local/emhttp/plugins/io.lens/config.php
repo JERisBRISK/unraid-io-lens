@@ -368,15 +368,24 @@ function iolens_normalize_page_sizes($v) {
 }
 const IOLENS_INTERVALS = [1, 2, 5, 10];
 const IOLENS_RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
-const IOLENS_RETAINED_PCTS = ['0','0.005','0.01','0.025','0.05','0.1','0.25','0.5'];
+// Percent of pool per day of retained depth; total cap is
+// pct/day * depth days. Legacy whole-set stops 0.25/0.5 migrate
+// to the new 0.1%/day top stop.
+const IOLENS_RETAINED_PCTS = ['0','0.0025','0.005','0.01','0.025','0.05','0.1'];
+const IOLENS_RETAINED_PCTS_LEGACY = ['0.25'=>'0.1','0.5'=>'0.1'];
+function iolens_normalize_retained_pct($v, $def) {
+    $v = (string)$v;
+    if (isset(IOLENS_RETAINED_PCTS_LEGACY[$v]))
+        return IOLENS_RETAINED_PCTS_LEGACY[$v];
+    return in_array($v, IOLENS_RETAINED_PCTS, true) ? $v : $def;
+}
 function iolens_normalize_retained($cfg) {
     $cfg['retained_enabled'] = (($cfg['retained_enabled'] ?? 'no') === 'yes') ? 'yes' : 'no';
     $cfg['retained_filenames'] = (($cfg['retained_filenames'] ?? 'yes') === 'no') ? 'no' : 'yes';
     $d = intval($cfg['retained_depth_hours'] ?? 24);
     $cfg['retained_depth_hours'] = in_array($d, IOLENS_RETAINED_DEPTHS, true) ? (string)$d : '24';
     foreach (['retained_min_pct'=>'0.005','retained_max_pct'=>'0.01'] as $k=>$def) {
-        $v = (string)($cfg[$k] ?? $def);
-        $cfg[$k] = in_array($v, IOLENS_RETAINED_PCTS, true) ? $v : $def;
+        $cfg[$k] = iolens_normalize_retained_pct($cfg[$k] ?? $def, $def);
     }
     if (floatval($cfg['retained_min_pct']) > floatval($cfg['retained_max_pct']))
         $cfg['retained_min_pct'] = $cfg['retained_max_pct'];
@@ -1236,10 +1245,11 @@ if (isset($_POST['retained_depth_hours'])) {
 }
 foreach (['retained_min_pct','retained_max_pct'] as $k) {
     if (isset($_POST[$k])) {
-        if (!is_string($_POST[$k]) || !in_array($_POST[$k], IOLENS_RETAINED_PCTS, true)) {
+        if (!is_string($_POST[$k]) || (!in_array($_POST[$k], IOLENS_RETAINED_PCTS, true)
+            && !isset(IOLENS_RETAINED_PCTS_LEGACY[$_POST[$k]]))) {
             http_response_code(400); echo json_encode(['ok'=>false,'error'=>'bad_'.$k]); exit;
         }
-        $cfg[$k] = $_POST[$k];
+        $cfg[$k] = iolens_normalize_retained_pct($_POST[$k], $k === 'retained_min_pct' ? '0.005' : '0.01');
     }
 }
 $cfg = iolens_normalize_retained($cfg);

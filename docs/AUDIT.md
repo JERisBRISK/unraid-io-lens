@@ -176,7 +176,9 @@ default off. When enabled, the daemon writes only its own
 append-only JSONL segments under a hidden top-level pool
 directory (`/mnt/<pool>/.io-lens/history/`, 0700/0600), never
 inside a user share, so Mover does not move it to array disks.
-Caps are percentage-of-pool with 50-500 MiB guardrails; under
+Caps are percent-of-pool per day of depth (stops to 0.1%/day,
+total = pct/day * depth days, max total floored at 50 MiB,
+no byte ceiling); under
 cache pressure it prunes oldest segments down to the guaranteed
 floor and pauses above it. Purge deletes retained segments.
 Filenames-off stores aggregates only. Export archives are

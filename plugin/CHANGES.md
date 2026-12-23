@@ -8,7 +8,10 @@
   purge, and clean daemon stop, so a crash or power loss can
   lose roughly the last minute of retained samples. Cache
   pressure prunes oldest segments down to the guaranteed
-  minimum and pauses growth above that floor.
+  minimum and pauses growth above that floor. Size caps are
+  percent of pool per day of depth (defaults 0.005%/day
+  guaranteed, 0.01%/day opportunistic, stops to 0.1%/day);
+  total cap scales with selected depth.
 - Pagination, copy view, table export, and snapshot export
   (zip or tar.gz; optional WinZip AES-256 password for zip).
 

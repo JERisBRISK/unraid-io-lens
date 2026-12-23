@@ -933,3 +933,12 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   clean daemon stop. Crash/power-loss bound is roughly the
   last minute of retained samples. Document this flow in
   release notes when the feature merges.
+
+  Per-day caps (Jer, 2026-12-23): guaranteed/opportunistic
+  sliders are percent of pool per day of depth, stops 0,
+  0.0025, 0.005, 0.01, 0.025, 0.05, 0.1%/day, defaults
+  0.005/0.01%/day. Total cap = pct/day * depth days
+  (depth hours/24). No byte ceiling; max total floored at
+  50 MiB. Legacy whole-set 0.25/0.5 values migrate to
+  0.1%/day. Reserve unchanged: greater of 5% or 10 GiB.
+  This supersedes earlier whole-set percentage/500 MB text.

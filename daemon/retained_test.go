@@ -15,7 +15,6 @@ func testRetained(t *testing.T, cfg retainedConfig, total, free int64) (*retaine
 	m := newRetainedManager(cfg)
 	m.rootOverride = dir
 	m.minCapFloor = 1000
-	m.maxCapCeil = 100000
 	m.segmentMax = 600
 	m.reserveFloor = 1000
 	m.statfs = func(string) (int64, int64, error) { return total, free, nil }
@@ -53,7 +52,7 @@ func TestRetainedConfigValidate(t *testing.T) {
 		{DepthHours: 5},
 		{DepthHours: 24, MinPercent: 0.02, MaxPercent: 0.01},
 		{DepthHours: 24, MinPercent: -1},
-		{DepthHours: 24, MaxPercent: 101},
+		{DepthHours: 24, MaxPercent: 0.25},
 	} {
 		if err := bad.validate(); err == nil {
 			t.Errorf("expected error for %+v", bad)
@@ -62,22 +61,41 @@ func TestRetainedConfigValidate(t *testing.T) {
 }
 
 func TestRetainedCapsClamp(t *testing.T) {
-	m := newRetainedManager(retainedConfig{MinPercent: 0.005, MaxPercent: 0.01})
-	// 1 TB pool: 0.005% = 50 MB, 0.01% = 100 MB (decimal-ish).
-	minCap, maxCap := m.caps(1_000_000_000_000)
-	if minCap != 50_000_000 || maxCap != 100_000_000 {
-		t.Errorf("1TB caps = %d/%d", minCap, maxCap)
+	// Per-day caps: total = percent/day * depth days.
+	for _, tc := range []struct {
+		depthHours       int
+		wantMin, wantMax int64
+	}{
+		{1, 2_083_333, retainedMinCap}, // floor dominates max
+		{24, 50_000_000, 100_000_000},
+		{72, 150_000_000, 300_000_000},
+		{168, 350_000_000, 700_000_000},
+	} {
+		m := newRetainedManager(retainedConfig{DepthHours: tc.depthHours,
+			MinPercent: 0.005, MaxPercent: 0.01})
+		minCap, maxCap := m.caps(1_000_000_000_000)
+		if minCap != tc.wantMin || maxCap != tc.wantMax {
+			t.Errorf("depth %dh caps = %d/%d, want %d/%d",
+				tc.depthHours, minCap, maxCap, tc.wantMin, tc.wantMax)
+		}
+		minDay, maxDay := m.perDayBytes(1_000_000_000_000)
+		if minDay != 50_000_000 || maxDay != 100_000_000 {
+			t.Errorf("per-day bytes = %d/%d", minDay, maxDay)
+		}
 	}
-	// Tiny pool: max floored at 50 MiB.
-	_, maxCap = m.caps(10_000_000_000)
+	// Tiny pool: max total floored at 50 MiB.
+	m := newRetainedManager(retainedConfig{DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01})
+	_, maxCap := m.caps(10_000_000_000)
 	if maxCap != retainedMinCap {
 		t.Errorf("tiny pool max = %d, want floor %d", maxCap, retainedMinCap)
 	}
-	// Huge pool: max ceiling 500 MiB, min clamped to max.
-	m2 := newRetainedManager(retainedConfig{MinPercent: 0.05, MaxPercent: 0.05})
-	minCap, maxCap = m2.caps(100_000_000_000_000)
-	if maxCap != retainedMaxCap || minCap != retainedMaxCap {
-		t.Errorf("huge pool caps = %d/%d", minCap, maxCap)
+	// No byte ceiling: 0.1%/day for 7 days on 1 TB = 7 GB.
+	m2 := newRetainedManager(retainedConfig{DepthHours: 168,
+		MinPercent: 0.1, MaxPercent: 0.1})
+	minCap, maxCap := m2.caps(1_000_000_000_000)
+	if minCap != 7_000_000_000 || maxCap != 7_000_000_000 {
+		t.Errorf("no-ceiling caps = %d/%d", minCap, maxCap)
 	}
 	if reserveBytes(1_000_000_000_000) != 50_000_000_000 {
 		t.Error("reserve should be 5% of 1TB")
@@ -170,7 +188,7 @@ func TestRetainedFilenamesOffStrips(t *testing.T) {
 
 func TestRetainedPressureYieldsToFloorAndPauses(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	// total 1e9: min cap 50000, max cap clamped 100000 (test ceil).
+	// total 1e9, 24h: max total cap 100000.
 	// Use percents giving min=1200, max=100000 via overrides below.
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
 		MinPercent: 0.00009, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)

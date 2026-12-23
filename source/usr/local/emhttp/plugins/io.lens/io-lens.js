@@ -3344,7 +3344,7 @@
     /* Extended retained history (feature branch): opt-in cache-pool
        history. Settings save to flash; daemon applies on restart. */
     var RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
-    var RETAINED_PCTS = [0,0.005,0.01,0.025,0.05,0.1,0.25,0.5];
+    var RETAINED_PCTS = [0,0.0025,0.005,0.01,0.025,0.05,0.1]; // %/day
     var retainedCfg = { retained_enabled:'no', retained_depth_hours:'24',
       retained_min_pct:'0.005', retained_max_pct:'0.01', retained_filenames:'yes' };
     var retainedSnap = null;
@@ -3379,9 +3379,9 @@
     var retainedDepth = retainedSlider('Depth', 'Extended history depth');
     retainedDepth.input.max = String(RETAINED_DEPTHS.length - 1);
     var retainedMin = retainedSlider('Guaranteed minimum',
-      'Guaranteed minimum retained history, percent of cache pool');
+      'Guaranteed minimum retained history, percent of cache pool per day');
     var retainedMax = retainedSlider('Opportunistic maximum',
-      'Opportunistic maximum retained history, percent of cache pool');
+      'Opportunistic maximum retained history, percent of cache pool per day');
     retainedMin.input.max = retainedMax.input.max =
       String(RETAINED_PCTS.length - 1);
     var retainedFilesLabel = el('label', 'iol-retained-toggle');
@@ -3396,16 +3396,28 @@
       if (!n) return '';
       return ' (' + fmtBytes(n) + ')';
     }
-    function retainedPctLabel(pct) {
+    function retainedPctLabel(pct, depthHours, isMax) {
       var total = retainedSnap && retainedSnap.pool_total_bytes;
-      var bytes = total ? total * pct / 100 : 0;
+      var perDay = total ? total * pct / 100 : 0;
+      var depthDays = (depthHours || 24) / 24;
+      var totalCap = perDay * depthDays;
+      if (isMax && total) totalCap = Math.max(totalCap, 50 * 1024 * 1024);
       var est = retainedSnap && retainedSnap.estimate;
-      var days = est && est.avg_bytes_per_day > 0 && bytes
-        ? ', roughly ' + (bytes / est.avg_bytes_per_day).toFixed(1) +
+      var days = est && est.avg_bytes_per_day > 0 && totalCap
+        ? ', roughly ' + (totalCap / est.avg_bytes_per_day).toFixed(1) +
           ' days based on last ' +
           Math.max(0, est.observed_days || 0).toFixed(1) + ' observed days'
         : '';
-      return pct + '%' + fmtPoolBytes(bytes) + days;
+      if (!total) return pct + '%/day' + days;
+      return pct + '%/day (about ' + fmtBytes(perDay) + '/day, ' +
+        fmtBytes(totalCap) + ' total for ' +
+        (depthDays === 1 ? '1 day' : depthDays + ' days') + days + ')';
+    }
+    function retainedPctIndex(v) {
+      var n = parseFloat(v);
+      if (n === 0.25 || n === 0.5) n = 0.1; // legacy migration
+      var i = RETAINED_PCTS.indexOf(n);
+      return i < 0 ? 0 : i;
     }
     function paintRetained() {
       var available = !retainedSnap || retainedSnap.available;
@@ -3422,17 +3434,17 @@
       var dh = RETAINED_DEPTHS[+retainedDepth.input.value];
       retainedDepth.value.textContent = dh < 24 ? dh + ' hours'
         : (dh / 24) + (dh === 24 ? ' day' : ' days');
-      retainedMin.input.value = String(Math.max(0,
-        RETAINED_PCTS.indexOf(parseFloat(retainedCfg.retained_min_pct))));
-      retainedMax.input.value = String(Math.max(0,
-        RETAINED_PCTS.indexOf(parseFloat(retainedCfg.retained_max_pct))));
-      retainedMin.value.textContent =
-        retainedPctLabel(RETAINED_PCTS[+retainedMin.input.value]);
-      retainedMax.value.textContent =
-        retainedPctLabel(RETAINED_PCTS[+retainedMax.input.value]);
+      retainedMin.input.value = String(
+        retainedPctIndex(retainedCfg.retained_min_pct));
+      retainedMax.input.value = String(
+        retainedPctIndex(retainedCfg.retained_max_pct));
+      retainedMin.value.textContent = retainedPctLabel(
+        RETAINED_PCTS[+retainedMin.input.value], dh);
+      retainedMax.value.textContent = retainedPctLabel(
+        RETAINED_PCTS[+retainedMax.input.value], dh, true);
       retainedNote.textContent = !available
         ? 'Extended history requires a cache pool. Sliders show ' +
-          'percentages of cache-pool size.'
+          'percentages of cache-pool size per day.'
         : 'Pool: ' + ((retainedSnap && retainedSnap.pool) || 'cache') +
           '. Changes apply after daemon restart. Under cache ' +
           'pressure, history yields down to the guaranteed minimum.';

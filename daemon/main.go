@@ -31,8 +31,8 @@ func main() {
 		"state JSON path for serve mode (RAM filesystem)")
 	retained := flag.Bool("retained", false, "opt-in retained history on cache pool")
 	retainedDepth := flag.Int("retained-depth-hours", 24, "retained depth: 1,2,4,8,12,24,72,168")
-	retainedMin := flag.Float64("retained-min-percent", 0.005, "guaranteed minimum, percent of pool")
-	retainedMax := flag.Float64("retained-max-percent", 0.01, "opportunistic maximum, percent of pool")
+	retainedMin := flag.Float64("retained-min-percent", 0.005, "guaranteed minimum, percent of pool per day")
+	retainedMax := flag.Float64("retained-max-percent", 0.01, "opportunistic maximum, percent of pool per day")
 	retainedNames := flag.Bool("retained-filenames", true, "retain filenames (off = aggregates only)")
 	flag.Parse()
 	if *interval < 1 || *interval > 3600 {

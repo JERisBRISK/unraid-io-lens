@@ -71,8 +71,11 @@ io_start() {
   [ "$interval" -ge 1 ] && [ "$interval" -le 60 ] || interval=2
   [ "$top" -ge 1 ] && [ "$top" -le 100 ] || top=15
   case "$retained_depth" in 1|2|4|8|12|24|72|168) ;; *) retained_depth=24 ;; esac
-  case "$retained_min" in 0|0.005|0.01|0.025|0.05|0.1|0.25|0.5) ;; *) retained_min=0.005 ;; esac
-  case "$retained_max" in 0|0.005|0.01|0.025|0.05|0.1|0.25|0.5) ;; *) retained_max=0.01 ;; esac
+  # Percent of pool per day; legacy 0.25/0.5 migrate to 0.1.
+  case "$retained_min" in 0.25|0.5) retained_min=0.1 ;; esac
+  case "$retained_max" in 0.25|0.5) retained_max=0.1 ;; esac
+  case "$retained_min" in 0|0.0025|0.005|0.01|0.025|0.05|0.1) ;; *) retained_min=0.005 ;; esac
+  case "$retained_max" in 0|0.0025|0.005|0.01|0.025|0.05|0.1) ;; *) retained_max=0.01 ;; esac
   [ "$retained_enabled" = "yes" ] && retained_enabled=true || retained_enabled=false
   [ "$retained_filenames" = "no" ] && retained_filenames=false || retained_filenames=true
   mkdir -p "$STATE_DIR" || return 1
