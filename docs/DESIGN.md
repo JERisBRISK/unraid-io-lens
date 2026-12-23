@@ -910,3 +910,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   states settings remain; purge removes retained segments,
   RAM history, metadata/fid caches, and rolling estimate
   statistics, then collection restarts cleanly if enabled.
+  Mover exclusion: retained history lives directly on the
+  pool under a top-level hidden directory, for example
+  `/mnt/cache/.io-lens/history/`, never inside a user share.
+  Erebor's Unraid 7.2.9 mover script only moves configured
+  share directories and explicitly does not move hidden
+  top-level pool directories or top-level pool files, so
+  Mover cannot carry retained history onto array disks.
+  Verify the chosen name does not collide with a share.
