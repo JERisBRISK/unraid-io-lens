@@ -40,7 +40,7 @@ io.lens:
 io.lens: Live file read/write activity per disk: which files, at what
 io.lens: rate, and where the requests come from (process, container,
 io.lens: VM, or SMB client). Dashboard tile, full page under
-io.lens: Settings - User Utilities, Main tab, optional Main-page
+io.lens: Settings - User Utilities, Main tab, optional Main tab
 io.lens: READS/WRITES deep links (opt-in, default off), freeze and
 io.lens: click-to-copy. Read-only root daemon, RAM-only history,
 io.lens: no telemetry; sleeping disks stay asleep.
@@ -90,14 +90,14 @@ from (process, Docker container, VM, or SMB client). Dashboard
 tile, full page under Settings - User Utilities, Main tab,
 freeze and click-to-copy. Disclosure: installs a read-only root
 daemon (fanotify + /proc + smbstatus, RAM-only history, no
-telemetry, never reads array files). Optional Main-page
+telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
 - Dashboard tile, full page (disk strip + sparklines, heaviest
   reads/writes, by-disk groups, processes, SMB open files),
-  freeze + click-to-copy, Main tab, opt-in Main-page links.
+  freeze + click-to-copy, Main tab, opt-in Main tab links.
 - Daemon serve mode with JSON snapshot; smbstatus attribution.
 </CHANGES>
 <FILE Name="&cfgdir;/&package;" Run="/sbin/upgradepkg --install-new --reinstall">

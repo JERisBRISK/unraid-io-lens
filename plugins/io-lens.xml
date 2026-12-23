@@ -5,6 +5,6 @@
   <Name>I/O Lens</Name>
   <PluginURL>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg</PluginURL>
   <Project>https://github.com/JERisBRISK/unraid-io-lens</Project>
-  <Overview>Why are my disks active? Live file read/write activity per disk: which files, at what rate, and where the requests come from (process, Docker container, VM, or SMB client). Dashboard tile, full page under Settings - User Utilities, Main-page READS/WRITES deep links, freeze and click-to-copy. Read-only daemon with RAM-only history; sleeping disks stay asleep.</Overview>
+  <Overview>Why are my disks active? Live file read/write activity per disk: which files, at what rate, and where the requests come from (process, Docker container, VM, or SMB client). Dashboard tile, full page under Settings - User Utilities, Main tab READS/WRITES deep links, freeze and click-to-copy. Read-only daemon with RAM-only history; sleeping disks stay asleep.</Overview>
   <Category>Tools:Utilities</Category>
 </Plugin>

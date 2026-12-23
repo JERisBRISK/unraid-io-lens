@@ -2,12 +2,12 @@ Menu="Buttons"
 Title="I/O Lens Main links"
 ---
 <?php
-/* Opt-in Main-page READS/WRITES deep links (docs/DESIGN.md 3b).
+/* Opt-in Main tab READS/WRITES deep links (docs/DESIGN.md 3b).
  *
  * A Menu="Buttons" page runs inside <head> on every web UI page.
  * This one outputs NOTHING unless the user has explicitly enabled
  * main_links in the plugin config (default off). When enabled, the
- * script below activates only on the Main page, appends a small
+ * script below activates only on the Main tab, appends a small
  * link icon beside READS/WRITES values pointing at the full page
  * filtered to that disk, and fails silently if the DOM does not
  * match expectations (Dynamix layout changes have broken this

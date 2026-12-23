@@ -3,7 +3,7 @@ Title="I/O Lens"
 Icon="io.lens.png"
 ---
 <?php
-/* Supported Main-page fallback tab (docs/DESIGN.md 3a): compact
+/* Supported Main tab fallback tab (docs/DESIGN.md 3a): compact
    summary plus link to the full page. The READS/WRITES cell links
    are the separate opt-in injection in IOLensButtons.page. */
 ?>

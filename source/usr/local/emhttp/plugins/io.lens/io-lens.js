@@ -471,10 +471,11 @@
     mainLinksBox.type = 'checkbox'; mainLinksBox.disabled = true;
     mainLinksLabel.appendChild(mainLinksBox);
     mainLinksLabel.appendChild(document.createTextNode(
-      ' Main-page READS/WRITES links (opt-in)'));
-    mainLinksLabel.title = 'Adds a small link icon beside READS/WRITES ' +
-      'values on the Main page, jumping here filtered to that disk. ' +
-      'Off by default; fail-silent if the Main page layout changes.';
+      ' Main tab READS/WRITES links (opt-in)'));
+    mainLinksLabel.title = 'Adds 🔍 links beside each disk\'s ' +
+      'READS/WRITES counters on the Main tab, jumping here filtered ' +
+      'to that disk. Off by default because it modifies Unraid\'s ' +
+      'Main tab; fail-silent if that layout changes.';
     toolbar.appendChild(pauseBtn);
     toolbar.appendChild(refreshLabel);
     toolbar.appendChild(status);
@@ -686,7 +687,7 @@
       saveConfig(root, { main_links: mainLinksBox.checked ? 'yes' : 'no' },
         function (ok, err) {
           mainLinksBox.disabled = false;
-          if (ok) toast(root, 'Saved — reload the Main page to apply');
+          if (ok) toast(root, 'Saved — reload the Main tab to apply');
           else { mainLinksBox.checked = !mainLinksBox.checked;
                  toast(root, 'Save failed: ' + err, 4000); }
         });
@@ -1080,7 +1081,7 @@
 
   /* ================= Main tab summary ================= */
   function initMainSummary(root) {
-    // Supported fallback for the Main page: same compact summary as the
+    // Supported fallback for the Main tab: same compact summary as the
     // tile, with a link through to the full filtered page.
     initTile(root);
   }

@@ -20,14 +20,14 @@ from (process, Docker container, VM, or SMB client). Dashboard
 tile, full page under Settings - User Utilities, Main tab,
 freeze and click-to-copy. Disclosure: installs a read-only root
 daemon (fanotify + /proc + smbstatus, RAM-only history, no
-telemetry, never reads array files). Optional Main-page
+telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### 2026.12.22h
 - Dashboard tile, full page (disk strip + sparklines, heaviest
   reads/writes, by-disk groups, processes, SMB open files),
-  freeze + click-to-copy, Main tab, opt-in Main-page links.
+  freeze + click-to-copy, Main tab, opt-in Main tab links.
 - Daemon serve mode with JSON snapshot; smbstatus attribution.
 </CHANGES>
 <FILE Name="&cfgdir;/&package;" Run="/sbin/upgradepkg --install-new --reinstall">

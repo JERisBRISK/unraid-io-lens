@@ -16,7 +16,7 @@ on which disk, at what rate, and where the requests are coming from
   60-minute sparklines, ranked Heaviest Reads / Heaviest Writes tables,
   activity grouped by disk, and recent events including
   first-touch-after-idle ("what woke disk3 at 02:14?").
-- **Main-page links** beside the READS/WRITES values, jumping to the
+- **Main tab links** beside the READS/WRITES values, jumping to the
   full page filtered to that disk.
 - **Freeze and click-to-copy** everywhere: freeze the live view, then
   copy a cell, a row, or a whole table for sharing.

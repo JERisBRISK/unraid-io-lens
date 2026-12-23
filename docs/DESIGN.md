@@ -21,11 +21,11 @@ Estimated instead of pretending to precision it does not have.
   inotify-based log of open/write/modify events per disk. inotify has no
   process attribution and no byte counts, needs a watch per directory
   (watch-limit pain on a 59 TB media tree), and a constant read of one file
-  barely registers. No dashboard tile, no Main-page links, no freeze/copy.
+  barely registers. No dashboard tile, no Main tab links, no freeze/copy.
 - **Open Files**: snapshot of who holds what open; no rates, no history.
 - **Dynamix Active Streams**: SMB/AFP open streams with client identity;
   nothing about local/Docker/VM activity or per-disk load.
-- **Disk Activity** (DerekChan65535): proves Main-page JS injection works
+- **Disk Activity** (DerekChan65535): proves Main tab JS injection works
   (real-time % column), but shows utilization only, not files/processes.
 
 I/O Lens differentiator: live per-disk load + heaviest readers/writers by
@@ -113,7 +113,7 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
    - Copy: click any cell copies it; row button copies TSV/JSON record;
      table-corner button copies the whole table as Markdown + TSV.
      Frozen state is what gets copied, with timestamp + window header.
-3. **Main-page links** — no supported hook edits stock Main cells, so:
+3. **Main tab links** — no supported hook edits stock Main cells, so:
    (a) supported fallback: own tab via Menu="Main:9";
    (b) opt-in JS injection (Menu="Buttons" page runs in <head> on every
    page; precedent: Disk Activity plugin, Themer) that activates only on
@@ -140,7 +140,7 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   PluginURL/Support/Project/Overview/Category/Icon on an approved image
   host (raw.githubusercontent.com), forum support thread, then
   ca.unraid.net/submit → Validate → Scan → manual review (plugins are
-  always manually reviewed). Root daemon + Main-page injection must be
+  always manually reviewed). Root daemon + Main tab injection must be
   disclosed plainly in the submission.
 - Versioning: Unraid date versions (YYYY.MM.DD[.letter]).
 
@@ -167,7 +167,7 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 1. Daemon core + CLI dump (JSON) tested against synthetic load
    (dd/rsync/SMB copy) on Erebor; verify spun-down disks stay down.
 2. Full page + dashboard tile; freeze/copy; history sparklines.
-3. Main-page link injection + Main tab fallback.
+3. Main tab link injection + Main tab fallback.
 4. .plg packaging, GitHub release flow, install-from-URL test,
    uninstall cleanliness.
 5. CA submission pack (icon, screenshots, forum thread draft) for Jer
@@ -199,7 +199,7 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 - Main links: `Menu="Main:9"` summary tab always; READS/WRITES cell
   injection via `Menu="Buttons"` page that outputs nothing unless
   `main_links="yes"` in config (default off, toggle on full page,
-  CSRF-checked `config.php`). Fail-silent, Main-page only.
+  CSRF-checked `config.php`). Fail-silent, Main tab only.
 - State: daemon writes `/var/local/emhttp/plugins/io.lens/state.json`
   (RAM); `state.php` serves it read-only with no-cache headers and a
   JSON 503 when absent. Lifecycle: `/etc/rc.d/rc.io.lens`
