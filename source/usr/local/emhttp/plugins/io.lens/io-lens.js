@@ -1502,7 +1502,7 @@
   // Per-disk LED cells with bottom-up background fill: fill height =
   // the disk's absolute % share of current total I/O, split read
   // (bottom) / write (above) by ratio, in the configured colors.
-  // Below: top-10 most active files (reads+writes combined), ranked
+  // Below: top-4 most active files (reads+writes combined), ranked
   // by coalesced events/s — measured activity, never invented MB/s.
   function initTile(root) {
     if (!root) return; // tile dismissed / not in DOM: no-op, no throw
@@ -1656,7 +1656,7 @@
         }
       });
       return Object.keys(byRel).map(function (k) { return byRel[k]; })
-        .sort(rowSort).slice(0, 10);
+        .sort(rowSort).slice(0, 4);
     }
     function renderFiles(snap) {
       var rows = topFiles(snap);

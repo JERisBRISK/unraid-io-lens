@@ -217,7 +217,7 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   cells (parity/data/cache/flash as reported), read/write LEDs, %
   of current total I/O, ↓/↑ MB/s, bottom-up background fill whose
   height is the disk's absolute % share, split read-color (bottom)
-  / write-color (above) by ratio. Top-10 most active files
+  / write-color (above) by ratio. Top-4 most active files
   (reads+writes combined, dominant-direction R/W badge, disk,
   source) ranked by **events/s** — chosen over an apportioned
   per-file MB/s estimate to avoid invented precision. Idle (total

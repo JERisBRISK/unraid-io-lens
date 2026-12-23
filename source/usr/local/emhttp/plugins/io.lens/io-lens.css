@@ -229,10 +229,10 @@ a.iolens-main-link:hover { opacity: 1; }
    theme-variable based so light and dark webGui themes both work. */
 #iolens-tile-summary { display: block; font-size: 13px; opacity: .85; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; max-width: 34ch; }
-/* Reserve ~5 file rows so the expanded tile doesn't lurch as the
-   top-files list grows/shrinks between polls; full 10-row reserve
-   wasted too much vertical space when only a file or two is active. */
-.iolens-tile table.iol-tile-files { min-height: 105px; }
+/* Reserve exactly the 4 top-file rows (21.2px each at 12px/1.35
+   + 2.5px padding) so the expanded tile doesn't lurch as the list
+   grows/shrinks between polls (Jer, 2026-12-22: top 4). */
+.iolens-tile table.iol-tile-files { min-height: 85px; }
 .iolens h3[id] { scroll-margin-top: 12px; }
 .iolens .iol-restart-notice { padding: 6px 10px; margin: 8px 0;
   border: 1px solid var(--iol-accent); border-radius: 4px; }
