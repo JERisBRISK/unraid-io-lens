@@ -23,11 +23,12 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .iolens .iol-refresh-value { font-variant-numeric: tabular-nums; min-width: 62px; }
 .iolens .iol-status { opacity: .8; }
 .iolens .iol-warn { color: #e03131; font-weight: 600; }
-/* Layout B: disk cards in two columns left (column-major, odd count
-   left gets the extra), expanded graph right, always visible.
-   Narrow screens stack the graph below the cards. */
+/* Layout B: disk cards in two columns left, row-major in disk
+   order (Parity, Disk1, Disk2, ... across each row), expanded
+   graph right, always visible. Narrow screens stack the graph
+   below the cards. */
 .iolens .iol-disk-layout { display: flex; gap: 12px; align-items: stretch; }
-.iolens .iol-disk-cards { display: grid; grid-auto-flow: column;
+.iolens .iol-disk-cards { display: grid; grid-auto-flow: row;
   grid-template-columns: 1fr 1fr; gap: 8px; width: 460px; flex: none;
   align-content: start; }
 .iolens .iol-disk { border: 1px solid var(--iol-border); border-radius: 6px;

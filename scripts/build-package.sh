@@ -96,6 +96,10 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Disk cards now read row-major in disk order (Parity, Disk1
+  across the top row, then Disk2, Disk3, ... Cache, Flash)
+  instead of column-major (Parity, Disk4 across the top).
+  Graph-right layout and narrow-screen stacking unchanged.
 - Fix version showing as unknown (and missing banner/tile
   version and asset cache-buster): Dynamix eval()s .page
   content, so __DIR__ pointed at the layout include dir.

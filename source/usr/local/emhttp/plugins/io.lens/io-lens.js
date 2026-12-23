@@ -1707,8 +1707,9 @@
     var diskCards = {}, groups = {};
 
     /* ---- expanded disk graph (layout B: cards left, graph right) ----
-       Cards stack in two columns on the left (odd count: left column
-       gets the extra); the selected disk's large chart fills the
+       Cards fill two columns on the left row-major in disk order
+       (Parity, Disk1 / Disk2, Disk3 / ...); the selected disk's
+       large chart fills the
        remaining width and is always visible. Narrow screens stack
        the graph below the cards. Selection: ?disk= deep link wins,
        else busiest disk at first snapshot, then sticky — live polls
@@ -2056,10 +2057,23 @@
       Object.keys(diskCards).forEach(function (k) {
         if (!seen[k]) { diskCards[k].remove(); delete diskCards[k]; }
       });
-      // Two card columns, column-major: first ceil(n/2) cards fill
-      // the left column (odd count: left gets the extra).
-      diskCardsBox.style.gridTemplateRows =
-        'repeat(' + Math.max(1, Math.ceil(disks.length / 2)) + ', auto)';
+      // Two card columns, row-major: DOM order is disk order, so
+      // Parity/Disk1 share the top row, Disk2/Disk3 the next, and
+      // so on. Re-append only if the order actually drifted (a
+      // disk appearing mid-session), so polls never disturb focus.
+      var orderDrifted = diskCardsBox.children.length !== disks.length;
+      if (!orderDrifted) {
+        for (var i = 0; i < disks.length; i++) {
+          if (diskCardsBox.children[i] !== diskCards[disks[i].device]) {
+            orderDrifted = true; break;
+          }
+        }
+      }
+      if (orderDrifted) {
+        disks.forEach(function (d) {
+          diskCardsBox.appendChild(diskCards[d.device]);
+        });
+      }
       // Default selection: busiest disk (total MB/s, IOPS tie-break)
       // at first snapshot or if the selected disk vanished. A user
       // click (or ?disk=) is sticky across polls.

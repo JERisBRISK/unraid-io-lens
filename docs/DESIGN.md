@@ -458,8 +458,9 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Regression fixture: preview/main-links-test.html.
 
 - Expanded disk graph (2026.12.22r, Jer picked layout B over A
-  beneath): full-page Disks cards stack in two columns left
-  (column-major; odd count, left column gets the extra), large
+  beneath): full-page Disks cards fill two columns left
+  row-major in disk order (2026.12.23e; originally column-major,
+  which read oddly as Parity/Disk4 across the top), large
   graph right always visible, narrow screens stack graph below
   cards. Click/Enter/Space on a card selects it (accent outline);
   default is busiest disk at first snapshot, then sticky across
