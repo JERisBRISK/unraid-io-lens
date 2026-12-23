@@ -96,6 +96,16 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Stop daemon button on the Settings Daemon status line,
+  behind a warning dialog (disk activity monitoring ceases
+  and I/O Lens will not function properly until the daemon
+  is started again) with Cancel as the default choice.
+  Backend action=stop_daemon joins start/restart: same dual
+  CSRF, whitelist map to the fixed rc verb, update lock
+  refuses it mid-install. rc stop only signals a
+  verified-pid daemon and now also removes the RAM
+  state.json so the tile and banner show the stopped state
+  (with Start) instead of a stale snapshot.
 - Sortable table headers on every full-page table (Heaviest
   reads/writes, By disk, Metadata events, Processes, SMB
   open files): click a column header to sort by it, click

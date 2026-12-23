@@ -940,10 +940,11 @@
     var daemonDetail = '';
     /* Update lock (2026.12.22u): config GET reports
        update_in_progress while the .plg install/remove lock is
-       fresh; Start/Restart/Purge disable until it clears. The
+       fresh; Start/Stop/Restart/Purge disable until it clears. The
        server also refuses with 409 update_in_progress. */
     var updateInProgress = false;
-    var statusValue = null, statusStartBtn = null, statusRestartBtn = null;
+    var statusValue = null, statusStartBtn = null,
+        statusStopBtn = null, statusRestartBtn = null;
     var purgeBtn = null, updateNotice = null, dataSections = null,
         dataFileStats = null;
     function paintDaemonState() {
@@ -964,6 +965,10 @@
       }
       if (statusStartBtn) {
         statusStartBtn.disabled = !stopped || updateInProgress;
+      }
+      if (statusStopBtn) {
+        statusStopBtn.disabled =
+          daemonState !== 'running' || updateInProgress;
       }
       if (statusRestartBtn) {
         statusRestartBtn.disabled =
@@ -1010,7 +1015,8 @@
       })();
     }
     function daemonAction(action, verb) {
-      [startBtn, statusStartBtn, statusRestartBtn, purgeBtn]
+      [startBtn, statusStartBtn, statusStopBtn, statusRestartBtn,
+       purgeBtn]
         .forEach(function (b) {
           if (b) b.disabled = true;
         });
@@ -1026,6 +1032,16 @@
           toast(root, verb + ' failed: ' + err, 4000);
           return;
         }
+        if (action === 'stop_daemon') {
+          /* rc stop removes the RAM snapshot, so polls now
+             503 and the banner/tile show the stopped state;
+             paint it immediately rather than waiting. */
+          setDaemonState('stopped');
+          toast(root, 'Daemon stopped — disk activity ' +
+            'monitoring has ceased until it is started again',
+            5000);
+          return;
+        }
         toast(root, 'Daemon ' + verb.toLowerCase() + 'ing…');
         waitForSnapshot(function (seen) {
           paintDaemonState();
@@ -1037,6 +1053,61 @@
     startBtn.addEventListener('click', function () {
       daemonAction('start_daemon', 'Start');
     });
+    /* Stop confirmation (2026.12.23p): a real dialog so Cancel
+       is the default (focused) choice — window.confirm cannot
+       guarantee that. Esc / backdrop click also cancel. */
+    function confirmStopDaemon() {
+      var overlay = el('div', 'iol-dialog-overlay');
+      var box = el('div', 'iol-dialog');
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby', 'iol-stop-title');
+      box.setAttribute('aria-describedby', 'iol-stop-body');
+      var title = el('div', 'iol-dialog-title',
+        'Stop the I/O Lens daemon?');
+      title.id = 'iol-stop-title';
+      var body = el('p', 'iol-dialog-body',
+        'If the daemon is stopped, disk activity monitoring ' +
+        'will cease and I/O Lens will not function properly ' +
+        'until it is started again.');
+      body.id = 'iol-stop-body';
+      var row = el('div', 'iol-dialog-row');
+      var cancelBtn = el('button', 'iol-dialog-cancel', 'Cancel');
+      cancelBtn.type = 'button';
+      var stopBtn = el('button', 'iol-dialog-stop', 'Stop daemon');
+      stopBtn.type = 'button';
+      row.appendChild(cancelBtn);
+      row.appendChild(stopBtn);
+      box.appendChild(title);
+      box.appendChild(body);
+      box.appendChild(row);
+      overlay.appendChild(box);
+      function close() {
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        if (statusStopBtn) statusStopBtn.focus();
+      }
+      function onKey(ev) {
+        if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+        if (ev.key === 'Tab') {
+          /* Keep focus inside the two-button dialog. */
+          ev.preventDefault();
+          (document.activeElement === cancelBtn
+            ? stopBtn : cancelBtn).focus();
+        }
+      }
+      cancelBtn.addEventListener('click', close);
+      overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay) close();
+      });
+      stopBtn.addEventListener('click', function () {
+        close();
+        daemonAction('stop_daemon', 'Stop');
+      });
+      document.addEventListener('keydown', onKey, true);
+      root.appendChild(overlay);
+      cancelBtn.focus();
+    }
 
     function section(title, prov, id, iconSvg) {
       var h = el('h3', iconSvg ? 'iol-section-h' : '');
@@ -1351,18 +1422,28 @@
     setForm.appendChild(mainLinksLabel);
     var statusControl = settingRow('Daemon status',
       'Whether the I/O Lens daemon is producing snapshots. ' +
-      'Start/Restart run the daemon rc script via config.php ' +
-      '(CSRF-gated, fixed command).');
+      'Start/Stop/Restart run the daemon rc script via ' +
+      'config.php (CSRF-gated, fixed command). Stopping asks ' +
+      'for confirmation first: monitoring ceases until the ' +
+      'daemon is started again.');
     statusValue = el('span', 'iol-daemon-status', '… Checking');
     statusStartBtn = el('button', 'iol-start-btn', 'Start daemon');
     statusStartBtn.type = 'button';
+    statusStopBtn = el('button', 'iol-stop-btn', 'Stop daemon');
+    statusStopBtn.type = 'button';
+    statusStopBtn.title = 'Stop the I/O Lens daemon. Disk ' +
+      'activity monitoring will cease until it is started again.';
     statusRestartBtn = el('button', 'iol-restart-btn', 'Restart daemon');
     statusRestartBtn.type = 'button';
     statusControl.appendChild(statusValue);
     statusControl.appendChild(statusStartBtn);
+    statusControl.appendChild(statusStopBtn);
     statusControl.appendChild(statusRestartBtn);
     statusStartBtn.addEventListener('click', function () {
       daemonAction('start_daemon', 'Start');
+    });
+    statusStopBtn.addEventListener('click', function () {
+      if (!statusStopBtn.disabled) confirmStopDaemon();
     });
     statusRestartBtn.addEventListener('click', function () {
       daemonAction('restart_daemon', 'Restart');

@@ -13,10 +13,11 @@
  * Config persists on flash: /boot/config/plugins/io.lens/io.lens.cfg
  * (written only on change, per DESIGN.md safety rules).
  *
- * POST action=start_daemon|restart_daemon (same CSRF checks)
- * starts/restarts our own daemon via its fixed rc script path
- * (start from the daemon-down banner; restart so a changed
- * collection interval takes effect). No user input reaches the
+ * POST action=start_daemon|stop_daemon|restart_daemon (same
+ * CSRF checks) starts/stops/restarts our own daemon via its
+ * fixed rc script path (start from the daemon-down banner;
+ * stop from Settings behind a warning dialog, 2026.12.23p;
+ * restart so a changed collection interval takes effect). No user input reaches the
  * command; these are the only execs in this endpoint and are
  * intended, CSRF-gated functionality (see docs/AUDIT.md).
  *
@@ -44,7 +45,7 @@
  * create /var/local/emhttp/plugins/io.lens/update.lock before
  * stopping/installing and remove it after daemon start (or
  * with the RAM dir on remove). While a fresh (<10 min) lock
- * exists, start/restart/purge refuse with update_in_progress
+ * exists, start/stop/restart/purge refuse with update_in_progress
  * and GET reports update_in_progress so the UI disables those
  * buttons. The rc script itself ignores the lock, so the
  * installer's own start step is never blocked; this endpoint
@@ -373,7 +374,8 @@ if ($expected === '' || !hash_equals($expected, $given)) {
 if (isset($_POST['action'])) {
     if (!is_string($_POST['action'])
         || !in_array($_POST['action'],
-            ['start_daemon', 'restart_daemon', 'purge_data',
+            ['start_daemon', 'stop_daemon', 'restart_daemon',
+             'purge_data',
              'get_file'], true)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_action']);
@@ -434,7 +436,7 @@ if (isset($_POST['action'])) {
         ], JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
-    // Update lock gate: no start/restart/purge while the plugin
+    // Update lock gate: no start/stop/restart/purge while the plugin
     // manager is mid-install/remove (fresh lock only).
     if (iolens_update_in_progress($updateLock)) {
         http_response_code(409);
@@ -475,6 +477,7 @@ if (isset($_POST['action'])) {
     // Whitelist: action -> fixed rc argument. No user input reaches
     // the command beyond this lookup.
     $actions = ['start_daemon' => 'start',
+                'stop_daemon' => 'stop',
                 'restart_daemon' => 'restart'];
     $verb = $actions[$_POST['action']];
     $out = [];

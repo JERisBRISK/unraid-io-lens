@@ -201,18 +201,19 @@ a.iolens-main-link:hover { opacity: 1; }
   flex: 1 1 auto; min-width: 0; width: auto; }
 .iolens .iol-setting-control .iol-refresh-value {
   text-align: right; }
-/* Daemon Start/Restart sit at the right edge of the control
+/* Daemon Start/Stop/Restart sit at the right edge of the control
    column, aligned with Accumulated data. Dynamix base-button
    margins reset so the last button ends flush. */
 .iolens .iol-setting-control .iol-daemon-status {
   flex: 1 1 auto; min-width: 0; }
 .iolens .iol-setting-control .iol-start-btn,
+.iolens .iol-setting-control .iol-stop-btn,
 .iolens .iol-setting-control .iol-restart-btn {
   flex: none; margin: 0; }
 @media (max-width: 640px) {
   .iolens .iol-setting { grid-template-columns: 1fr; gap: 4px; }
   .iolens .iol-setting-control select { min-width: 0; width: 100%; }
-  /* Daemon status takes its own line; Start/Restart stay
+  /* Daemon status takes its own line; Start/Stop/Restart stay
      right-aligned on the next, flush with Accumulated data. */
   .iolens .iol-setting-control .iol-daemon-status {
     flex: 1 1 100%; }
@@ -574,3 +575,24 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-setting-control select { flex: 1 1 160px; }
 .iolens .iol-delete-preset-btn:disabled { opacity: .45;
   cursor: default; }
+
+/* Stop-daemon confirmation dialog (2026.12.23p): Cancel is the
+   default focused choice; theme-neutral surfaces. */
+.iolens .iol-dialog-overlay { position: fixed; inset: 0;
+  z-index: 10000; display: flex; align-items: center;
+  justify-content: center; padding: 16px;
+  background: rgba(0, 0, 0, .55); }
+.iolens .iol-dialog { max-width: 440px; width: 100%;
+  box-sizing: border-box; padding: 18px;
+  background: var(--background-color, Canvas);
+  color: var(--text-color, CanvasText);
+  border: 1px solid var(--iol-border); border-radius: 6px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, .5); }
+.iolens .iol-dialog-title { font-size: 16px; font-weight: 700;
+  margin-bottom: 8px; }
+.iolens .iol-dialog-body { margin: 0 0 16px; text-align: left; }
+.iolens .iol-dialog-row { display: flex; gap: 8px;
+  justify-content: flex-end; flex-wrap: wrap; }
+.iolens .iol-dialog-row button { flex: none; margin: 0;
+  min-width: 0; }
+.iolens .iol-dialog-stop { border-color: #e03131; }

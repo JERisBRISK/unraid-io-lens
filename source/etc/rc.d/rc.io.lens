@@ -89,6 +89,11 @@ io_stop() {
     echo "io-lensd not running"
   fi
   rm -f "$PIDFILE"
+  # Remove the RAM snapshot too: otherwise state.php keeps
+  # serving the last snapshot and every view renders a stopped
+  # daemon as running (stale) instead of showing the stopped
+  # state. Plugin-owned RAM file only; start recreates it.
+  rm -f "$STATE"
 }
 
 io_status() {

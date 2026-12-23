@@ -150,9 +150,17 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     .get('swaporder') === '1';
   var swapTick = 0;
   var previewPurged = false;
+  var previewStopped = false; // stop_daemon simulation (2026.12.23p)
   var previewWindow = 2; // simulated running daemon window_sec
   window.fetch = function (url, opts) {
     if (String(url).indexOf('state') !== -1) {
+      if (previewStopped) {
+        return Promise.resolve(new Response(
+          JSON.stringify({ error: 'daemon_not_running',
+            detail: 'no snapshot yet' }),
+          { status: 503,
+            headers: { 'Content-Type': 'application/json' } }));
+      }
       var load = sample ? Promise.resolve(sample)
         : realFetch('sample-state.json').then(function (r) { return r.json(); })
             .then(function (j) { sample = j; return j; });
@@ -247,7 +255,16 @@ document.getElementById('preview-fold').addEventListener('click', function () {
             { status: 200,
               headers: { 'Content-Type': 'application/json' } }));
         }
+        if (params.get('action') === 'stop_daemon') {
+          previewStopped = true;
+          return Promise.resolve(new Response(
+            JSON.stringify({ ok: true,
+              detail: 'io-lensd stopped (pid 12345)' }),
+            { status: 200,
+              headers: { 'Content-Type': 'application/json' } }));
+        }
         if (params.get('action') === 'start_daemon') {
+          previewStopped = false;
           return Promise.resolve(new Response(
             JSON.stringify({ ok: true, detail: 'io-lensd started' }),
             { status: 200,

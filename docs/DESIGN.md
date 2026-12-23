@@ -442,7 +442,12 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   snapshot. Full page shows a warning banner "⚠️ I/O Lens daemon
   is stopped" with Start daemon button, cleared on next snapshot;
   Settings gains a Daemon status row (Running/Stopped + Start/
-  Restart). Backend `action=start_daemon` joins restart_daemon:
+  Restart; Stop added 2026.12.23p behind a warning dialog —
+  monitoring ceases until started again — with Cancel as the
+  default focused choice, Esc/backdrop cancel; rc stop also
+  removes the RAM state.json so tile/banner show the stopped
+  state instead of rendering the stale snapshot as running).
+  Backend `action=start_daemon` joins restart_daemon:
   same dual CSRF, whitelist map to fixed rc verb, no user input
   in command. Transient 2026-12-22 18:14 timeout investigated
   read-only: daemon up since install, log clean, state.json
@@ -553,9 +558,9 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   stops the daemon before upgradepkg; post-install removes it
   after daemon start (trap on exit); remove block creates it
   before stop/removepkg (gone with the RAM dir). config.php
-  refuses start/restart/purge with 409 `update_in_progress`
+  refuses start/stop/restart/purge with 409 `update_in_progress`
   while the lock is fresh (<10 min; stale locks expire), GET
-  reports `update_in_progress`, UI disables Start/Restart/Purge
+  reports `update_in_progress`, UI disables Start/Stop/Restart/Purge
   and shows "Update in progress" (re-checked every 10s). The rc
   script ignores the lock, so the installer's own start is never
   blocked — config.php is the gate. Icon cache-bust: artwork is
