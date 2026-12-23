@@ -2587,10 +2587,7 @@
       idleLine.style.display = idle ? '' : 'none';
       errorLine.style.display = 'none';
       if (idle) {
-        // Dashboard subtitle already leads with the version;
-        // Main has no subtitle, so its idle line carries it.
-        idleBase = quietText(opts && opts.noSubtitle ? true
-          : !document.getElementById('iolens-tile-summary'));
+        idleBase = quietText(true);
         paintPaused();
       }
     }
@@ -2633,9 +2630,9 @@
       errorBase = '';
       totalBase = verPrefix() + fmtMBs(total) + ' MB/s total · % = share ' +
         'of current I/O';
-      summaryBase = idleMode ? quietText(true)
-        : '↓' + fmtMBs(readTotal) + ' ↑' + fmtMBs(writeTotal) +
-          ' MB/s' + (busiest ? ' · busiest: ' + busiest.device : '');
+      // Subtitle is the tagline, never a copy of the status
+      // line below it (which truncated in the subtitle slot).
+      summaryBase = 'why are my disks active?';
       setIdle(idleMode);
       paintPaused();
     }, function (err) {
@@ -2647,7 +2644,7 @@
           ? '⚠️ Daemon not responding (state request timed out) ' +
             '— retrying…'
           : '⚠️ Daemon unreachable — retrying…';
-      summaryBase = msg;
+      summaryBase = 'why are my disks active?';
       totalBase = msg;
       setError(msg);
       leds.textContent = ''; cells = {};
