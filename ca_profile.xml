@@ -5,15 +5,12 @@
     files, rates, and sources (process, SMB client, Mover) behind your
     active disks. Dashboard tile, full page under Settings -&gt;
     User Utilities, Main tab summary and opt-in READS/WRITES deep links,
-    pause and click-to-copy. Read-only daemon, RAM-only history,
+    pause and click-to-copy. Read-only daemon, server history in RAM (Pause snapshot in browser localStorage until Resume),
     no telemetry.
   </Profile>
   <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/source/usr/local/emhttp/plugins/io.lens/io-lens-icon.png</Icon>
   <DonateLink>https://jerisbrisk.github.io/unraid-io-lens/support/</DonateLink>
   <DonateText>Support I/O Lens or our family</DonateText>
   <WebPage>https://github.com/JERisBRISK/unraid-io-lens</WebPage>
-  <!-- TODO before CA submission: Forum support thread URL, e.g.
-       <Forum>https://forums.unraid.net/topic/XXXXX-io-lens/</Forum>
-       Create the thread first (draft outline in docs/PUBLISHING.md),
-       then replace this comment with the real <Forum> element. -->
+  <Forum>https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/</Forum>
 </CommunityApplications>

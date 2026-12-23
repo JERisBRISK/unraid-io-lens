@@ -84,7 +84,10 @@ on anything except `/proc/mounts` and the state temp file; no
 `os.Stat`/`Lstat` except the smbstatus binary check; no network code
 at all (no sockets, no HTTP client, no telemetry); no writes to
 `/boot`, `/mnt`, or any share; history is a bounded in-RAM ring
-(target 60 min, <=1800 points, byte-trimmed on many-disk systems).
+(target 60 min, byte-trimmed on many-disk systems). Browser
+Pause is the one exception to server RAM-only history: the frozen
+snapshot (filenames, SMB user/client) is stored in that browser's
+localStorage until Resume; it is never sent anywhere.
 
 Residual notes: event channel is bounded (8192); under extreme load
 watcher goroutines block and the kernel coalesces/overflows — counts

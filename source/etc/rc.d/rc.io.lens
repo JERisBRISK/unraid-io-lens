@@ -40,7 +40,7 @@ daemon_pid() {
   # must never be signalled).
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   [ -d "/proc/${pid}" ] || return 1
-  exe=$(tr '\0' '\n' < "/proc/${pid}/cmdline" 2>/dev/null | head -1)
+  exe=$({ tr '\0' '\n' < "/proc/${pid}/cmdline"; } 2>/dev/null | head -1)
   [ "$exe" = "$BIN" ] || return 1
   echo "$pid"
 }
@@ -58,31 +58,63 @@ io_start() {
     echo "io-lensd binary missing or not executable: ${BIN}" >&2
     return 1
   fi
-  local interval top
+  local interval top pid tries
   interval=$(cfg_get interval); top=$(cfg_get top)
   # Config values are data, never shell: accept digits only.
   case "$interval" in ''|*[!0-9]*) interval=2 ;; esac
   case "$top" in ''|*[!0-9]*) top=15 ;; esac
   [ "$interval" -ge 1 ] && [ "$interval" -le 60 ] || interval=2
   [ "$top" -ge 1 ] && [ "$top" -le 100 ] || top=15
-  mkdir -p "$STATE_DIR"
+  mkdir -p "$STATE_DIR" || return 1
   nohup "$BIN" -serve -state "$STATE" -interval "$interval" -top "$top" \
     >>"$LOG" 2>&1 &
-  echo $! > "$PIDFILE"
-  echo "io-lensd started (pid $!, interval ${interval}s, top ${top})"
+  pid=$!
+  echo "$pid" > "$PIDFILE" || return 1
+  # Verify liveness and identity after spawn (2026.12.24c):
+  # a daemon that exits immediately (bad mount set, state path
+  # refused) must not report a successful start.
+  tries=0
+  while [ "$tries" -lt 20 ]; do
+    if [ "$(daemon_pid)" = "$pid" ]; then
+      echo "io-lensd started (pid ${pid}, interval ${interval}s, top ${top})"
+      return 0
+    fi
+    [ -d "/proc/${pid}" ] || break
+    tries=$((tries + 1))
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+  echo "io-lensd failed to start (pid ${pid}); see ${LOG}" >&2
+  rm -f "$PIDFILE"
+  return 1
 }
 
 io_stop() {
+  local pid tries
   if pid=$(daemon_pid); then
     kill "$pid" 2>/dev/null
-    for _ in 1 2 3 4 5; do
-      [ -d "/proc/${pid}" ] || break
+    tries=0
+    while [ "$tries" -lt 5 ]; do
+      [ "$(daemon_pid)" = "$pid" ] || break
       sleep 1
+      tries=$((tries + 1))
     done
     # Re-verify identity before any force kill (pid may have been
     # reused during the grace period).
     if [ "$(daemon_pid)" = "$pid" ]; then
       kill -9 "$pid" 2>/dev/null
+      tries=0
+      while [ "$tries" -lt 5 ]; do
+        [ "$(daemon_pid)" = "$pid" ] || break
+        sleep 1
+        tries=$((tries + 1))
+      done
+    fi
+    if [ "$(daemon_pid)" = "$pid" ]; then
+      # Verified daemon survived TERM+KILL: report failure and
+      # keep pidfile/state, so update/remove abort instead of
+      # running the old binary under a new UI (2026.12.24c).
+      echo "io-lensd failed to stop (pid ${pid} still running)" >&2
+      return 1
     fi
     echo "io-lensd stopped (pid ${pid})"
   else
@@ -94,6 +126,12 @@ io_stop() {
   # daemon as running (stale) instead of showing the stopped
   # state. Plugin-owned RAM file only; start recreates it.
   rm -f "$STATE"
+  return 0
+}
+
+io_restart() {
+  io_stop || return 1
+  io_start
 }
 
 io_status() {
@@ -108,7 +146,7 @@ io_status() {
 case "$1" in
   start)   io_start ;;
   stop)    io_stop ;;
-  restart) io_stop; io_start ;;
+  restart) io_restart ;;
   status)  io_status ;;
   *) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
 esac

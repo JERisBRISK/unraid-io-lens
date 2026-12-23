@@ -11,10 +11,10 @@ or Mover).
 TEST-NET client address, and media/sync/backups shares — not a real
 server.*
 
-> Status: first public release published
-> ([v2026.12.23y](https://github.com/JERisBRISK/unraid-io-lens/releases/tag/v2026.12.23y));
-> not yet listed in Community Applications. Manual install below works
-> today.
+> Status: public releases are published on GitHub and the
+> [Unraid forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/)
+> is live; not yet listed in Community Applications. Manual install
+> below works today.
 
 ## Action shots
 
@@ -232,8 +232,8 @@ want every trace gone.
 
 - Bug reports and feature requests:
   [GitHub issues](https://github.com/JERisBRISK/unraid-io-lens/issues)
-- Unraid forum support thread: TBD (will be linked here and in the
-  Community Applications listing once created).
+- Unraid forum support thread:
+  [I/O Lens support](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/)
 
 When reporting a problem, the Diagnostics section and the Settings file
 viewer (state/log tabs) are the most useful things to copy into your

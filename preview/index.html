@@ -196,6 +196,18 @@ document.getElementById('preview-fold').addEventListener('click', function () {
      empty disk4 section), TEST-NET client.
      ?legend=empty: no attributed files anywhere, disk2/disk4
      active — legend body is the one compact note only. */
+  /* ?many=24|30 (2026.12.24c): many-disk fixture, parity +
+     disk1..N + cache + flash, synthetic rates/history.
+     ?theme=light: light page background for contrast checks. */
+  var manyParam = parseInt(new URLSearchParams(location.search)
+    .get('many'), 10);
+  if (new URLSearchParams(location.search).get('theme') === 'light') {
+    document.body.style.background = '#f4f4f4';
+    document.body.style.color = '#1a1a1a';
+    document.querySelectorAll('header, .preview-tile, .title')
+      .forEach(function (n) { n.style.background = '#fff';
+        n.style.color = '#1a1a1a'; });
+  }
   var legendParam = new URLSearchParams(location.search)
     .get('legend');
   var legendHook = legendParam === '1';
@@ -276,6 +288,26 @@ document.getElementById('preview-fold').addEventListener('click', function () {
           copy.window_sec = 0.98 +
             ((appendTick * 37) % 7) * 0.01;
           appendTick++;
+        }
+        if (manyParam >= 24 && manyParam <= 30) {
+          var names = ['parity'];
+          for (var mi = 1; mi <= manyParam - 3; mi++)
+            names.push('disk' + mi);
+          names.push('cache', 'flash');
+          copy.disks = names.map(function (name, i) {
+            return { device: name, read_mbs: i % 5 === 0 ? 42 : i % 3,
+              write_mbs: i % 7 === 0 ? 18 : 0,
+              read_iops: 100 + i, write_iops: i % 7 === 0 ? 40 : 0,
+              util_pct: i % 5 === 0 ? 65 : 4 };
+          });
+          copy.history.forEach(function (h, hi) {
+            h.disks = {}; h.iops = {}; h.files = {};
+            names.forEach(function (name, i) {
+              h.disks[name] = [i % 5 === 0 ? 30 + (hi % 9) : i % 3,
+                               i % 7 === 0 ? 12 : 0];
+              h.iops[name] = [200 + i * 3, i % 7 === 0 ? 50 : 0];
+            });
+          });
         }
         if (legendHook && copy.history && copy.history.length) {
           var lastH = copy.history[copy.history.length - 1];

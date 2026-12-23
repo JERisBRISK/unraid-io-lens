@@ -563,9 +563,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   length), metadata retained count, fid cache count — additive
   snapshot `data` stats from the serve loop. Exact paths are
   click-to-copy (state/log/pidfile RAM; config on flash is the
-  only persistent file; history/metadata are daemon RAM +
-  state.json, nothing on array/cache/flash besides config,
-  clearing on reboot/restart/purge). Purge button + confirm
+  only persistent file on the server; history/metadata are
+  daemon RAM + state.json, nothing on array/cache/flash
+  besides config, clearing on reboot/restart/purge. Pause is
+  the browser exception: the frozen snapshot lives in
+  localStorage until Resume). Purge button + confirm
   dialog POSTs `action=purge_data` (dual CSRF, fail-closed);
   config.php verifies pidfile pid numeric + argv[0] exactly the
   daemon binary, then SIGUSR1; the daemon main loop clears
@@ -574,11 +576,13 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   readout/graph immediately. Mover banner is its own strip with
   a MOVER heading label; stale snapshot / unreachable daemon
   retains the last-seen text marked stale with last-seen time,
-  never presented as live. Update lock: .plg pre-install block
-  creates `/var/local/emhttp/plugins/io.lens/update.lock` and
-  stops the daemon before upgradepkg; post-install removes it
-  after daemon start (trap on exit); remove block creates it
-  before stop/removepkg (gone with the RAM dir). config.php
+  never presented as live. Update lock: .plg pre-install block creates
+  `/var/local/emhttp/plugins/io.lens/update.lock` with a token
+  watchdog (cleared after 10 minutes if install never reaches
+  post-install) but does not stop the daemon before the
+  package download, so a failed download leaves the old
+  daemon running; post-install restarts it and removes the
+  lock (trap on exit); remove aborts if stop/removepkg fails. config.php
   refuses start/stop/restart/purge with 409 `update_in_progress`
   while the lock is fresh (<10 min; stale locks expire), GET
   reports `update_in_progress`, UI disables Start/Stop/Restart/Purge

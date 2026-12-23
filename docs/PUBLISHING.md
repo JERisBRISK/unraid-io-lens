@@ -1,8 +1,8 @@
 # Publishing I/O Lens: release + Community Applications checklist
 
-Status as of 2026-12-22: **not submitted, not released.** This document
-is the plan. Nothing here has been run against GitHub releases, the
-Unraid forum, or Community Applications yet.
+Status as of 2026-12-23: **public GitHub releases are live and the
+[forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/) is posted; Community Applications
+submission is still pending.**
 
 Official CA references (verified 2026-12-22):
 
@@ -32,7 +32,7 @@ Key CA rules that shape this repo:
 - [x] Public repo, MIT `LICENSE` in root.
 - [x] `ca_profile.xml` with Profile, Icon (raw GitHub URL), WebPage.
 - [x] `plugins/io-lens.xml` wrapper: Name, PluginURL, Support
-      (interim: GitHub issues), Project, Overview, Category, Icon.
+      (forum thread), Project, Overview, Category, Icon.
 - [x] Icon: 256×256 PNG at
       `source/usr/local/emhttp/plugins/io.lens/io-lens-icon.png`,
       referenced by raw URL from both XML files.
@@ -56,14 +56,12 @@ Key CA rules that shape this repo:
 
 ### Jer-only (needs your accounts / your call)
 
-- [ ] Decide release option A or B below, and cut the first real
-      release (tag push, or manual asset upload).
-- [ ] Create the Unraid forum support thread (draft outline below)
-      under your forum account.
-- [ ] Replace the interim GitHub-issues `<Support>` in
-      `plugins/io-lens.xml` with the forum thread URL, and add the
-      `<Forum>` element to `ca_profile.xml` (TODO comment marks the
-      spot). Maia can make these edits once you supply the URL.
+- [x] Release option A in use; public releases are tagged and the
+      `.plg` hashes are synced to `main` by CI.
+- [x] Unraid forum support thread created.
+- [x] Forum thread URL wired into `plugins/io-lens.xml`
+      `<Support>`, `ca_profile.xml` `<Forum>`, the `.plg`
+      `support=` attribute, and the README.
 - [ ] Check for a plugin-id collision: confirm no existing CA plugin
       uses id `io.lens` / name "I/O Lens" (search Apps + the CA
       submission scan; rename before submitting if taken).
@@ -79,8 +77,7 @@ Key CA rules that shape this repo:
 ### Maia can do on request
 
 - [ ] Version bump + build + stage on Erebor for a final smoke test.
-- [ ] Swap in the forum URL in both XML files; uncomment Screenshot
-      elements once the validator confirms the format.
+- [x] Forum URL swapped into both XML files.
 - [ ] Draft release notes / forum post text for your approval.
 - [ ] Re-run XML/YAML validation after any edit.
 
@@ -167,8 +164,10 @@ Body sections:
      read-only: fanotify events, `/proc/diskstats`, `/proc/<pid>/io`,
      `smbstatus`. It never opens, stats, or lists array files, so
      sleeping disks stay asleep.
-   - **No telemetry, no network calls.** History is RAM-only
-     (60 minutes); only settings persist, on flash.
+   - **No telemetry, no network calls.** Server history is in RAM
+     (target 60 minutes); only settings persist on flash. Pause
+     stores the frozen snapshot in browser localStorage until
+     Resume.
    - **Main tab READS/WRITES link injection is opt-in and off by
      default.** The Main summary block and dashboard tile use native
      Dynamix mechanisms.
@@ -186,11 +185,10 @@ Body sections:
 
 ## CA submission steps
 
-1. First release published (Option A or B) and manual install verified
+1. First release published (done, Option A) and manual install verified
    on a clean-ish server.
-2. Forum thread live; `<Support>` in `plugins/io.lens.xml` and
-   `<Forum>` in `ca_profile.xml` updated to the thread URL; committed
-   to `main`.
+2. Forum thread live and `<Support>` / `<Forum>` wired to it
+   (done).
 3. Plugin-id collision check done (`io.lens` / "I/O Lens").
 4. Go to https://ca.unraid.net/submit/new, enter the repository,
    **Validate**, fix everything flagged.
@@ -210,7 +208,7 @@ Body sections:
 | Root daemon | Read-only by design; static Go binary; source in repo; disclosed in `.plg` description, README, forum draft. Only control is CSRF-gated restart of its own daemon. |
 | Injecting into stock pages | Main READS/WRITES links are opt-in, default off, disclosed. Tile/Main summary use native Dynamix hooks. |
 | File viewer reading arbitrary files | Fixed four-file whitelist (own state/config/log/pidfile), enum endpoint, dual CSRF, 2 MiB cap, read-only. |
-| Privacy / telemetry | No network calls, RAM-only history, never opens/stats/lists array files. Stated in listing and README. |
+| Privacy / telemetry | No network calls, server history in RAM (Pause snapshot in browser localStorage until Resume), never opens/stats/lists array files. Stated in listing and README. |
 | Spinning up sleeping disks | Event-driven only; no polling of array files. |
 | Hash mismatch / broken install | Single build produces `.txz` + `.plg`; CI release syncs hashes to `main` after asset upload; `.plg` XML validated at build time. |
 | Version confusion | Date-version scheme with lexical rule documented above. |

@@ -165,12 +165,98 @@
     return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)
       ? v.toLowerCase() : null;
   }
+  /* Light-theme text variants (2026.12.24c): preset colors are
+     chosen as fills/lines and several are far below WCAG AA as
+     small text on white (Monochrome read is nearly invisible).
+     Keep the user's exact colors for fills, dots and lines, but
+     derive --iol-read-text/--iol-write-text by walking HSL
+     lightness away from the actual page background until the
+     contrast ratio reaches 4.5:1. Dark themes usually keep the
+     original color untouched. */
+  function parseColor(v) {
+    var m = /^#([0-9a-f]{6})$/i.exec(v || '');
+    if (m) { var n = parseInt(m[1], 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+    m = /^hsl\((\d+(?:\.\d+)?)[ ,]+(\d+(?:\.\d+)?)%[ ,]+(\d+(?:\.\d+)?)%\)$/i.exec(v || '');
+    if (m) return hslToRgb(+m[1], +m[2] / 100, +m[3] / 100);
+    m = /^rgba?\((\d+)[ ,]+(\d+)[ ,]+(\d+)/i.exec(v || '');
+    if (m) return [+m[1], +m[2], +m[3]];
+    return null;
+  }
+  function hslToRgb(h, sat, l) {
+    h = ((h % 360) + 360) % 360 / 360;
+    var q = l < 0.5 ? l * (1 + sat) : l + sat - l * sat;
+    var p = 2 * l - q;
+    function f(t) {
+      if (t < 0) t += 1; if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    }
+    return sat === 0 ? [l * 255, l * 255, l * 255]
+      : [f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255];
+  }
+  function rgbToHsl(rgb) {
+    var r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    var l = (mx + mn) / 2, hue = 0;
+    var sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1) || 1);
+    if (d) {
+      if (mx === r) hue = 60 * (((g - b) / d) % 6);
+      else if (mx === g) hue = 60 * ((b - r) / d + 2);
+      else hue = 60 * ((r - g) / d + 4);
+    }
+    return [(hue + 360) % 360, sat, l];
+  }
+  function luminance(rgb) {
+    function f(v) { v /= 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+    return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+  }
+  function contrast(a, b) {
+    var x = luminance(a), y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  }
+  function pageBackground(root) {
+    var node = root;
+    while (node && node !== document.documentElement) {
+      var bg = window.getComputedStyle(node).backgroundColor;
+      var rgb = parseColor(bg);
+      var alpha = /rgba\([^)]*,\s*([0-9.]+)\)/.exec(bg || '');
+      if (rgb && (!alpha || +alpha[1] > 0.05)) return rgb;
+      node = node.parentElement;
+    }
+    return window.matchMedia &&
+      window.matchMedia('(prefers-color-scheme: light)').matches
+      ? [255, 255, 255] : [28, 30, 33];
+  }
+  function textColor(color, root) {
+    var rgb = parseColor(color);
+    if (!rgb) return color;
+    var bg = pageBackground(root || document.body);
+    if (contrast(rgb, bg) >= 4.5) return color;
+    var hsl = rgbToHsl(rgb);
+    var darken = luminance(bg) > 0.35;
+    for (var i = 1; i <= 40; i++) {
+      var l = darken ? hsl[2] - i * 0.025 : hsl[2] + i * 0.025;
+      if (l < 0 || l > 1) break;
+      var cand = hslToRgb(hsl[0], hsl[1], l);
+      if (contrast(cand, bg) >= 4.5) {
+        return 'hsl(' + Math.round(hsl[0]) + ' ' +
+          Math.round(hsl[1] * 100) + '% ' + Math.round(l * 100) + '%)';
+      }
+    }
+    return darken ? '#111' : '#fff';
+  }
   function applyColors(root, read, write) {
     var r = validHex(read), w = validHex(write);
     if (r) colors.read = r;
     if (w) colors.write = w;
     root.style.setProperty('--iol-read', colors.read);
     root.style.setProperty('--iol-write', colors.write);
+    root.style.setProperty('--iol-read-text', textColor(colors.read, root));
+    root.style.setProperty('--iol-write-text', textColor(colors.write, root));
   }
   // Fetch config, apply colors to this root, hand cfg to callback.
   // Fail-soft: preview/no endpoint keeps Classic defaults.
@@ -251,7 +337,10 @@
   var toastTimer = null;
   function toast(root, msg, ms) {
     var t = root.querySelector('.iol-toast');
-    if (!t) { t = el('div', 'iol-toast'); root.appendChild(t); }
+    if (!t) { t = el('div', 'iol-toast');
+      t.setAttribute('role', 'status');
+      t.setAttribute('aria-live', 'polite');
+      root.appendChild(t); }
     t.textContent = msg;
     t.classList.add('iol-show');
     clearTimeout(toastTimer);
@@ -264,8 +353,9 @@
       var ta = document.createElement('textarea');
       ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); done(); }
-      catch (e) { toast(root, 'Copy failed'); }
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      if (ok) done(); else toast(root, 'Copy failed');
       document.body.removeChild(ta);
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -295,6 +385,20 @@
         copyText(root, td.getAttribute('data-copy'));
       }
     });
+    root.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      var td = ev.target.closest ? ev.target.closest('[data-copy]') : null;
+      if (!td || ev.target.closest('button, a, input, select, textarea'))
+        return;
+      ev.preventDefault();
+      copyText(root, td.getAttribute('data-copy'));
+    });
+  }
+  function makeCopyable(node, label) {
+    node.setAttribute('tabindex', '0');
+    node.setAttribute('role', 'button');
+    node.setAttribute('aria-label', label || 'Copy value');
+    node.title = node.title || 'Click or press Enter to copy';
   }
   function rowCells(tr) {
     var out = [];
@@ -463,6 +567,7 @@
     var corner = el('th'); corner.setAttribute('data-nocopy', '');
     var cb = el('button', 'iol-copybtn', '⧉');
     cb.type = 'button'; cb.title = 'Copy whole table (TSV)';
+    cb.setAttribute('aria-label', 'Copy whole table as TSV');
     cb.setAttribute('data-iol-copy', 'table');
     corner.appendChild(cb); htr.appendChild(corner);
     columns.forEach(function (c) {
@@ -583,6 +688,7 @@
         var c0 = el('td'); c0.setAttribute('data-nocopy', '');
         var b = el('button', 'iol-copybtn', '⧉');
         b.type = 'button'; b.title = 'Copy row (TSV)';
+        b.setAttribute('aria-label', 'Copy row as TSV');
         b.setAttribute('data-iol-copy', 'row');
         c0.appendChild(b); tr.appendChild(c0);
         columns.forEach(function () { tr.appendChild(el('td')); });
@@ -593,6 +699,8 @@
         if (td.textContent !== v) td.textContent = v;
         td.className = (c.num ? 'iol-num ' : '') + (c.cls || '');
         td.setAttribute('data-copy', c.copy ? c.copy(row) : v);
+        makeCopyable(td, 'Copy ' + c.label + ': ' +
+          (c.copy ? c.copy(row) : v));
         if (c.title) td.title = c.title(row);
       });
       var ref = tbody.children[idx];
@@ -1466,6 +1574,9 @@
       var paused = isPaused();
       root.classList.toggle('iol-paused', paused);
       pauseBtn.textContent = paused ? '▶ Resume' : '⏸ Pause';
+      pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+      pauseBtn.setAttribute('aria-label', paused
+        ? 'Resume live updates' : 'Pause live updates');
       pauseBtn.title = paused
         ? 'Resume view updates (refresh every ' + lastNonZeroSec +
           's) and jump to the latest snapshot.'
@@ -1946,6 +2057,8 @@
       var tb = el('button', 'iol-viewer-tab', spec[1]);
       tb.type = 'button';
       tb.setAttribute('data-iol-viewer-tab', spec[0]);
+      tb.setAttribute('aria-pressed', 'false');
+      tb.setAttribute('aria-label', 'View ' + spec[1] + ' file');
       tb.addEventListener('click', function () {
         openFileViewer(spec[0], false);
       });
@@ -1955,6 +2068,8 @@
     function paintViewerTabs() {
       Object.keys(viewerTabBtns).forEach(function (k) {
         viewerTabBtns[k].classList.toggle('iol-on', k === viewerFile);
+        viewerTabBtns[k].setAttribute('aria-pressed',
+          k === viewerFile ? 'true' : 'false');
       });
     }
     function loadViewerFile() {
@@ -2539,6 +2654,9 @@
       var b = el('button', 'iol-graph-metric',
         m === 'iops' ? 'IOPS' : 'MB/s');
       b.type = 'button';
+      b.setAttribute('aria-pressed', 'false');
+      b.setAttribute('aria-label', 'Graph metric ' +
+        (m === 'iops' ? 'IOPS' : 'megabytes per second'));
       b.addEventListener('click', function () {
         graphMetric = m;
         try { localStorage.setItem('iolens.diskGraphMetric', m); }
@@ -2901,7 +3019,7 @@
           var badge = el('span', 'iol-badge ' +
             (isWrite ? 'iol-badge-w' : 'iol-badge-r'),
             isWrite ? 'W' : 'R');
-          badge.style.color = att.color;
+          badge.style.color = textColor(att.color, root);
           badge.style.background = 'color-mix(in srgb, ' +
             att.color + ' 18%, transparent)';
           var name = el('span', 'iol-graph-file-name', shortPath(f.rel));
@@ -2931,6 +3049,8 @@
       var unit = graphMetric === 'iops' ? 'IOPS' : 'MB/s';
       Object.keys(metricBtns).forEach(function (m) {
         metricBtns[m].classList.toggle('iol-on', m === graphMetric);
+        metricBtns[m].setAttribute('aria-pressed',
+          m === graphMetric ? 'true' : 'false');
       });
       graphTitle.textContent = selectionTitle();
       graphLegend.textContent = '';
@@ -2948,7 +3068,7 @@
               : pair[0] + ' ' +
                 (pair[0] === '\u2191' ? 'Read' : 'Write') + ' ' + unit;
             var s = el('span', 'iol-graph-key', '— ' + label);
-            s.style.color = att.color;
+            s.style.color = textColor(att.color, root);
             s.style.opacity = String(att.opacity);
             s.setAttribute('data-disk', disk);
             s.setAttribute('data-dir', pair[2]);
@@ -3000,8 +3120,10 @@
       svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
       svg.setAttribute('class', 'iol-graph-svg');
       svg.setAttribute('role', 'img');
+      svg.setAttribute('tabindex', '0');
       svg.setAttribute('aria-label', selectionTitle() + ' ' +
-        unit + ' history graph');
+        unit + ' history graph. Use left and right arrow keys ' +
+        'to inspect points, Home and End for the ends.');
       function svgEl(tag, attrs, text) {
         var n = document.createElementNS('http://www.w3.org/2000/svg', tag);
         Object.keys(attrs || {}).forEach(function (k) {
@@ -3323,21 +3445,30 @@
       });
       var overlay = svgEl('rect', { x: L, y: T, width: iw, height: ih,
         fill: 'transparent' });
-      overlay.addEventListener('mousemove', function (ev) {
+      var inspectIndex = -1;
+      function inspectAt(clientX, clientY, forcedIndex) {
         if (pts.length < 2) return;
         var rect = svg.getBoundingClientRect();
-        var vx = (ev.clientX - rect.left) / rect.width * W;
+        var vx = forcedIndex === undefined
+          ? (clientX - rect.left) / rect.width * W : null;
         var best, snapX, tipText;
         if (graphType === 'bars' && barBins.length) {
           /* Snap to the nearest bin: crosshair on the slot
              centre, dots on their read/write bar centres at
              cumulative segment tops, tooltip reporting the bin
              means over the bin's time range. */
-          var bin = barBins[0], bd = Infinity;
-          barBins.forEach(function (b) {
-            var d = Math.abs(b.centerX - vx);
-            if (d < bd) { bd = d; bin = b; }
-          });
+          var bin, bd = Infinity;
+          if (forcedIndex !== undefined) {
+            inspectIndex = Math.max(0, Math.min(barBins.length - 1,
+              forcedIndex));
+            bin = barBins[inspectIndex];
+          } else {
+            bin = barBins[0];
+            barBins.forEach(function (b, bi) {
+              var d = Math.abs(b.centerX - vx);
+              if (d < bd) { bd = d; bin = b; inspectIndex = bi; }
+            });
+          }
           best = bin.rep;
           snapX = bin.centerX;
           hoverDots.forEach(function (hd) {
@@ -3355,12 +3486,18 @@
         } else {
           /* Lines/smoothed/area: snap to the exact history
              point; dots on the point (cumulative for area). */
-          best = pts[0];
           var pd = Infinity;
-          pts.forEach(function (p) {
-            var d = Math.abs(xOf(p) - vx);
-            if (d < pd) { pd = d; best = p; }
-          });
+          if (forcedIndex !== undefined) {
+            inspectIndex = Math.max(0, Math.min(pts.length - 1,
+              forcedIndex));
+            best = pts[inspectIndex];
+          } else {
+            best = pts[0];
+            pts.forEach(function (p, pi) {
+              var d = Math.abs(xOf(p) - vx);
+              if (d < pd) { pd = d; best = p; inspectIndex = pi; }
+            });
+          }
           snapX = xOf(best);
           hoverDots.forEach(function (hd) {
             hd.node.setAttribute('cx', snapX);
@@ -3389,9 +3526,32 @@
           tipLeft = px - graphTip.offsetWidth - 12;
         graphTip.style.left = Math.max(0, tipLeft) + 'px';
         graphTip.style.top = Math.max(0,
-          ev.clientY - boxRect.top - 30) + 'px';
+          (clientY || (boxRect.top + 40)) - boxRect.top - 30) + 'px';
         hoverPoint = best;
         renderGraphFiles(best);
+      }
+      overlay.addEventListener('mousemove', function (ev) {
+        inspectAt(ev.clientX, ev.clientY);
+      });
+      overlay.addEventListener('pointerdown', function (ev) {
+        inspectAt(ev.clientX, ev.clientY);
+      });
+      overlay.addEventListener('pointermove', function (ev) {
+        if (ev.pointerType !== 'mouse')
+          inspectAt(ev.clientX, ev.clientY);
+      });
+      svg.addEventListener('keydown', function (ev) {
+        var count = graphType === 'bars' && barBins.length
+          ? barBins.length : pts.length;
+        if (!count) return;
+        var idx = inspectIndex < 0 ? count - 1 : inspectIndex;
+        if (ev.key === 'ArrowLeft') idx--;
+        else if (ev.key === 'ArrowRight') idx++;
+        else if (ev.key === 'Home') idx = 0;
+        else if (ev.key === 'End') idx = count - 1;
+        else return;
+        ev.preventDefault();
+        inspectAt(null, null, idx);
       });
       overlay.addEventListener('mouseleave', function () {
         hoverPoint = null;
@@ -3473,8 +3633,8 @@
         var w = el('span', 'iol-w', '▼ ' + fmtMBs(d.write_mbs));
         w.title = 'Write: data going down onto the disk';
         if (selIdx >= 0) {
-          r.style.color = diskColor(colors.read, selIdx).color;
-          w.style.color = diskColor(colors.write, selIdx).color;
+          r.style.color = textColor(diskColor(colors.read, selIdx).color, root);
+          w.style.color = textColor(diskColor(colors.write, selIdx).color, root);
         }
         rates.appendChild(r); rates.appendChild(w);
         rates.appendChild(el('span', 'iol-disk-unit', 'MB/s'));
@@ -3569,9 +3729,13 @@
           g = el('div', 'iol-group');
           var head = el('button', 'iol-group-head');
           head.type = 'button';
+          head.setAttribute('aria-expanded',
+            expanded[name] ? 'true' : 'false');
           head.addEventListener('click', function () {
             expanded[name] = !expanded[name];
             g.classList.toggle('iol-open', !!expanded[name]);
+            head.setAttribute('aria-expanded',
+              expanded[name] ? 'true' : 'false');
             head.textContent = headText(name, g._count || 0);
           });
           var body = el('div', 'iol-group-body');
@@ -3590,6 +3754,11 @@
         }).sort(rowSort);
         g._count = rows.length;
         g.classList.toggle('iol-open', !!expanded[name]);
+        g._head.setAttribute('aria-expanded',
+          expanded[name] ? 'true' : 'false');
+        g._head.setAttribute('aria-label',
+          (expanded[name] ? 'Collapse ' : 'Expand ') + name +
+          ', ' + rows.length + ' files');
         g._head.textContent = headText(name, rows.length);
         renderRows(g._table, rows, function (r) { return r.rel; },
           'No attributed files on this disk in the window.');
@@ -3650,14 +3819,14 @@
       row.appendChild(el('span', 'iol-diag-label', label));
       var v = el('span', 'iol-diag-value', String(value));
       v.setAttribute('data-copy', label + ': ' + value);
-      v.title = 'Click to copy';
+      makeCopyable(v, 'Copy ' + label + ': ' + value);
       row.appendChild(v);
       body.appendChild(row);
     }
     function diagChip(body, text) {
       var c = el('span', 'iol-diag-chip', text);
       c.setAttribute('data-copy', text);
-      c.title = 'Click to copy';
+      makeCopyable(c, 'Copy ' + text);
       body.appendChild(c);
     }
     function renderDiagnostics(snap) {
@@ -3959,6 +4128,20 @@
     }, 1000);
 
     var cells = {}, fileRows = {}, lastActive = null;
+    /* Many-disk tile (2026.12.24c): LED cells wrap instead of
+       overflowing a dashboard column. Above 12 disks the strip
+       collapses to the first 11 plus a +N aggregate cell; the
+       button expands every disk (wrapped) and collapses again.
+       Expanded state survives polls. */
+    var ledsExpanded = false;
+    var moreCell = el('button', 'iol-led iol-led-more');
+    moreCell.type = 'button';
+    moreCell.style.display = 'none';
+    moreCell.addEventListener('click', function () {
+      ledsExpanded = !ledsExpanded;
+      if (lastTileSnap) renderDisks(lastTileSnap, lastTileTotal);
+    });
+    var lastTileSnap = null, lastTileTotal = 0;
     /* Idle collapse is bytes-based, not row-based: directory browsing
        generates file events at ~0 MB/s and must not keep the tile
        expanded/churning. Enter idle at <=0.1 MB/s total, leave only
@@ -3997,11 +4180,16 @@
       dot.classList.toggle('iol-dim', v > 0.005 && v < 10);
     }
     function renderDisks(snap, total) {
+      lastTileSnap = snap; lastTileTotal = total;
       var disks = arr(snap.disks).slice().sort(diskSort);
       var seen = {};
-      disks.forEach(function (d, i) {
+      var collapsed = disks.length > 12 && !ledsExpanded;
+      var visible = collapsed ? disks.slice(0, 11) : disks;
+      var hidden = collapsed ? disks.slice(11) : [];
+      visible.forEach(function (d, i) {
         seen[d.device] = true;
         var c = cellFor(d);
+        c.style.display = '';
         if (leds.children[i] !== c) leds.insertBefore(c, leds.children[i] || null);
         var r = +d.read_mbs || 0, w = +d.write_mbs || 0;
         var rH = total > 0 ? 100 * r / total : 0;
@@ -4018,9 +4206,35 @@
           fmtMBs(r) + ' MB/s, \u2193 write (down onto the disk) ' +
           fmtMBs(w) + ' MB/s, ' + Math.round(d.util_pct || 0) + '% util';
       });
+      disks.forEach(function (d) { seen[d.device] = true; });
       Object.keys(cells).forEach(function (k) {
         if (!seen[k]) { cells[k].remove(); delete cells[k]; }
+        else if (collapsed && visible.every(function (d) {
+          return d.device !== k; })) cells[k].style.display = 'none';
       });
+      if (disks.length > 12) {
+        var hr = hidden.reduce(function (a, d) {
+          return a + (+d.read_mbs || 0); }, 0);
+        var hw = hidden.reduce(function (a, d) {
+          return a + (+d.write_mbs || 0); }, 0);
+        moreCell.style.display = '';
+        moreCell.textContent = ledsExpanded ? 'Show less'
+          : '+' + hidden.length + ' more · ' +
+            (total > 0 ? Math.round(100 * (hr + hw) / total) : 0) +
+            '% · ↑' + fmtCompact(hr) + ' ↓' + fmtCompact(hw);
+        moreCell.title = ledsExpanded
+          ? 'Collapse the disk strip'
+          : 'Show all ' + disks.length + ' disks (' +
+            hidden.map(function (d) { return d.device; }).join(', ') +
+            ')';
+        moreCell.setAttribute('aria-expanded',
+          ledsExpanded ? 'true' : 'false');
+        moreCell.setAttribute('aria-label', moreCell.title);
+        leds.appendChild(moreCell);
+      } else {
+        moreCell.style.display = 'none';
+        if (moreCell.parentNode) moreCell.remove();
+      }
       return disks;
     }
     function topFiles(snap) {

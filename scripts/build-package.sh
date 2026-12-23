@@ -43,7 +43,7 @@ io.lens: rate, and where the requests come from (process, container,
 io.lens: VM, or SMB client). Dashboard tile, full page under
 io.lens: Settings - User Utilities, Main tab, optional Main tab
 io.lens: READS/WRITES deep links (opt-in, default off), freeze and
-io.lens: click-to-copy. Read-only root daemon, RAM-only history,
+io.lens: click-to-copy. Read-only root daemon, server history in RAM,
 io.lens: no telemetry; sleeping disks stay asleep.
 io.lens:
 io.lens: https://github.com/JERisBRISK/unraid-io-lens
@@ -84,7 +84,7 @@ cat > plugin/io.lens.plg <<EOF
 <PLUGIN name="&name;" author="&author;" version="&version;"
         pluginURL="&pluginURL;" min="7.2.0"
         launch="Settings/IOLens" icon="io-lens-icon.png"
-        support="https://github.com/JERisBRISK/unraid-io-lens/issues">
+        support="https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/">
 <DESCRIPTION>
 I/O Lens - why are my disks active? Live file read/write activity
 per disk: which files, at what rate, and where the requests come
@@ -92,12 +92,40 @@ from (process or SMB client, plus Mover and rename/create/delete
 events). Dashboard tile, full page under Settings - User
 Utilities, Main tab summary, pause and click-to-copy. Disclosure:
 installs a read-only root daemon (fanotify + /proc + smbstatus,
-RAM-only history, no telemetry, never reads array files).
+server history in RAM, no telemetry, never reads array files;
+Pause stores a frozen snapshot in your browser localStorage
+until Resume).
 Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- P1 readiness: many-disk dashboard tile wraps LED cells and
+  collapses above 12 disks behind a +N aggregate expand
+  button; full-page disk cards scroll in their own box and
+  the graph comes first on narrow screens, so 24-30 disk
+  servers stay usable.
+- Light-theme contrast and accessibility: read/write text
+  colors are adjusted to WCAG AA contrast against the page
+  background (fills and lines keep the exact chosen colors);
+  copy cells are keyboard-operable, copy/pause/metric/viewer
+  controls carry labels and pressed/expanded state, toasts
+  are a live region, and the graph can be inspected with
+  touch or arrow/Home/End keys.
+- Stop/update failure recovery: rc stop returns failure if
+  the verified daemon survives TERM+KILL and keeps its
+  pidfile/state; rc start verifies the spawned daemon is
+  alive; install no longer stops the daemon before the
+  package download, so a failed download leaves the old
+  daemon running; remove aborts if stop or removepkg fails
+  instead of deleting files under a live daemon.
+- Privacy wording: server history is RAM-only, with the one
+  browser exception stated wherever the claim appears --
+  Pause stores the frozen snapshot (filenames, SMB
+  user/client) in browser localStorage until Resume.
+- Support thread is live on the Unraid forum; the plugin
+  Support link and Community Applications metadata point
+  there (GitHub issues remain available too).
 - Disk graph span selector (1/5/10/30/60 minutes, persisted
   in flash config graph_span, default 60): the axis no longer
   auto-picks the available span, and the label states actual
@@ -415,10 +443,19 @@ by default.
 # crashed install leaves a lock that config.php treats as
 # stale after 10 minutes.
 mkdir -p /var/local/emhttp/plugins/io.lens
-: > /var/local/emhttp/plugins/io.lens/update.lock
-if [[ -x /etc/rc.d/rc.io.lens ]]; then
-  /etc/rc.d/rc.io.lens stop || true
-fi
+# Do not stop the daemon before the package download
+# (2026.12.24c): if the download/hash fails, the old daemon
+# keeps running instead of leaving monitoring stopped with
+# Start locked out. The post-install block stops/restarts
+# after upgradepkg; a token watchdog clears this lock if the
+# install never reaches that block.
+lock=/var/local/emhttp/plugins/io.lens/update.lock
+token="\$\$-\$(date +%s)"
+printf '%s\n' "\$token" > "\$lock"
+( sleep 600
+  if [[ "\$(cat "\$lock" 2>/dev/null)" == "\$token" ]]; then
+    rm -f "\$lock"
+  fi ) >/dev/null 2>&1 &
 ]]></INLINE>
 </FILE>
 <FILE Name="&cfgdir;/&package;" Run="/sbin/upgradepkg --install-new --reinstall">
@@ -439,7 +476,10 @@ if [[ ! -f "\$cfgdir/\$name.cfg" ]]; then
   install -m 0644 "/usr/local/emhttp/plugins/\$name/default.cfg" "\$cfgdir/\$name.cfg"
 fi
 chmod 0755 /etc/rc.d/rc.io.lens
-/etc/rc.d/rc.io.lens restart || /etc/rc.d/rc.io.lens start
+if ! /etc/rc.d/rc.io.lens restart; then
+  echo "I/O Lens installed but daemon restart failed; see /var/log/io-lensd.log" >&2
+  exit 1
+fi
 rm -f /var/local/emhttp/plugins/io.lens/update.lock
 echo "I/O Lens installed. Open Settings - User Utilities - I/O Lens."
 ]]></INLINE>
@@ -449,8 +489,19 @@ echo "I/O Lens installed. Open Settings - User Utilities - I/O Lens."
 name="io.lens"
 mkdir -p /var/local/emhttp/plugins/io.lens
 : > /var/local/emhttp/plugins/io.lens/update.lock
-/etc/rc.d/rc.io.lens stop 2>/dev/null || true
-/sbin/removepkg "\$name" >/dev/null 2>&1 || true
+if [[ -x /etc/rc.d/rc.io.lens ]] && ! /etc/rc.d/rc.io.lens stop; then
+  rm -f /var/local/emhttp/plugins/io.lens/update.lock
+  echo "I/O Lens remove aborted: daemon failed to stop" >&2
+  exit 1
+fi
+if ! /sbin/removepkg "\$name"; then
+  rm -f /var/local/emhttp/plugins/io.lens/update.lock
+  if [[ -x /etc/rc.d/rc.io.lens ]]; then
+    /etc/rc.d/rc.io.lens start || true
+  fi
+  echo "I/O Lens remove failed in removepkg; daemon restart attempted" >&2
+  exit 1
+fi
 rm -rf /usr/local/emhttp/plugins/io.lens
 rm -f /var/run/io-lensd.pid
 rm -rf /var/local/emhttp/plugins/io.lens
