@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23j">
+<!ENTITY version "2026.12.23k">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23j-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23j/io.lens-2026.12.23j-x86_64-1.txz">
-<!ENTITY packageSHA256 "4c9ce6629744b38b07d00bd3781f639fedbcaff5d68547849b1628f110ef88cc">
-<!ENTITY packageMD5 "b64c9e7d8c8831d5a8ec60bfe2405397">
+<!ENTITY package "io.lens-2026.12.23k-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23k/io.lens-2026.12.23k-x86_64-1.txz">
+<!ENTITY packageSHA256 "b4225d9ba31c1850ef2b80814836837a3253cb73a577bf3880df5b29341a8fa5">
+<!ENTITY packageMD5 "0d45edc769bb1e275b4c23b3eae71962">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,13 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23j
+### 2026.12.23k
+- Deterministic ordering everywhere: non-array device chips
+  (nvme0n1, zram0, ...) sort by natural device name in the
+  daemon and defensively in the UI, so they never swap
+  places between polls. Same tie-break audit for events by
+  mount, metadata mounts/counts, processes, SMB open files,
+  and equal-activity file rows.
 - Graph IOPS / MB/s segmented toggle: Dynamix base-button
   margins and gradient reset, both halves carry full
   borders with a visible shared divider in either selected
