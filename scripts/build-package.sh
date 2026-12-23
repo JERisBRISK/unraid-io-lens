@@ -99,7 +99,25 @@ READS/WRITES link injection is opt-in and OFF by default.
   reads/writes, by-disk groups, processes, SMB open files),
   freeze + click-to-copy, Main tab, opt-in Main tab links.
 - Daemon serve mode with JSON snapshot; smbstatus attribution.
+- Settings accumulated-data readout + purge (no restart),
+  mover banner stale marking, update lock during install/
+  remove, cache-busted icon name (io-lens-icon.png).
 </CHANGES>
+<FILE Run="/bin/bash">
+<INLINE><![CDATA[
+# Update lock first (2026.12.22u): config.php refuses
+# start/restart/purge while this fresh lock exists, so the UI
+# cannot fight the installer. The rc script ignores the lock,
+# so the installer's own start below is never blocked. A
+# crashed install leaves a lock that config.php treats as
+# stale after 10 minutes.
+mkdir -p /var/local/emhttp/plugins/io.lens
+: > /var/local/emhttp/plugins/io.lens/update.lock
+if [[ -x /etc/rc.d/rc.io.lens ]]; then
+  /etc/rc.d/rc.io.lens stop || true
+fi
+]]></INLINE>
+</FILE>
 <FILE Name="&cfgdir;/&package;" Run="/sbin/upgradepkg --install-new --reinstall">
 <URL>&packageURL;</URL>
 <MD5>&packageMD5;</MD5>
@@ -109,6 +127,9 @@ READS/WRITES link injection is opt-in and OFF by default.
 <INLINE><![CDATA[
 set -e
 name="io.lens"
+# Release the update lock on any exit from this block; the
+# explicit rm after daemon start is the normal path.
+trap 'rm -f /var/local/emhttp/plugins/io.lens/update.lock' EXIT
 cfgdir="/boot/config/plugins/\$name"
 mkdir -p "\$cfgdir"
 if [[ ! -f "\$cfgdir/\$name.cfg" ]]; then
@@ -116,12 +137,15 @@ if [[ ! -f "\$cfgdir/\$name.cfg" ]]; then
 fi
 chmod 0755 /etc/rc.d/rc.io.lens
 /etc/rc.d/rc.io.lens restart || /etc/rc.d/rc.io.lens start
+rm -f /var/local/emhttp/plugins/io.lens/update.lock
 echo "I/O Lens installed. Open Settings - User Utilities - I/O Lens."
 ]]></INLINE>
 </FILE>
 <FILE Run="/bin/bash" Method="remove">
 <INLINE><![CDATA[
 name="io.lens"
+mkdir -p /var/local/emhttp/plugins/io.lens
+: > /var/local/emhttp/plugins/io.lens/update.lock
 /etc/rc.d/rc.io.lens stop 2>/dev/null || true
 /sbin/removepkg "\$name" >/dev/null 2>&1 || true
 rm -rf /usr/local/emhttp/plugins/io.lens

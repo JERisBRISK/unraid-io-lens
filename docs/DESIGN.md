@@ -507,3 +507,46 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   that disk's files at the hovered point with R/W badge, source,
   ev/s; defaults to latest point, hover preserved across polls
   by time, mouseleave returns to latest, pause holds as before.
+- Accumulated data, purge, mover stale, update lock, icon
+  cache-bust (2026.12.22u, Jer): graph-legend root cause verified
+  from live history — a finished Mover copy's destination disk
+  kept reading+writing at tens of MB/s for ~a minute after the
+  rename completed and the next copy was already named on another
+  disk; that tail is writeback / parity read-modify-write flush
+  with no current file, not a mapping bug. Fix: history Mover
+  entries also land on parity disks present in the snapshot
+  (write, source "Mover parity"), and an empty-but-active legend
+  point explains the unattributed tail with read/write rates
+  (quiet empty points stay plain). Settings gains an Accumulated
+  data row: state.json bytes (previous snapshot size, lags one
+  interval), history points/span/approx bytes (marshaled ring
+  length), metadata retained count, fid cache count — additive
+  snapshot `data` stats from the serve loop. Exact paths are
+  click-to-copy (state/log/pidfile RAM; config on flash is the
+  only persistent file; history/metadata are daemon RAM +
+  state.json, nothing on array/cache/flash besides config,
+  clearing on reboot/restart/purge). Purge button + confirm
+  dialog POSTs `action=purge_data` (dual CSRF, fail-closed);
+  config.php verifies pidfile pid numeric + argv[0] exactly the
+  daemon binary, then SIGUSR1; the daemon main loop clears
+  history ring, retained metadata, and fid caches (mutex-guarded
+  for watcher goroutines) without restarting, and the UI zeroes
+  readout/graph immediately. Mover banner is its own strip with
+  a MOVER heading label; stale snapshot / unreachable daemon
+  retains the last-seen text marked stale with last-seen time,
+  never presented as live. Update lock: .plg pre-install block
+  creates `/var/local/emhttp/plugins/io.lens/update.lock` and
+  stops the daemon before upgradepkg; post-install removes it
+  after daemon start (trap on exit); remove block creates it
+  before stop/removepkg (gone with the RAM dir). config.php
+  refuses start/restart/purge with 409 `update_in_progress`
+  while the lock is fresh (<10 min; stale locks expire), GET
+  reports `update_in_progress`, UI disables Start/Restart/Purge
+  and shows "Update in progress" (re-checked every 10s). The rc
+  script ignores the lock, so the installer's own start is never
+  blocked — config.php is the gate. Icon cache-bust: artwork is
+  verified pure white; the title-bar grid fallback was a stale
+  cached name, so the PNG is renamed `io.lens.png` ->
+  `io-lens-icon.png` at plugin root (Settings tile/CA URL) and
+  `icons/` (Dynamix Icon= resolution), `Icon=` updated on all
+  three pages, CA wrapper Icon URL updated to match.

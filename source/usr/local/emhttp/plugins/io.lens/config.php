@@ -18,13 +18,54 @@
  * (start from the daemon-down banner; restart so a changed
  * collection interval takes effect). No user input reaches the
  * command; these are the only execs in this endpoint and are
- * intended, CSRF-gated functionality (see docs/AUDIT.md). */
+ * intended, CSRF-gated functionality (see docs/AUDIT.md).
+ *
+ * POST action=purge_data (2026.12.22u) sends SIGUSR1 to the
+ * daemon, clearing its accumulated history/metadata/fid cache
+ * without a restart. The pid comes from our fixed pidfile and
+ * is signalled only if numeric and its argv[0] is exactly our
+ * daemon binary (same identity check as rc stop); no user
+ * input reaches the signal.
+ *
+ * Update lock (2026.12.22u): the .plg install/remove blocks
+ * create /var/local/emhttp/plugins/io.lens/update.lock before
+ * stopping/installing and remove it after daemon start (or
+ * with the RAM dir on remove). While a fresh (<10 min) lock
+ * exists, start/restart/purge refuse with update_in_progress
+ * and GET reports update_in_progress so the UI disables those
+ * buttons. The rc script itself ignores the lock, so the
+ * installer's own start step is never blocked; this endpoint
+ * is the gate. A stale lock (crashed install) expires by age. */
 header('Content-Type: application/json');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 
 $pluginDir = '/usr/local/emhttp/plugins/io.lens';
 $cfgDir = '/boot/config/plugins/io.lens';
 $cfgFile = $cfgDir . '/io.lens.cfg';
+$updateLock = '/var/local/emhttp/plugins/io.lens/update.lock';
+$pidFile = '/var/run/io-lensd.pid';
+$daemonBin = '/usr/local/emhttp/plugins/io.lens/io-lensd';
+
+// Fresh update lock = plugin install/remove in progress. Age
+// bound (10 min) so a crashed install cannot wedge the buttons.
+function iolens_update_in_progress($updateLock) {
+    $mtime = @filemtime($updateLock);
+    return $mtime !== false && (time() - $mtime) < 600;
+}
+// Verified daemon pid from our pidfile, or null. Pidfile
+// contents are never trusted: numeric only, and argv[0] must
+// equal exactly our binary (a reused pid must never be
+// signalled). Mirrors daemon_pid() in rc.io.lens.
+function iolens_daemon_pid($pidFile, $daemonBin) {
+    $raw = @file_get_contents($pidFile);
+    if ($raw === false) return null;
+    $pid = trim($raw);
+    if ($pid === '' || !ctype_digit($pid)) return null;
+    $cmdline = @file_get_contents('/proc/' . $pid . '/cmdline');
+    if ($cmdline === false) return null;
+    $argv0 = explode("\0", $cmdline)[0];
+    return $argv0 === $daemonBin ? intval($pid) : null;
+}
 
 // Read/write color presets (read, write). The explicit hex values in
 // config are authoritative; the preset name is UI selection state.
@@ -76,7 +117,12 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-    echo json_encode(iolens_read_cfg($pluginDir, $cfgFile));
+    $cfg = iolens_read_cfg($pluginDir, $cfgFile);
+    // Read-only status for the UI; never persisted (the POST
+    // writer only writes its whitelisted cfg keys).
+    $cfg['update_in_progress'] =
+        iolens_update_in_progress($updateLock);
+    echo json_encode($cfg);
     exit;
 }
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -94,16 +140,55 @@ if ($expected === '' || !hash_equals($expected, $given)) {
     exit;
 }
 if (isset($_POST['action'])) {
-    // Whitelist: action -> fixed rc argument. No user input reaches
-    // the command beyond this lookup.
-    $actions = ['start_daemon' => 'start',
-                'restart_daemon' => 'restart'];
     if (!is_string($_POST['action'])
-        || !isset($actions[$_POST['action']])) {
+        || !in_array($_POST['action'],
+            ['start_daemon', 'restart_daemon', 'purge_data'], true)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_action']);
         exit;
     }
+    // Update lock gate: no start/restart/purge while the plugin
+    // manager is mid-install/remove (fresh lock only).
+    if (iolens_update_in_progress($updateLock)) {
+        http_response_code(409);
+        echo json_encode(['ok' => false,
+                          'error' => 'update_in_progress']);
+        exit;
+    }
+    if ($_POST['action'] === 'purge_data') {
+        $pid = iolens_daemon_pid($pidFile, $daemonBin);
+        if ($pid === null) {
+            http_response_code(409);
+            echo json_encode(['ok' => false,
+                              'error' => 'daemon_not_running']);
+            exit;
+        }
+        // SIGUSR1 is 10 on x86_64 Linux (Unraid's only arch);
+        // prefer the named constant when posix is loaded.
+        $sig = defined('SIGUSR1') ? SIGUSR1 : 10;
+        $sent = function_exists('posix_kill')
+            ? @posix_kill($pid, $sig)
+            : false;
+        if (!$sent && !function_exists('posix_kill')) {
+            // Fixed command, verified numeric pid only.
+            $out = []; $rc = 1;
+            exec('/bin/kill -USR1 ' . $pid . ' 2>&1', $out, $rc);
+            $sent = ($rc === 0);
+        }
+        if (!$sent) {
+            http_response_code(500);
+            echo json_encode(['ok' => false,
+                              'error' => 'purge_failed']);
+            exit;
+        }
+        echo json_encode(['ok' => true,
+                          'detail' => 'purge signalled']);
+        exit;
+    }
+    // Whitelist: action -> fixed rc argument. No user input reaches
+    // the command beyond this lookup.
+    $actions = ['start_daemon' => 'start',
+                'restart_daemon' => 'restart'];
     $verb = $actions[$_POST['action']];
     $out = [];
     $rc = 1;

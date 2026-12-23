@@ -31,12 +31,80 @@ type Snapshot struct {
 	MetadataMounts []string        `json:"metadata_mounts,omitempty"`
 	// Mover is present only while Unraid Mover runs: files named
 	// from shfs open fds, or a gap rate when unnamed (mover.go).
-	Mover *MoverState `json:"mover,omitempty"`
-	Noise          int             `json:"system_noise"`
-	Overflows      int             `json:"overflows"`
-	DroppedPID0    int             `json:"dropped_pid0"`
-	Events         map[string]int  `json:"events_by_mount"`
-	History        []HistoryPoint  `json:"history,omitempty"`
+	Mover       *MoverState    `json:"mover,omitempty"`
+	Noise       int            `json:"system_noise"`
+	Overflows   int            `json:"overflows"`
+	DroppedPID0 int            `json:"dropped_pid0"`
+	Events      map[string]int `json:"events_by_mount"`
+	History     []HistoryPoint `json:"history,omitempty"`
+	// Data is the accumulated-data readout for Settings
+	// (2026.12.22u): sizes/counts of what the daemon retains.
+	Data *DataStats `json:"data,omitempty"`
+}
+
+// DataStats describes accumulated daemon data. All of it lives in
+// daemon RAM plus the RAM state.json rewritten each interval;
+// nothing is written to array/cache/flash besides config. It
+// clears on reboot, daemon restart, or Settings purge (SIGUSR1).
+// StateBytes is the previous snapshot's marshaled size (the
+// current one cannot know its own length before marshaling), so
+// it lags one interval and is approximate. HistoryBytes is the
+// marshaled history ring length, likewise approximate.
+type DataStats struct {
+	StateBytes     int       `json:"state_bytes,omitempty"`
+	HistoryPoints  int       `json:"history_points"`
+	HistorySpanSec float64   `json:"history_span_sec"`
+	HistoryOldest  time.Time `json:"history_oldest,omitempty"`
+	HistoryNewest  time.Time `json:"history_newest,omitempty"`
+	HistoryBytes   int       `json:"history_bytes"`
+	MetadataCount  int       `json:"metadata_count"`
+	FidCacheCount  int       `json:"fid_cache_count"`
+}
+
+// computeDataStats builds the readout. Marshaling the history
+// ring once per interval is the same work writeSnapshotAtomic
+// already does for the full snapshot; the ring is bounded
+// (1800 points), so this stays cheap relative to the interval.
+func computeDataStats(history []HistoryPoint, meta *metadataStore,
+	fidCacheCount, prevStateBytes int) *DataStats {
+	ds := &DataStats{
+		StateBytes:    prevStateBytes,
+		HistoryPoints: len(history),
+		FidCacheCount: fidCacheCount,
+	}
+	if meta != nil {
+		ds.MetadataCount = len(meta.events)
+	}
+	if len(history) > 0 {
+		ds.HistoryOldest = history[0].Time
+		ds.HistoryNewest = history[len(history)-1].Time
+		ds.HistorySpanSec = ds.HistoryNewest.Sub(ds.HistoryOldest).Seconds()
+		if ds.HistorySpanSec < 0 {
+			ds.HistorySpanSec = 0
+		}
+		if b, err := json.Marshal(history); err == nil {
+			ds.HistoryBytes = len(b)
+		}
+	}
+	return ds
+}
+
+// purgeAccumulated clears everything the daemon accumulates
+// across windows: the history ring, retained metadata events,
+// and every watcher's fid->path cache. Current-window aggregator
+// state is untouched, so collection continues seamlessly.
+// Called only from the main loop (SIGUSR1 channel); fid caches
+// are additionally mutex-guarded because watcher goroutines
+// read/write them while resolving parents.
+func purgeAccumulated(history *[]HistoryPoint, meta *metadataStore,
+	metaWatchers []*metaWatcher) {
+	*history = nil
+	if meta != nil {
+		meta.purge()
+	}
+	for _, w := range metaWatchers {
+		w.purgeCache()
+	}
 }
 
 // HistoryPoint is one interval of per-disk rates for sparklines and
@@ -44,7 +112,7 @@ type Snapshot struct {
 // ignore it, newer UIs tolerate its absence from an older daemon.
 type HistoryPoint struct {
 	Time  time.Time             `json:"time"`
-	Disks map[string][2]float64 `json:"disks"` // name -> [read MB/s, write MB/s]
+	Disks map[string][2]float64 `json:"disks"`          // name -> [read MB/s, write MB/s]
 	IOPS  map[string][2]float64 `json:"iops,omitempty"` // name -> [read IOPS, write IOPS]
 	// Files is the bounded top-files-per-disk at this point (top 2
 	// reads + top 2 writes per disk with attributed rows, plus any
@@ -131,30 +199,34 @@ func validateStatePath(path string) error {
 }
 
 // writeSnapshotAtomic writes JSON via temp file + rename so readers
-// never see a partial state.
-func writeSnapshotAtomic(path string, snap Snapshot) error {
+// never see a partial state. Returns the marshaled size so the
+// next snapshot's data readout can report state.json bytes.
+func writeSnapshotAtomic(path string, snap Snapshot) (int, error) {
 	data, err := json.Marshal(snap)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return 0, err
 	}
 	tmp, err := os.CreateTemp(dir, ".state-*.json")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		os.Remove(tmp.Name())
-		return err
+		return 0, err
 	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmp.Name())
-		return err
+		return 0, err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return 0, err
+	}
+	return len(data), nil
 }
 
 func historyPoint(snap Snapshot) HistoryPoint {
@@ -209,6 +281,20 @@ func historyFiles(snap Snapshot) map[string][]HistoryFile {
 	add(snap.Reads, "read")
 	add(snap.Writes, "write")
 	if snap.Mover != nil {
+		// A Mover write to a data disk also writes parity
+		// (read-modify-write), so name the copy on parity too
+		// (2026.12.22u): otherwise parity's graph legend is
+		// empty during exactly the activity Mover causes.
+		// Only parity disks present in this snapshot get the
+		// entry. Note the tail after a copy finishes (writeback
+		// / parity flush) still has no current file; the UI
+		// legend explains that unattributed tail instead.
+		var parity []string
+		for _, d := range snap.Disks {
+			if d.Device == "parity" || d.Device == "parity2" {
+				parity = append(parity, d.Device)
+			}
+		}
 		for _, f := range snap.Mover.Files {
 			hf := HistoryFile{Rel: capRel(f.Rel),
 				Source: "Mover (shfs copy)", RateMBs: f.RateMBs}
@@ -220,6 +306,15 @@ func historyFiles(snap Snapshot) map[string][]HistoryFile {
 			w := hf
 			w.Dir = "write"
 			out[f.To] = append(out[f.To], w)
+			for _, pd := range parity {
+				if pd == f.To {
+					continue
+				}
+				pw := hf
+				pw.Dir = "write"
+				pw.Source = "Mover parity"
+				out[pd] = append(out[pd], pw)
+			}
 		}
 	}
 	if len(out) == 0 {

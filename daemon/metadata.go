@@ -7,6 +7,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -175,6 +176,10 @@ func indexByte(b []byte, c byte) int {
 // resolve to ESTALE or a " (deleted)" suffix, so caching resolved
 // parents keeps later events in the same directory nameable.
 type fidCache struct {
+	// mu guards paths/order: watcher goroutines resolve parents
+	// concurrently with a main-loop purge (SIGUSR1) and with
+	// the data-readout count.
+	mu    sync.Mutex
 	paths map[string]string
 	order []string
 }
@@ -184,11 +189,15 @@ func newFidCache() *fidCache {
 }
 
 func (c *fidCache) get(key string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	p, ok := c.paths[key]
 	return p, ok
 }
 
 func (c *fidCache) put(key, p string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if _, ok := c.paths[key]; !ok {
 		c.order = append(c.order, key)
 		if len(c.order) > metaCacheCap {
@@ -197,6 +206,21 @@ func (c *fidCache) put(key, p string) {
 		}
 	}
 	c.paths[key] = p
+}
+
+// clear empties the cache (Settings purge). Later events simply
+// re-resolve and re-seed it.
+func (c *fidCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.paths = make(map[string]string)
+	c.order = nil
+}
+
+func (c *fidCache) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.paths)
 }
 
 // metaWatcher owns one FAN_REPORT_DFID_NAME_TARGET group on one
@@ -243,6 +267,21 @@ func newMetaWatcher(mount string) (*metaWatcher, error) {
 	}
 	syscall.Close(int(fd))
 	return nil, fmt.Errorf("fanotify_mark (fid) %s: %w", mount, markErr)
+}
+
+// purgeCache clears this watcher's fid->path cache (purge).
+func (w *metaWatcher) purgeCache() {
+	if w != nil && w.cache != nil {
+		w.cache.clear()
+	}
+}
+
+// cacheLen is this watcher's fid cache entry count (readout).
+func (w *metaWatcher) cacheLen() int {
+	if w == nil || w.cache == nil {
+		return 0
+	}
+	return w.cache.len()
 }
 
 func (w *metaWatcher) close() {
@@ -457,6 +496,15 @@ func (s *metadataStore) snapshotEvents() []MetadataEvent {
 		out = append(out, *s.events[i])
 	}
 	return out
+}
+
+// purge clears retained events and counts (Settings purge).
+// Mounts/failed are capability facts, not accumulated data, and
+// stay. Main-loop only, like add/snapshotEvents.
+func (s *metadataStore) purge() {
+	s.events = nil
+	s.windowCounts = make(map[string]int)
+	s.totalCounts = make(map[string]int)
 }
 
 func (s *metadataStore) resetWindow() {

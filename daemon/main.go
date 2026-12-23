@@ -123,6 +123,14 @@ func main() {
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	// SIGUSR1 = purge accumulated data (history ring, retained
+	// metadata, fid caches) without restarting; sent only by
+	// config.php action=purge_data after pid/argv0 verification.
+	// Handled in the main loop so history/metadata mutation is
+	// single-threaded; fid caches are mutex-guarded for the
+	// watcher goroutines.
+	purge := make(chan os.Signal, 1)
+	signal.Notify(purge, syscall.SIGUSR1)
 	deadline := time.Time{}
 	if *seconds > 0 {
 		deadline = time.Now().Add(time.Duration(*seconds) * time.Second)
@@ -136,6 +144,7 @@ func main() {
 	lastReport := time.Now()
 	overflows := 0
 	var history []HistoryPoint
+	lastStateBytes := 0
 	lastStateErr := ""
 	const historyCap = 1800 // 60 min at 2s interval
 
@@ -151,6 +160,9 @@ func main() {
 			meta.add(e)
 		case <-metaOverflows:
 			meta.overflows++
+		case <-purge:
+			purgeAccumulated(&history, meta, metaWatchers)
+			fmt.Println("purged accumulated data (history, metadata, fid cache)")
 		case <-stop:
 			fmt.Println("\nstopped")
 			return
@@ -164,7 +176,13 @@ func main() {
 					history = history[len(history)-historyCap:]
 				}
 				snap.History = history
-				if err := writeSnapshotAtomic(*statePath, snap); err != nil {
+				fidCount := 0
+				for _, w := range metaWatchers {
+					fidCount += w.cacheLen()
+				}
+				snap.Data = computeDataStats(history, meta,
+					fidCount, lastStateBytes)
+				if n, err := writeSnapshotAtomic(*statePath, snap); err != nil {
 					// Log once per distinct error: a persistent
 					// failure must not fill the RAM log.
 					if err.Error() != lastStateErr {
@@ -173,6 +191,7 @@ func main() {
 					}
 				} else {
 					lastStateErr = ""
+					lastStateBytes = n
 				}
 			} else {
 				report(agg, meta, prevStats, prevProc, elapsed, *topN, overflows, deviceName, *raw)

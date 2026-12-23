@@ -66,6 +66,21 @@
     return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   }
   function arr(v) { return Array.isArray(v) ? v : []; }
+  function fmtBytes(v) {
+    v = +v || 0;
+    if (v <= 0) return '0 B';
+    if (v < 1024) return Math.round(v) + ' B';
+    if (v < 1024 * 1024) return (v / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
+    return (v / (1024 * 1024)).toFixed(2).replace(/0$/, '')
+      .replace(/\.$/, '') + ' MB';
+  }
+  function fmtSpan(sec) {
+    sec = Math.max(0, Math.round(+sec || 0));
+    if (sec < 60) return sec + 's';
+    if (sec < 3600) return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+    return Math.floor(sec / 3600) + 'h ' +
+      Math.floor((sec % 3600) / 60) + 'm';
+  }
 
   /* ---------- read/write colors (config: color_preset/read/write) ---------- */
   var PRESETS = {
@@ -377,17 +392,17 @@
     if (!m || !m.active) return '';
     var rows = moverRows(snap);
     if (rows.length) {
-      return 'Mover (shfs copy): ' + rows.map(function (r) {
+      return rows.map(function (r) {
         return shortPath(r.rel) + ' ' +
           (r.moverFrom ? r.moverFrom + ' → ' : '→ ') + r.disks[0];
       }).join('; ') + ' · shfs block write ~' +
         fmtMBs(m.rate_mbs || 0) + ' MB/s (process-level)';
     }
     if (m.gap_mbs > 0) {
-      return 'Mover (shfs server-side copy) ~' + fmtMBs(m.gap_mbs) +
+      return '~' + fmtMBs(m.gap_mbs) +
         ' MB/s — file unnamed (no open-fd pair this window)';
     }
-    return 'Mover running — no copy in flight this window';
+    return 'Running — no copy in flight this window';
   }
 
   /* ---------- sparkline ---------- */
@@ -579,12 +594,48 @@
     daemonBanner.appendChild(document.createTextNode(' '));
     daemonBanner.appendChild(startBtn);
     root.appendChild(daemonBanner);
+    /* Mover banner (2026.12.22u): own strip with a clear
+       heading label, body text, and a stale marker. When the
+       snapshot goes stale or the daemon becomes unreachable,
+       the last-seen mover state is retained but marked stale
+       with its last-seen time — never presented as live. */
     var moverBanner = el('div', 'iol-mover-banner');
     moverBanner.style.display = 'none';
+    var moverHead = el('span', 'iol-mover-head', 'Mover');
+    var moverBody = el('span', 'iol-mover-body');
+    var moverStale = el('span', 'iol-mover-stale');
+    moverBanner.appendChild(moverHead);
+    moverBanner.appendChild(moverBody);
+    moverBanner.appendChild(moverStale);
+    moverBanner.title = 'Named from shfs open file descriptors ' +
+      '(readlink only); Mover copies generate almost no fanotify ' +
+      'events. Rate is the shfs process block-write rate.';
     root.appendChild(moverBanner);
+    var lastMoverText = '', lastMoverAt = null;
+    function paintMover(text, stale, at) {
+      if (!text) {
+        moverBanner.style.display = 'none';
+        moverBanner.classList.remove('iol-stale');
+        return;
+      }
+      moverBanner.style.display = '';
+      moverBanner.classList.toggle('iol-stale', !!stale);
+      moverBody.textContent = text;
+      moverStale.textContent = stale
+        ? ' · stale — last seen ' +
+          (at ? fmtTime(at) : 'unknown') +
+          ' (daemon unreachable or snapshot old)'
+        : '';
+    }
     var daemonState = 'unknown'; // unknown | running | stopped
     var daemonDetail = '';
+    /* Update lock (2026.12.22u): config GET reports
+       update_in_progress while the .plg install/remove lock is
+       fresh; Start/Restart/Purge disable until it clears. The
+       server also refuses with 409 update_in_progress. */
+    var updateInProgress = false;
     var statusValue = null, statusStartBtn = null, statusRestartBtn = null;
+    var purgeBtn = null, updateNotice = null, dataReadout = null;
     function paintDaemonState() {
       var stopped = daemonState === 'stopped';
       daemonBanner.style.display = stopped ? '' : 'none';
@@ -601,10 +652,26 @@
           : '… Checking';
         statusValue.classList.toggle('iol-warn', stopped);
       }
-      if (statusStartBtn) statusStartBtn.disabled = !stopped;
-      if (statusRestartBtn) {
-        statusRestartBtn.disabled = daemonState !== 'running';
+      if (statusStartBtn) {
+        statusStartBtn.disabled = !stopped || updateInProgress;
       }
+      if (statusRestartBtn) {
+        statusRestartBtn.disabled =
+          daemonState !== 'running' || updateInProgress;
+      }
+      startBtn.disabled = updateInProgress;
+      if (purgeBtn) {
+        purgeBtn.disabled = updateInProgress || stopped;
+      }
+      if (updateNotice) {
+        updateNotice.style.display = updateInProgress ? '' : 'none';
+      }
+      var rb = root.querySelector('.iol-restart-notice .iol-restart-btn');
+      if (rb) rb.disabled = updateInProgress;
+    }
+    function setUpdateInProgress(on) {
+      updateInProgress = !!on;
+      paintDaemonState();
     }
     function setDaemonState(state, detail) {
       daemonState = state;
@@ -633,11 +700,18 @@
       })();
     }
     function daemonAction(action, verb) {
-      [startBtn, statusStartBtn, statusRestartBtn].forEach(function (b) {
-        if (b) b.disabled = true;
-      });
+      [startBtn, statusStartBtn, statusRestartBtn, purgeBtn]
+        .forEach(function (b) {
+          if (b) b.disabled = true;
+        });
       saveConfig(root, { action: action }, function (ok, err) {
         if (!ok) {
+          if (String(err).indexOf('update_in_progress') !== -1) {
+            setUpdateInProgress(true);
+            toast(root, 'Update in progress — try again when ' +
+              'it finishes', 4000);
+            return;
+          }
           paintDaemonState();
           toast(root, verb + ' failed: ' + err, 4000);
           return;
@@ -876,7 +950,128 @@
     var collectValue = el('span', 'iol-refresh-value', '2s');
     collectControl.appendChild(collectSlider);
     collectControl.appendChild(collectValue);
+    /* Accumulated data (2026.12.22u): what the daemon retains,
+       where it lives, and a purge that clears it without a
+       restart. Paths are exact and click-to-copy. Verified
+       against rc.io.lens + config.php: state/log/pidfile are
+       RAM; config on flash is the only persistent file. */
+    var dataControl = settingRow('Accumulated data',
+      'History and metadata live in daemon RAM plus the RAM ' +
+      'state.json rewritten each collection interval. Nothing ' +
+      'is written to array, cache, or flash besides the config ' +
+      'file. Accumulated data clears on reboot, daemon ' +
+      'restart, or purge. Click a path to copy it.');
+    var dataBox = el('div', 'iol-data');
+    dataReadout = el('div', 'iol-data-readout',
+      'Waiting for first snapshot…');
+    dataBox.appendChild(dataReadout);
+    var DATA_PATHS = [
+      ['state', '/var/local/emhttp/plugins/io.lens/state.json',
+       'RAM, rewritten each interval'],
+      ['config', '/boot/config/plugins/io.lens/io.lens.cfg',
+       'flash, only persistent file'],
+      ['log', '/var/log/io-lensd.log', 'RAM'],
+      ['pidfile', '/var/run/io-lensd.pid', 'RAM']
+    ];
+    DATA_PATHS.forEach(function (pair) {
+      var line = el('div', 'iol-data-path');
+      line.appendChild(el('span', 'iol-data-path-label', pair[0]));
+      var b = el('button', 'iol-path-copy', pair[1]);
+      b.type = 'button';
+      b.title = 'Copy path: ' + pair[1];
+      b.setAttribute('data-iol-path', pair[1]);
+      b.addEventListener('click', function () {
+        copyText(root, pair[1]);
+      });
+      line.appendChild(b);
+      line.appendChild(el('span', 'iol-data-path-note', pair[2]));
+      dataBox.appendChild(line);
+    });
+    dataBox.appendChild(el('div', 'iol-data-note',
+      'History/metadata: daemon RAM + state.json only — nothing ' +
+      'on array/cache/flash besides config. Clears on reboot, ' +
+      'daemon restart, or purge.'));
+    purgeBtn = el('button', 'iol-purge-btn', 'Purge accumulated data');
+    purgeBtn.type = 'button';
+    purgeBtn.title = 'Clear the history ring, retained metadata ' +
+      'events, and the fid path cache in the running daemon ' +
+      '(SIGUSR1 via config.php). No restart; collection ' +
+      'continues; config is untouched.';
+    dataBox.appendChild(purgeBtn);
+    dataControl.parentNode.classList.add('iol-setting-data');
+    dataControl.appendChild(dataBox);
+    function paintData(snap) {
+      if (!dataReadout) return;
+      var d = (snap && snap.data) || null;
+      if (!d) {
+        // Older daemon without data stats: derive what we can.
+        var hist = arr(snap && snap.history);
+        var span = hist.length > 1
+          ? (new Date(hist[hist.length - 1].time) -
+             new Date(hist[0].time)) / 1000 : 0;
+        dataReadout.textContent = 'history ' + hist.length +
+          ' points · span ' + fmtSpan(span) + ' · metadata ' +
+          'retained ' + arr(snap && snap.metadata).length +
+          ' (sizes need daemon 2026.12.22u+)';
+        return;
+      }
+      dataReadout.textContent =
+        'state.json ~' + fmtBytes(d.state_bytes) +
+        ' · history ' + (d.history_points || 0) + ' points' +
+        ' · span ' + fmtSpan(d.history_span_sec) +
+        ' · history ~' + fmtBytes(d.history_bytes) +
+        ' · metadata retained ' + (d.metadata_count || 0) +
+        ' · fid cache ' + (d.fid_cache_count || 0) + ' entries';
+    }
+    var purging = false;
+    purgeBtn.addEventListener('click', function () {
+      if (purging || updateInProgress) return;
+      if (!window.confirm(
+          'Purge accumulated I/O Lens data?\n\n' +
+          'Clears the history ring (graph), retained metadata ' +
+          'events, and the fid path cache in the running ' +
+          'daemon. No restart — collection continues and new ' +
+          'history starts immediately. Config is untouched.')) {
+        return;
+      }
+      purging = true;
+      purgeBtn.disabled = true;
+      saveConfig(root, { action: 'purge_data' }, function (ok, err) {
+        purging = false;
+        if (!ok) {
+          if (String(err).indexOf('update_in_progress') !== -1) {
+            setUpdateInProgress(true);
+            toast(root, 'Update in progress — purge refused', 4000);
+          } else {
+            paintDaemonState();
+            toast(root, 'Purge failed: ' + err, 4000);
+          }
+          return;
+        }
+        paintDaemonState();
+        toast(root, 'Purged — history, metadata and fid cache cleared');
+        /* Zero the view immediately; the next poll brings the
+           daemon's post-purge snapshot (fresh ring). */
+        if (lastSnap) {
+          var zeroed = JSON.parse(JSON.stringify(lastSnap));
+          zeroed.history = [];
+          zeroed.metadata = [];
+          zeroed.metadata_counts = {};
+          zeroed.data = { state_bytes: 0, history_points: 0,
+            history_span_sec: 0, history_bytes: 0,
+            metadata_count: 0, fid_cache_count: 0 };
+          render(zeroed);
+        } else {
+          paintData({ data: { history_points: 0 } });
+        }
+      });
+    });
     settingsHolder.appendChild(setForm);
+    updateNotice = el('div', 'iol-update-notice',
+      '⏳ Update in progress — plugin install/remove is running; ' +
+      'Start, Restart and Purge are disabled until it finishes.');
+    updateNotice.style.display = 'none';
+    settingsHolder.appendChild(updateNotice);
     var restartNotice = el('div', 'iol-restart-notice');
     restartNotice.style.display = 'none';
     var restartText = el('span');
@@ -1043,6 +1238,7 @@
 
     loadConfig(root, function (cfg, preset, read, write) {
       if (cfg) {
+        setUpdateInProgress(!!cfg.update_in_progress);
         mainLinksBox.checked = cfg.main_links === 'yes';
         mainLinksBox.disabled = false;
         mainSummaryBox.checked = cfg.main_summary !== 'no';
@@ -1061,6 +1257,17 @@
       syncColorFields(read, write);
       if (lastSnap && !isPaused()) render(lastSnap);
     });
+    /* Re-check the update lock periodically so buttons disable
+       if an install starts while this page is open (and
+       re-enable when it finishes). Config GET only. */
+    setInterval(function () {
+      fetch(CONFIG_URL, { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (cfg) {
+          if (cfg) setUpdateInProgress(!!cfg.update_in_progress);
+        })
+        .catch(function () { /* keep last known lock state */ });
+    }, 10000);
     mainLinksBox.addEventListener('change', function () {
       mainLinksBox.disabled = true;
       saveConfig(root, { main_links: mainLinksBox.checked ? 'yes' : 'no' },
@@ -1176,8 +1383,26 @@
       graphFiles.appendChild(head);
       var files = point ? arr(point.files) : [];
       if (!files.length) {
-        graphFiles.appendChild(el('div', 'iol-graph-files-empty',
-          'No attributed files at this point.'));
+        /* Empty-but-active (2026.12.22u, verified live): after
+           a Mover copy finishes, the dest disk keeps reading+
+           writing for ~a minute with no current file — that is
+           writeback / parity read-modify-write flush of the
+           finished copy (and metadata), not a mapping bug.
+           Say so with the rates; a quiet point stays plain. */
+        var mr = point ? (+point.mr || 0) : 0;
+        var mw = point ? (+point.mw || 0) : 0;
+        if (mr >= 0.1 || mw >= 0.1) {
+          graphFiles.appendChild(el('div',
+            'iol-graph-files-empty iol-unattributed',
+            'No attributed files at this point, but the disk ' +
+            'is active (read ' + fmtMBs(mr) + ' · write ' +
+            fmtMBs(mw) + ' MB/s) with no current file — likely ' +
+            'writeback / parity read-modify-write flush or ' +
+            'metadata from a finished copy.'));
+        } else {
+          graphFiles.appendChild(el('div', 'iol-graph-files-empty',
+            'No attributed files at this point.'));
+        }
         return;
       }
       files.forEach(function (f) {
@@ -1216,8 +1441,10 @@
       var pts = hist.map(function (h) {
         var src = graphMetric === 'iops' ? h.iops : h.disks;
         var d = src && src[selectedDisk];
+        var md = h.disks && h.disks[selectedDisk];
         return { t: new Date(h.time).getTime(),
                  r: d ? (d[0] || 0) : 0, w: d ? (d[1] || 0) : 0,
+                 mr: md ? (md[0] || 0) : 0, mw: md ? (md[1] || 0) : 0,
                  files: (h.files && h.files[selectedDisk]) || [] };
       });
       // Drop leading points with no time (defensive; daemon always sets it).
@@ -1532,12 +1759,19 @@
       status.classList.toggle('iol-warn', stale);
       if (stale) status.textContent += ' — stale, is the daemon running?';
       renderDisks(snap);
+      paintData(snap);
       var mText = moverText(snap);
-      moverBanner.style.display = mText ? '' : 'none';
-      moverBanner.textContent = mText;
-      moverBanner.title = 'Named from shfs open file descriptors ' +
-        '(readlink only); Mover copies generate almost no fanotify ' +
-        'events. Rate is the shfs process block-write rate.';
+      if (mText) {
+        lastMoverText = mText;
+        lastMoverAt = new Date(snap.time);
+        paintMover(mText, stale, lastMoverAt);
+      } else if (stale && lastMoverText) {
+        paintMover(lastMoverText, true, lastMoverAt);
+      } else {
+        lastMoverText = '';
+        lastMoverAt = null;
+        paintMover('', false, null);
+      }
       renderRows(readsTable, arr(snap.reads).slice().sort(rowSort),
         function (r) { return r.rel; }, 'No reads attributed in this window.');
       renderRows(writesTable,
@@ -1596,6 +1830,11 @@
           ? 'no snapshot file'
           : (err && err.detail) || (err && err.error) || '';
         setDaemonState('stopped', detail);
+        if (lastMoverText) {
+          paintMover(lastMoverText, true, lastMoverAt);
+        } else {
+          paintMover('', false, null);
+        }
         status.textContent = '⚠️ Daemon not running / waiting for ' +
           'first snapshot' + (detail ? ' (' + detail + ')' : '') + '…';
         status.classList.add('iol-warn');

@@ -1,5 +1,5 @@
 Menu="Main:9"
-Icon="io.lens.png"
+Icon="io-lens-icon.png"
 ---
 <?php
 /* Compact summary section at the bottom of the Main tab (supported

@@ -92,7 +92,16 @@ document.getElementById('preview-fold').addEventListener('click', function () {
   var previewCfg = { enabled: 'yes', interval: '2', top: '15',
                      main_links: 'no', main_summary: 'yes',
                      color_preset: 'classic',
-                     color_read: '#4caf7d', color_write: '#e8a33d' };
+                     color_read: '#4caf7d', color_write: '#e8a33d',
+                     update_in_progress: false };
+  /* Harness hooks (synthetic): ?lock=1 simulates a fresh
+     update lock; posts are recorded for assertions; purge
+     zeroes accumulated data in later snapshots. */
+  if (new URLSearchParams(location.search).get('lock') === '1') {
+    previewCfg.update_in_progress = true;
+  }
+  window.__previewPosts = [];
+  var previewPurged = false;
   var previewWindow = 2; // simulated running daemon window_sec
   window.fetch = function (url, opts) {
     if (String(url).indexOf('state') !== -1) {
@@ -112,6 +121,14 @@ document.getElementById('preview-fold').addEventListener('click', function () {
               span * i / (copy.history.length - 1)).toISOString();
           });
         }
+        if (previewPurged) {
+          copy.history = [];
+          copy.metadata = [];
+          copy.metadata_counts = {};
+          copy.data = { state_bytes: 0, history_points: 0,
+            history_span_sec: 0, history_bytes: 0,
+            metadata_count: 0, fid_cache_count: 0 };
+        }
         copy.disks.forEach(function (d) {
           d.read_mbs = +(d.read_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
           d.write_mbs = +(d.write_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
@@ -125,6 +142,27 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       // they will against config.php (which validates server-side).
       if (opts && opts.method === 'POST') {
         var params = new URLSearchParams(opts.body);
+        window.__previewPosts.push(Object.fromEntries(params));
+        if (previewCfg.update_in_progress && params.get('action')) {
+          return Promise.resolve(new Response(
+            JSON.stringify({ ok: false,
+              error: 'update_in_progress' }),
+            { status: 409,
+              headers: { 'Content-Type': 'application/json' } }));
+        }
+        if (params.get('action') === 'purge_data') {
+          previewPurged = true;
+          return Promise.resolve(new Response(
+            JSON.stringify({ ok: true, detail: 'purge signalled' }),
+            { status: 200,
+              headers: { 'Content-Type': 'application/json' } }));
+        }
+        if (params.get('action') === 'start_daemon') {
+          return Promise.resolve(new Response(
+            JSON.stringify({ ok: true, detail: 'io-lensd started' }),
+            { status: 200,
+              headers: { 'Content-Type': 'application/json' } }));
+        }
         if (params.get('action') === 'restart_daemon') {
           // Simulated restart: running window adopts configured
           // interval, like rc.io.lens restart re-reading cfg.

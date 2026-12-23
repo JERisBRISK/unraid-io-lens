@@ -77,6 +77,7 @@ shouldn't accept.
 | `MkdirAll` state dir, `CreateTemp` + `Rename` state JSON, `Remove` temp on error | snapshot.go | (a) | Path confined by `validateStatePath` to plugin RAM dir or `/tmp`. Atomic replace of our own state file only. |
 | Print to stdout/stderr (→ `/var/log/io-lensd.log` via rc) | main.go | (a) | RAM log; error dedupe prevents unbounded growth. |
 | Signal handling SIGINT/SIGTERM | main.go | (b) | Clean exit; watcher fds closed by defer. |
+| SIGUSR1 purge (2026.12.22u) | main.go, snapshot.go, metadata.go | (a) | Clears only the daemon's own accumulated RAM state: history ring, retained metadata list/counts, fid->path caches (mutex-guarded vs watcher goroutines). No files touched; collection continues; no restart. Only config.php sends it, after pid/argv0 verification. |
 
 Not present, verified by grep + read: `os.Open`/`Create`/`WriteFile`
 on anything except `/proc/mounts` and the state temp file; no
@@ -108,7 +109,8 @@ already; accepted.
 | Plugin manager downloads `.txz` to `/boot/config/plugins/io.lens/` (or skips download if the file already exists there with matching SHA256/MD5 — verified in the Dynamix plugin script on Erebor) | (a) | Package cache in our cfg dir; hash-verified either way. |
 | `upgradepkg --install-new --reinstall` extracts the `.txz` to `/` | (a) | Package contains only `usr/local/emhttp/plugins/io.lens/*`, `etc/rc.d/rc.io.lens`, `install/slack-desc` (verified by listing the staged `.txz`). `--reinstall` overwrites only those same paths. No symlinks, no absolute-path entries, no install scripts in the package (`doinst.sh` absent). |
 | `mkdir -p /boot/config/plugins/io.lens`; `install default.cfg` **only if cfg absent** | (a) | Never overwrites an existing user config. |
-| `chmod 0755 /etc/rc.d/rc.io.lens`; `rc.io.lens restart` | (a) | Our file; starts our daemon. |
+| Pre-install block (2026.12.22u): `mkdir -p` RAM state dir, create `update.lock`, `rc.io.lens stop` if present — before upgradepkg | (a) | Lock makes config.php refuse start/restart/purge (409) while fresh (<10 min); rc itself ignores the lock so installer start is never blocked. Stale lock expires by age. |
+| `chmod 0755 /etc/rc.d/rc.io.lens`; `rc.io.lens restart`; `rm -f update.lock` (trap EXIT also removes it) | (a) | Our file; starts our daemon; lock released after start or on block exit. |
 
 `/boot` writes total: our cfg dir (config + cached `.txz`) and the
 plugin manager's own registration of `io.lens.plg`. Nothing else on
@@ -118,7 +120,7 @@ flash is touched.
 
 | Operation | Class | Notes |
 |---|---|---|
-| `rc.io.lens stop` | (a) | Verified-pid kill only (fix 1). |
+| Create `update.lock` in RAM state dir, then `rc.io.lens stop` | (a) | Lock gates config.php actions during removal; removed with the RAM dir below. Verified-pid kill only (fix 1). |
 | `removepkg io.lens` | (a) | Removes exactly the files the package installed, per Slackware's package record. `name` is a literal in the script. |
 | `rm -rf /usr/local/emhttp/plugins/io.lens` | (a) | Literal path, no variables — no empty-var expansion footgun. |
 | `rm -f /var/run/io-lensd.pid`; `rm -rf /var/local/emhttp/plugins/io.lens` | (a) | Literal RAM paths. |
@@ -131,6 +133,7 @@ flash is touched.
 | `state.php` reads fixed RAM state path, echoes JSON | (b) | No user input reaches the path; clean JSON 503 when absent. |
 | `config.php` GET reads cfg; POST writes cfg | (a) | POST: CSRF token required, `hash_equals` against var.ini, fails closed; whitelist of keys (`enabled`, `interval` restricted to 1/2/5/10, `top`, `main_links`, `main_summary`, colors); all values normalized (fix 4); atomic tmp+rename inside our cfg dir; no path input, so no traversal. |
 | `config.php` POST `action=start_daemon|restart_daemon` | (a), intended | Web-triggered start/restart of our OWN daemon (restart added 2026.12.22j so a changed collection interval can be applied from Settings; start added 2026.12.22o for the daemon-down banner). Same dual-field CSRF + `hash_equals` fail-closed check runs first; `action` is whitelist-mapped (`start_daemon`->`start`, `restart_daemon`->`restart`, anything else 400); command is `/etc/rc.d/rc.io.lens <fixed verb>` with no user input interpolated; rc start is idempotent; rc stop still only signals a verified-pid daemon. No other action exists. |
+| `config.php` POST `action=purge_data` (2026.12.22u) | (a), intended | Same dual CSRF fail-closed check; update-lock gate first (fresh lock -> 409 `update_in_progress`, also for start/restart; GET reports the flag read-only, never persisted). Pid from fixed pidfile, numeric + argv[0] exactly our daemon binary (mirrors rc `daemon_pid`), then `posix_kill(SIGUSR1)` (fixed `/bin/kill -USR1 <verified pid>` fallback only if posix missing). No user input reaches the signal. Daemon clears only its own RAM accumulations. |
 | Pages poll `state.php`/`config.php` on the same origin | (b) | Only network requests in the UI; no external URLs, CDNs, fonts, or telemetry (the two `http://www.w3.org/2000/svg` strings are XML namespace identifiers, not requests). |
 | Full page / tile / Main tab render into their own containers | (a) | All daemon strings inserted via `textContent` — a hostile filename cannot inject HTML/JS. Clipboard writes only on explicit click. |
 | Main-links injection (`IOLensButtons.page`) | (b), opt-in | Outputs nothing unless `main_links="yes"` (default off). When on: only on `/Main`, appends an `<a>` beside READS/WRITES cells, never modifies existing values/DOM, duplicate-guarded, fail-silent try/catch, retries stop after 15. No Unraid core file is modified. It does `parse_ini_file` of our cfg on each page load (flash read, cached by the OS). |

@@ -8324,6 +8324,14 @@
       "dir": "read",
       "rate_mbs": 79.2
      }
+    ],
+    "parity": [
+     {
+      "rel": "media/Movies/Example Feature (2025)/feature.iso",
+      "source": "Mover parity",
+      "dir": "write",
+      "rate_mbs": 79.2
+     }
     ]
    }
   }
@@ -8417,5 +8425,13 @@
     "rate_mbs": 79.2
    }
   ]
+ },
+ "data": {
+  "state_bytes": 1488972,
+  "history_points": 90,
+  "history_span_sec": 3600,
+  "history_bytes": 1413120,
+  "metadata_count": 5,
+  "fid_cache_count": 34
  }
 }

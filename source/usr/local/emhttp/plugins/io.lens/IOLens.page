@@ -1,6 +1,6 @@
 Menu="Utilities"
 Title="I/O Lens"
-Icon="io.lens.png"
+Icon="io-lens-icon.png"
 ---
 <?php
 /* I/O Lens full page: Settings -> User Utilities.

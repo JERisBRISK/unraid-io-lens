@@ -1,5 +1,5 @@
 Menu="Dashboard:0"
-Icon="io.lens.png"
+Icon="io-lens-icon.png"
 ---
 <?php
 /* No Title= header above: the tabless layout renders a
