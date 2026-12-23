@@ -2391,6 +2391,7 @@
       a.href = FULL_URL + pair[1];
       nav.appendChild(a);
     });
+    footNote.style.display = 'none';
     foot.appendChild(footNote);
     foot.appendChild(nav);
     var idleLine = el('div', 'iol-tile-idle');
@@ -2580,7 +2581,10 @@
         ? ' · last activity ' + fmtTime(lastActive.time) +
           ' (' + lastActive.what + ')' : '');
     }
-    function setIdle(idle) {
+    function setIdle(idle, rowCount) {
+      // Ranked-by note only means something with rows under it.
+      footNote.style.display =
+        (!idle && rowCount > 0) ? '' : 'none';
       leds.style.display = idle ? 'none' : '';
       filesWrap.style.display = idle ? 'none' : '';
       totalLine.style.display = idle ? 'none' : '';
@@ -2592,6 +2596,7 @@
       }
     }
     function setError(text) {
+      footNote.style.display = 'none';
       leds.style.display = 'none';
       filesWrap.style.display = 'none';
       totalLine.style.display = 'none';
@@ -2622,8 +2627,9 @@
       }
       idleMode = idleMode ? total <= IDLE_EXIT_MBS
                           : total <= IDLE_ENTER_MBS;
+      var rowCount = 0;
       if (!idleMode) {
-        renderFiles(snap);
+        rowCount = renderFiles(snap);
         renderDisks(snap, total);
       }
       totalError = false;
@@ -2633,7 +2639,7 @@
       // Subtitle is the tagline, never a copy of the status
       // line below it (which truncated in the subtitle slot).
       summaryBase = 'why are my disks active?';
-      setIdle(idleMode);
+      setIdle(idleMode, rowCount);
       paintPaused();
     }, function (err) {
       idleMode = false;
