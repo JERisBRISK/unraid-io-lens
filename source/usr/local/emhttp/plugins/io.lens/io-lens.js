@@ -3405,7 +3405,19 @@
           (byDisk[d] = byDisk[d] || {})[row.rel] = row;
         });
       });
-      var names = Object.keys(byDisk).sort(function (a, b) {
+      /* Every named disk is listed, activity or not (Jer
+         2026-12-23): By disk is the jump target of the Main
+         READS/WRITES links, so a disk with no attributed files
+         must still be there to land on -- "0 files", expandable
+         to the empty note -- instead of vanishing and reading
+         as a broken link. Attributed disks missing from
+         snap.disks (shouldn't happen) are kept too. */
+      var nameSet = {};
+      arr(snap.disks).forEach(function (d) {
+        if (d && d.device) nameSet[d.device] = true;
+      });
+      Object.keys(byDisk).forEach(function (d) { nameSet[d] = true; });
+      var names = Object.keys(nameSet).sort(function (a, b) {
         return diskSort({ device: a }, { device: b });
       });
       var seen = {};
@@ -3432,7 +3444,7 @@
           groups[name] = g;
           byDiskHolder.appendChild(g);
         }
-        var rows = Object.keys(byDisk[name]).map(function (k) {
+        var rows = Object.keys(byDisk[name] || {}).map(function (k) {
           return byDisk[name][k];
         }).sort(rowSort);
         g._count = rows.length;
@@ -3450,9 +3462,26 @@
       Object.keys(groups).forEach(function (k) {
         if (!seen[k]) { groups[k].remove(); delete groups[k]; }
       });
+      /* Keep group DOM order = disk order even if a disk appears
+         mid-session; re-append only on drift so polls never
+         disturb focus or scroll. */
+      var groupEls = byDiskHolder.querySelectorAll(':scope > .iol-group');
+      var orderDrifted = groupEls.length !== names.length;
+      if (!orderDrifted) {
+        for (var i = 0; i < names.length; i++) {
+          if (groupEls[i] !== groups[names[i]]) {
+            orderDrifted = true; break;
+          }
+        }
+      }
+      if (orderDrifted) {
+        names.forEach(function (name) {
+          byDiskHolder.appendChild(groups[name]);
+        });
+      }
       if (!names.length && !byDiskHolder.querySelector('.iol-empty')) {
         byDiskHolder.appendChild(el('div', 'iol-empty',
-          'No attributed file activity in this window.'));
+          'No disks reported in this window.'));
       } else if (names.length) {
         var e = byDiskHolder.querySelector(':scope > .iol-empty');
         if (e) e.remove();

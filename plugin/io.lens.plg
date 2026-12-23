@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23z">
+<!ENTITY version "2026.12.24">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23z-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23z/io.lens-2026.12.23z-x86_64-1.txz">
-<!ENTITY packageSHA256 "1bc2332b2f09833fbc346d241029992818b0182dcf7ff0ee8976988eeaf7b204">
-<!ENTITY packageMD5 "ec23c4165a1522476a18dfcaf10cc093">
+<!ENTITY package "io.lens-2026.12.24-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.24/io.lens-2026.12.24-x86_64-1.txz">
+<!ENTITY packageSHA256 "115a7f802904f58a1acceb8b5993109d28745c892069d861da096aa44b1309ac">
+<!ENTITY packageMD5 "8c7eef18a9a1137e2858ec7fec9e6950">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -26,7 +26,13 @@ Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23z
+### 2026.12.24
+- By disk lists every named disk (parity, data, cache/pool,
+  flash), activity or not: it is the jump target of the Main
+  READS/WRITES links, so a quiet disk now shows "0 files"
+  and expands to the empty note instead of vanishing and
+  reading as a broken link. A ?disk= deep link unfolds and
+  highlights its disk even when empty.
 - Main tab READS/WRITES links actually appear: with
   main_links enabled they never showed live, because the
   first cell textContent concatenates the status orb help

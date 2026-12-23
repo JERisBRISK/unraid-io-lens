@@ -98,6 +98,12 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- By disk lists every named disk (parity, data, cache/pool,
+  flash), activity or not: it is the jump target of the Main
+  READS/WRITES links, so a quiet disk now shows "0 files"
+  and expands to the empty note instead of vanishing and
+  reading as a broken link. A ?disk= deep link unfolds and
+  highlights its disk even when empty.
 - Main tab READS/WRITES links actually appear: with
   main_links enabled they never showed live, because the
   first cell textContent concatenates the status orb help

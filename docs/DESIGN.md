@@ -105,6 +105,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
      source process/container/client, MB/s, events/s, last seen,
      confidence label).
    - By disk: expandable groups, same columns, filtered per device.
+     Every named disk is always listed (parity/data/cache/flash);
+     a quiet disk shows "0 files" and expands to the empty note
+     (2026.12.24), since this section is the Main READS/WRITES
+     links' jump target and a missing disk reads as a broken link.
    - Recent events: last accesses incl. first-touch-after-idle
      ("what woke disk3 at 02:14?").
    - Controls: window (10 s / 60 s / 5 min / 60 min), freeze/resume
