@@ -26,7 +26,7 @@ READS/WRITES link injection is opt-in and OFF by default.
 <CHANGES>
 ### 2026.12.22y
 - Asset cache-busting: pages load io-lens.js/css with
-  ?v=<version>, so an update cannot leave the browser running
+  ?v=&lt;version&gt;, so an update cannot leave the browser running
   the previous build's JS/CSS. Banner version made more
   legible (13px, 90% opacity).
 - Dashboard tile, full page (disk strip + sparklines, heaviest

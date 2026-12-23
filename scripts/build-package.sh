@@ -97,7 +97,7 @@ READS/WRITES link injection is opt-in and OFF by default.
 <CHANGES>
 ### ${VERSION}
 - Asset cache-busting: pages load io-lens.js/css with
-  ?v=<version>, so an update cannot leave the browser running
+  ?v=&lt;version&gt;, so an update cannot leave the browser running
   the previous build's JS/CSS. Banner version made more
   legible (13px, 90% opacity).
 - Dashboard tile, full page (disk strip + sparklines, heaviest
@@ -167,6 +167,22 @@ echo "I/O Lens removed. Config kept in /boot/config/plugins/io.lens/."
 </FILE>
 </PLUGIN>
 EOF
+
+echo "== validating plugin/io.lens.plg XML =="
+# The .plg is XML: unescaped <, >, or & in DESCRIPTION/CHANGES
+# text (e.g. "?v=<version>") makes it unparseable and the plugin
+# manager rejects it. Fail the build instead of shipping that.
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c "import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])" \
+    plugin/io.lens.plg
+elif command -v xmllint >/dev/null 2>&1; then
+  xmllint --noout plugin/io.lens.plg
+else
+  echo "error: need python3 or xmllint to validate plugin/io.lens.plg" >&2
+  exit 1
+fi
+echo "plugin/io.lens.plg: valid XML"
+
 echo "done: dist/${PKG_NAME} + plugin/io.lens.plg (version ${VERSION})"
 echo "NOTE: nothing published. Release asset must exist at:"
 echo "  ${PACKAGE_URL}"
