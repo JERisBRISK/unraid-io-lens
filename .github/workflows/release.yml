@@ -1,0 +1,109 @@
+# Release workflow (PROPOSED process — see docs/PUBLISHING.md).
+#
+# Trigger: pushing a version tag, e.g. v2026.12.23 or v2026.12.23a.
+# It builds the package exactly the way a local build does
+# (scripts/build-package.sh), publishes dist/*.txz as a GitHub release
+# asset, then commits the regenerated plugin/io.lens.plg back to main
+# so the .plg that CA / manual installs fetch from main carries hashes
+# matching the CI-built .txz. Order matters: release asset first,
+# .plg sync second, so main never points at a missing asset.
+#
+# Re-running is safe: an existing release gets its asset replaced
+# (--clobber) and the .plg sync is a no-op if already current.
+name: release
+
+"on":
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+# One release at a time; never cancel a half-published one.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      # build-package.sh defaults to a local Go path, then PATH;
+      # pin it to the setup-go toolchain explicitly.
+      GO: go
+    steps:
+      - name: Validate tag format
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}[a-z]?$ ]]; then
+            echo "error: tag '$TAG' is not vYYYY.MM.DD[.letter]" >&2
+            echo "Unraid compares plugin versions lexically; keep the" >&2
+            echo "date-version scheme so newer always sorts newer." >&2
+            exit 1
+          fi
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      # Check out the tagged commit (not main): the release must be
+      # built from exactly what was tagged. fetch-depth 0 so the
+      # later main sync can fetch/checkout main from the same clone.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: daemon/go.mod
+
+      - name: Build package
+        run: |
+          scripts/build-package.sh "$VERSION"
+          ls -l "dist/io.lens-${VERSION}-x86_64-1.txz"
+          sha256sum "dist/io.lens-${VERSION}-x86_64-1.txz"
+          # Stash the regenerated .plg outside the tree: switching to
+          # main below would otherwise clobber it.
+          cp plugin/io.lens.plg "$RUNNER_TEMP/io.lens.plg"
+
+      - name: Publish GitHub release asset
+        run: |
+          ASSET="dist/io.lens-${VERSION}-x86_64-1.txz"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG exists; replacing asset"
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            cat > "$RUNNER_TEMP/notes.md" <<EOF
+          I/O Lens ${VERSION} for Unraid 7.2+.
+
+          Install via Community Applications (once listed), or
+          Plugins -> Install Plugin with:
+          https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg
+
+          The .txz asset below is the package that .plg downloads;
+          most users never need to fetch it directly.
+          EOF
+            gh release create "$TAG" "$ASSET" \
+              --title "I/O Lens ${VERSION}" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+
+      # Sync the regenerated .plg to main so its version + hashes
+      # match the asset just published. Fetch main fresh and check it
+      # out immediately before committing to minimize the race window;
+      # if the push is still rejected, re-run this workflow (the
+      # release step above is idempotent).
+      - name: Sync plugin/io.lens.plg to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          cp "$RUNNER_TEMP/io.lens.plg" plugin/io.lens.plg
+          if git diff --quiet -- plugin/io.lens.plg; then
+            echo "plugin/io.lens.plg already current on main; nothing to push"
+          else
+            git add plugin/io.lens.plg
+            git commit -m "Release ${VERSION}: sync plugin/io.lens.plg hashes"
+            git push origin main
+          fi

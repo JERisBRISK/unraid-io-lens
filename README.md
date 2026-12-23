@@ -1,54 +1,193 @@
 # I/O Lens for Unraid
 
 **Why are my disks active?** I/O Lens shows live file read/write activity
-on your Unraid array, pools, cache, and unassigned devices — which files,
-on which disk, at what rate, and where the requests are coming from
-(process, Docker container, VM, or SMB client).
+on your Unraid array, pools, and cache: which files are being touched, on
+which disk, at what rate, and what is touching them (process, SMB client,
+or Mover).
 
-> Status: early development. Not yet installable. Design notes live in
-> [docs/DESIGN.md](docs/DESIGN.md).
+![I/O Lens full page (synthetic sample data)](docs/screenshots/full-page.png)
 
-## What it will show
+*Screenshot uses synthetic sample data, not a real server.*
 
-- **Dashboard tile** with per-disk read/write rates and the current
-  heaviest reader and writer.
-- **Full page** under Settings → User Utilities: disk cards (two columns) beside a large
-  expanded graph of the selected disk — time × IOPS (MB/s toggle),
-  60-minute history, click a card to switch, hover to see which
-  files were active at that moment — plus ranked Heaviest Reads / Heaviest Writes tables,
-  activity grouped by disk, and a Metadata events list — renames
-  (old → new), creates, and deletes with disk and source, so bulk
-  renames stop looking like unexplained disk grinding. Mover
-  copies are named too (from shfs open fds — Mover's server-side
-  copy generates almost no file events), with an honest gap label
-  when a copy can't be named.
-- **Main tab summary** (optional, Settings toggle) plus opt-in
-  **Main tab links** beside the READS/WRITES values, jumping to the
-  full page filtered to that disk.
-- **Pause and click-to-copy** everywhere: pause the live views
-  (one View refresh rate governs tile, Main summary, and full page),
-  then copy a cell, a row, or a whole table for sharing. Daemon
-  collection interval (1/2/5/10s) is a separate Settings slider,
-  applied via an explicit daemon restart.
+> Status: pre-release. The plugin is developed and tested on the author's
+> own server but is not yet listed in Community Applications. See
+> [Installation](#installation) for what works today and
+> [docs/PUBLISHING.md](docs/PUBLISHING.md) for the release plan.
 
-## How it works
+## Features
 
-A small read-only daemon fuses fanotify file events (per mount, no
-per-directory watches; a second directory-entry group per disk/cache
-mount captures rename/create/delete), `/proc/diskstats` per-device rates,
-per-process byte counters from `/proc/<pid>/io`, and source enrichment
-(Docker/VM identity, `smbstatus --json` for SMB clients). Numbers are
-labelled Measured / Attributed / Estimated — I/O Lens would rather
-show its confidence than fake precision.
+- **Dashboard tile** in the native Dynamix tile layout (fold, gear,
+  column placement): per-disk read/write rates with LED-style cells, a
+  live summary line naming the busiest disk, and the top 4 heaviest
+  files. Idle disks collapse out of the way instead of churning rows.
+- **Full page** under Settings → User Utilities → I/O Lens:
+  - Disk cards beside a large graph of the selected disk — time × IOPS
+    (MB/s toggle), 60 minutes of history, click a card to switch disks,
+    hover any point to see which files were active at that moment.
+  - **Heaviest Reads / Heaviest Writes**: the files generating the most
+    attributed file events, with share-relative path (full path on
+    hover), disk, and source.
+  - Activity grouped **by disk**, a **Metadata events** list (renames
+    old → new, creates, deletes, with disk and source), a **Processes**
+    table, and **SMB open files** (client, user, share per open file).
+  - **Mover copies are named** where possible, by pairing the source
+    and `.partial` destination from shfs open file descriptors — Mover's
+    server-side copy generates almost no file events of its own. When a
+    copy cannot be named, the UI says so instead of guessing.
+  - A **Diagnostics** section: fanotify counters, events by mount,
+    metadata counts, non-array device rates, and the attribution notes
+    behind the numbers above.
+- **Main tab summary** (toggle in Settings, on by default): a compact
+  I/O Lens block on the Main tab with the top files.
+- **Main tab READS/WRITES links** (opt-in, **off by default**): small
+  links beside each disk's READS/WRITES values that jump to the full
+  page filtered to that disk. This is the one feature that injects into
+  a stock Unraid page, which is why it is opt-in.
+- **Pause and click-to-copy** everywhere: one View refresh rate (pause =
+  0) governs the tile, Main summary, and full page; click a cell, row,
+  or table to copy it for sharing in a support post.
+- **Color presets and custom colors** for read/write accents, stored in
+  plugin config on flash.
+- **Settings data readout and file viewer**: exact paths and sizes for
+  the plugin's own four files (state, config, log, pidfile), a read-only
+  viewer for those four files only (fixed whitelist, CSRF-protected,
+  2 MiB cap), and a Purge button for accumulated data.
 
-History is kept in RAM only. The daemon never stats, lists, or reads
-array files, so sleeping disks stay asleep. No telemetry, no network
-calls. The only process it can restart is its own daemon, from
-Settings, CSRF-gated, to apply a collection-interval change.
+## Measured vs. attributed — read this before trusting a number
+
+I/O Lens is careful about what it actually knows:
+
+- **Measured**: per-disk read/write byte rates and IOPS come from
+  `/proc/diskstats`. These are real device counters.
+- **Attributed**: per-file activity comes from fanotify file events.
+  Files are ranked by **attributed events per second**, *not* by
+  per-file MB/s — fanotify reports that a file was accessed, not how
+  many bytes moved, and I/O Lens does not invent a byte rate it cannot
+  measure. The heaviest file by events is usually the answer to "why is
+  this disk awake," but a single large sequential stream can move more
+  bytes with fewer events.
+- Some write paths (async I/O, io_uring, writeback flushes, parity
+  writes) lose the accessor identity before the event fires. When that
+  happens the activity is shown without a source, or attributed via
+  `smbstatus` for SMB clients, and the UI labels the gap rather than
+  blaming the wrong process.
+- Per-process byte counters come from `/proc/<pid>/io` where the kernel
+  exposes them.
+
+## How it works / privacy
+
+A small static Go daemon runs as root (fanotify requires it) and is
+strictly read-only. It fuses:
+
+- fanotify file events per mount (no per-directory watches), plus a
+  directory-entry group per disk/cache mount for rename/create/delete;
+- `/proc/diskstats` for per-device rates;
+- `/proc/<pid>/io` for per-process byte counters;
+- `smbstatus --json` for SMB client attribution;
+- shfs open file descriptors to name Mover copies.
+
+Privacy and safety properties, by design:
+
+- **No telemetry, no network calls.** The daemon never phones home;
+  the web UI talks only to your own server.
+- **History is RAM-only** (a 60-minute ring). Nothing about your file
+  activity is written to disk; the only persisted data is your plugin
+  settings on flash and the daemon's own log.
+- **Sleeping disks stay asleep.** The daemon never opens, stats, or
+  lists files on the array — it only receives events for activity that
+  is already happening.
+- The daemon's only write actions are its own state/log/pid files. The
+  one control the UI exposes over it is an explicit, CSRF-gated
+  restart from Settings to apply a collection-interval change
+  (1/2/5/10 s), plus the data Purge described above.
 
 ## Requirements
 
-Unraid 7.2 or newer (responsive dashboard tile structure).
+- Unraid **7.2.0 or newer** (the dashboard tile uses the current native
+  tile structure).
+- x86_64. No Docker container, no extra dependencies.
+
+## Installation
+
+### Community Applications (once approved)
+
+I/O Lens is not yet listed in Community Applications. Once the
+submission is approved, installation will be: **Apps** tab → search
+**I/O Lens** → Install. Until then, use one of the routes below.
+
+### Manual install from the plugin URL
+
+In the Unraid web UI: **Plugins → Install Plugin**, paste this URL, and
+click Install:
+
+```
+https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg
+```
+
+Note: the `.plg` downloads its package (`.txz`) from the matching
+GitHub release asset, so this route works **once a GitHub release exists
+for the version named in the `.plg`**. If no such release has been
+published yet, the download step will fail — build from source instead.
+
+### Build from source
+
+Requires Go 1.24 (the daemon is a static, CGO-free binary; vet and
+tests run as part of the build):
+
+```bash
+git clone https://github.com/JERisBRISK/unraid-io-lens.git
+cd unraid-io-lens
+scripts/build-package.sh            # or: scripts/build-package.sh 2026.12.23
+```
+
+This produces `dist/io.lens-<VERSION>-x86_64-1.txz` and regenerates
+`plugin/io.lens.plg` with matching hashes. Then either:
+
+- copy the `.txz` to `/boot/config/plugins/io.lens/` on your server and
+  install the plugin file from there (Plugins → Install Plugin, or
+  `plugin install /boot/config/plugins/io.lens/io.lens.plg` over SSH
+  with the `.plg` copied alongside), or
+- host the `.txz` somewhere your server can reach and rebuild with
+  `IOLENS_PACKAGE_URL=<url-to-txz> scripts/build-package.sh <VERSION>`
+  so the generated `.plg` points at your copy.
+
+The build script publishes nothing; it only writes `dist/` and
+`plugin/io.lens.plg` locally.
+
+## Configuration
+
+Everything lives on the I/O Lens page under Settings → User Utilities,
+and preferences persist in `/boot/config/plugins/io.lens/io.lens.cfg`
+on flash, so they survive reboots and plugin updates:
+
+- **View refresh rate** — one setting (including pause) for the tile,
+  Main summary, and full page.
+- **Daemon collection interval** — 1/2/5/10 s; changing it offers a
+  "Restart daemon now" button, since the daemon reads it at startup.
+- **Main tab summary** toggle (default on) and **Main tab
+  READS/WRITES links** opt-in (default off).
+- **Read/write colors** — presets or custom RGB.
+- **File viewer** preferences (wrap, auto-refresh, open/closed, last
+  viewed file).
+
+## Uninstall
+
+Plugins → I/O Lens → Remove (or `plugin remove io.lens`). Uninstalling
+stops the daemon and removes the plugin files, but **keeps your config
+and any cached package in `/boot/config/plugins/io.lens/`** so a
+reinstall picks up your settings. Delete that directory manually if you
+want every trace gone.
+
+## Support
+
+- Bug reports and feature requests:
+  [GitHub issues](https://github.com/JERisBRISK/unraid-io-lens/issues)
+- Unraid forum support thread: TBD (will be linked here and in the
+  Community Applications listing once created).
+
+When reporting a problem, the Diagnostics section and the Settings file
+viewer (state/log tabs) are the most useful things to copy into your
+report — pause first, then click to copy.
 
 ## License
 
