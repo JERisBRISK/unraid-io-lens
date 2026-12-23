@@ -155,6 +155,17 @@ func parseSMBStatus(data []byte) (SMBStatus, error) {
 			emit(int(o.ServerID.PID), o.AccessMask.Text)
 		}
 	}
+	// open_files/opens arrive as JSON maps; sort so rows never
+	// swap between polls.
+	sort.Slice(st.Open, func(i, j int) bool {
+		if st.Open[i].Rel != st.Open[j].Rel {
+			return naturalLess(st.Open[i].Rel, st.Open[j].Rel)
+		}
+		if st.Open[i].PID != st.Open[j].PID {
+			return st.Open[i].PID < st.Open[j].PID
+		}
+		return st.Open[i].Access < st.Open[j].Access
+	})
 	return st, nil
 }
 

@@ -555,6 +555,14 @@
     return d || a.device.localeCompare(b.device, undefined, { numeric: true });
   }
 
+  /* Natural name order (disk2 < disk10, nvme0n1 < zram0) for
+     map-derived lists, so chips/rows never swap between polls
+     (2026.12.23k). Defensive: daemon sorts too. */
+  function naturalCmp(a, b) {
+    return String(a).localeCompare(String(b), undefined,
+      { numeric: true });
+  }
+
   /* Deterministic row order: events desc, path asc as tie-break, so
      equal-activity rows don't swap places between polls. */
   function rowSort(a, b) {
@@ -2321,7 +2329,7 @@
         snap.system_noise || 0);
       grid.appendChild(fan);
       var ev = snap.events_by_mount || {};
-      var evKeys = Object.keys(ev).sort();
+      var evKeys = Object.keys(ev).sort(naturalCmp);
       var evGroup = diagGroup('Events by mount (this window)');
       if (evKeys.length) {
         evKeys.forEach(function (k) {
@@ -2333,11 +2341,11 @@
       }
       grid.appendChild(evGroup);
       var meta = diagGroup('Metadata');
-      var mounts = arr(snap.metadata_mounts);
+      var mounts = arr(snap.metadata_mounts).slice().sort(naturalCmp);
       diagRow(meta._body, 'Mounts watched',
         mounts.length ? mounts.join(', ') : 'none');
       var mc = snap.metadata_counts || {};
-      var mcKeys = Object.keys(mc).sort();
+      var mcKeys = Object.keys(mc).sort(naturalCmp);
       diagRow(meta._body, 'Events this window',
         mcKeys.length
           ? mcKeys.map(function (k) { return k + ' = ' + mc[k]; })
@@ -2345,7 +2353,9 @@
           : 'none');
       grid.appendChild(meta);
       var other = diagGroup('Non-array devices');
-      var others = arr(snap.other_disks);
+      var others = arr(snap.other_disks).slice().sort(function (a, b) {
+        return naturalCmp(a.device, b.device);
+      });
       if (others.length) {
         others.forEach(function (d) {
           diagChip(other._body, d.device + ' \u2191' +
@@ -2416,17 +2426,34 @@
       renderByDisk(snap);
       renderRows(metaTable, arr(snap.metadata).slice().sort(
           function (a, b) {
-            return (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0);
+            var d = (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0);
+            if (d) return d;
+            return naturalCmp(
+              (a.type || '') + '|' + (a.old || a.path || a.new || ''),
+              (b.type || '') + '|' + (b.old || b.path || b.new || ''));
           }),
         function (m) {
           return m.type + '|' + (m.old || '') + '|' + (m.new || '') +
             '|' + (m.path || '') + '|' + (m.source || '');
         },
         'No renames, creates, or deletes captured yet.');
-      renderRows(procTable, arr(snap.processes),
+      renderRows(procTable, arr(snap.processes).slice().sort(
+          function (a, b) {
+            var d = ((b.read_mbs || 0) + (b.write_mbs || 0)) -
+                    ((a.read_mbs || 0) + (a.write_mbs || 0));
+            if (d) return d;
+            var c = naturalCmp(a.comm || '', b.comm || '');
+            return c || ((a.pid || 0) - (b.pid || 0));
+          }),
         function (p) { return 'pid' + p.pid; },
         'No process byte activity in this window.');
-      renderRows(smbTable, arr(snap.smb_open),
+      renderRows(smbTable, arr(snap.smb_open).slice().sort(
+          function (a, b) {
+            var c = naturalCmp(a.rel || '', b.rel || '');
+            if (c) return c;
+            return ((a.pid || 0) - (b.pid || 0)) ||
+              naturalCmp(a.access || '', b.access || '');
+          }),
         function (f) { return f.rel + '|' + f.pid + '|' + (f.access || ''); },
         'No SMB files open.');
       renderDiagnostics(snap);

@@ -122,7 +122,10 @@ func topRows(rows []*JoinedRow, n int, score func(*JoinedRow) int) []*JoinedRow 
 		if score(out[i]) != score(out[j]) {
 			return score(out[i]) > score(out[j])
 		}
-		return out[i].LastSeen.After(out[j].LastSeen)
+		if !out[i].LastSeen.Equal(out[j].LastSeen) {
+			return out[i].LastSeen.After(out[j].LastSeen)
+		}
+		return out[i].Rel < out[j].Rel
 	})
 	if len(out) > n {
 		out = out[:n]

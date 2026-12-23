@@ -268,9 +268,7 @@ func report(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
 			rates = append(rates, procRate(prev, cur, elapsed))
 		}
 	}
-	sort.Slice(rates, func(i, j int) bool {
-		return rates[i].ReadMBs+rates[i].WriteMBs > rates[j].ReadMBs+rates[j].WriteMBs
-	})
+	sortProcRates(rates)
 	fmt.Println("-- process byte rates (syscall bytes; block bytes in parens)")
 	shown := 0
 	for _, r := range rates {

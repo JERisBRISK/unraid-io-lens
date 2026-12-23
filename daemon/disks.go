@@ -217,7 +217,48 @@ func splitNamedRates(rates []DiskRate, deviceName map[string]string) (named, oth
 			other = append(other, r)
 		}
 	}
+	// Diagnostics chips must not swap places between polls
+	// (2026.12.23k): other devices sort by natural device name
+	// only, never by rate, so equal/idle devices stay put.
+	sort.Slice(other, func(i, j int) bool {
+		return naturalLess(other[i].Device, other[j].Device)
+	})
 	return named, other
+}
+
+// naturalLess compares strings with embedded digit runs compared
+// numerically (disk2 < disk10, nvme0n1 < zram0), so device and
+// mount lists have one stable order regardless of map iteration.
+func naturalLess(a, b string) bool {
+	ia, ib := 0, 0
+	for ia < len(a) && ib < len(b) {
+		ca, cb := a[ia], b[ib]
+		if isDigit(ca) && isDigit(cb) {
+			ja, jb := ia, ib
+			for ja < len(a) && isDigit(a[ja]) {
+				ja++
+			}
+			for jb < len(b) && isDigit(b[jb]) {
+				jb++
+			}
+			na := strings.TrimLeft(a[ia:ja], "0")
+			nb := strings.TrimLeft(b[ib:jb], "0")
+			if len(na) != len(nb) {
+				return len(na) < len(nb)
+			}
+			if na != nb {
+				return na < nb
+			}
+			ia, ib = ja, jb
+			continue
+		}
+		if ca != cb {
+			return ca < cb
+		}
+		ia++
+		ib++
+	}
+	return len(a)-ia < len(b)-ib
 }
 
 func diskRates(prev, cur map[string]DiskStat, seconds float64) []DiskRate {
@@ -263,7 +304,12 @@ func diskRates(prev, cur map[string]DiskStat, seconds float64) []DiskRate {
 		rates = append(rates, r)
 	}
 	sort.Slice(rates, func(i, j int) bool {
-		return rates[i].ReadMBs+rates[i].WriteMBs > rates[j].ReadMBs+rates[j].WriteMBs
+		ti := rates[i].ReadMBs + rates[i].WriteMBs
+		tj := rates[j].ReadMBs + rates[j].WriteMBs
+		if ti != tj {
+			return ti > tj
+		}
+		return naturalLess(rates[i].Device, rates[j].Device)
 	})
 	return rates
 }

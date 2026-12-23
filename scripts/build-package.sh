@@ -96,6 +96,12 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Deterministic ordering everywhere: non-array device chips
+  (nvme0n1, zram0, ...) sort by natural device name in the
+  daemon and defensively in the UI, so they never swap
+  places between polls. Same tie-break audit for events by
+  mount, metadata mounts/counts, processes, SMB open files,
+  and equal-activity file rows.
 - Graph IOPS / MB/s segmented toggle: Dynamix base-button
   margins and gradient reset, both halves carry full
   borders with a visible shared divider in either selected

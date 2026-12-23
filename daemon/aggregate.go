@@ -84,7 +84,13 @@ func (a *aggregator) top(n int, score func(*FileAgg) int) []*FileAgg {
 		if score(all[i]) != score(all[j]) {
 			return score(all[i]) > score(all[j])
 		}
-		return all[i].LastSeen.After(all[j].LastSeen)
+		if !all[i].LastSeen.Equal(all[j].LastSeen) {
+			return all[i].LastSeen.After(all[j].LastSeen)
+		}
+		if all[i].Path != all[j].Path {
+			return all[i].Path < all[j].Path
+		}
+		return all[i].PID < all[j].PID
 	})
 	if len(all) > n {
 		all = all[:n]

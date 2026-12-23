@@ -145,7 +145,10 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 		if len(meta.windowCounts) > 0 {
 			snap.MetadataCounts = meta.windowCounts
 		}
-		snap.MetadataMounts = meta.mounts
+		snap.MetadataMounts = append([]string(nil), meta.mounts...)
+		sort.Slice(snap.MetadataMounts, func(i, j int) bool {
+			return naturalLess(snap.MetadataMounts[i], snap.MetadataMounts[j])
+		})
 		snap.Overflows += meta.overflows
 	}
 	if cur, err := parseDiskstats("/proc/diskstats"); err == nil {
@@ -161,10 +164,7 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 			snap.Processes = append(snap.Processes, procRate(prev, cur, elapsed))
 		}
 	}
-	sort.Slice(snap.Processes, func(i, j int) bool {
-		return snap.Processes[i].ReadMBs+snap.Processes[i].WriteMBs >
-			snap.Processes[j].ReadMBs+snap.Processes[j].WriteMBs
-	})
+	sortProcRates(snap.Processes)
 	rows, noise := joinFiles(agg, sourceLabel)
 	snap.Noise = noise
 	if st, err := fetchSMBStatus(); err == nil {

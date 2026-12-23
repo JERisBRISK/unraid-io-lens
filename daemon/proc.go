@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -111,4 +112,21 @@ func procRate(prev, cur ProcIO, seconds float64) ProcRate {
 		BlockReadMBs:  d(cur.ReadBytes, prev.ReadBytes),
 		BlockWriteMBs: d(cur.WriteBytes, prev.WriteBytes),
 	}
+}
+
+// sortProcRates ranks by total rate, ties by comm then pid, so
+// equal-rate processes never swap between polls (map iteration
+// over aggregator pids is unordered).
+func sortProcRates(rates []ProcRate) {
+	sort.Slice(rates, func(i, j int) bool {
+		ti := rates[i].ReadMBs + rates[i].WriteMBs
+		tj := rates[j].ReadMBs + rates[j].WriteMBs
+		if ti != tj {
+			return ti > tj
+		}
+		if rates[i].Comm != rates[j].Comm {
+			return rates[i].Comm < rates[j].Comm
+		}
+		return rates[i].PID < rates[j].PID
+	})
 }

@@ -128,6 +128,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     previewCfg.viewer_file = 'log';
   }
   window.__previewPosts = [];
+  /* ?swaporder=1 regression (2026.12.23k): alternate the input
+     order of other_disks / metadata_mounts / processes / smb_open
+     every poll; rendered order must stay deterministic. */
+  var swapOrder = new URLSearchParams(location.search)
+    .get('swaporder') === '1';
+  var swapTick = 0;
   var previewPurged = false;
   var previewWindow = 2; // simulated running daemon window_sec
   window.fetch = function (url, opts) {
@@ -155,6 +161,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
           copy.data = { state_bytes: 0, history_points: 0,
             history_span_sec: 0, history_bytes: 0,
             metadata_count: 0, fid_cache_count: 0 };
+        }
+        if (swapOrder && (++swapTick % 2 === 0)) {
+          ['other_disks', 'metadata_mounts', 'processes', 'smb_open']
+            .forEach(function (k) {
+              if (Array.isArray(copy[k])) copy[k].reverse();
+            });
         }
         copy.disks.forEach(function (d) {
           d.read_mbs = +(d.read_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
