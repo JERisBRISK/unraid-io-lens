@@ -1,0 +1,49 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Expanded disk graph layouts (synthetic)</title>
+<style>
+body{background:#1b1b1e;color:#ddd;font:13px -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:24px}
+h2{color:#fff;font-size:16px;margin:30px 0 4px}.note{color:#999;font-size:12px;max-width:1100px;line-height:1.5}
+.section{background:#232327;border:1px solid #34343a;border-radius:6px;padding:14px 16px;max-width:1120px;box-sizing:border-box}
+.section h3{color:#fff;margin:0 0 2px;font-size:15px}.sub{color:#999;font-size:11px;margin-bottom:10px}
+.cards{display:flex;flex-wrap:wrap;gap:8px}
+.card{border:1px solid #3a3a40;border-radius:6px;padding:8px 10px;flex:1 1 150px;max-width:220px;background:#26262a;cursor:pointer;box-sizing:border-box}
+.card.sel{outline:2px solid #f15a29}
+.card b{color:#fff;text-transform:capitalize}.rates{display:flex;gap:14px;font-variant-numeric:tabular-nums;margin:3px 0}
+.r{color:#1abc9c}.w{color:#f15a29}.dim{opacity:.7;font-size:11px}
+.util{height:4px;background:#333;border-radius:2px;overflow:hidden;display:flex;margin:4px 0}
+.spark{width:100%;height:30px;display:block}
+.panel{border:1px solid #3a3a40;border-radius:6px;background:#26262a;padding:12px 14px;margin-top:10px}
+.phead{display:flex;align-items:center;gap:14px}.phead b{color:#fff;font-size:14px;text-transform:capitalize}
+.toggle{margin-left:auto}.toggle span{border:1px solid #444;padding:3px 10px;cursor:pointer;color:#bbb}
+.toggle .on{background:#f15a29;color:#fff;border-color:#f15a29}.x{color:#999;cursor:pointer;font-size:16px}
+.legend{font-size:11px;color:#bbb;margin:6px 0}.stats{color:#bbb;font-size:12px;margin-top:6px;font-variant-numeric:tabular-nums}
+.side{display:flex;gap:12px;align-items:stretch}
+.sidecards{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:460px;flex:none;align-content:start}
+.sidecards .card{max-width:none}
+.side .panel{flex:1;margin-top:0;min-width:0}
+@media(max-width:900px){.side{flex-direction:column}.sidecards{width:100%}}
+</style></head><body>
+<h2>A — Expanded panel beneath the cards</h2>
+<p class="note">Click a card; large chart opens inside the Disks section below the grid. Cards keep today's layout. Panel pushes the rest of the page down while open.</p>
+<div class="section" id="A"></div>
+<h2>B — Cards stacked left (two columns), graph right</h2>
+<p class="note">8 cards split 4+4 in two left columns (odd counts: left column gets the extra); graph fills the remaining width and is always visible for the selected disk. Section is permanently taller; on narrow screens it stacks graph below cards.</p>
+<div class="section" id="B"></div>
+<script>
+const DISKS=[["parity",0,0,0],["disk1",2.56,0,19],["disk2",0,0,0],["disk3",14.2,3.1,96],["disk4",0.4,0,4],["disk5",0,8.7,61],["cache",42.0,18.3,412],["flash",0.05,0,1]];
+let seed=7;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648};
+function series(base,spike){const p=[];let v=base;for(let i=0;i<180;i++){v=Math.max(0,v+(rnd()-.48)*base*.35);let y=v;if(rnd()>.96)y+=spike*rnd();p.push(y)}return p}
+const RD=series(28,180),WR=series(6,60);
+function pts(p,W,H,max){return p.map((y,i)=>`${(i/(p.length-1)*W).toFixed(1)},${(H-y/max*H).toFixed(1)}`).join(" ")}
+function spark(i){seed=20+i*13;const a=series(i===6?30:i===3?12:2,40),b=series(2,15);
+ return `<svg class="spark" viewBox="0 0 200 30" preserveAspectRatio="none"><polyline points="${pts(a,200,28,90)}" fill="none" stroke="#1abc9c" stroke-width="1.4" vector-effect="non-scaling-stroke"/><polyline points="${pts(b,200,28,90)}" fill="none" stroke="#f15a29" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>`}
+function card(d,i){const util=Math.min(100,d[3]/6);
+ return `<div class="card${d[0]==='disk1'?' sel':''}"><b>${d[0]}</b><div class="rates"><span class="r">▼ ${d[1]}</span><span class="w">▲ ${d[2]}</span><span class="dim">MB/s</span></div><div class="dim">${d[3]} IOPS · ${util.toFixed(0)}% util</div><div class="util"><div style="background:#1abc9c;width:${util*.7}%"></div><div style="background:#f15a29;width:${util*.3}%"></div></div>${spark(i)}</div>`}
+function chart(W,H){const max=220;let g="",yl="",xl="";
+ for(let i=0;i<=4;i++){const y=H*i/4;g+=`<line x1="44" y1="${y+8}" x2="${W}" y2="${y+8}" stroke="#38383f"/>`;yl+=`<text x="38" y="${y+12}" fill="#999" font-size="10" text-anchor="end">${max*(1-i/4)}</text>`}
+ ["-60m","-45m","-30m","-15m","now"].forEach((t,i)=>{xl+=`<text x="${44+(W-44)*i/4}" y="${H+24}" fill="#999" font-size="10" text-anchor="${i===4?'end':i===0?'start':'middle'}">${t}</text>`});
+ const map=p=>p.map((y,i)=>`${(44+i/(p.length-1)*(W-44)).toFixed(1)},${(8+H-y/max*H).toFixed(1)}`).join(" ");
+ return `<svg viewBox="0 0 ${W} ${H+30}" style="width:100%;display:block">${g}${yl}${xl}<polyline points="${map(RD)}" fill="none" stroke="#1abc9c" stroke-width="1.8"/><polyline points="${map(WR)}" fill="none" stroke="#f15a29" stroke-width="1.8"/></svg>`}
+function panel(W,H,close){return `<div class="panel"><div class="phead"><b>disk1</b><span class="dim">last 60 minutes</span><span class="toggle"><span>MB/s</span><span class="on">IOPS</span></span>${close?'<span class="x">✕</span>':''}</div><div class="legend"><span class="r">— read IOPS</span>&nbsp;&nbsp;<span class="w">— write IOPS</span></div>${chart(W,H)}<div class="stats">Read: avg 31 · peak 204 IOPS&nbsp;&nbsp;|&nbsp;&nbsp;Write: avg 7 · peak 58 IOPS&nbsp;&nbsp;|&nbsp;&nbsp;Util peak 38%</div></div>`}
+document.getElementById("A").innerHTML=`<h3>Disks</h3><div class="sub">Measured — /proc/diskstats deltas. Click a card to expand its graph.</div><div class="cards">${DISKS.map(card).join("")}</div>${panel(1040,240,true)}`;
+document.getElementById("B").innerHTML=`<h3>Disks</h3><div class="sub">Measured — /proc/diskstats deltas. Click a card to graph it.</div><div class="side"><div class="sidecards">${DISKS.map(card).join("")}</div>${panel(560,330,false)}</div>`;
+</script></body></html>
