@@ -328,6 +328,38 @@ function iolens_normalize_section_states($v) {
     }
     return iolens_validate_section_states(implode(';', $kept)) ?? '';
 }
+// Page sizes per table kind, persisted in flash like table sorts.
+// Stored as page_sizes="reads=25;bydisk=50;meta=10". By-disk tables
+// share the single bydisk size. Strict whitelist of kinds and sizes.
+const IOLENS_PAGE_SIZE_KINDS = ['reads', 'writes', 'bydisk', 'meta',
+    'proc', 'smb'];
+const IOLENS_PAGE_SIZES = [10, 25, 50, 100];
+function iolens_validate_page_sizes($v) {
+    if (!is_string($v)) return null;
+    $v = trim($v);
+    if ($v === '') return '';
+    $out = [];
+    foreach (explode(';', $v) as $entry) {
+        if (!preg_match('/^([a-z]+)=([0-9]+)$/', trim($entry), $m)
+            || !in_array($m[1], IOLENS_PAGE_SIZE_KINDS, true)
+            || !in_array(intval($m[2]), IOLENS_PAGE_SIZES, true)
+            || (string) intval($m[2]) !== $m[2]) {
+            return null;
+        }
+        $out[$m[1]] = $m[1] . '=' . $m[2];
+    }
+    ksort($out);
+    return implode(';', $out);
+}
+function iolens_normalize_page_sizes($v) {
+    if (!is_string($v) || trim($v) === '') return '';
+    $kept = [];
+    foreach (explode(';', $v) as $entry) {
+        $clean = iolens_validate_page_sizes(trim($entry));
+        if ($clean !== null && $clean !== '') $kept[] = $clean;
+    }
+    return iolens_validate_page_sizes(implode(';', $kept)) ?? '';
+}
 const IOLENS_INTERVALS = [1, 2, 5, 10];
 const IOLENS_RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
 const IOLENS_RETAINED_PCTS = ['0','0.005','0.01','0.025','0.05','0.1','0.25','0.5'];
@@ -377,6 +409,8 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
     $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
     $cfg['table_sorts'] =
         iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
+    $cfg['page_sizes'] =
+        iolens_normalize_page_sizes($cfg['page_sizes'] ?? '');
     // Disk graph type (2026.12.23u): whitelist, default lines.
     $cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
         ['lines', 'smooth', 'bars', 'area'], true)
@@ -614,6 +648,15 @@ if (isset($_POST['table_sorts'])) {
     }
     $cfg['table_sorts'] = $sorts;
 }
+if (isset($_POST['page_sizes'])) {
+    $sizes = iolens_validate_page_sizes($_POST['page_sizes']);
+    if ($sizes === null) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'bad_page_sizes']);
+        exit;
+    }
+    $cfg['page_sizes'] = $sizes;
+}
 if (isset($_POST['graph_type'])) {
     if (!is_string($_POST['graph_type'])
         || !in_array($_POST['graph_type'],
@@ -738,6 +781,8 @@ $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
 $cfg['table_sorts'] =
     iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
+$cfg['page_sizes'] =
+    iolens_normalize_page_sizes($cfg['page_sizes'] ?? '');
 $cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
     ['lines', 'smooth', 'bars', 'area'], true)
     ? $cfg['graph_type'] : 'lines';
@@ -752,7 +797,8 @@ foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'viewer_wrap', 'viewer_autorefresh', 'viewer_open',
           'viewer_file',
           'color_preset', 'color_read', 'color_write',
-          'custom_presets_b64', 'table_sorts', 'graph_type', 'graph_span',
+          'custom_presets_b64', 'table_sorts', 'page_sizes', 'graph_type',
+          'graph_span',
           'section_states', 'retained_enabled', 'retained_depth_hours',
           'retained_min_pct', 'retained_max_pct', 'retained_filenames'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";

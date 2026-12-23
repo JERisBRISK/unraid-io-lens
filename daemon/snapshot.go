@@ -48,6 +48,15 @@ type Snapshot struct {
 	// (feature/extended-history); present even when disabled so
 	// the UI can show pool availability and the size estimate.
 	Retained *RetainedStats `json:"retained,omitempty"`
+	// Full ranked joined rows for retained history (not in state
+	// JSON): Reads/Writes above are the live topN slice, retained
+	// records carry every attributed row. Bounded by the
+	// aggregator cap via retainedRowCap; truncation counts ride
+	// in the retained record.
+	allReads        []*JoinedRow
+	allWrites       []*JoinedRow
+	readsTruncated  int
+	writesTruncated int
 }
 
 // MountStatus is Diagnostics' watched/failed/degraded roster.
@@ -204,8 +213,20 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 		applyMoverRate(mover, shfsBlockWrite(snap.Processes))
 		snap.Mover = mover
 	}
-	snap.Reads = topRows(rows, topN, func(r *JoinedRow) int { return r.Reads })
-	snap.Writes = topRows(rows, topN, func(r *JoinedRow) int { return r.Writes })
+	rankedReads := rankedRows(rows, func(r *JoinedRow) int { return r.Reads })
+	rankedWrites := rankedRows(rows, func(r *JoinedRow) int { return r.Writes })
+	snap.allReads, snap.readsTruncated = capRetainedRows(rankedReads)
+	snap.allWrites, snap.writesTruncated = capRetainedRows(rankedWrites)
+	if len(rankedReads) > topN {
+		snap.Reads = rankedReads[:topN]
+	} else {
+		snap.Reads = rankedReads
+	}
+	if len(rankedWrites) > topN {
+		snap.Writes = rankedWrites[:topN]
+	} else {
+		snap.Writes = rankedWrites
+	}
 	return snap
 }
 

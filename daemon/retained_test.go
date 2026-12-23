@@ -288,3 +288,74 @@ func TestOwnRetainedEventsExcluded(t *testing.T) {
 		t.Errorf("own metadata not excluded: %+v", meta.events)
 	}
 }
+
+func TestRetainedRecordCarriesEveryRowBeyondTopN(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	agg := newAggregator()
+	// 50 read files + 40 write files, all beyond a topN of 10.
+	for i := 0; i < 50; i++ {
+		agg.add(FileEvent{Mount: "/mnt/disk1", Class: "array", Logical: "disk1",
+			Path: "/mnt/disk1/media/read-" + itoa(i) + ".mkv",
+			PID:  424242, Mask: fanAccess, Time: now})
+	}
+	for i := 0; i < 40; i++ {
+		agg.add(FileEvent{Mount: "/mnt/cache", Class: "pool", Logical: "cache",
+			Path: "/mnt/cache/media/write-" + itoa(i) + ".mkv",
+			PID:  424242, Mask: fanModify, Time: now})
+	}
+	snap := buildSnapshot(agg, newMetadataStore(), nil, nil, 2, 10, 0, nil)
+	if len(snap.Reads) != 10 || len(snap.Writes) != 10 {
+		t.Fatalf("live snapshot should stay topN: %d/%d",
+			len(snap.Reads), len(snap.Writes))
+	}
+	rec := makeRetainedRecord(snap, true)
+	if len(rec.Reads) != 50 || len(rec.Writes) != 40 {
+		t.Fatalf("retained rows = %d reads / %d writes, want 50/40",
+			len(rec.Reads), len(rec.Writes))
+	}
+	if rec.ReadsTruncated != 0 || rec.WritesTruncated != 0 {
+		t.Errorf("unexpected truncation: %+v", rec)
+	}
+	// Filenames-off aggregates must also cover every row.
+	aggRec := makeRetainedRecord(snap, false)
+	files := map[string]int{}
+	for _, a := range aggRec.FileAgg {
+		files[a.Dir] += a.Files
+	}
+	if files["read"] != 50 || files["write"] != 40 {
+		t.Errorf("filenames-off aggregate files = %v, want 50/40", files)
+	}
+	// Estimate observes the full record, not the topN slice:
+	// disabled tick still tracks would-be bytes for all rows.
+	m, _ := testRetained(t, retainedConfig{Enabled: false, DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true},
+		1_000_000_000, 500_000_000)
+	st := m.tick(snap, nil)
+	full, _ := json.Marshal(rec)
+	if st.Estimate.AvgBytesPerDay <= 0 {
+		t.Fatal("estimate not tracked")
+	}
+	var observed int64
+	for _, n := range m.estimate.Buckets {
+		observed += n
+	}
+	if observed != int64(len(full)+1) {
+		t.Errorf("estimate observed %d bytes, want full record %d",
+			observed, len(full)+1)
+	}
+}
+
+func TestCapRetainedRowsTruncation(t *testing.T) {
+	rows := make([]*JoinedRow, retainedRowCap+7)
+	for i := range rows {
+		rows[i] = &JoinedRow{Rel: "media/x.mkv", Reads: 1}
+	}
+	kept, truncated := capRetainedRows(rows)
+	if len(kept) != retainedRowCap || truncated != 7 {
+		t.Errorf("kept=%d truncated=%d", len(kept), truncated)
+	}
+	if retainedRowCap != aggregatorCap {
+		t.Errorf("retainedRowCap %d != aggregatorCap %d",
+			retainedRowCap, aggregatorCap)
+	}
+}

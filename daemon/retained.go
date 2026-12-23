@@ -19,6 +19,21 @@ import (
 // no pool writes at all; only the in-memory would-be-size estimate
 // is tracked so the UI can show what enabling would cost.
 
+// retainedRowCap bounds retained reads/writes per direction per
+// tick. It equals the aggregator cap: joined rows cannot exceed
+// distinct aggregated (mount,path,pid) entries, so in practice
+// every attributed row is retained and truncation is zero; the
+// cap exists so a pathological window still has a hard bound,
+// with any excess counted in the record, never silent.
+const retainedRowCap = aggregatorCap
+
+func capRetainedRows(rows []*JoinedRow) ([]*JoinedRow, int) {
+	if len(rows) > retainedRowCap {
+		return rows[:retainedRowCap], len(rows) - retainedRowCap
+	}
+	return rows, 0
+}
+
 const (
 	retainedDirName    = ".io-lens"
 	retainedSubdir     = "history"
@@ -141,8 +156,9 @@ func (e *estimateState) estimate(now time.Time, minCap, maxCap int64) Estimate {
 	return est
 }
 
-// retainedRecord is one JSONL line: one serve tick of snapshot
-// data. With filenames off, file rows/SMB/metadata collapse to
+// retainedRecord is one JSONL line: one serve tick. Reads/Writes
+// carry every attributed joined row (retainedRowCap bound), not
+// the live topN. With filenames off, file rows/SMB/metadata collapse to
 // per-disk/type aggregates with no rels, shares, sources, users,
 // or client addresses.
 type retainedRecord struct {
@@ -158,6 +174,12 @@ type retainedRecord struct {
 	Mover     *MoverState     `json:"mover,omitempty"`
 	Noise     int             `json:"system_noise,omitempty"`
 	Overflows int             `json:"overflows,omitempty"`
+	// Truncation accounting: rows beyond retainedRowCap per
+	// direction, and distinct entries the aggregator refused at
+	// its cap (sampled_dropped). Zero in normal operation.
+	ReadsTruncated  int `json:"reads_truncated,omitempty"`
+	WritesTruncated int `json:"writes_truncated,omitempty"`
+	SampledDropped  int `json:"sampled_dropped,omitempty"`
 	// Filenames-off aggregates.
 	FileAgg []retainedFileAgg `json:"file_agg,omitempty"`
 	SMBAgg  map[string]int    `json:"smb_agg,omitempty"`
@@ -178,11 +200,24 @@ type retainedMetaAgg struct {
 }
 
 func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
+	// Every attributed joined row for the window, not the live
+	// snapshot's topN slice. Fall back to the snapshot lists when
+	// full rows are absent (tests, older construction paths).
+	reads, writes := snap.allReads, snap.allWrites
+	if reads == nil {
+		reads = snap.Reads
+	}
+	if writes == nil {
+		writes = snap.Writes
+	}
 	rec := retainedRecord{Version: 1, Time: snap.Time,
 		WindowSec: snap.WindowSec, Disks: snap.Disks,
-		Noise: snap.Noise, Overflows: snap.Overflows}
+		Noise: snap.Noise, Overflows: snap.Overflows,
+		ReadsTruncated:  snap.readsTruncated,
+		WritesTruncated: snap.writesTruncated,
+		SampledDropped:  snap.SampledDropped}
 	if filenames {
-		rec.Reads, rec.Writes = snap.Reads, snap.Writes
+		rec.Reads, rec.Writes = reads, writes
 		rec.Processes = snap.Processes
 		rec.SMBOpen = snap.SMBOpen
 		rec.Metadata = snap.Metadata
@@ -212,8 +247,8 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 			}
 		}
 	}
-	add(snap.Reads, "read")
-	add(snap.Writes, "write")
+	add(reads, "read")
+	add(writes, "write")
 	for _, a := range agg {
 		rec.FileAgg = append(rec.FileAgg, *a)
 	}

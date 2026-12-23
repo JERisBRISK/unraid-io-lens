@@ -123,8 +123,10 @@ func appendUnique(s []string, v string) []string {
 	return append(s, v)
 }
 
-// topRows ranks joined rows by a score, most recent first on ties.
-func topRows(rows []*JoinedRow, n int, score func(*JoinedRow) int) []*JoinedRow {
+// rankedRows returns every joined row with score > 0, ranked by
+// score, most recent first on ties. Retained history uses this
+// full ranking; the live snapshot slices it to topN.
+func rankedRows(rows []*JoinedRow, score func(*JoinedRow) int) []*JoinedRow {
 	var out []*JoinedRow
 	for _, r := range rows {
 		if score(r) > 0 {
@@ -140,6 +142,12 @@ func topRows(rows []*JoinedRow, n int, score func(*JoinedRow) int) []*JoinedRow 
 		}
 		return out[i].Rel < out[j].Rel
 	})
+	return out
+}
+
+// topRows is rankedRows sliced to the live snapshot's topN.
+func topRows(rows []*JoinedRow, n int, score func(*JoinedRow) int) []*JoinedRow {
+	out := rankedRows(rows, score)
 	if len(out) > n {
 		out = out[:n]
 	}

@@ -436,25 +436,104 @@
   /* ---------- pagination, copy/export, snapshot archive ----------
      Every full-page table shares this path. Sorting always runs on
      the complete dataset first; renderRows then slices one page.
-     Page sizes persist in localStorage for now, keyed by table
-     kind (all By-disk tables share one size, separate page numbers).
+     Page sizes persist in flash config `page_sizes`, keyed by
+     table kind (all By-disk tables share one size, separate page
+     numbers); localStorage is a fallback/migration source.
      Exports are generated entirely in the browser: nothing is
      written on the server and an export password never leaves it. */
   var PAGE_SIZES = [10, 25, 50, 100];
+  var PAGE_SIZE_KINDS = ['reads', 'writes', 'bydisk', 'meta',
+    'proc', 'smb'];
+  var pageSizeState = {}; // kind -> size, from flash config
+  var pageSizeDirty = {}; // changed before config load finished
+  var pageSizesLoaded = false;
   function tableKind(tableId) {
     return tableId.indexOf('bydisk-') === 0 ? 'bydisk' : tableId;
   }
-  function storedPageSize(kind) {
+  function localPageSize(kind) {
     try {
       var v = parseInt(localStorage.getItem(
         'iolens.pageSize.' + kind), 10);
-      return PAGE_SIZES.indexOf(v) >= 0 ? v : 25;
-    } catch (e) { return 25; }
+      return PAGE_SIZES.indexOf(v) >= 0 ? v : null;
+    } catch (e) { return null; }
   }
-  function storePageSize(kind, size) {
+  function storedPageSize(kind) {
+    return pageSizeState[kind] || localPageSize(kind) || 25;
+  }
+  function serializePageSizes() {
+    return Object.keys(pageSizeState).sort().map(function (kind) {
+      return kind + '=' + pageSizeState[kind];
+    }).join(';');
+  }
+  var pageSizeSaveChain = Promise.resolve();
+  function savePageSizes(table) {
+    var value = serializePageSizes();
+    pageSizeSaveChain = pageSizeSaveChain.then(function () {
+      return postConfig({ page_sizes: value }).then(function (out) {
+        if (!(out.res && out.res.ok)) {
+          var root = table && table.closest
+            ? table.closest('.iolens') || table : table;
+          if (root) toast(root, 'Page-size save failed: ' +
+            ((out.res && out.res.error) || ('HTTP ' + out.status)) +
+            ' (kept in this browser)', 4000);
+        }
+      }).catch(function () {
+        /* offline preview; localStorage fallback already stored */
+      });
+    });
+  }
+  function storePageSize(kind, size, table) {
+    pageSizeState[kind] = size;
+    pageSizeDirty[kind] = true;
     try {
       localStorage.setItem('iolens.pageSize.' + kind, String(size));
     } catch (e) { /* storage unavailable; size still applies */ }
+    if (pageSizesLoaded) savePageSizes(table);
+  }
+  /* Restore flash page sizes; migrate any localStorage-only sizes
+     (from the first pagination build, or kinds flash lacks) into
+     flash. Kinds changed this session before load keep the newer
+     choice. */
+  function applyPersistedPageSizes(raw, root) {
+    var flash = {};
+    if (typeof raw === 'string') {
+      raw.split(';').forEach(function (entry) {
+        var m = /^([a-z]+)=([0-9]+)$/.exec(entry.trim());
+        if (m && PAGE_SIZE_KINDS.indexOf(m[1]) >= 0 &&
+            PAGE_SIZES.indexOf(parseInt(m[2], 10)) >= 0)
+          flash[m[1]] = parseInt(m[2], 10);
+      });
+    }
+    var migrated = false;
+    PAGE_SIZE_KINDS.forEach(function (kind) {
+      if (pageSizeDirty[kind]) {
+        if (flash[kind] !== pageSizeState[kind]) migrated = true;
+        return;
+      }
+      if (flash[kind]) {
+        pageSizeState[kind] = flash[kind];
+        try {
+          localStorage.setItem('iolens.pageSize.' + kind,
+            String(flash[kind]));
+        } catch (e) { /* fallback copy only */ }
+      } else {
+        var local = localPageSize(kind);
+        if (local) {
+          pageSizeState[kind] = local;
+          migrated = true;
+        }
+      }
+    });
+    pageSizesLoaded = true;
+    allSortTables.forEach(function (t) {
+      var size = storedPageSize(tableKind(t._iolTableId));
+      if (t._iolPageSize !== size) {
+        t._iolPageSize = size;
+        if (t.isConnected) rerenderTable(t);
+        else paintPagination(t);
+      }
+    });
+    if (migrated) savePageSizes(root);
   }
   function rerenderTable(table) {
     var last = table._iolLast;
@@ -521,7 +600,7 @@
       var size = parseInt(select.value, 10);
       if (PAGE_SIZES.indexOf(size) < 0) size = 25;
       var kind = tableKind(table._iolTableId);
-      storePageSize(kind, size);
+      storePageSize(kind, size, table);
       /* By-disk tables share the size; each keeps its own page
          number (clamped by renderRows if the size grew). */
       allSortTables.forEach(function (t) {
@@ -618,7 +697,33 @@
       '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
   }
 
-  /* --- archive writers (store-only ZIP, ustar+gzip) --- */
+  /* --- archive writers (ZIP deflate/AES, ustar+gzip) --- */
+  /* CompressionStream is available in current Chrome/Edge,
+     Firefox and Safari; older browsers fall back to stored
+     entries, disclosed in the dialog and manifest. */
+  function compressionAvailable(format) {
+    try {
+      return typeof CompressionStream !== 'undefined' &&
+        typeof Blob !== 'undefined' &&
+        typeof Response !== 'undefined' &&
+        !!new CompressionStream(format);
+    } catch (e) { return false; }
+  }
+  function compressBytes(data, format) {
+    if (!compressionAvailable(format))
+      return Promise.resolve({ data: data, compressed: false });
+    try {
+      var stream = new Blob([data]).stream()
+        .pipeThrough(new CompressionStream(format));
+      return new Response(stream).arrayBuffer().then(function (buf) {
+        return { data: new Uint8Array(buf), compressed: true };
+      }).catch(function () {
+        return { data: data, compressed: false };
+      });
+    } catch (e) {
+      return Promise.resolve({ data: data, compressed: false });
+    }
+  }
   var CRC_TABLE = null;
   function crc32(bytes) {
     if (!CRC_TABLE) {
@@ -841,6 +946,11 @@
     out.set(cipher, 18); out.set(auth, 18 + cipher.length);
     return out;
   }
+  /* files: [{name, data, payload?, method?}] where payload is
+     the deflated bytes and method 8, or absent for stored (0).
+     With a password the payload is compressed first, then
+     AES-encrypted, as WinZip AES requires; the extra field
+     records the actual compression method. */
   function zipArchive(files, password) {
     var sink = new ByteSink(), central = [];
     var dt = dosDateTime(new Date());
@@ -848,21 +958,23 @@
     files.forEach(function (file) {
       var name = utf8Bytes(file.name);
       var data = file.data;
+      var method = file.method === 8 && file.payload ? 8 : 0;
+      var body = method === 8 ? file.payload : data;
       var crc = crc32(data);
       var payload = passwordBytes
-        ? winZipAesEncrypt(data, passwordBytes) : data;
+        ? winZipAesEncrypt(body, passwordBytes) : body;
       var offset = sink.length;
       var extra = new Uint8Array(0);
       if (passwordBytes) {
         /* AES extra field 0x9901: AE-2, vendor AE, strength 3
-           (AES-256), actual method 0 (store). */
+           (AES-256), actual method (0 store / 8 deflate). */
         extra = new Uint8Array([0x01, 0x99, 7, 0, 2, 0,
-          0x41, 0x45, 3, 0, 0]);
+          0x41, 0x45, 3, method, 0]);
       }
       sink.u32(0x04034B50);
       sink.u16(passwordBytes ? 51 : 20);
       sink.u16(0x0800 | (passwordBytes ? 1 : 0)); // UTF-8, encrypted
-      sink.u16(passwordBytes ? 99 : 0);
+      sink.u16(passwordBytes ? 99 : method);
       sink.u16(dt.time); sink.u16(dt.date);
       sink.u32(passwordBytes ? 0 : crc); // AE-2 stores CRC 0
       sink.u32(payload.length);
@@ -870,6 +982,7 @@
       sink.u16(name.length); sink.u16(extra.length);
       sink.add(name); sink.add(extra); sink.add(payload);
       central.push({ name: name, extra: extra, crc: crc,
+        method: method,
         payload: payload.length, size: data.length, offset: offset });
     });
     var centralStart = sink.length;
@@ -878,7 +991,7 @@
       sink.u16(51); // version made by
       sink.u16(passwordBytes ? 51 : 20);
       sink.u16(0x0800 | (passwordBytes ? 1 : 0));
-      sink.u16(passwordBytes ? 99 : 0);
+      sink.u16(passwordBytes ? 99 : entry.method);
       sink.u16(dt.time); sink.u16(dt.date);
       sink.u32(passwordBytes ? 0 : entry.crc);
       sink.u32(entry.payload);
@@ -936,8 +1049,8 @@
     return sink.bytes();
   }
   function gzipStored(data) {
-    /* Valid gzip using stored DEFLATE blocks: no compression,
-       but dependency-free and readable everywhere. */
+    /* Fallback only, when CompressionStream gzip is unavailable:
+       valid gzip using stored DEFLATE blocks. */
     var sink = new ByteSink();
     sink.add(new Uint8Array([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255]));
     for (var off = 0; off < data.length || off === 0; off += 65535) {
@@ -953,7 +1066,7 @@
     sink.u32(data.length >>> 0);
     return sink.bytes();
   }
-  function snapshotFiles(snap, format, encrypted) {
+  function snapshotFiles(snap, format, encrypted, compression) {
     var tables = allSortTables.filter(function (t) {
       return t.isConnected && t._iolLast;
     });
@@ -986,6 +1099,7 @@
       plugin_version: pluginVersion() || null,
       format: format,
       encrypted: !!encrypted,
+      compression: compression || 'stored',
       provenance: 'Disk/process byte rates are measured; file ' +
         'rows are attributed by fanotify/smbstatus join and ' +
         'ranked by coalesced event counts, not byte counts.',
@@ -996,6 +1110,62 @@
     files.push({ name: 'manifest.json', data: utf8Bytes(
       JSON.stringify(manifest, null, 2) + '\n') });
     return files;
+  }
+  /* Build the archive bytes. ZIP entries deflate via
+     CompressionStream when available (stored per-entry when
+     deflate is unavailable or would grow the entry); tar.gz
+     gzips the whole tar, falling back to stored gzip blocks.
+     The manifest records which path was taken. */
+  function prepareSnapshotArchive(snap, format, password) {
+    if (format === 'tar.gz') {
+      var label = compressionAvailable('gzip')
+        ? 'gzip (CompressionStream)'
+        : 'stored (CompressionStream unavailable)';
+      var tar = tarArchive(snapshotFiles(snap, format, false, label));
+      return compressBytes(tar, 'gzip').then(function (out) {
+        if (out.compressed) return out.data;
+        if (label.indexOf('stored') === 0) return gzipStored(tar);
+        /* Compression failed mid-stream: rebuild so the manifest
+           discloses the stored fallback. */
+        return gzipStored(tarArchive(snapshotFiles(
+          snap, format, false,
+          'stored (CompressionStream failed)')));
+      });
+    }
+    var probe = compressionAvailable('deflate-raw');
+    var first = snapshotFiles(snap, format, !!password,
+      probe ? 'deflate (CompressionStream)'
+            : 'stored (CompressionStream unavailable)');
+    return Promise.all(first.map(function (file) {
+      return compressBytes(file.data, 'deflate-raw');
+    })).then(function (outs) {
+      var anyDeflated = false, anyStored = false;
+      outs.forEach(function (out, i) {
+        if (out.compressed && out.data.length < first[i].data.length) {
+          anyDeflated = true;
+        } else anyStored = true;
+      });
+      var label = !probe
+        ? 'stored (CompressionStream unavailable)'
+        : anyDeflated && anyStored
+          ? 'deflate (CompressionStream), stored where smaller'
+          : anyDeflated ? 'deflate (CompressionStream)'
+          : 'stored (deflate would not shrink entries)';
+      var files = snapshotFiles(snap, format, !!password, label);
+      /* Reuse first-pass results for table CSVs (identical bytes);
+         compress only the regenerated manifest. */
+      return compressBytes(files[files.length - 1].data,
+        'deflate-raw').then(function (manifestOut) {
+        files.forEach(function (file, i) {
+          var out = i < outs.length - 1 ? outs[i] : manifestOut;
+          if (out.compressed && out.data.length < file.data.length) {
+            file.payload = out.data;
+            file.method = 8;
+          }
+        });
+        return zipArchive(files, password);
+      });
+    });
   }
   function openSnapshotExport(root, getSnapshot) {
     var overlay = el('div', 'iol-dialog-overlay');
@@ -1049,10 +1219,16 @@
     pwRow.appendChild(pwConfirm);
     pwRow.style.display = 'none';
     box.appendChild(pwRow);
+    var canDeflate = compressionAvailable('deflate-raw');
+    var canGzip = compressionAvailable('gzip');
     var note = el('p', 'iol-export-note',
       'The password is used only in this browser tab and is ' +
       'never sent to or stored on the server. ZIP filenames ' +
-      'remain visible; file contents are encrypted.');
+      'remain visible; file contents are encrypted. ' +
+      ((canDeflate && canGzip)
+        ? 'Archives are compressed in your browser.'
+        : 'This browser lacks CompressionStream, so archives ' +
+          'will be stored uncompressed (still valid .zip/.tar.gz).'));
     box.appendChild(note);
     var error = el('p', 'iol-export-error');
     error.setAttribute('role', 'alert');
@@ -1125,20 +1301,20 @@
         }
         password = pwInput.value;
       }
-      try {
-        var files = snapshotFiles(getSnapshot(), format, !!password);
-        var bytes = format === 'zip'
-          ? zipArchive(files, password)
-          : gzipStored(tarArchive(files));
-        downloadBytes(new Blob([bytes], { type: format === 'zip'
-          ? 'application/zip' : 'application/gzip' }),
-          'io-lens-snapshot-' + stampName(new Date()) + '.' + format);
-        close();
-        toast(root, 'Snapshot exported');
-      } catch (e) {
-        error.textContent = 'Export failed: ' +
-          (e && e.message ? e.message : e);
-      }
+      downloadBtn.disabled = true;
+      error.textContent = '';
+      prepareSnapshotArchive(getSnapshot(), format, password)
+        .then(function (bytes) {
+          downloadBytes(new Blob([bytes], { type: format === 'zip'
+            ? 'application/zip' : 'application/gzip' }),
+            'io-lens-snapshot-' + stampName(new Date()) + '.' + format);
+          close();
+          toast(root, 'Snapshot exported');
+        }).catch(function (e) {
+          downloadBtn.disabled = false;
+          error.textContent = 'Export failed: ' +
+            (e && e.message ? e.message : e);
+        });
     });
     document.addEventListener('keydown', onKey, true);
     root.appendChild(overlay);
@@ -3522,6 +3698,7 @@
         viewerPrefsLoaded = true;
         if (viewerOpen) loadViewerFile();
         applyPersistedTableSorts(cfg.table_sorts);
+        applyPersistedPageSizes(cfg.page_sizes, root);
         applySectionStates(cfg.section_states);
         if (GRAPH_TYPES.some(function (pair) {
               return pair[0] === cfg.graph_type; })) {
