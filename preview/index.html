@@ -188,9 +188,14 @@ document.getElementById('preview-fold').addEventListener('click', function () {
   } catch (e) { /* storage unavailable */ }
   /* ?legend=1 (2026.12.23v): grouped-by-disk graph file legend
      scene — invented files on disk1/2/3/5, disk4 active with no
-     attributed file (writeback note), TEST-NET client. */
-  var legendHook = new URLSearchParams(location.search)
-    .get('legend') === '1';
+     attributed file (compact combined note, 2026.12.23y; no
+     empty disk4 section), TEST-NET client.
+     ?legend=empty: no attributed files anywhere, disk2/disk4
+     active — legend body is the one compact note only. */
+  var legendParam = new URLSearchParams(location.search)
+    .get('legend');
+  var legendHook = legendParam === '1';
+  var legendEmpty = legendParam === 'empty';
   /* ?append=1 (2026.12.23v, jitter x): append-only history
      scene — each poll appends one deterministic point 1s
      after the last, base times epoch-anchored, and window_sec
@@ -284,6 +289,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                 source: 'SMB 192.0.2.25 (alex)', dir: 'write', evs: 42 }]
           };
           lastH.disks.disk4 = [12.4, 9.1];
+        }
+        if (legendEmpty && copy.history && copy.history.length) {
+          copy.history.forEach(function (h) { h.files = {}; });
+          var lastE = copy.history[copy.history.length - 1];
+          lastE.disks.disk2 = [18.2, 0];
+          lastE.disks.disk4 = [12.4, 9.1];
         }
         if (noRenames) {
           copy.metadata = copy.metadata.filter(function (m) {

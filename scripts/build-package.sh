@@ -98,6 +98,13 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Graph file legend no longer shows a section for disks with
+  no attributed files at the shown point: empty per-disk
+  boxes pushed the graph vertical boundaries around as
+  hover/latest moved. Active-but-unattributed disks collapse
+  into one compact combined note (writeback / parity flush
+  or metadata, with rates); if nothing is attributed, that
+  note -- or a plain empty line -- is the whole legend body.
 - Stacked bars truly stop rebinning: bin width was derived
   from window_sec, the daemon measured elapsed float, so it
   jittered every poll and epoch bin boundaries shifted

@@ -2721,8 +2721,13 @@
        carrying a dot (and R/W badge) in the exact per-disk
        variant color its graph line / card sparkline uses, so a
        file can be matched to its line at a glance. Disks with
-       no attributed file still get their group, with the
-       empty-but-active writeback explanation per disk. */
+       no attributed file at the shown point get NO section
+       (2026.12.23y, Jer): empty boxes pushed the graph's
+       vertical boundaries around as hover/latest moved.
+       Active-but-unattributed disks collapse into one compact
+       combined note (writeback/parity flush); if nothing is
+       attributed at all, that note (or a plain empty line) is
+       the whole legend body. */
     function renderGraphFiles(point) {
       graphFiles.textContent = '';
       var head = el('div', 'iol-graph-files-head',
@@ -2730,6 +2735,7 @@
         (point ? fmtTime(new Date(point.t)) : '—'));
       graphFiles.appendChild(head);
       var files = point ? arr(point.files) : [];
+      var shown = 0, activeUnattributed = [];
       selectedDisks.forEach(function (disk, di) {
         /* Discrete headed section per disk (2026.12.23w): boxed
            group with its own heading, divider and spacing, so
@@ -2758,29 +2764,22 @@
           mine.length === 1 ? '1 file' : mine.length + ' files'));
         group.appendChild(ghead);
         if (!mine.length) {
-          /* Empty-but-active (2026.12.22u, verified live): after
-             a Mover copy finishes, the dest disk keeps reading+
-             writing for ~a minute with no current file — that
-             is writeback / parity read-modify-write flush of
-             the finished copy (and metadata), not a mapping
-             bug. Say so with this disk's rates; a quiet disk
-             stays plain. */
+          /* No section for an unattributed disk (2026.12.23y).
+             Remember active ones for the one compact combined
+             note below: empty-but-active (2026.12.22u, verified
+             live) is writeback / parity read-modify-write flush
+             of a finished copy (and metadata), not a mapping
+             bug — worth one line total, not a box per disk. */
           var mb = point && point.perMB && point.perMB[disk];
           var mr = mb ? (+mb.r || 0) : 0;
           var mw = mb ? (+mb.w || 0) : 0;
           if (mr >= 0.1 || mw >= 0.1) {
-            group.appendChild(el('div',
-              'iol-graph-files-empty iol-unattributed',
-              'No attributed files, but ' + disk + ' is active ' +
-              '(read ' + fmtMBs(mr) + ' · write ' + fmtMBs(mw) +
-              ' MB/s) with no current file — likely writeback / ' +
-              'parity read-modify-write flush or metadata from ' +
-              'a finished copy.'));
-          } else {
-            group.appendChild(el('div', 'iol-graph-files-empty',
-              'No attributed files at this point.'));
+            activeUnattributed.push(disk + ' (read ' + fmtMBs(mr) +
+              ' · write ' + fmtMBs(mw) + ' MB/s)');
           }
+          return;
         }
+        shown++;
         mine.forEach(function (f) {
           var isWrite = f.dir === 'write';
           var att = diskColor(isWrite ? colors.write : colors.read, di);
@@ -2809,6 +2808,16 @@
         });
         graphFiles.appendChild(group);
       });
+      if (activeUnattributed.length) {
+        graphFiles.appendChild(el('div',
+          'iol-graph-files-empty iol-unattributed',
+          'Active with no attributed file: ' +
+          activeUnattributed.join(', ') +
+          ' — likely writeback / parity flush or metadata.'));
+      } else if (!shown) {
+        graphFiles.appendChild(el('div', 'iol-graph-files-empty',
+          'No attributed files at this point.'));
+      }
     }
     function renderDiskGraph(snap) {
       var unit = graphMetric === 'iops' ? 'IOPS' : 'MB/s';

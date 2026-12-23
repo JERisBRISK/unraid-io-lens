@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23x">
+<!ENTITY version "2026.12.23y">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23x-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23x/io.lens-2026.12.23x-x86_64-1.txz">
-<!ENTITY packageSHA256 "6387e0bce92d82a2217b8b4bdc72a9038ef2a71599fa0d038e3dee0290b87dac">
-<!ENTITY packageMD5 "5894eeb6fc375ca4a1dbb6fa475d5bab">
+<!ENTITY package "io.lens-2026.12.23y-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23y/io.lens-2026.12.23y-x86_64-1.txz">
+<!ENTITY packageSHA256 "52977b31340b2d328c0f507250eb2fa1b899e995d4e6f6dd4c4faae7c91e121f">
+<!ENTITY packageMD5 "d22ce661de5870c6ca386f5aa353b762">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -26,7 +26,14 @@ Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23x
+### 2026.12.23y
+- Graph file legend no longer shows a section for disks with
+  no attributed files at the shown point: empty per-disk
+  boxes pushed the graph vertical boundaries around as
+  hover/latest moved. Active-but-unattributed disks collapse
+  into one compact combined note (writeback / parity flush
+  or metadata, with rates); if nothing is attributed, that
+  note -- or a plain empty line -- is the whole legend body.
 - Stacked bars truly stop rebinning: bin width was derived
   from window_sec, the daemon measured elapsed float, so it
   jittered every poll and epoch bin boundaries shifted

@@ -536,7 +536,12 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   entries also land on parity disks present in the snapshot
   (write, source "Mover parity"), and an empty-but-active legend
   point explains the unattributed tail with read/write rates
-  (quiet empty points stay plain). Settings gains an Accumulated
+  (quiet empty points stay plain). Since 2026.12.23y disks with
+  no attributed file at the shown point get no legend section
+  at all (empty boxes pushed the graph boundaries around);
+  active-but-unattributed disks collapse into one compact
+  combined note, and an all-empty point shows just that note
+  or a plain empty line. Settings gains an Accumulated
   data row: state.json bytes (previous snapshot size, lags one
   interval), history points/span/approx bytes (marshaled ring
   length), metadata retained count, fid cache count — additive
