@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23q">
+<!ENTITY version "2026.12.23r">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23q-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23q/io.lens-2026.12.23q-x86_64-1.txz">
-<!ENTITY packageSHA256 "974607282346240e1ee43178cc96d2b65e3aa1c5f2aba580d0a254a4993f104e">
-<!ENTITY packageMD5 "a488dc2ef6a3fefce485932ab0f95b0d">
+<!ENTITY package "io.lens-2026.12.23r-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23r/io.lens-2026.12.23r-x86_64-1.txz">
+<!ENTITY packageSHA256 "2cbb3d66449f4b25afb46aa615cc6dabc7eff43bf10d53e09731bb125113d601">
+<!ENTITY packageMD5 "38e6bc608504ea3e3edf4125ac461d1f">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,12 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23q
+### 2026.12.23r
+- Section anchor links (tile/Main footer, gear) now land on
+  the section heading: scroll-margin-top on section headings
+  raised from 12px to 76px so the heading clears Dynamix's
+  sticky tab bar instead of hiding under it with only the
+  first data line visible.
 - Metadata events: renames now split into separate
   File (old name) and File (new name) columns so each can
   be sorted and copied independently (sorting by the new
