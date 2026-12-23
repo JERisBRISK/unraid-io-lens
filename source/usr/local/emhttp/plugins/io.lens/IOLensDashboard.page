@@ -16,7 +16,10 @@ Tag="io-lens-icon.png"
    tr:gt(0), persisting state in dashboard_settings.json. The live
    summary sits in the native subtitle position so the folded tile
    (header only, like USERS/TAILSCALE) still reports activity. */
-$iolVersion = trim(@file_get_contents(__DIR__ . '/version.txt') ?: '');
+/* Absolute path: Dynamix eval()s .page content, so __DIR__ is
+   the layout include dir, not this plugin's dir (version read
+   as empty/unknown that way in 2026.12.23c). */
+$iolVersion = trim(@file_get_contents('/usr/local/emhttp/plugins/io.lens/version.txt') ?: '');
 $iolAssetV = $iolVersion !== '' ? '?v=' . rawurlencode($iolVersion) : '';
 $mytiles['io.lens']['column1'] = <<<EOT
 <tbody title="I/O Lens">

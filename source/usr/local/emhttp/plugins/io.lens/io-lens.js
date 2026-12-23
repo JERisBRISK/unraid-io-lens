@@ -842,18 +842,22 @@
       'Measured — daemon counters for this window, grouped so the ' +
       'numbers can be read (and copied) without word salad.',
       'iol-diagnostics');
-    var supportFoot = el('p', 'iol-support-foot');
-    supportFoot.appendChild(document.createTextNode(
-      'I/O Lens is free and open source. If it helped you find ' +
-      'what was grinding your disks, you can '));
-    var donateA = el('a', '', 'support development via PayPal');
-    donateA.href = 'https://www.paypal.com/paypalme/jeremya';
-    donateA.target = '_blank';
-    donateA.rel = 'noopener noreferrer';
-    supportFoot.appendChild(donateA);
-    supportFoot.appendChild(document.createTextNode(
-      ' — entirely optional, nothing is gated.'));
-    root.appendChild(supportFoot);
+    var supportHolder = section('Support',
+      'I/O Lens is free and open source, entirely optional to ' +
+      'support, and nothing is gated.', 'iol-support');
+    var supportP = el('p', 'iol-support-body');
+    supportP.appendChild(document.createTextNode(
+      'If it helped you find what was grinding your disks, ' +
+      'you can chip in toward development, or toward our ' +
+      'family as we care for our daughter through FND, at '));
+    var supportA = el('a', '', 'the support page');
+    supportA.href = 'https://jerisbrisk.github.io/unraid-io-lens/support/';
+    supportA.target = '_blank';
+    supportA.rel = 'noopener noreferrer';
+    supportP.appendChild(supportA);
+    supportP.appendChild(document.createTextNode(
+      '. Bug reports and kind words count too.'));
+    supportHolder.appendChild(supportP);
 
     var readsTable = makeTable('Heaviest reads', fileColumns('read'));
     var writesTable = makeTable('Heaviest writes', fileColumns('write'));
@@ -2344,7 +2348,8 @@
     [['Full page', ''], ['Reads', '#iol-reads'],
      ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
      ['Processes', '#iol-processes'], ['SMB', '#iol-smb'],
-     ['Diagnostics', '#iol-diagnostics']
+     ['Diagnostics', '#iol-diagnostics'],
+     ['Support', '#iol-support']
     ].forEach(function (pair, i) {
       if (i) nav.appendChild(document.createTextNode(' · '));
       var a = el('a', '', pair[0]);

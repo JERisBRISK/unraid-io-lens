@@ -449,4 +449,4 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-diag-note { opacity: .8; font-size: 12px;
   margin: 10px 0 0; overflow-wrap: anywhere; }
 
-.iolens .iol-support-foot { opacity: .75; font-size: 12px; margin-top: 18px; }
+.iolens .iol-support-body { opacity: .85; font-size: 13px; margin: 4px 0 0; max-width: 72ch; }

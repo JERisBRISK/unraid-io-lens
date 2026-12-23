@@ -9,7 +9,10 @@ Tag="io-lens-icon.png"
    opt-in Main-links toggle via config.php (CSRF-checked). */
 global $var;
 $csrf = isset($var['csrf_token']) ? $var['csrf_token'] : '';
-$iolVersion = trim(@file_get_contents(__DIR__ . '/version.txt') ?: '');
+/* Absolute path: Dynamix eval()s .page content, so __DIR__ is
+   the layout include dir, not this plugin's dir (version read
+   as empty/unknown that way in 2026.12.23c). */
+$iolVersion = trim(@file_get_contents('/usr/local/emhttp/plugins/io.lens/version.txt') ?: '');
 /* Cache-buster: without it the browser keeps serving the previous
    build's io-lens.js/css after an update (banner version went
    missing that way in 2026.12.22x). */

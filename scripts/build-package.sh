@@ -96,6 +96,14 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Fix version showing as unknown (and missing banner/tile
+  version and asset cache-buster): Dynamix eval()s .page
+  content, so __DIR__ pointed at the layout include dir.
+  Pages now read version.txt by absolute plugin path.
+- Support is its own section at the bottom of the full page
+  (anchor iol-support, tile footer link), linking the
+  support page with plugin and family options, replacing
+  the PayPal-only footer line.
 - Version now also shown as the first Diagnostics row
   (Plugin group, click-to-copy), and the banner version
   lookup falls back to a document-wide banner search.
