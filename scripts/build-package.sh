@@ -96,6 +96,11 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Attribution note: spaces around the slashes (parity /
+  scrub / metadata / unattributed) and left-aligned
+  instead of justified, so narrow/phone widths no longer
+  stretch word spacing. All I/O Lens paragraphs are now
+  left-aligned against Dynamix's justified base style.
 - Deterministic ordering everywhere: non-array device chips
   (nvme0n1, zram0, ...) sort by natural device name in the
   daemon and defensively in the UI, so they never swap

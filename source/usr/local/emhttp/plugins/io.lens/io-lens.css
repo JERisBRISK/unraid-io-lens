@@ -12,6 +12,9 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .iolens * { box-sizing: border-box; }
 .iolens h3 { margin: 18px 0 4px; font-size: 15px; }
 .iolens .iol-prov { opacity: .65; font-size: 11px; margin: 0 0 6px; }
+/* Dynamix base styles justify paragraphs; our notes read
+   better left-aligned, especially narrow/phone widths. */
+.iolens p { text-align: left; }
 .iolens .iol-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
   margin: 8px 0; }
 .iolens button { cursor: pointer; }
@@ -488,7 +491,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-diag-none { opacity: .65; font-style: italic;
   font-size: 12px; }
 .iolens .iol-diag-note { opacity: .8; font-size: 12px;
-  margin: 10px 0 0; overflow-wrap: anywhere; }
+  margin: 10px 0 0; overflow-wrap: anywhere; text-align: left; }
 
 .iolens .iol-section-h { display: flex; align-items: center; gap: 8px; }
 .iolens .iol-section-icon { display: inline-flex; flex: none; }

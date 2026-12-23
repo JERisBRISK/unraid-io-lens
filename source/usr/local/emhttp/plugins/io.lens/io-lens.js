@@ -2370,7 +2370,7 @@
       diagHolder.appendChild(grid);
       diagHolder.appendChild(el('p', 'iol-diag-note',
         'Attribution: disk bytes with no file row above are ' +
-        'parity/scrub/metadata/unattributed activity \u2014 the ' +
+        'parity / scrub / metadata / unattributed activity \u2014 the ' +
         'disk strip is the ground truth.'));
     }
     function render(snap) {
