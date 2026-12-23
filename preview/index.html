@@ -33,8 +33,17 @@
     border-radius: 4px; padding: 3px 6px; color: #ccc; }
   h2.preview-h { margin-top: 34px; border-bottom: 1px solid #444; padding-bottom: 4px; }
   a { color: #ffa94d; }
-  /* Dynamix buttons are uppercase; plugin paths must opt out. */
-  button { text-transform: uppercase; letter-spacing: .08em; }
+  /* Dynamix base buttons (default-base.css): uppercase, 86px
+     min-width, margins, gradient background. Plugin buttons that
+     want another shape must override every one (2026.12.23a
+     viewer close rendered as a huge gradient bar). */
+  button { text-transform: uppercase; letter-spacing: 1.8px;
+    font-size: 1.1rem; font-weight: bold; min-width: 86px;
+    margin: 10px 12px 10px 0; padding: 8px; text-align: center;
+    white-space: nowrap; cursor: pointer; outline: none;
+    border-radius: 4px; border: 1px solid #b3541e; color: #fff;
+    background: linear-gradient(90deg, #d9480f, #e8590c); }
+  button:hover { background: linear-gradient(90deg, #e8590c, #f76707); }
 </style>
 </head>
 <body>

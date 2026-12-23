@@ -1240,6 +1240,7 @@
       'File viewer ›');
     viewerReopenBtn.type = 'button';
     viewerReopenBtn.title = 'Open the file viewer';
+    viewerReopenBtn.setAttribute('aria-label', 'Open file viewer');
     viewerReopen.appendChild(viewerReopenBtn);
     viewerReopen.style.display = 'none';
     settingsLayout.appendChild(settingsCol);

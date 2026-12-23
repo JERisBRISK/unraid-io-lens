@@ -96,6 +96,10 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- File viewer close button is a small 28x28 square with
+  subtle native styling instead of Dynamix's default wide
+  gradient button; reopen bar proportionate. Hover/focus
+  states, title and aria labels retained.
 - File viewer can be closed with the button left of its
   title and reopened from a compact bar; clicking an
   Accumulated-data file opens it. Open/closed and the last
