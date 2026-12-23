@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23c">
+<!ENTITY version "2026.12.23d">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23c-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23c/io.lens-2026.12.23c-x86_64-1.txz">
-<!ENTITY packageSHA256 "1e270825dadde64e717f8e4bedc1a32676ce70191dadec85f833120f15a8cb6d">
-<!ENTITY packageMD5 "0badba338d4a13a2d605dd4fcfaa869d">
+<!ENTITY package "io.lens-2026.12.23d-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23d/io.lens-2026.12.23d-x86_64-1.txz">
+<!ENTITY packageSHA256 "8341a179ba8a7a60fe060e7345387ec64c297a91999fabd71fb22215300fc72f">
+<!ENTITY packageMD5 "3124649325cb67d86fbcc0184b190ec4">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,15 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23c
+### 2026.12.23d
+- Fix version showing as unknown (and missing banner/tile
+  version and asset cache-buster): Dynamix eval()s .page
+  content, so __DIR__ pointed at the layout include dir.
+  Pages now read version.txt by absolute plugin path.
+- Support is its own section at the bottom of the full page
+  (anchor iol-support, tile footer link), linking the
+  support page with plugin and family options, replacing
+  the PayPal-only footer line.
 - Version now also shown as the first Diagnostics row
   (Plugin group, click-to-copy), and the banner version
   lookup falls back to a document-wide banner search.
