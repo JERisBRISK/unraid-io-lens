@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23l">
+<!ENTITY version "2026.12.23m">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23l-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23l/io.lens-2026.12.23l-x86_64-1.txz">
-<!ENTITY packageSHA256 "64abdba40d308ce136667d47d7ddb5dae6c41221009f3a76194bdd794b237674">
-<!ENTITY packageMD5 "a97e84bd14b8680b945c3b7941c12f5b">
+<!ENTITY package "io.lens-2026.12.23m-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23m/io.lens-2026.12.23m-x86_64-1.txz">
+<!ENTITY packageSHA256 "0df581441feea9d4a91820372e3dee6d8a25cc3367cbbbabc48d139c255e5894">
+<!ENTITY packageMD5 "e26f91b1595013897087e85608923556">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,12 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23l
+### 2026.12.23m
+- Accumulated data: the clear-on-reboot note and Purge
+  accumulated data button moved to the top of the section,
+  above the per-file sections, with a horizontal rule
+  below the button separating it from State. Confirm and
+  CSRF behavior unchanged.
 - Attribution note: spaces around the slashes (parity /
   scrub / metadata / unattributed) and left-aligned
   instead of justified, so narrow/phone widths no longer
