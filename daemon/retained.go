@@ -177,9 +177,10 @@ type retainedRecord struct {
 	// Truncation accounting: rows beyond retainedRowCap per
 	// direction, and distinct entries the aggregator refused at
 	// its cap (sampled_dropped). Zero in normal operation.
-	ReadsTruncated  int `json:"reads_truncated,omitempty"`
-	WritesTruncated int `json:"writes_truncated,omitempty"`
-	SampledDropped  int `json:"sampled_dropped,omitempty"`
+	ReadsTruncated  int           `json:"reads_truncated,omitempty"`
+	WritesTruncated int           `json:"writes_truncated,omitempty"`
+	SampledDropped  int           `json:"sampled_dropped,omitempty"`
+	Overflow        []OverflowAgg `json:"overflow,omitempty"`
 	// Filenames-off aggregates.
 	FileAgg []retainedFileAgg `json:"file_agg,omitempty"`
 	SMBAgg  map[string]int    `json:"smb_agg,omitempty"`
@@ -215,7 +216,8 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 		Noise: snap.Noise, Overflows: snap.Overflows,
 		ReadsTruncated:  snap.readsTruncated,
 		WritesTruncated: snap.writesTruncated,
-		SampledDropped:  snap.SampledDropped}
+		SampledDropped:  snap.SampledDropped,
+		Overflow:        snap.Overflow}
 	if filenames {
 		rec.Reads, rec.Writes = reads, writes
 		rec.Processes = snap.Processes
@@ -304,6 +306,48 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 	if snap.Mover != nil {
 		rec.Mover = &MoverState{Active: snap.Mover.Active,
 			RateMBs: snap.Mover.RateMBs, GapMBs: snap.Mover.GapMBs}
+	}
+	// Overflow filenames-off: disk/process counts only; directory
+	// paths and pids are stripped, groups merged.
+	if len(snap.Overflow) > 0 {
+		merged := make(map[string]*OverflowAgg)
+		for _, o := range snap.Overflow {
+			// Process labels can carry SMB client/user detail;
+			// filenames-off keeps only the bare process name.
+			proc := o.Process
+			if strings.HasPrefix(proc, "SMB ") || proc == "smbd (SMB client)" {
+				proc = "smbd"
+			}
+			if i := strings.Index(proc, " ("); i >= 0 {
+				proc = proc[:i]
+			}
+			o.Process = proc
+			key := o.Disk + "\x00" + o.Process
+			m := merged[key]
+			if m == nil {
+				m = &OverflowAgg{Disk: o.Disk, Process: o.Process}
+				merged[key] = m
+			}
+			m.Reads += o.Reads
+			m.Writes += o.Writes
+			m.Opens += o.Opens
+			m.Events += o.Events
+			m.Distinct += o.Distinct
+			m.DistinctLowerBound = m.DistinctLowerBound || o.DistinctLowerBound
+		}
+		rec.Overflow = rec.Overflow[:0]
+		for _, m := range merged {
+			rec.Overflow = append(rec.Overflow, *m)
+		}
+		sort.Slice(rec.Overflow, func(i, j int) bool {
+			if rec.Overflow[i].Events != rec.Overflow[j].Events {
+				return rec.Overflow[i].Events > rec.Overflow[j].Events
+			}
+			if rec.Overflow[i].Disk != rec.Overflow[j].Disk {
+				return naturalLess(rec.Overflow[i].Disk, rec.Overflow[j].Disk)
+			}
+			return rec.Overflow[i].Process < rec.Overflow[j].Process
+		})
 	}
 	return rec
 }

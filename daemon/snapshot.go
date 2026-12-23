@@ -34,6 +34,7 @@ type Snapshot struct {
 	Mover              *MoverState    `json:"mover,omitempty"`
 	Mounts             []MountStatus  `json:"mounts,omitempty"`
 	SampledDropped     int            `json:"sampled_dropped,omitempty"`
+	Overflow           []OverflowAgg  `json:"overflow,omitempty"`
 	ProcessesTruncated int            `json:"processes_truncated,omitempty"`
 	SMBTruncated       int            `json:"smb_truncated,omitempty"`
 	Noise              int            `json:"system_noise"`
@@ -169,6 +170,7 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 		Time: time.Now(), WindowSec: elapsed, Overflows: overflows,
 		DroppedPID0: agg.droppedPID0, Events: agg.eventsByMount,
 		SampledDropped: agg.droppedSampled,
+		Overflow:       agg.overflowSnapshot(),
 	}
 	if meta != nil {
 		snap.Metadata = meta.snapshotEvents()

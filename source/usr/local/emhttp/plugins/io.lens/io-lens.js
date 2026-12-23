@@ -3020,7 +3020,9 @@
             ((r.span_sec || 0) / 3600).toFixed(1) + ' hours' +
             (r.pressure ? ' · cache pressure' : '') +
             (r.paused ? ' · paused above floor' : '') +
-            (r.last_error ? ' · ' + r.last_error : '');
+            (r.last_error ? ' · ' + r.last_error : '') +
+            (snap.sampled_dropped ? ' · overflow ' +
+              snap.sampled_dropped + ' refused events aggregated' : '');
         retainedPurgeBtn.disabled = !(r.bytes > 0);
       }
       if (!dataSections) return;
@@ -4986,6 +4988,23 @@
       if (snap.smb_truncated) diagRow(fan._body,
         'SMB rows truncated', snap.smb_truncated);
       grid.appendChild(fan);
+      var overflowRows = arr(snap.overflow);
+      if (overflowRows.length) {
+        var ov = diagGroup('Aggregation overflow (20k cap)');
+        diagRow(ov._body, 'Refused events', snap.sampled_dropped || 0);
+        overflowRows.slice(0, 50).forEach(function (o) {
+          diagChip(ov._body, (o.disk || 'unknown') + ' · ' +
+            (o.process || (o.pid ? 'pid ' + o.pid : 'other')) +
+            (o.dir ? ' · ' + o.dir : '') + ' · ' + o.events +
+            ' events (\u2191' + (o.reads || 0) + ' \u2193' +
+            (o.writes || 0) + ' open ' + (o.opens || 0) + ') · ' +
+            (o.distinct_lower_bound ? 'at least ' : '') +
+            (o.distinct_refused || 0) + ' distinct refused');
+        });
+        if (overflowRows.length > 50) diagRow(ov._body,
+          'Overflow groups shown', '50 of ' + overflowRows.length);
+        grid.appendChild(ov);
+      }
       var mountGroup = diagGroup('Mounts (watched / degraded)');
       var mountRows = arr(snap.mounts);
       if (mountRows.length) {
