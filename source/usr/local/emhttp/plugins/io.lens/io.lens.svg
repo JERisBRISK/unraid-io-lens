@@ -14,10 +14,12 @@
   <path d="M50 140 H86 M50 164 H86"/>
   <path d="M48 200 V226 M69 200 V226 M90 200 V226"/>
   <path d="M32 132 H14 M32 156 H14 M32 180 H14"/>
-  <!-- half-circle platter, right, flat edge facing chip -->
+  <!-- half-circle platter, right, flat edge facing chip;
+       inner arc is just the small spindle rotor (r19, halved
+       2026-12-22) -- platter is mostly flat surface -->
   <path d="M150 98 A62 62 0 0 1 150 222 Z"/>
-  <path d="M150 122 A38 38 0 0 1 150 198"/>
-  <circle cx="150" cy="160" r="6" fill="currentColor" stroke="none"/>
+  <path d="M150 141 A19 19 0 0 1 150 179"/>
+  <circle cx="150" cy="160" r="3" fill="currentColor" stroke="none"/>
   <!-- actuator arm: base ~50% narrower than first Alt draft
        (was 104,217 -> 152,247; now 116,225 -> 140,240) -->
   <polygon points="116,225 140,240 182,148" fill="currentColor" stroke="none"/>
