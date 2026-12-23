@@ -881,10 +881,20 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   history pagination must be server-side/cursor-based so a
   24-hour audit is never loaded into the browser at once.
 
-  Default slider positions target about 50 MB guaranteed and
-  100 MB opportunistic, converted to each pool's percentage
-  and snapped/clamped to the shared slider stops and
-  50-500 MB guardrails, rather than forcing one percentage
-  on every pool size. Larger pools may imply larger arrays
-  and more clients, so percentage choices remain available
-  above the default.
+  Default slider positions are honest percentages, minimum
+  0.005% and maximum 0.01%, so larger pools get proportionally
+  more history rather than back-calculating percentages from
+  a fixed 100 MB target (Jer, 2026-12-23). Resulting MB/GB is
+  shown beside each percentage.
+  Retention estimate: track would-be retained bytes per
+  rolling 24-hour period for seven days, regardless of the
+  retained-history toggle, as tiny aggregate statistics with
+  no filenames. Once enough observed data exists, each
+  slider label also shows roughly how many days of retention
+  that size represents based on the last N observed days,
+  with N and average bytes/day visible. Estimates update as
+  the rolling average changes and must be labelled estimates,
+  not guarantees. Open: configured depth is currently capped
+  at 24 hours, so an estimate above one day either displays
+  as capped at 24 hours or depth options expand to multiple
+  days.
