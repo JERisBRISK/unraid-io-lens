@@ -790,6 +790,22 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   No obfuscation mode in the first version. Retained tables
   need pagination before this ships, especially metadata and
   SMB events, which can be noisy during client housekeeping.
+  Cache-pressure policy is the user's explicit choice (Jer,
+  2026-12-23), presented as one checkbox: "Yield history to
+  cache pressure" checked by default. Checked (nice citizen):
+  below the free-space reserve, prune oldest retained
+  segments and pause retained writes so transfers/appdata/VMs
+  get the space; the tradeoff is an overnight audit can lose
+  its earliest retained history during a cache-filling
+  transfer. Unchecked (preserve history): do not prune
+  retained segments for external cache pressure; still obey
+  the time/percentage cap and never grow past it, but the
+  retained buffer keeps its space and other cache users get
+  that much less room. If the pool fills anyway, new retained
+  writes pause/fail closed rather than deleting preserved
+  history, and the UI warns that preservation can contribute
+  to cache-full behavior. Preservation does not preallocate
+  future growth.
   Optional later niceness, not retention v1: at the low-water
   mark, offer a separate opt-in to request Mover instead of
   only eating retained history. Verified on Erebor's Unraid
