@@ -6,7 +6,10 @@
 <title>I/O Lens — UI preview (synthetic data)</title>
 <link rel="stylesheet" href="../source/usr/local/emhttp/plugins/io.lens/io-lens.css">
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; background: #1c1e21; color: #e8e8e8; }
+  /* Mirror Dynamix root sizing (default-base.css): 62.5% root,
+     1.3rem body = 13px, so rem-based plugin sizes render true. */
+  html { font-size: 62.5%; }
+  body { font-family: system-ui, sans-serif; font-size: 1.3rem; margin: 0; background: #1c1e21; color: #e8e8e8; }
   header { background: #26282c; padding: 12px 20px; border-bottom: 3px solid #e8590c; }
   header h1 { margin: 0; font-size: 18px; }
   header p { margin: 4px 0 0; opacity: .75; font-size: 13px; }

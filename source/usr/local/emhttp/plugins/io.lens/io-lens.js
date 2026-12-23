@@ -1088,21 +1088,16 @@
     var footNote = el('span', 'iol-tile-note',
       'Ranked by events/s (attributed)');
     var nav = el('span', 'iol-tile-nav');
-    /* Two rows of larger links (Jer, live tile): 16px = old 11px
-       (~8.25pt) + 4pt, with padding for real tap targets. */
-    [[['Full page', ''], ['Reads', '#iol-reads'],
-      ['Writes', '#iol-writes']],
-     [['By disk', '#iol-by-disk'], ['Processes', '#iol-processes'],
-      ['SMB', '#iol-smb']]
-    ].forEach(function (rowPairs) {
-      var row = el('span', 'iol-tile-nav-row');
-      rowPairs.forEach(function (pair, i) {
-        if (i) row.appendChild(document.createTextNode(' · '));
-        var a = el('a', '', pair[0]);
-        a.href = FULL_URL + pair[1];
-        row.appendChild(a);
-      });
-      nav.appendChild(row);
+    /* Single row at native dashboard link size (1.3rem in CSS);
+       wraps naturally if the tile is too narrow. */
+    [['Full page', ''], ['Reads', '#iol-reads'],
+     ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
+     ['Processes', '#iol-processes'], ['SMB', '#iol-smb']
+    ].forEach(function (pair, i) {
+      if (i) nav.appendChild(document.createTextNode(' · '));
+      var a = el('a', '', pair[0]);
+      a.href = FULL_URL + pair[1];
+      nav.appendChild(a);
     });
     foot.appendChild(footNote);
     foot.appendChild(nav);

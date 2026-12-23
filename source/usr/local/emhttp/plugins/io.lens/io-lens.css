@@ -137,16 +137,18 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile td.iol-tile-rate { text-align: right;
   font-variant-numeric: tabular-nums; }
 .iolens-tile .iol-tile-foot { display: flex; justify-content: space-between;
-  align-items: flex-start; gap: 8px; font-size: 11px; margin-top: 7px;
-  border-top: 1px solid var(--iol-border); padding-top: 6px; }
-.iolens-tile .iol-tile-note { opacity: .7; padding-top: 5px; }
-/* Footer nav: two rows, 16px links (old 11px + 4pt) with padding
-   tap targets; note stays small/muted at left. */
-.iolens-tile .iol-tile-nav { text-align: right; }
-.iolens-tile .iol-tile-nav-row { display: block; white-space: nowrap;
-  line-height: 1.35; }
-.iolens-tile .iol-tile-nav a { font-size: 16px; display: inline-block;
-  padding: 3px 4px; }
+  align-items: center; flex-wrap: wrap; gap: 2px 8px; font-size: 11px;
+  margin-top: 6px; border-top: 1px solid var(--iol-border);
+  padding-top: 5px; }
+.iolens-tile .iol-tile-note { opacity: .7; }
+/* Footer nav: single row at native Dynamix link size. Native body
+   text/links are 1.3rem on a 62.5% root (13px default, verified in
+   default-base.css on Erebor); rem keeps us in step with the user's
+   custom font size. Wraps gracefully on a narrow tile. */
+.iolens-tile .iol-tile-nav { text-align: right; margin-left: auto;
+  line-height: 1.3; }
+.iolens-tile .iol-tile-nav a { font-size: 1.3rem; display: inline-block;
+  padding: 1px 2px; }
 .iolens-tile .iol-tile-idle { opacity: .8; font-size: 12px; padding: 4px 0; }
 
 /* Tile chrome harmonization: header/gear/chevron are native Dynamix

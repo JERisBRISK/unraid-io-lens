@@ -359,3 +359,9 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   By disk/Processes/SMB) with padded tap targets; the
   events/s note stays small at left. Main summary shares the tile
   footer, so it matches.
+- Tile footer links back to native size (2026.12.22l, Jer): 16px
+  two-row footer chewed up too much tile height live. Native Dynamix
+  dashboard link/body text is 1.3rem on a 62.5% root = 13px default
+  (verified in default-base.css on Erebor), so footer links are now
+  1.3rem (scales with the user's custom font size), single row,
+  wrapping gracefully on a narrow tile; Main summary matches.
