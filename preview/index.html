@@ -191,10 +191,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
      attributed file (writeback note), TEST-NET client. */
   var legendHook = new URLSearchParams(location.search)
     .get('legend') === '1';
-  /* ?append=1 (2026.12.23v): append-only history scene — each
-     poll appends one deterministic point 2s after the last,
-     base times epoch-anchored, so historical bar/line geometry
-     can be compared across successive snapshots. */
+  /* ?append=1 (2026.12.23v, jitter x): append-only history
+     scene — each poll appends one deterministic point 1s
+     after the last, base times epoch-anchored, and window_sec
+     jitters like the daemon's measured elapsed float
+     (0.98–1.04), so historical bar geometry can be compared
+     across successive snapshots under real bin-width jitter. */
   var appendHook = new URLSearchParams(location.search)
     .get('append') === '1';
   var appendTick = 0;
@@ -252,18 +254,19 @@ document.getElementById('preview-fold').addEventListener('click', function () {
           var baseEnd = Math.floor(Date.now() / 300000) * 300000;
           copy.history.forEach(function (h, i) {
             h.time = new Date(baseEnd -
-              (copy.history.length - 1 - i) * 2000).toISOString();
+              (copy.history.length - 1 - i) * 1000).toISOString();
           });
           for (var ai = 0; ai < appendTick; ai++) {
             var prevH = copy.history[copy.history.length - 1];
             var nh = JSON.parse(JSON.stringify(prevH));
-            nh.time = new Date(baseEnd + (ai + 1) * 2000).toISOString();
-            nh.disks.disk1 = [40 + ai * 5, 0];
+            nh.time = new Date(baseEnd + (ai + 1) * 1000).toISOString();
+            nh.disks.disk1 = [40 + (ai % 7) * 5, 0];
             nh.disks.disk2 = [25, 10];
             copy.history.push(nh);
           }
+          copy.window_sec = 0.98 +
+            ((appendTick * 37) % 7) * 0.01;
           appendTick++;
-          copy.window_sec = 2;
         }
         if (legendHook && copy.history && copy.history.length) {
           var lastH = copy.history[copy.history.length - 1];

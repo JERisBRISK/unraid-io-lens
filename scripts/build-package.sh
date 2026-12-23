@@ -98,6 +98,16 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Stacked bars truly stop rebinning: bin width was derived
+  from window_sec, the daemon measured elapsed float, so it
+  jittered every poll and epoch bin boundaries shifted
+  despite the anchoring. Bin width now snaps to the nominal
+  collection interval (1/2/5/10s steps), a fixed absolute
+  duration; closed bins are immutable, only the current
+  partial bin changes, and the axis right edge steps by one
+  bin boundary at a time. The graph span is also held for
+  the session (window scrolls) instead of stepping up and
+  compressing every bar as a fresh daemon history grows.
 - Graph hover dots line up with the bars: stacked-bars hover
   now snaps to the nearest bin -- crosshair on the bin-slot
   centre, each dot on its own read/write bar centre at the

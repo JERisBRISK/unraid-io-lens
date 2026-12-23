@@ -2708,6 +2708,14 @@
        change height every poll. A different selection/metric
        is a different graph and gets its own ceiling. */
     var graphYCeil = {};
+    /* Session-stable graph span (2026.12.23x): chosen from the
+       history age at first render, then held while the window
+       scrolls — stepping the span up as a fresh daemon's ring
+       grows (1->2->5 min) compressed every bar at each step,
+       which also read as rebinning. Reload re-picks from the
+       then-current age; a purge/restart (age collapses) or an
+       interval change re-picks immediately. */
+    var graphSpanSec = 0, graphSpanSpacing = 0;
     /* Legend files grouped by disk (2026.12.23v, Jer): one
        heading per selected disk in selection order, each row
        carrying a dot (and R/W badge) in the exact per-disk
@@ -2911,10 +2919,26 @@
          Previously bins were pts.length/140 slices, so every
          append shifted every bin boundary and all historical
          bars changed height each poll. */
-      var spacingSec = (+snap.window_sec > 0) ? +snap.window_sec
+      /* window_sec is the daemon's measured elapsed float
+         (e.g. 1.003, 0.997), not the nominal interval — using
+         it raw made binMs jitter every poll, so epoch floor()
+         boundaries shifted and closed bars rebinned despite
+         the v/w anchoring (Jer video on w; preview used an
+         exact 2 and missed it). Snap to the nominal interval
+         step so bin width is a fixed absolute duration:
+         floor(t / binMs) bins are then truly immutable once
+         closed, only the current partial bin changes. */
+      var rawSpacing = (+snap.window_sec > 0) ? +snap.window_sec
         : (pts.length > 1
             ? Math.max(1, (pts[pts.length - 1].t - pts[0].t) /
                 1000 / (pts.length - 1)) : 2);
+      var spacingSteps = [1, 2, 5, 10];
+      var spacingSec = spacingSteps[spacingSteps.length - 1];
+      for (var ssi = 0; ssi < spacingSteps.length; ssi++) {
+        if (rawSpacing <= spacingSteps[ssi] * 1.5) {
+          spacingSec = spacingSteps[ssi]; break;
+        }
+      }
       var binMs = Math.ceil(1800 / 140) * spacingSec * 1000;
       var firstT = pts.length ? pts[0].t : Date.now();
       var lastT = pts.length ? pts[pts.length - 1].t : Date.now();
@@ -2927,9 +2951,26 @@
           spanSec = spanSteps[si]; break;
         }
       }
+      if (!graphSpanSec || graphSpanSpacing !== spacingSec ||
+          actualSpanSec < graphSpanSec / 2) {
+        graphSpanSec = spanSec;
+        graphSpanSpacing = spacingSec;
+      }
+      spanSec = graphSpanSec;
       var t1 = Math.ceil(lastT / binMs) * binMs;
       if (t1 <= lastT) t1 += binMs;
       var t0 = t1 - spanSec * 1000;
+      /* Scrolling window: points older than the held span fall
+         off the left edge instead of compressing the axis. */
+      var keepFrom = Math.floor(t0 / binMs) * binMs - binMs;
+      pts = pts.filter(function (p) {
+        return Math.floor(p.t / binMs) * binMs >= keepFrom;
+      });
+      sumR = 0; sumW = 0; peakR = 0; peakW = 0;
+      pts.forEach(function (p) {
+        sumR += p.r; sumW += p.w;
+        peakR = Math.max(peakR, p.r); peakW = Math.max(peakW, p.w);
+      });
       var spanMin = spanSec / 60;
       graphRange.textContent = pts.length < 2 ? 'collecting history…'
         : 'last ' + (spanMin >= 90

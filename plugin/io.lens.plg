@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23w">
+<!ENTITY version "2026.12.23x">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23w-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23w/io.lens-2026.12.23w-x86_64-1.txz">
-<!ENTITY packageSHA256 "e09df6cc70cedbad9f0e4b7690aa397184229f7ce0f33af218997d5c9cfd2c38">
-<!ENTITY packageMD5 "2c0707fe75d5925132ff24a23d163678">
+<!ENTITY package "io.lens-2026.12.23x-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23x/io.lens-2026.12.23x-x86_64-1.txz">
+<!ENTITY packageSHA256 "f331eb6803ea02a395c7676e6e85b01aad12e29b9cc4c52573aea3795f9a114b">
+<!ENTITY packageMD5 "4e2e3001ebf5009301e333f1044bb4ba">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -26,7 +26,17 @@ Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23w
+### 2026.12.23x
+- Stacked bars truly stop rebinning: bin width was derived
+  from window_sec, the daemon measured elapsed float, so it
+  jittered every poll and epoch bin boundaries shifted
+  despite the anchoring. Bin width now snaps to the nominal
+  collection interval (1/2/5/10s steps), a fixed absolute
+  duration; closed bins are immutable, only the current
+  partial bin changes, and the axis right edge steps by one
+  bin boundary at a time. The graph span is also held for
+  the session (window scrolls) instead of stepping up and
+  compressing every bar as a fresh daemon history grows.
 - Graph hover dots line up with the bars: stacked-bars hover
   now snaps to the nearest bin -- crosshair on the bin-slot
   centre, each dot on its own read/write bar centre at the
