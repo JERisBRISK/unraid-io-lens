@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23h">
+<!ENTITY version "2026.12.23i">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23h-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23h/io.lens-2026.12.23h-x86_64-1.txz">
-<!ENTITY packageSHA256 "9480c65dc38f984189ac29f028fa1f47c60b42040e5759a1a5b3c188747b4334">
-<!ENTITY packageMD5 "c20c2fa802e5eb7b28fcb910bc012d76">
+<!ENTITY package "io.lens-2026.12.23i-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23i/io.lens-2026.12.23i-x86_64-1.txz">
+<!ENTITY packageSHA256 "851d2353a221c7a644539cf4e3972da648a38b2808fcf40700dee70e3265106b">
+<!ENTITY packageMD5 "43b9bbe6b04c194d1dc7452ba815b12f">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,15 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23h
+### 2026.12.23i
+- Metadata events show full timestamps in two copyable
+  columns, Time (local) with timezone label and Time (UTC),
+  newest first.
+- Arrows inverted to disk-centric: read is up (data coming
+  up off the disk), write is down (data going down onto
+  it), everywhere: section icons, disk cards, tile/Main
+  counters, graph legend, Diagnostics chips, Settings
+  color labels. Colors unchanged.
 - Section icons on every full-page heading (Settings, Disks,
   Heaviest reads/writes, By disk, Metadata, Processes, SMB,
   Diagnostics, Support), monochrome line style.
