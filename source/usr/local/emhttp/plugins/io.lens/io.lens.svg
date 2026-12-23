@@ -3,26 +3,27 @@
        Monochrome currentColor so it inherits the Unraid theme like
        the native icons. Actuator arm ("byte"): thick base at the
        pivot cylinder below/outside the platter, tapering to a point
-       about halfway across the platter. -->
+       between rotor and platter edge. -->
   <!-- microscope lens: barrel, wide ring, short cone, glass ellipse -->
   <path d="M106 6 L150 6 L150 32 L106 32 Z"/>
   <rect x="90" y="32" width="76" height="16" rx="8"/>
   <path d="M110 48 L146 48 L140 74 L116 74 Z"/>
   <ellipse cx="128" cy="80" rx="16" ry="5.5"/>
-  <!-- NAND package, left, trace legs bottom and left -->
-  <rect x="32" y="112" width="74" height="88" rx="10"/>
-  <path d="M50 140 H86 M50 164 H86"/>
-  <path d="M48 200 V226 M69 200 V226 M90 200 V226"/>
-  <path d="M32 132 H14 M32 156 H14 M32 180 H14"/>
+  <!-- NAND TSOP package, wider than tall, pins along both long
+       sides, pin-1 dot; no inner lines (nixie-tube fix) -->
+  <rect x="24" y="128" width="86" height="64" rx="6"/>
+  <path d="M38 128 V110 M38 192 V210 M54 128 V110 M54 192 V210 M70 128 V110 M70 192 V210 M86 128 V110 M86 192 V210 M98 128 V110 M98 192 V210"/>
+  <circle cx="40" cy="144" r="4.5" fill="currentColor" stroke="none"/>
   <!-- half-circle platter, right, flat edge facing chip;
        inner arc is just the small spindle rotor (r19, halved
        2026-12-22) -- platter is mostly flat surface -->
   <path d="M150 98 A62 62 0 0 1 150 222 Z"/>
   <path d="M150 141 A19 19 0 0 1 150 179"/>
   <circle cx="150" cy="160" r="3" fill="currentColor" stroke="none"/>
-  <!-- actuator arm: base ~50% narrower than first Alt draft
-       (was 104,217 -> 152,247; now 116,225 -> 140,240) -->
-  <polygon points="116,225 140,240 182,148" fill="currentColor" stroke="none"/>
+  <!-- actuator arm: base ~50% narrower than first Alt draft;
+       rotated 10deg clockwise about pivot 2026-12-22 so the
+       point lands between rotor and platter edge -->
+  <polygon points="117,223 138,242 196,159" fill="currentColor" stroke="none"/>
   <circle cx="128" cy="232" r="14"/>
   <circle cx="128" cy="232" r="4.5" fill="currentColor" stroke="none"/>
 </svg>
