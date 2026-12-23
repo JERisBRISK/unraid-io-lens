@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23u">
+<!ENTITY version "2026.12.23v">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23u-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23u/io.lens-2026.12.23u-x86_64-1.txz">
-<!ENTITY packageSHA256 "198761ad8d0080c77ecb7a3464eeb66f67b8bbb7d3994f630228ec4634f23138">
-<!ENTITY packageMD5 "cb318bd28602270caa3aad427d1fa6a5">
+<!ENTITY package "io.lens-2026.12.23v-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23v/io.lens-2026.12.23v-x86_64-1.txz">
+<!ENTITY packageSHA256 "b13c5df644a1a72cb1042769ab915877a2103373ca57b9fd887958762429614b">
+<!ENTITY packageMD5 "7d55babceb446ddbb5643cde980a85c5">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -26,7 +26,26 @@ Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23u
+### 2026.12.23v
+- Stacked bars no longer reshuffle history every poll: bins
+  are epoch-anchored with a fixed width chosen from the
+  maximum history ring (13 sample intervals, about 140 bins
+  at a full ring) instead of re-slicing the current points
+  into 140 bins on every poll, which shifted every bin
+  boundary as history grew. Only the current partial bin
+  changes. The time span is quantized to nice steps and the
+  Y ceiling only steps up within a session, so lines,
+  smoothed lines, and stacked area keep their historical
+  shape too.
+- Disk graph legend grouped by disk: the file legend beside
+  the graph now has one heading per selected disk in selection
+  order, and every file row carries a dot (and R/W badge) in
+  the exact per-disk variant color its graph line uses.
+  Selected disk cards' sparklines, rates, and util bars use
+  those same variant colors, and the read/write keys above
+  the graph are grouped per disk. A selected disk with no
+  attributed file still shows its group, with the
+  writeback/parity-flush explanation when it is active.
 - Disk graph colors: multi-disk lines were gray-mixed variants
   and hard to tell apart. Each further selected disk now
   hue-rotates both theme colors by a complementary offset

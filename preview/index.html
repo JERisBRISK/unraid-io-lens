@@ -186,6 +186,18 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         localStorage.getItem('iolens.preview.graph_type') || 'lines';
     }
   } catch (e) { /* storage unavailable */ }
+  /* ?legend=1 (2026.12.23v): grouped-by-disk graph file legend
+     scene — invented files on disk1/2/3/5, disk4 active with no
+     attributed file (writeback note), TEST-NET client. */
+  var legendHook = new URLSearchParams(location.search)
+    .get('legend') === '1';
+  /* ?append=1 (2026.12.23v): append-only history scene — each
+     poll appends one deterministic point 2s after the last,
+     base times epoch-anchored, so historical bar/line geometry
+     can be compared across successive snapshots. */
+  var appendHook = new URLSearchParams(location.search)
+    .get('append') === '1';
+  var appendTick = 0;
   window.__previewPosts = [];
   /* ?swaporder=1 regression (2026.12.23k): alternate the input
      order of other_disks / metadata_mounts / processes / smb_open
@@ -235,6 +247,40 @@ document.getElementById('preview-fold').addEventListener('click', function () {
               r.last_seen = copy.time;
             });
           });
+        }
+        if (appendHook && copy.history && copy.history.length) {
+          var baseEnd = Math.floor(Date.now() / 300000) * 300000;
+          copy.history.forEach(function (h, i) {
+            h.time = new Date(baseEnd -
+              (copy.history.length - 1 - i) * 2000).toISOString();
+          });
+          for (var ai = 0; ai < appendTick; ai++) {
+            var prevH = copy.history[copy.history.length - 1];
+            var nh = JSON.parse(JSON.stringify(prevH));
+            nh.time = new Date(baseEnd + (ai + 1) * 2000).toISOString();
+            nh.disks.disk1 = [40 + ai * 5, 0];
+            nh.disks.disk2 = [25, 10];
+            copy.history.push(nh);
+          }
+          appendTick++;
+          copy.window_sec = 2;
+        }
+        if (legendHook && copy.history && copy.history.length) {
+          var lastH = copy.history[copy.history.length - 1];
+          lastH.files = {
+            disk1: [{ rel: 'sync/Documents/Quarterly Report.docx',
+              source: 'SMB 192.0.2.25 (alex)', dir: 'read', evs: 6 }],
+            disk2: [{ rel: 'media/Movies/Harbor Lights (2024)/harbor-lights.mkv',
+              source: 'SMB 192.0.2.25 (alex)', dir: 'read', evs: 166 }],
+            disk3: [{ rel: 'backups/laptop-2026-12-23.tar',
+              source: 'rsync', dir: 'write', evs: 84 }],
+            disk5: [
+              { rel: 'media/TV/Example Show/S01E01.mkv',
+                source: 'SMB 192.0.2.25 (alex)', dir: 'read', evs: 179 },
+              { rel: 'media/TV/Example Show/S01E02.mkv',
+                source: 'SMB 192.0.2.25 (alex)', dir: 'write', evs: 42 }]
+          };
+          lastH.disks.disk4 = [12.4, 9.1];
         }
         if (noRenames) {
           copy.metadata = copy.metadata.filter(function (m) {

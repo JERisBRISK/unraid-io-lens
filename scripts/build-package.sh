@@ -98,6 +98,25 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Stacked bars no longer reshuffle history every poll: bins
+  are epoch-anchored with a fixed width chosen from the
+  maximum history ring (13 sample intervals, about 140 bins
+  at a full ring) instead of re-slicing the current points
+  into 140 bins on every poll, which shifted every bin
+  boundary as history grew. Only the current partial bin
+  changes. The time span is quantized to nice steps and the
+  Y ceiling only steps up within a session, so lines,
+  smoothed lines, and stacked area keep their historical
+  shape too.
+- Disk graph legend grouped by disk: the file legend beside
+  the graph now has one heading per selected disk in selection
+  order, and every file row carries a dot (and R/W badge) in
+  the exact per-disk variant color its graph line uses.
+  Selected disk cards' sparklines, rates, and util bars use
+  those same variant colors, and the read/write keys above
+  the graph are grouped per disk. A selected disk with no
+  attributed file still shows its group, with the
+  writeback/parity-flush explanation when it is active.
 - Disk graph colors: multi-disk lines were gray-mixed variants
   and hard to tell apart. Each further selected disk now
   hue-rotates both theme colors by a complementary offset

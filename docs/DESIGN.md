@@ -695,3 +695,26 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   (read/write stacks side by side, binned to 140 groups),
   Stacked area (per-direction stacks). Persisted to flash
   config `graph_type`, whitelist-validated in config.php.
+
+- Legend grouped by disk (2026.12.23v, Jer): the graph file
+  legend has one heading per selected disk in selection order
+  (read/write dots in the heading), each file row carries a
+  dot and R/W badge in the exact per-disk variant color of its
+  graph line, and selected cards' sparklines/rates/util bars
+  use the same variants so dots match sparklines too. Top
+  read/write keys are grouped per disk in pills. Disks with no
+  attributed file keep their group with a per-disk
+  empty/writeback note (per-disk MB/s carried in history
+  points as perMB).
+
+- Stable graph geometry (2026.12.23v, Jer video): stacked-bar
+  bins were pts.length/140 slices, so each appended point
+  shifted every bin boundary and all historical bars changed
+  height per poll; Y rescale compounded it. Bins are now
+  epoch-anchored, fixed width = 13 sample intervals (1800-pt
+  ring / ~140 bins), mean per disk/dir; only the current
+  partial bin changes on append. Time span quantized to nice
+  steps, right edge quantized to the bin boundary; Y ceiling
+  monotonic per metric+selection within a session, stepping
+  up only when a peak exceeds it. Lines/smoothed/area share the
+  stable axis/ceiling.

@@ -770,7 +770,7 @@
      rendering keeps it crisp at any devicePixelRatio;
      vector-effect="non-scaling-stroke" (below) keeps the line weight
      uniform despite the horizontal stretch. */
-  function sparkline(history, diskName) {
+  function sparkline(history, diskName, readColor, writeColor) {
     var W = 140, H = 30;
     var pts = arr(history).map(function (h) {
       var d = (h.disks || {})[diskName];
@@ -786,7 +786,8 @@
     [0, 1].forEach(function (series) {
       var line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
       line.setAttribute('fill', 'none');
-      line.setAttribute('stroke', series === 0 ? colors.read : colors.write);
+      line.setAttribute('stroke', series === 0 ? (readColor || colors.read)
+        : (writeColor || colors.write));
       line.setAttribute('stroke-width', '1.5');
       line.setAttribute('vector-effect', 'non-scaling-stroke');
       line.setAttribute('points', pts.map(function (p, i) {
@@ -2682,7 +2683,9 @@
       }
       persistSelection();
       paintSelection();
-      if (lastSnap) renderDiskGraph(lastSnap);
+      /* renderDisks repaints card sparklines in the new variant
+         colors and then the graph (2026.12.23v). */
+      if (lastSnap) renderDisks(lastSnap);
     }
 
     function niceMax(v) {
@@ -2698,6 +2701,20 @@
     }
 
     var hoverPoint = null; // {t, files} while hovering, else latest
+    /* Y ceiling hysteresis (2026.12.23v, Jer video): the axis
+       ceiling only ever steps UP for a given metric+selection,
+       when a new peak exceeds it — never rescales down/up as
+       peaks enter/leave, which made historical bars/lines
+       change height every poll. A different selection/metric
+       is a different graph and gets its own ceiling. */
+    var graphYCeil = {};
+    /* Legend files grouped by disk (2026.12.23v, Jer): one
+       heading per selected disk in selection order, each row
+       carrying a dot (and R/W badge) in the exact per-disk
+       variant color its graph line / card sparkline uses, so a
+       file can be matched to its line at a glance. Disks with
+       no attributed file still get their group, with the
+       empty-but-active writeback explanation per disk. */
     function renderGraphFiles(point) {
       graphFiles.textContent = '';
       var head = el('div', 'iol-graph-files-head',
@@ -2705,45 +2722,76 @@
         (point ? fmtTime(new Date(point.t)) : '—'));
       graphFiles.appendChild(head);
       var files = point ? arr(point.files) : [];
-      if (!files.length) {
-        /* Empty-but-active (2026.12.22u, verified live): after
-           a Mover copy finishes, the dest disk keeps reading+
-           writing for ~a minute with no current file — that is
-           writeback / parity read-modify-write flush of the
-           finished copy (and metadata), not a mapping bug.
-           Say so with the rates; a quiet point stays plain. */
-        var mr = point ? (+point.mr || 0) : 0;
-        var mw = point ? (+point.mw || 0) : 0;
-        if (mr >= 0.1 || mw >= 0.1) {
-          graphFiles.appendChild(el('div',
-            'iol-graph-files-empty iol-unattributed',
-            'No attributed files at this point, but the ' +
-            (selectedDisks.length > 1 ? 'selected disks are' : 'disk is') +
-            ' active (read ' + fmtMBs(mr) + ' · write ' +
-            fmtMBs(mw) + ' MB/s) with no current file — likely ' +
-            'writeback / parity read-modify-write flush or ' +
-            'metadata from a finished copy.'));
-        } else {
-          graphFiles.appendChild(el('div', 'iol-graph-files-empty',
-            'No attributed files at this point.'));
+      selectedDisks.forEach(function (disk, di) {
+        var group = el('div', 'iol-graph-file-group');
+        group.setAttribute('data-disk', disk);
+        var ghead = el('div', 'iol-graph-disk-head');
+        [['read', colors.read], ['write', colors.write]]
+          .forEach(function (pair) {
+            var att = diskColor(pair[1], di);
+            var dot = el('span', 'iol-graph-dot');
+            dot.style.background = att.color;
+            dot.style.opacity = String(att.opacity);
+            dot.title = disk + ' ' + pair[0];
+            dot.setAttribute('data-disk', disk);
+            dot.setAttribute('data-dir', pair[0]);
+            ghead.appendChild(dot);
+          });
+        ghead.appendChild(el('span', 'iol-graph-disk-name', disk));
+        group.appendChild(ghead);
+        var mine = files.filter(function (f) {
+          return (f.disk || selectedDisks[0]) === disk; });
+        if (!mine.length) {
+          /* Empty-but-active (2026.12.22u, verified live): after
+             a Mover copy finishes, the dest disk keeps reading+
+             writing for ~a minute with no current file — that
+             is writeback / parity read-modify-write flush of
+             the finished copy (and metadata), not a mapping
+             bug. Say so with this disk's rates; a quiet disk
+             stays plain. */
+          var mb = point && point.perMB && point.perMB[disk];
+          var mr = mb ? (+mb.r || 0) : 0;
+          var mw = mb ? (+mb.w || 0) : 0;
+          if (mr >= 0.1 || mw >= 0.1) {
+            group.appendChild(el('div',
+              'iol-graph-files-empty iol-unattributed',
+              'No attributed files, but ' + disk + ' is active ' +
+              '(read ' + fmtMBs(mr) + ' · write ' + fmtMBs(mw) +
+              ' MB/s) with no current file — likely writeback / ' +
+              'parity read-modify-write flush or metadata from ' +
+              'a finished copy.'));
+          } else {
+            group.appendChild(el('div', 'iol-graph-files-empty',
+              'No attributed files at this point.'));
+          }
         }
-        return;
-      }
-      files.forEach(function (f) {
-        var row = el('div', 'iol-graph-file');
-        var badge = el('span', 'iol-badge ' +
-          (f.dir === 'write' ? 'iol-badge-w' : 'iol-badge-r'),
-          f.dir === 'write' ? 'W' : 'R');
-        var name = el('span', 'iol-graph-file-name', shortPath(f.rel));
-        name.title = f.rel;
-        var meta = el('div', 'iol-graph-file-meta',
-          (selectedDisks.length > 1 && f.disk ? f.disk + ' · ' : '') +
-          (f.source || '—') + ' · ' + (f.rate_mbs
-            ? '~' + fmtMBs(f.rate_mbs) + ' MB/s (process)'
-            : fmtAxis(f.evs || 0) + ' ev/s'));
-        row.appendChild(badge); row.appendChild(name);
-        row.appendChild(meta);
-        graphFiles.appendChild(row);
+        mine.forEach(function (f) {
+          var isWrite = f.dir === 'write';
+          var att = diskColor(isWrite ? colors.write : colors.read, di);
+          var row = el('div', 'iol-graph-file');
+          row.setAttribute('data-disk', disk);
+          row.setAttribute('data-dir', isWrite ? 'write' : 'read');
+          var dot = el('span', 'iol-graph-dot iol-graph-file-dot');
+          dot.style.background = att.color;
+          dot.style.opacity = String(att.opacity);
+          dot.title = disk + ' ' + (isWrite ? 'write' : 'read');
+          var badge = el('span', 'iol-badge ' +
+            (isWrite ? 'iol-badge-w' : 'iol-badge-r'),
+            isWrite ? 'W' : 'R');
+          badge.style.color = att.color;
+          badge.style.background = 'color-mix(in srgb, ' +
+            att.color + ' 18%, transparent)';
+          var name = el('span', 'iol-graph-file-name', shortPath(f.rel));
+          name.title = f.rel;
+          var meta = el('div', 'iol-graph-file-meta',
+            (f.source || '—') + ' · ' + (f.rate_mbs
+              ? '~' + fmtMBs(f.rate_mbs) + ' MB/s (process)'
+              : fmtAxis(f.evs || 0) + ' ev/s'));
+          row.appendChild(dot); row.appendChild(badge);
+          row.appendChild(name); row.appendChild(meta);
+          group.appendChild(row);
+        });
+        graphFiles.appendChild(group);
       });
     }
     function renderDiskGraph(snap) {
@@ -2754,7 +2802,11 @@
       graphTitle.textContent = selectionTitle();
       graphLegend.textContent = '';
       selectedDisks.forEach(function (disk, di) {
-        [['\u2191', colors.read], ['\u2193', colors.write]]
+        /* Read/write keys grouped per disk (2026.12.23v) so the
+           pair reads as one disk, matching the file legend. */
+        var keyGroup = el('span', 'iol-graph-key-group');
+        keyGroup.setAttribute('data-disk', disk);
+        [['\u2191', colors.read, 'read'], ['\u2193', colors.write, 'write']]
           .forEach(function (pair) {
             var att = diskColor(pair[1], di);
             var label = selectedDisks.length > 1
@@ -2765,8 +2817,11 @@
             var s = el('span', 'iol-graph-key', '— ' + label);
             s.style.color = att.color;
             s.style.opacity = String(att.opacity);
-            graphLegend.appendChild(s);
+            s.setAttribute('data-disk', disk);
+            s.setAttribute('data-dir', pair[2]);
+            keyGroup.appendChild(s);
           });
+        graphLegend.appendChild(keyGroup);
       });
       var hist = arr(snap.history);
       var hasIOPS = hist.some(function (h) {
@@ -2779,12 +2834,14 @@
       var pts = hist.map(function (h) {
         var src = graphMetric === 'iops' ? h.iops : h.disks;
         var pt = { t: new Date(h.time).getTime(), r: 0, w: 0,
-                   mr: 0, mw: 0, files: [], per: {} };
+                   mr: 0, mw: 0, files: [], per: {}, perMB: {} };
         selectedDisks.forEach(function (disk) {
           var d = src && src[disk];
           var md = h.disks && h.disks[disk];
           var r = d ? (d[0] || 0) : 0, w = d ? (d[1] || 0) : 0;
           pt.per[disk] = { r: r, w: w };
+          pt.perMB[disk] = { r: md ? (md[0] || 0) : 0,
+                             w: md ? (md[1] || 0) : 0 };
           pt.r += r; pt.w += w;
           pt.mr += md ? (md[0] || 0) : 0;
           pt.mw += md ? (md[1] || 0) : 0;
@@ -2823,6 +2880,9 @@
         peakR = Math.max(peakR, p.r); peakW = Math.max(peakW, p.w);
       });
       var yMax = niceMax(max);
+      var yKey = graphMetric + '|' + selectedDisks.join(',');
+      if (yMax > (graphYCeil[yKey] || 0)) graphYCeil[yKey] = yMax;
+      yMax = graphYCeil[yKey] || yMax;
       for (var gi = 0; gi <= 4; gi++) {
         var gy = T + ih * gi / 4;
         svgEl('line', { x1: L, y1: gy, x2: W - R, y2: gy,
@@ -2831,10 +2891,38 @@
                         'class': 'iol-graph-axis' },
               fmtAxis(yMax * (1 - gi / 4)));
       }
-      var t0 = pts.length ? pts[0].t : Date.now();
-      var t1 = pts.length ? pts[pts.length - 1].t : Date.now();
-      if (t1 <= t0) t1 = t0 + 1000;
-      var spanMin = (t1 - t0) / 60000;
+      /* Stable time axis (2026.12.23v, Jer video): span is
+         quantized to a nice step (1/2/5/10/15/30/60... min) and
+         the right edge is quantized up to the bar-bin boundary,
+         so appending a point does not compress/shift history
+         every poll — geometry only changes at a span/bin step.
+         Bar bins are epoch-anchored with a fixed width chosen
+         from the maximum ring (1800 points / ~140 bins = 13
+         sample intervals), never rebinned as history grows;
+         only the current partial bin changes between polls.
+         Previously bins were pts.length/140 slices, so every
+         append shifted every bin boundary and all historical
+         bars changed height each poll. */
+      var spacingSec = (+snap.window_sec > 0) ? +snap.window_sec
+        : (pts.length > 1
+            ? Math.max(1, (pts[pts.length - 1].t - pts[0].t) /
+                1000 / (pts.length - 1)) : 2);
+      var binMs = Math.ceil(1800 / 140) * spacingSec * 1000;
+      var firstT = pts.length ? pts[0].t : Date.now();
+      var lastT = pts.length ? pts[pts.length - 1].t : Date.now();
+      var spanSteps = [60, 120, 300, 600, 900, 1800, 2700, 3600,
+                       5400, 7200, 10800, 21600, 43200, 86400];
+      var actualSpanSec = Math.max(1, (lastT - firstT) / 1000);
+      var spanSec = spanSteps[spanSteps.length - 1];
+      for (var si = 0; si < spanSteps.length; si++) {
+        if (spanSteps[si] >= actualSpanSec) {
+          spanSec = spanSteps[si]; break;
+        }
+      }
+      var t1 = Math.ceil(lastT / binMs) * binMs;
+      if (t1 <= lastT) t1 += binMs;
+      var t0 = t1 - spanSec * 1000;
+      var spanMin = spanSec / 60;
       graphRange.textContent = pts.length < 2 ? 'collecting history…'
         : 'last ' + (spanMin >= 90
             ? (spanMin / 60).toFixed(1).replace(/\.0$/, '') + ' hours'
@@ -2906,16 +2994,23 @@
         return sum;
       }
       if (pts.length >= 2 && graphType === 'bars') {
-        /* Bin to at most 140 bar groups (mean per disk/dir) so
-           a full 1800-point ring stays legible and light. */
-        var bins = Math.min(140, pts.length);
-        var per = pts.length / bins;
-        var slot = iw / bins;
+        /* Epoch-anchored fixed-width bins (see stable-axis note
+           above): bin start = floor(t / binMs) * binMs, mean per
+           disk/dir over the points in that bin. Closed bins
+           never change on append; only the current partial bin
+           (and a new bin at its boundary) moves. */
+        var binMap = {}, binStarts = [];
+        pts.forEach(function (p) {
+          var bs = Math.floor(p.t / binMs) * binMs;
+          if (!binMap[bs]) { binMap[bs] = []; binStarts.push(bs); }
+          binMap[bs].push(p);
+        });
+        binStarts.sort(function (a, b) { return a - b; });
+        var slot = iw * binMs / (spanSec * 1000);
         var barW = Math.max(1, slot * 0.42);
-        for (var bi = 0; bi < bins; bi++) {
-          var from = Math.floor(bi * per);
-          var to = Math.max(from + 1, Math.floor((bi + 1) * per));
-          var slice = pts.slice(from, to);
+        binStarts.forEach(function (bs) {
+          var slice = binMap[bs];
+          var bx = L + (bs - t0) / (spanSec * 1000) * iw;
           [['r', colors.read, 0], ['w', colors.write, 1]]
             .forEach(function (s) {
               var cum = 0;
@@ -2926,20 +3021,20 @@
                 if (v > 0) {
                   var att = diskColor(s[1], di);
                   svgEl('rect', {
-                    x: (L + bi * slot + s[2] * slot / 2 +
-                        slot * 0.04).toFixed(1),
+                    x: (bx + s[2] * slot / 2 + slot * 0.04).toFixed(1),
                     y: yOf(cum + v).toFixed(1),
                     width: barW.toFixed(1),
                     height: Math.max(0.6,
                       yOf(cum) - yOf(cum + v)).toFixed(1),
                     fill: att.color, 'fill-opacity': 0.85,
                     'data-disk': disk, 'data-dir': s[0],
+                    'data-bin': bs,
                     'class': 'iol-graph-bar' });
                 }
                 cum += v;
               });
             });
-        }
+        });
       } else if (pts.length >= 2 && graphType === 'area') {
         [['r', colors.read], ['w', colors.write]].forEach(function (s) {
           selectedDisks.forEach(function (disk, di) {
@@ -3110,10 +3205,15 @@
         }
         var rates = card.querySelector('.iol-disk-rates');
         rates.textContent = '';
+        var selIdx = selectedDisks.indexOf(d.device);
         var r = el('span', 'iol-r', '▲ ' + fmtMBs(d.read_mbs));
         r.title = 'Read: data coming up off the disk';
         var w = el('span', 'iol-w', '▼ ' + fmtMBs(d.write_mbs));
         w.title = 'Write: data going down onto the disk';
+        if (selIdx >= 0) {
+          r.style.color = diskColor(colors.read, selIdx).color;
+          w.style.color = diskColor(colors.write, selIdx).color;
+        }
         rates.appendChild(r); rates.appendChild(w);
         rates.appendChild(el('span', 'iol-disk-unit', 'MB/s'));
         rates.appendChild(el('div', 'iol-disk-sub',
@@ -3123,11 +3223,16 @@
         utilBar.style.width = Math.min(100, d.util_pct || 0) + '%';
         var tot = (d.read_mbs || 0) + (d.write_mbs || 0);
         var rPct = tot > 0 ? Math.round(100 * (d.read_mbs || 0) / tot) : 50;
-        utilBar.style.background = 'linear-gradient(90deg, ' + colors.read +
-          ' ' + rPct + '%, ' + colors.write + ' ' + rPct + '%)';
+        utilBar.style.background = 'linear-gradient(90deg, ' +
+          (selIdx >= 0 ? diskColor(colors.read, selIdx).color
+                       : colors.read) + ' ' + rPct + '%, ' +
+          (selIdx >= 0 ? diskColor(colors.write, selIdx).color
+                       : colors.write) + ' ' + rPct + '%)';
         var spark = card.querySelector('.iol-spark');
         spark.textContent = '';
-        spark.appendChild(sparkline(snap.history, d.device));
+        spark.appendChild(sparkline(snap.history, d.device,
+          selIdx >= 0 ? diskColor(colors.read, selIdx).color : null,
+          selIdx >= 0 ? diskColor(colors.write, selIdx).color : null));
       });
       Object.keys(diskCards).forEach(function (k) {
         if (!seen[k]) { diskCards[k].remove(); delete diskCards[k]; }
