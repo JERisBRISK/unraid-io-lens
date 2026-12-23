@@ -96,6 +96,17 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Settings grid alignment: every row (Color preset, Preview,
+  Main tab toggles, Daemon status/collection, Accumulated
+  data, View refresh) shares one label column and one control
+  column capped at 820px, whether the file viewer is open or
+  closed. Controls fill the control column so dropdown,
+  sliders and daemon buttons line up with the Accumulated
+  data subsection right edge instead of stretching full-page.
+- File viewer reopen bar removed: the viewer exists only
+  while a file is being viewed. It opens by clicking an
+  Accumulated-data file/path and closes with the close
+  button; open/file preferences are still persisted.
 - Accumulated data: the clear-on-reboot note and Purge
   accumulated data button moved to the top of the section,
   above the per-file sections, with a horizontal rule

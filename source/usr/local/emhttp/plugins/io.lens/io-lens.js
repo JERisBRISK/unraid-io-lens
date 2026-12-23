@@ -1346,7 +1346,7 @@
     var viewerCloseBtn = el('button', 'iol-viewer-close', '‹');
     viewerCloseBtn.type = 'button';
     viewerCloseBtn.title = 'Close the file viewer (remembered; ' +
-      'clicking a file below reopens it)';
+      'clicking an Accumulated-data file reopens it)';
     viewerCloseBtn.setAttribute('aria-label', 'Close file viewer');
     viewerHead.appendChild(viewerCloseBtn);
     viewerHead.appendChild(el('span', 'iol-viewer-title',
@@ -1389,17 +1389,12 @@
     var viewerPre = el('pre', 'iol-viewer-pre', 'Loading…');
     viewerPre.setAttribute('data-iol-viewer-pre', '');
     viewer.appendChild(viewerPre);
-    var viewerReopen = el('div', 'iol-viewer-reopen');
-    var viewerReopenBtn = el('button', 'iol-viewer-reopen-btn',
-      'File viewer ›');
-    viewerReopenBtn.type = 'button';
-    viewerReopenBtn.title = 'Open the file viewer';
-    viewerReopenBtn.setAttribute('aria-label', 'Open file viewer');
-    viewerReopen.appendChild(viewerReopenBtn);
-    viewerReopen.style.display = 'none';
+    /* No reopen bar (2026.12.23n, Jer): the viewer exists only
+       while a file is being viewed. It opens by clicking an
+       Accumulated-data file/path and closes with the ‹ button;
+       open/file are still persisted. */
     settingsLayout.appendChild(settingsCol);
     settingsLayout.appendChild(viewer);
-    settingsLayout.appendChild(viewerReopen);
     settingsHolder.appendChild(settingsLayout);
 
     var viewerFile = 'state';
@@ -1498,7 +1493,6 @@
     }
     function paintViewerOpen() {
       viewer.style.display = viewerOpen ? '' : 'none';
-      viewerReopen.style.display = viewerOpen ? 'none' : '';
       settingsLayout.classList.toggle('iol-viewer-closed',
         !viewerOpen);
     }
@@ -1515,9 +1509,6 @@
     }
     viewerCloseBtn.addEventListener('click', function () {
       setViewerOpen(false, true);
-    });
-    viewerReopenBtn.addEventListener('click', function () {
-      setViewerOpen(true, true);
     });
     function openFileViewer(which, scroll) {
       var prevFile = viewerFile;

@@ -599,9 +599,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Viewer open/closed and last file are likewise remembered
   (2026.12.23, Jer): `viewer_open` (yes/no, default yes)
   and `viewer_file` (state/config/log/pidfile enum, default
-  state); a ‹ button left of the title closes it to a compact
-  reopen bar (settings expand), clicking an Accumulated-data
-  file or a tab opens/switches and saves.
+  state); a ‹ button left of the title closes it entirely
+  (no reopen bar, 2026.12.23n: the viewer exists only while a
+  file is being viewed), clicking an Accumulated-data file
+  opens it and a tab switches; both save.
   (View refresh rate and disk-graph metric remain
   localStorage-only for now.) Clicking an Accumulated-data
   file section or its path opens that tab (⧉ beside the
