@@ -5,14 +5,34 @@ on your Unraid array, pools, and cache: which files are being touched, on
 which disk, at what rate, and what is touching them (process, SMB client,
 or Mover).
 
-![I/O Lens full page (synthetic sample data)](docs/screenshots/full-page.png)
+![I/O Lens disk cards and graph during synthetic activity](docs/screenshots/disks-graph.png)
 
-*Screenshot uses synthetic sample data, not a real server.*
+*Action shots use synthetic sample data — invented filenames, a
+TEST-NET client address, and media/sync/backups shares — not a real
+server.*
 
 > Status: first public release published
 > ([v2026.12.23b](https://github.com/JERisBRISK/unraid-io-lens/releases/tag/v2026.12.23b));
 > not yet listed in Community Applications. Manual install below works
 > today.
+
+## Action shots
+
+The dashboard tile during a busy window — per-disk share of current
+I/O, with the top attributed files underneath:
+
+![I/O Lens dashboard tile during synthetic activity](docs/screenshots/dashboard-tile.png)
+
+Activity grouped by disk, with the SMB client touching each file:
+
+![I/O Lens by-disk attribution with synthetic data](docs/screenshots/by-disk.png)
+
+SMB open files from `smbstatus`, the reliable client attribution when
+async writes produce no accessor event:
+
+![I/O Lens SMB open files with synthetic data](docs/screenshots/smb-open-files.png)
+
+*All screenshots use synthetic sample data, not a real server.*
 
 ## Features
 

@@ -16,8 +16,11 @@
   <Category>Tools:System Tools:Utilities</Category>
   <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/source/usr/local/emhttp/plugins/io.lens/io-lens-icon.png</Icon>
   <!-- Screenshots (synthetic sample data). CA prefers approved image
-       hosts; raw.githubusercontent.com is the preferred host.
+       hosts; raw.githubusercontent.com is the preferred host. -->
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/disks-graph.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/dashboard-tile.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/by-disk.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/smb-open-files.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/full-page.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/diagnostics.png</Screenshot>
-  -->
 </Plugin>

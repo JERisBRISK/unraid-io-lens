@@ -8,3 +8,11 @@ Serve the repo root and open the preview:
 Loads the exact shipped `io-lens.css`/`io-lens.js` and feeds them
 `sample-state.json` (invented filenames, TEST-NET 192.0.2.x clients)
 with a fresh timestamp + jitter. Never put real snapshot data here.
+
+README action shots use the richer synthetic scene:
+
+    preview/index.html?action=1&disk=disk2
+
+That loads `action-state.json` (invented titles, TEST-NET client,
+user `alex`, media/sync/backups shares) with an 8-minute history
+window and a Disk2 read spike peaking around 156 MB/s.

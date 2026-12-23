@@ -150,11 +150,27 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     previewCfg.color_read = '#582bd4';
     previewCfg.color_write = '#fbd789';
   }
+  /* ?action=1: README action shots. Richer synthetic scene
+     (action-state.json: invented titles, TEST-NET client, user
+     alex, media/sync/backups shares), purple/teal colors, viewer
+     closed, and an 8-minute history window so the Disk2 spike
+     reads like a live graph instead of an hour-long ring. */
+  var actionShots = new URLSearchParams(location.search)
+    .get('action') === '1';
+  if (actionShots) {
+    previewCfg.color_preset = 'purpleteal';
+    previewCfg.color_read = '#2dd4bf';
+    previewCfg.color_write = '#a78bfa';
+    previewCfg.viewer_open = 'no';
+    previewCfg.table_sorts = '';
+  }
   /* table_sorts persists across preview reloads via
      localStorage, simulating flash config. */
   try {
-    previewCfg.table_sorts =
-      localStorage.getItem('iolens.preview.table_sorts') || '';
+    if (!actionShots) {
+      previewCfg.table_sorts =
+        localStorage.getItem('iolens.preview.table_sorts') || '';
+    }
   } catch (e) { /* storage unavailable */ }
   window.__previewPosts = [];
   /* ?swaporder=1 regression (2026.12.23k): alternate the input
@@ -180,7 +196,9 @@ document.getElementById('preview-fold').addEventListener('click', function () {
             headers: { 'Content-Type': 'application/json' } }));
       }
       var load = sample ? Promise.resolve(sample)
-        : realFetch('sample-state.json').then(function (r) { return r.json(); })
+        : realFetch(actionShots ? 'action-state.json'
+                                : 'sample-state.json')
+            .then(function (r) { return r.json(); })
             .then(function (j) { sample = j; return j; });
       return load.then(function (j) {
         var copy = JSON.parse(JSON.stringify(j));
@@ -188,11 +206,20 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         copy.window_sec = previewWindow;
         // Stretch the 90 synthetic history points across the last
         // 60 minutes (the real ring at 2s) so graph axes read true.
+        // Action shots use 8 minutes, like a freshly started daemon.
         if (copy.history && copy.history.length > 1) {
-          var end = Date.now(), span = 60 * 60 * 1000;
+          var end = Date.now(),
+              span = (actionShots ? 8 : 60) * 60 * 1000;
           copy.history.forEach(function (h, i) {
             h.time = new Date(end - span +
               span * i / (copy.history.length - 1)).toISOString();
+          });
+        }
+        if (actionShots) {
+          ['reads', 'writes'].forEach(function (k) {
+            (copy[k] || []).forEach(function (r) {
+              r.last_seen = copy.time;
+            });
           });
         }
         if (noRenames) {
@@ -215,10 +242,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
               if (Array.isArray(copy[k])) copy[k].reverse();
             });
         }
-        copy.disks.forEach(function (d) {
-          d.read_mbs = +(d.read_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
-          d.write_mbs = +(d.write_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
-        });
+        if (!actionShots) {
+          copy.disks.forEach(function (d) {
+            d.read_mbs = +(d.read_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
+            d.write_mbs = +(d.write_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
+          });
+        }
         return new Response(JSON.stringify(copy),
           { status: 200, headers: { 'Content-Type': 'application/json' } });
       });
@@ -334,7 +363,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     return realFetch(url, opts);
   };
 })();
-window.IOLENS_CONFIG = { version: '2026.12.23f', stateUrl: 'state.php', configUrl: 'config.php',
+window.IOLENS_CONFIG = { version: '2026.12.23s', stateUrl: 'state.php', configUrl: 'config.php',
                          fullPageUrl: '#full-page' };
 </script>
 <script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>
