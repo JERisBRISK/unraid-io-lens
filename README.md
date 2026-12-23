@@ -191,9 +191,15 @@ report — pause first, then click to copy.
 ## Support development
 
 I/O Lens is free and open source, with nothing gated. If it helped
-you find what was grinding your disks, you can
-[support development via PayPal](https://www.paypal.com/paypalme/jeremya)
-— entirely optional.
+you find what was grinding your disks and you'd like to give back,
+the [support page](https://jerisbrisk.github.io/unraid-io-lens/support/)
+has the options — entirely optional:
+
+- [Support development via PayPal](https://www.paypal.com/paypalme/jeremya)
+- [Support our family via GoFundMe](https://www.gofundme.com/f/help-elly-fight-sudden-dystonia-and-fnd)
+  — our daughter Elly was suddenly struck by Functional Neurological
+  Disorder (FND) this fall; the fundraiser helps with medical and
+  therapy costs and household stability while we care for her.
 
 ## License
 

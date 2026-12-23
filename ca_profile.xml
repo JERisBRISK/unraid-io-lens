@@ -9,8 +9,8 @@
     no telemetry.
   </Profile>
   <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/source/usr/local/emhttp/plugins/io.lens/io-lens-icon.png</Icon>
-  <DonateLink>https://www.paypal.com/paypalme/jeremya</DonateLink>
-  <DonateText>Support I/O Lens development</DonateText>
+  <DonateLink>https://jerisbrisk.github.io/unraid-io-lens/support/</DonateLink>
+  <DonateText>Support I/O Lens or our family</DonateText>
   <WebPage>https://github.com/JERisBRISK/unraid-io-lens</WebPage>
   <!-- TODO before CA submission: Forum support thread URL, e.g.
        <Forum>https://forums.unraid.net/topic/XXXXX-io-lens/</Forum>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support I/O Lens</title>
+<meta name="description" content="I/O Lens is free and ungated. If you'd like to support its development, or our family, here's how.">
+<style>
+  :root{
+    --bg:#191919; --panel:#262626; --panel2:#2e2e2e; --border:#3d3d3d;
+    --text:#e8e8e8; --muted:#a8a8a8; --accent:#f15a29; --accent2:#e22828;
+    --teal:#2dd4bf; --purple:#a78bfa; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:radial-gradient(1100px 500px at 50% -120px,#333 0,var(--bg) 60%);
+    color:var(--text); font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    min-height:100vh; display:flex; flex-direction:column; align-items:center;
+    padding:56px 20px 40px;
+  }
+  header{text-align:center; max-width:640px}
+  .mark{width:92px;height:92px;color:#f2f2f2;margin:0 auto 10px}
+  h1{font-size:2.1rem;margin:.1em 0 .15em;letter-spacing:.01em}
+  .tagline{color:var(--muted);margin:0 0 6px}
+  .rule{width:72px;height:3px;border-radius:2px;margin:22px auto 34px;
+    background:linear-gradient(90deg,var(--accent2),var(--accent))}
+  main{display:grid;grid-template-columns:1fr 1fr;gap:22px;width:100%;max-width:920px}
+  @media (max-width:720px){main{grid-template-columns:1fr}}
+  .card{
+    background:linear-gradient(180deg,var(--panel2),var(--panel));
+    border:1px solid var(--border);border-radius:var(--radius);
+    padding:28px 28px 30px;display:flex;flex-direction:column;
+  }
+  .card h2{font-size:1.3rem;margin:0 0 .45em}
+  .card p{color:#cfcfcf;margin:0 0 1em}
+  .card .spacer{flex:1}
+  .kicker{font-size:.78rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin-bottom:10px}
+  .kicker.plugin{color:var(--teal)} .kicker.family{color:var(--purple)}
+  a.btn{
+    display:inline-block;text-align:center;text-decoration:none;font-weight:700;
+    color:#fff;padding:13px 22px;border-radius:9px;font-size:1.02rem;
+    transition:filter .15s ease, transform .15s ease;
+  }
+  a.btn:hover{filter:brightness(1.12)} a.btn:active{transform:translateY(1px)}
+  a.btn.paypal{background:linear-gradient(90deg,#0070ba,#003087)}
+  a.btn.gofundme{background:linear-gradient(90deg,#00b964,#02a95c)}
+  .fineprint{color:var(--muted);font-size:.88rem;margin-top:14px;text-align:center}
+  footer{margin-top:38px;color:var(--muted);font-size:.92rem;text-align:center}
+  footer a{color:#d8d8d8}
+</style>
+</head>
+<body>
+<header>
+  <svg class="mark" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="I/O Lens icon">
+    <path d="M106 6 L150 6 L150 32 L106 32 Z"/>
+    <rect x="90" y="32" width="76" height="16" rx="8"/>
+    <path d="M110 48 L146 48 L140 74 L116 74 Z"/>
+    <ellipse cx="128" cy="80" rx="16" ry="5.5"/>
+    <rect x="24" y="128" width="86" height="64" rx="6"/>
+    <path d="M38 128 V110 M38 192 V210 M54 128 V110 M54 192 V210 M70 128 V110 M70 192 V210 M86 128 V110 M86 192 V210 M98 128 V110 M98 192 V210"/>
+    <circle cx="40" cy="144" r="4.5" fill="currentColor" stroke="none"/>
+    <path d="M150 98 A62 62 0 0 1 150 222 Z"/>
+    <path d="M150 141 A19 19 0 0 1 150 179"/>
+    <circle cx="150" cy="160" r="3" fill="currentColor" stroke="none"/>
+    <polygon points="117,223 138,242 196,159" fill="currentColor" stroke="none"/>
+    <circle cx="128" cy="232" r="14"/>
+    <circle cx="128" cy="232" r="4.5" fill="currentColor" stroke="none"/>
+  </svg>
+  <h1>Support I/O Lens</h1>
+  <p class="tagline">Why are my disks active? Now you can see. I/O Lens is free, open source, and every feature is available to everyone.</p>
+</header>
+<div class="rule"></div>
+<main>
+  <section class="card">
+    <div class="kicker plugin">The plugin</div>
+    <h2>Support the plugin</h2>
+    <p>I/O Lens is built and maintained in spare hours. Nothing is gated, nothing nags, and it will stay that way. If it saved you a mystery-drive-grinding headache and you'd like to chip in toward development, a PayPal tip is warmly appreciated.</p>
+    <div class="spacer"></div>
+    <a class="btn paypal" href="https://www.paypal.com/paypalme/jeremya">Tip via PayPal</a>
+    <div class="fineprint">Entirely optional. Bug reports and kind words count too.</div>
+  </section>
+  <section class="card">
+    <div class="kicker family">Our family</div>
+    <h2>Support our family</h2>
+    <p>Our daughter Elly was suddenly struck by Functional Neurological Disorder (FND) this fall. It has meant long hospital stays, round-the-clock care at home, and ongoing therapies as she works toward recovery. I'm between jobs while we care for her, and a family fundraiser helps with medical and therapy costs and gives us breathing room to keep the household steady. If you're able to give, or just to share it, thank you.</p>
+    <div class="spacer"></div>
+    <a class="btn gofundme" href="https://www.gofundme.com/f/help-elly-fight-sudden-dystonia-and-fnd">Elly's GoFundMe</a>
+    <div class="fineprint">Elly's fundraiser on GoFundMe</div>
+  </section>
+</main>
+<footer>
+  <a href="https://github.com/JERisBRISK/unraid-io-lens">I/O Lens on GitHub</a>
+  &nbsp;·&nbsp; MIT licensed &nbsp;·&nbsp; No tracking on this page
+</footer>
+</body>
+</html>
