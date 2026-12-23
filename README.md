@@ -16,10 +16,14 @@ on which disk, at what rate, and where the requests are coming from
   60-minute sparklines, ranked Heaviest Reads / Heaviest Writes tables,
   activity grouped by disk, and recent events including
   first-touch-after-idle ("what woke disk3 at 02:14?").
-- **Main tab links** beside the READS/WRITES values, jumping to the
+- **Main tab summary** (optional, Settings toggle) plus opt-in
+  **Main tab links** beside the READS/WRITES values, jumping to the
   full page filtered to that disk.
-- **Freeze and click-to-copy** everywhere: freeze the live view, then
-  copy a cell, a row, or a whole table for sharing.
+- **Pause and click-to-copy** everywhere: pause the live views
+  (one View refresh rate governs tile, Main summary, and full page),
+  then copy a cell, a row, or a whole table for sharing. Daemon
+  collection interval (1/2/5/10s) is a separate Settings slider,
+  applied via an explicit daemon restart.
 
 ## How it works
 
@@ -32,7 +36,8 @@ show its confidence than fake precision.
 
 History is kept in RAM only. The daemon never stats, lists, or reads
 array files, so sleeping disks stay asleep. No telemetry, no network
-calls, no process-killing buttons.
+calls. The only process it can restart is its own daemon, from
+Settings, CSRF-gated, to apply a collection-interval change.
 
 ## Requirements
 

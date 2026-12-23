@@ -23,6 +23,25 @@
   var FULL_URL = CFG.fullPageUrl || '/Settings/IOLens';
   var POLL_MS = CFG.pollMs || 2000;
 
+  /* Shared view refresh rate (seconds; 0 = paused). One localStorage
+     key governs ALL I/O Lens views — full page, dashboard tile, Main
+     tab summary — since they share an origin. This is view polling
+     only: the daemon's collection interval (config `interval`,
+     default 2s) is separate and unchanged by the slider. Views read
+     the stored value each poll cycle (tile/Main also watch it once a
+     second so pausing/resuming on the full page reaches an already
+     open dashboard, including resuming from paused). */
+  var REFRESH_STEPS = [0, 1, 2, 5, 10, 30];
+  function storedRefresh(key, fallback) {
+    try {
+      var v = parseInt(localStorage.getItem(key), 10);
+      return REFRESH_STEPS.indexOf(v) >= 0 ? v : fallback;
+    } catch (e) { return fallback; }
+  }
+  function storedRefreshSec() {
+    return storedRefresh('iolens.refreshSec', 2);
+  }
+
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -431,16 +450,10 @@
     var expanded = {};
     if (wantDisk) expanded[wantDisk] = true;
 
-    /* Refresh rate for this view only (daemon collection is separate).
-       Steps in seconds; 0 = paused. Persisted per browser. */
-    var REFRESH_STEPS = [0, 1, 2, 5, 10, 30];
-    function storedRefresh(key, fallback) {
-      try {
-        var v = parseInt(localStorage.getItem(key), 10);
-        return REFRESH_STEPS.indexOf(v) >= 0 ? v : fallback;
-      } catch (e) { return fallback; }
-    }
-    var refreshSec = storedRefresh('iolens.refreshSec', 2);
+    /* Refresh rate shared by all I/O Lens views (full page, tile,
+       Main tab summary) via localStorage; daemon collection interval
+       is separate. Steps in seconds; 0 = paused. */
+    var refreshSec = storedRefreshSec();
     var lastNonZeroSec = storedRefresh('iolens.refreshSecPrev', 2) || 2;
     if (refreshSec > 0) lastNonZeroSec = refreshSec;
     var pausedAt = refreshSec === 0 ? new Date() : null;
@@ -451,19 +464,21 @@
     var pauseBtn = el('button', 'iol-pause-btn');
     pauseBtn.type = 'button';
     var refreshLabel = el('label', 'iol-refresh');
-    refreshLabel.appendChild(document.createTextNode('Refresh: '));
+    refreshLabel.appendChild(document.createTextNode('View refresh: '));
     var refreshSlider = document.createElement('input');
     refreshSlider.type = 'range';
     refreshSlider.min = '0';
     refreshSlider.max = String(REFRESH_STEPS.length - 1);
     refreshSlider.step = '1';
     refreshSlider.setAttribute('aria-label',
-      'View refresh interval in seconds; 0 pauses updates');
+      'Refresh interval for all I/O Lens views in seconds; ' +
+      '0 pauses updates');
     var refreshValue = el('span', 'iol-refresh-value');
     refreshLabel.appendChild(refreshSlider);
     refreshLabel.appendChild(refreshValue);
-    refreshLabel.title = 'How often this view refreshes from the ' +
-      'daemon snapshot. 0 = paused. View only — the daemon keeps ' +
+    refreshLabel.title = 'How often I/O Lens views refresh from the ' +
+      'daemon snapshot — this page, the dashboard tile, and the Main ' +
+      'tab summary. 0 = paused. View refresh only — the daemon keeps ' +
       'collecting at its own interval either way.';
     var status = el('span', 'iol-status', 'Waiting for first snapshot…');
     var mainLinksLabel = el('label');
@@ -535,9 +550,9 @@
       pauseBtn.title = paused
         ? 'Resume view updates (refresh every ' + lastNonZeroSec +
           's) and jump to the latest snapshot.'
-        : 'Pause view updates so rows stay put to read and copy. ' +
-          'The daemon keeps collecting; Resume jumps to the latest ' +
-          'snapshot. Sets Refresh to 0.';
+        : 'Pause view updates on all I/O Lens views so rows stay ' +
+          'put to read and copy. The daemon keeps collecting; Resume ' +
+          'jumps to the latest snapshot. Sets View refresh to 0.';
       refreshSlider.value = String(REFRESH_STEPS.indexOf(refreshSec));
       refreshValue.textContent = paused ? 'paused (0s)'
         : refreshSec + 's';
@@ -571,18 +586,27 @@
       if (!isPaused() || !pausedAt) return;
       var behind = Math.round((Date.now() - pausedAt.getTime()) / 1000);
       banner.textContent = '⏸ Paused at ' + fmtTime(pausedAt) + ' — ' +
-        behind + 's behind. Collection continues; only this view is ' +
-        'paused. Copy actions copy exactly what is shown.';
+        behind + 's behind. Collection continues; I/O Lens views ' +
+        '(this page, dashboard tile, Main tab summary) are paused. ' +
+        'Copy actions copy exactly what is shown.';
     }
     setInterval(updateBanner, 1000);
     syncPauseUI();
+    // Another tab/view changed the shared refresh rate: follow it.
+    window.addEventListener('storage', function (e) {
+      if (e.key !== 'iolens.refreshSec') return;
+      var sec = storedRefreshSec();
+      if (sec !== refreshSec) setRefresh(sec);
+    });
 
     /* ---- settings: Main-links toggle + read/write colors ---- */
     var settingsHolder = section('Settings',
       'Read/write colors apply to LEDs, disk fills, badges, sparklines ' +
-      'and util bars everywhere (tile, this page, Main tab). Pick a ' +
-      'preset or set your own with the color pickers / hex fields; ' +
-      'changes preview live and save immediately.', 'iol-settings');
+      'and util bars everywhere (tile, this page, Main tab); changes ' +
+      'preview live and save immediately. View refresh (toolbar) ' +
+      'repaints all I/O Lens views; daemon collection interval is ' +
+      'the measurement window and needs a daemon restart to apply.',
+      'iol-settings');
     var setForm = el('div', 'iol-settings');
     var presetLabel = el('label', '', 'Color preset ');
     var presetSel = document.createElement('select');
@@ -616,7 +640,157 @@
     swatch.appendChild(el('span', 'iol-dot iol-dot-w iol-on'));
     swatch.appendChild(el('span', 'iol-badge iol-badge-w', 'W'));
     setForm.appendChild(swatch);
+    var mainSummaryLabel = el('label');
+    var mainSummaryBox = document.createElement('input');
+    mainSummaryBox.type = 'checkbox'; mainSummaryBox.disabled = true;
+    mainSummaryLabel.appendChild(mainSummaryBox);
+    mainSummaryLabel.appendChild(document.createTextNode(
+      ' Show I/O Lens summary on Main tab'));
+    mainSummaryLabel.title = 'Show the compact I/O Lens summary ' +
+      'section at the bottom of the Main tab. Turn off to remove it ' +
+      'from that page entirely (dashboard tile and this page are ' +
+      'unaffected). Reload the Main tab to apply.';
+    setForm.appendChild(mainSummaryLabel);
+    /* Daemon collection interval: the daemon's measurement window,
+       NOT view repaint. Persisted in config `interval`; the running
+       daemon only picks it up on restart, so a mismatch between the
+       configured value and the snapshot window shows a restart
+       notice with a restart button. */
+    var COLLECT_STEPS = [1, 2, 5, 10];
+    var collectLabel = el('label', 'iol-refresh');
+    collectLabel.appendChild(document.createTextNode(
+      'Daemon collection interval: '));
+    var collectSlider = document.createElement('input');
+    collectSlider.type = 'range';
+    collectSlider.min = '0';
+    collectSlider.max = String(COLLECT_STEPS.length - 1);
+    collectSlider.step = '1';
+    collectSlider.disabled = true;
+    collectSlider.setAttribute('aria-label',
+      'Daemon collection interval in seconds; restart required ' +
+      'to apply');
+    var collectValue = el('span', 'iol-refresh-value', '2s');
+    collectLabel.appendChild(collectSlider);
+    collectLabel.appendChild(collectValue);
+    collectLabel.title = 'How often the daemon collects a snapshot ' +
+      '(its measurement window). Separate from View refresh, which ' +
+      'only repaints. Changing this saves the setting but does not ' +
+      'restart the daemon; a restart notice appears until the ' +
+      'running daemon matches.';
+    setForm.appendChild(collectLabel);
     settingsHolder.appendChild(setForm);
+    var restartNotice = el('div', 'iol-restart-notice');
+    restartNotice.style.display = 'none';
+    var restartText = el('span');
+    var restartBtn = el('button', 'iol-restart-btn',
+      'Restart daemon now');
+    restartBtn.type = 'button';
+    restartBtn.title = 'Restart the I/O Lens daemon so it picks up ' +
+      'the configured collection interval. Collection pauses for ' +
+      'a few seconds; nothing else is affected.';
+    restartNotice.appendChild(restartText);
+    restartNotice.appendChild(document.createTextNode(' '));
+    restartNotice.appendChild(restartBtn);
+    settingsHolder.appendChild(restartNotice);
+    var configuredInterval = null; // from config, once loaded
+    var runningWindow = null;      // window_sec of latest snapshot
+    var restarting = false;
+    function nearestCollectStep(v) {
+      var best = COLLECT_STEPS[0];
+      COLLECT_STEPS.forEach(function (step) {
+        if (Math.abs(step - v) < Math.abs(best - v)) best = step;
+      });
+      return best;
+    }
+    function updateRestartNotice() {
+      if (restarting) {
+        restartNotice.style.display = '';
+        restartText.textContent = 'Restarting daemon… waiting for ' +
+          'a snapshot at the new collection interval.';
+        return;
+      }
+      if (configuredInterval === null || runningWindow === null ||
+          nearestCollectStep(runningWindow) === configuredInterval) {
+        restartNotice.style.display = 'none';
+        return;
+      }
+      restartNotice.style.display = '';
+      restartText.textContent = 'Daemon restart required to apply ' +
+        configuredInterval + 's collection interval (currently ' +
+        'running ' + Math.round(runningWindow) + 's).';
+    }
+    function syncCollectUI() {
+      if (configuredInterval === null) return;
+      collectSlider.value = String(
+        COLLECT_STEPS.indexOf(configuredInterval));
+      collectValue.textContent = configuredInterval + 's';
+    }
+    collectSlider.addEventListener('input', function () {
+      collectValue.textContent =
+        COLLECT_STEPS[+collectSlider.value] + 's';
+    });
+    collectSlider.addEventListener('change', function () {
+      var sec = COLLECT_STEPS[+collectSlider.value];
+      if (sec === configuredInterval) { syncCollectUI(); return; }
+      collectSlider.disabled = true;
+      saveConfig(root, { interval: String(sec) }, function (ok, err) {
+        collectSlider.disabled = false;
+        if (ok) {
+          configuredInterval = sec;
+          toast(root, 'Collection interval saved');
+        } else {
+          toast(root, 'Save failed: ' + err, 4000);
+        }
+        syncCollectUI();
+        updateRestartNotice();
+      });
+    });
+    restartBtn.addEventListener('click', function () {
+      restartBtn.disabled = true;
+      restarting = true;
+      updateRestartNotice();
+      saveConfig(root, { action: 'restart_daemon' },
+        function (ok, err) {
+          if (!ok) {
+            restarting = false;
+            restartBtn.disabled = false;
+            updateRestartNotice();
+            toast(root, 'Restart failed: ' + err, 4000);
+            return;
+          }
+          toast(root, 'Daemon restarting…');
+          /* Poll state directly (even if views are paused) until
+             the snapshot window matches the configured interval. */
+          var tries = 0;
+          (function check() {
+            fetch(STATE_URL, { cache: 'no-store' })
+              .then(function (r) { return r.json(); })
+              .then(function (snap) {
+                if (snap && snap.window_sec) {
+                  runningWindow = +snap.window_sec;
+                }
+              })
+              .catch(function () { /* daemon mid-restart */ })
+              .then(function () {
+                if (runningWindow !== null &&
+                    nearestCollectStep(runningWindow) ===
+                      configuredInterval) {
+                  restarting = false;
+                  restartBtn.disabled = false;
+                  updateRestartNotice();
+                  toast(root, 'Daemon restarted');
+                  return;
+                }
+                if (++tries < 20) { setTimeout(check, 1000); return; }
+                restarting = false;
+                restartBtn.disabled = false;
+                updateRestartNotice();
+                toast(root, 'Restart sent; new snapshot not seen yet',
+                  4000);
+              });
+          })();
+        });
+    });
     // Settings section belongs near the top, right under the toolbar.
     // section() appended [h3, prov, holder] at the end; move all three
     // before the Disks heading (diskHolder's h3 is two siblings back).
@@ -673,6 +847,13 @@
       if (cfg) {
         mainLinksBox.checked = cfg.main_links === 'yes';
         mainLinksBox.disabled = false;
+        mainSummaryBox.checked = cfg.main_summary !== 'no';
+        mainSummaryBox.disabled = false;
+        configuredInterval = nearestCollectStep(
+          parseInt(cfg.interval, 10) || 2);
+        collectSlider.disabled = false;
+        syncCollectUI();
+        updateRestartNotice();
         presetSel.disabled = false;
         [readField, writeField].forEach(function (f) {
           f.picker.disabled = false; f.hex.disabled = false;
@@ -689,6 +870,17 @@
           mainLinksBox.disabled = false;
           if (ok) toast(root, 'Saved — reload the Main tab to apply');
           else { mainLinksBox.checked = !mainLinksBox.checked;
+                 toast(root, 'Save failed: ' + err, 4000); }
+        });
+    });
+    mainSummaryBox.addEventListener('change', function () {
+      mainSummaryBox.disabled = true;
+      saveConfig(root,
+        { main_summary: mainSummaryBox.checked ? 'yes' : 'no' },
+        function (ok, err) {
+          mainSummaryBox.disabled = false;
+          if (ok) toast(root, 'Saved — reload the Main tab to apply');
+          else { mainSummaryBox.checked = !mainSummaryBox.checked;
                  toast(root, 'Save failed: ' + err, 4000); }
         });
     });
@@ -804,6 +996,10 @@
     var hashScrolled = false;
     function render(snap) {
       lastSnap = snap;
+      if (snap.window_sec) {
+        runningWindow = +snap.window_sec;
+        updateRestartNotice();
+      }
       if (!hashScrolled) {
         hashScrolled = true;
         // Section anchor from the dashboard tile links. A ?disk=
@@ -903,6 +1099,36 @@
     root.appendChild(foot);
     root.appendChild(idleLine);
     loadConfig(root, null);
+    /* Shared view refresh (localStorage, set on the full page):
+       governs this tile / Main summary too. Watch it once a second
+       so pause/resume/rate changes reach an already-open dashboard;
+       the poller interval is updated in place. Paused state is
+       shown in the summary/total/idle lines, never a dead tile. */
+    var refreshSec = storedRefreshSec();
+    var summaryBase = '', totalBase = '', idleBase = '';
+    var totalError = false;
+    var tilePoller = null;
+    function paintPaused() {
+      var paused = refreshSec === 0;
+      root.classList.toggle('iol-paused', paused);
+      var suffix = paused ? ' · paused' : '';
+      var summaryEl = document.getElementById('iolens-tile-summary');
+      if (summaryEl && summaryBase) {
+        summaryEl.textContent = summaryBase + suffix;
+      }
+      if (totalBase) {
+        totalLine.textContent = totalBase + (paused ? suffix
+          : (totalError ? ' — retrying…' : ''));
+      }
+      if (idleBase) idleLine.textContent = idleBase + suffix;
+    }
+    setInterval(function () {
+      var sec = storedRefreshSec();
+      if (sec === refreshSec) return;
+      refreshSec = sec;
+      if (tilePoller) tilePoller.setIntervalMs(sec * 1000);
+      paintPaused();
+    }, 1000);
 
     var cells = {}, fileRows = {}, lastActive = null;
     /* Idle collapse is bytes-based, not row-based: directory browsing
@@ -1031,9 +1257,9 @@
       filesTable.style.display = idle ? 'none' : '';
       totalLine.style.display = idle ? 'none' : '';
       idleLine.style.display = idle ? '' : 'none';
-      if (idle) idleLine.textContent = quietText();
+      if (idle) { idleBase = quietText(); paintPaused(); }
     }
-    poller(function (snap) {
+    tilePoller = poller(function (snap) {
       var disks = arr(snap.disks);
       var readTotal = 0, writeTotal = 0;
       disks.forEach(function (d) {
@@ -1059,24 +1285,26 @@
         renderFiles(snap);
         renderDisks(snap, total);
       }
-      totalLine.textContent = fmtMBs(total) + ' MB/s total · % = share ' +
+      totalError = false;
+      totalBase = fmtMBs(total) + ' MB/s total · % = share ' +
         'of current I/O';
+      summaryBase = idleMode ? quietText()
+        : '↓' + fmtMBs(readTotal) + ' ↑' + fmtMBs(writeTotal) +
+          ' MB/s' + (busiest ? ' · busiest: ' + busiest.device : '');
       setIdle(idleMode);
-      if (summary) {
-        summary.textContent = idleMode ? quietText()
-          : '↓' + fmtMBs(readTotal) + ' ↑' + fmtMBs(writeTotal) +
-            ' MB/s' + (busiest ? ' · busiest: ' + busiest.device : '');
-      }
+      paintPaused();
     }, function (err) {
       idleMode = false;
       setIdle(false);
       var why = err && (err.detail || err.error);
-      if (summary) summary.textContent = 'Daemon not running';
-      totalLine.textContent = 'Daemon not running / waiting for first ' +
-        'snapshot' + (why ? ' (' + why + ')' : '') + ' — retrying…';
+      summaryBase = 'Daemon not running';
+      totalError = true;
+      totalBase = 'Daemon not running / waiting for first ' +
+        'snapshot' + (why ? ' (' + why + ')' : '');
+      paintPaused();
       leds.textContent = ''; cells = {};
       filesBody.textContent = ''; fileRows = {};
-    });
+    }, refreshSec * 1000);
   }
 
   /* ================= Main tab summary ================= */
@@ -1089,6 +1317,8 @@
   window.IOLens = {
     shortPath: shortPath,
     presets: PRESETS,
+    refreshSteps: REFRESH_STEPS,
+    storedRefreshSec: storedRefreshSec,
     initFull: initFull,
     initTile: initTile,
     initMainSummary: initMainSummary

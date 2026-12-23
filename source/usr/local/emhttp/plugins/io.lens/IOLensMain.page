@@ -1,12 +1,23 @@
 Menu="Main:9"
-Title="I/O Lens"
 Icon="io.lens.png"
 ---
 <?php
-/* Supported Main tab fallback tab (docs/DESIGN.md 3a): compact
-   summary plus link to the full page. The READS/WRITES cell links
-   are the separate opt-in injection in IOLensButtons.page. */
+/* Compact summary section at the bottom of the Main tab (supported
+   fallback, docs/DESIGN.md 3a) plus link to the full page. The
+   READS/WRITES cell links are the separate opt-in injection in
+   IOLensButtons.page.
+ *
+ * No Title= header above, deliberately: the tabless layout renders
+ * a <div class="title"> banner for any titled page regardless of
+ * body output, so a Title would leave a stray banner when the user
+ * turns this section off (main_summary="no", Settings toggle). We
+ * emit the same banner markup ourselves, only when enabled; when
+ * disabled this page outputs nothing at all. Existing installs
+ * without the key default to enabled. */
+$cfg = @parse_ini_file('/boot/config/plugins/io.lens/io.lens.cfg');
+if ($cfg && ($cfg['main_summary'] ?? 'yes') === 'no') return;
 ?>
+<div class="title"><span class="left inline-flex flex-row items-center gap-1"><i class="fa fa-th title"></i>I/O Lens</span><span class="right inline-flex flex-row items-center gap-1"></span></div>
 <link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
 <div id="iolens-main-summary">Loading…</div>
 <script>

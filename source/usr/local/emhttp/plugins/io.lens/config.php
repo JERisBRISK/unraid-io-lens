@@ -11,7 +11,13 @@
  *         check iolens_csrf, so the endpoint stays fail-closed even
  *         outside the Unraid webGui.
  * Config persists on flash: /boot/config/plugins/io.lens/io.lens.cfg
- * (written only on change, per DESIGN.md safety rules). */
+ * (written only on change, per DESIGN.md safety rules).
+ *
+ * POST action=restart_daemon (same CSRF checks) restarts our own
+ * daemon via its fixed rc script path so a changed collection
+ * interval takes effect. No user input reaches the command; it is
+ * the only exec in this endpoint and is intended, CSRF-gated
+ * functionality (see docs/AUDIT.md). */
 header('Content-Type: application/json');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 
@@ -46,10 +52,25 @@ function iolens_normalize_colors($cfg) {
         ?? $defWrite ?? IOLENS_PRESETS['classic'][1];
     return $cfg;
 }
+// Daemon collection interval: only these steps are accepted, so a
+// hand-edited or hostile value can never reach the daemon flag.
+const IOLENS_INTERVALS = [1, 2, 5, 10];
+function iolens_normalize_interval($v) {
+    $n = intval($v);
+    $best = 2;
+    foreach (IOLENS_INTERVALS as $step) {
+        if (abs($step - $n) < abs($best - $n)) $best = $step;
+    }
+    return (string) $best;
+}
 function iolens_read_cfg($pluginDir, $cfgFile) {
     $cfg = @parse_ini_file($pluginDir . '/default.cfg') ?: [];
     $user = @parse_ini_file($cfgFile);
     if (is_array($user)) $cfg = array_merge($cfg, $user);
+    // Existing installs predate main_summary: default yes.
+    $cfg['main_summary'] =
+        (($cfg['main_summary'] ?? 'yes') === 'no') ? 'no' : 'yes';
+    $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
     return iolens_normalize_colors($cfg);
 }
 
@@ -71,6 +92,27 @@ if ($expected === '' || !hash_equals($expected, $given)) {
     echo json_encode(['ok' => false, 'error' => 'bad_csrf_token']);
     exit;
 }
+if (isset($_POST['action'])) {
+    if ($_POST['action'] !== 'restart_daemon') {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'bad_action']);
+        exit;
+    }
+    // Fixed absolute path, fixed argument, no user input: restart
+    // our own daemon so it re-reads the collection interval.
+    $out = [];
+    $rc = 1;
+    exec('/etc/rc.d/rc.io.lens restart 2>&1', $out, $rc);
+    if ($rc !== 0) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => 'restart_failed',
+                          'detail' => trim(implode(' ', $out))]);
+        exit;
+    }
+    echo json_encode(['ok' => true,
+                      'detail' => trim(implode(' ', $out))]);
+    exit;
+}
 $cfg = iolens_read_cfg($pluginDir, $cfgFile);
 if (isset($_POST['main_links'])) {
     $cfg['main_links'] = $_POST['main_links'] === 'yes' ? 'yes' : 'no';
@@ -78,9 +120,18 @@ if (isset($_POST['main_links'])) {
 if (isset($_POST['enabled'])) {
     $cfg['enabled'] = $_POST['enabled'] === 'yes' ? 'yes' : 'no';
 }
+if (isset($_POST['main_summary'])) {
+    $cfg['main_summary'] = $_POST['main_summary'] === 'no' ? 'no' : 'yes';
+}
 if (isset($_POST['interval'])) {
     $n = intval($_POST['interval']);
-    $cfg['interval'] = (string) max(1, min(10, $n));
+    if (!in_array($n, IOLENS_INTERVALS, true)
+        || (string) $n !== trim((string) $_POST['interval'])) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'bad_interval']);
+        exit;
+    }
+    $cfg['interval'] = (string) $n;
 }
 if (isset($_POST['top'])) {
     $n = intval($_POST['top']);
@@ -116,11 +167,13 @@ if (!is_dir($cfgDir) && !@mkdir($cfgDir, 0755, true)) {
 // lines/keys into the file we produce.
 $cfg['enabled'] = (($cfg['enabled'] ?? 'yes') === 'no') ? 'no' : 'yes';
 $cfg['main_links'] = (($cfg['main_links'] ?? 'no') === 'yes') ? 'yes' : 'no';
-$cfg['interval'] = (string) max(1, min(10, intval($cfg['interval'] ?? 2)));
+$cfg['main_summary'] =
+    (($cfg['main_summary'] ?? 'yes') === 'no') ? 'no' : 'yes';
+$cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
 $cfg = iolens_normalize_colors($cfg);
 $out = "# I/O Lens configuration. Written by config.php on change.\n";
-foreach (['enabled', 'interval', 'top', 'main_links',
+foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'color_preset', 'color_read', 'color_write'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }

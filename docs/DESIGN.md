@@ -313,3 +313,31 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   banner for any titled page, which appeared as a stray "I/O Lens"
   strip above the dashboard. Tagline is now "Why are my disks
   active?" (solid-state disks don't spin).
+- Main summary toggle + shared refresh + collection interval
+  (2026.12.22j, Jer): the Main tab summary section is optional
+  (`main_summary`, default yes, Settings toggle). `IOLensMain.page`
+  has no `Title=` header — the tabless layout renders a title banner
+  for any titled page regardless of body, so the page emits the same
+  banner markup itself only when enabled and outputs nothing at all
+  when disabled. The View refresh slider (0/1/2/5/10/30s, 0=pause)
+  now governs ALL views — full page, dashboard tile, Main summary —
+  via one localStorage key; tile/Main watch it once a second so
+  pause/resume reaches an already-open dashboard, and show
+  "· paused" in their summary/total lines. View refresh is repaint
+  only. Separately, a Daemon collection interval slider in Settings
+  (1/2/5/10s, default 2) persists config `interval` (config.php
+  accepts only those steps, 400 otherwise; read-back snaps to the
+  nearest step) but does NOT auto-restart: when configured interval
+  differs from the running snapshot `window_sec` (nearest-step
+  compare, window is measured elapsed), an inline notice offers
+  "Restart daemon now", including on page load with a pre-existing
+  mismatch. Restart is `POST action=restart_daemon` on config.php:
+  same dual-field CSRF, fixed absolute `/etc/rc.d/rc.io.lens
+  restart`, no user input in the command; rc re-reads `interval`
+  from cfg (digits-only, range-checked) so the new cadence applies.
+  Notice clears when a snapshot window matches (polled directly, so
+  it works while views are paused). Tile/Main top-files source
+  column widened (190px, path truncates first) so SMB client labels
+  show whole. Also fixed: parentheses in `default.cfg` `#` comments
+  made PHP `parse_ini_file` fail wholesale, silently voiding every
+  default; comments are now paren-free.

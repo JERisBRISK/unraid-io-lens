@@ -33,7 +33,7 @@
      loads the exact CSS/JS shipped in the plugin and feeds it
      <code>sample-state.json</code> with a fresh timestamp and light jitter,
      so polling, pause/refresh, and click-to-copy behave as on Unraid.
-     Try: Pause and the Refresh slider, clicking any cell, the ⧉ row/table buttons, expanding a
+     Try: Pause and the View refresh slider (governs tile, Main summary and full page), the daemon collection interval slider + restart notice in Settings, clicking any cell, the ⧉ row/table buttons, expanding a
      By-disk group, and adding <code>?disk=disk3&amp;dir=write</code> to the URL.</p>
 </header>
 <main>
@@ -58,6 +58,11 @@
   <tr><td><div id="iolens-tile"></div></td></tr>
   </tbody></table>
 
+  <h2 class="preview-h">Main tab summary (bottom of Main)</h2>
+  <div class="title" style="background:#26282c;padding:6px 10px;margin-bottom:8px">
+    <span>▦ I/O Lens</span></div>
+  <div id="iolens-main-summary">Loading…</div>
+
   <h2 class="preview-h">Full page (Settings → User Utilities)</h2>
   <div id="iolens-app"></div>
 </main>
@@ -76,8 +81,10 @@ document.getElementById('preview-fold').addEventListener('click', function () {
   var realFetch = window.fetch.bind(window);
   var sample = null;
   var previewCfg = { enabled: 'yes', interval: '2', top: '15',
-                     main_links: 'no', color_preset: 'classic',
+                     main_links: 'no', main_summary: 'yes',
+                     color_preset: 'classic',
                      color_read: '#4caf7d', color_write: '#e8a33d' };
+  var previewWindow = 2; // simulated running daemon window_sec
   window.fetch = function (url, opts) {
     if (String(url).indexOf('state') !== -1) {
       var load = sample ? Promise.resolve(sample)
@@ -86,6 +93,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       return load.then(function (j) {
         var copy = JSON.parse(JSON.stringify(j));
         copy.time = new Date().toISOString();
+        copy.window_sec = previewWindow;
         copy.disks.forEach(function (d) {
           d.read_mbs = +(d.read_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
           d.write_mbs = +(d.write_mbs * (0.9 + Math.random() * 0.2)).toFixed(2);
@@ -99,6 +107,14 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       // they will against config.php (which validates server-side).
       if (opts && opts.method === 'POST') {
         var params = new URLSearchParams(opts.body);
+        if (params.get('action') === 'restart_daemon') {
+          // Simulated restart: running window adopts configured
+          // interval, like rc.io.lens restart re-reading cfg.
+          previewWindow = parseInt(previewCfg.interval, 10) || 2;
+          return Promise.resolve(new Response(
+            JSON.stringify({ ok: true, detail: 'io-lensd restarted' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        }
         params.forEach(function (v, k) { previewCfg[k] = v; });
         return Promise.resolve(new Response(
           JSON.stringify({ ok: true, cfg: previewCfg }),
@@ -116,6 +132,7 @@ window.IOLENS_CONFIG = { stateUrl: 'state.php', configUrl: 'config.php',
 <script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>
 <script>
 IOLens.initTile(document.getElementById('iolens-tile'));
+IOLens.initMainSummary(document.getElementById('iolens-main-summary'));
 IOLens.initFull(document.getElementById('iolens-app'));
 </script>
 </body>

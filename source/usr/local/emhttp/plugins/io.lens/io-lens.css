@@ -122,8 +122,11 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile td.iol-tile-name { max-width: 0; width: 100%;
   text-overflow: ellipsis; }
 .iolens-tile td.iol-tile-disk { opacity: .8; font-size: 11px; }
+/* Source (e.g. "SMB 192.0.2.10 (user)") gets room to show whole;
+   the path cell (width:100%, max-width:0) truncates first. */
 .iolens-tile td.iol-tile-src { opacity: .65; font-size: 11px;
-  max-width: 110px; text-overflow: ellipsis; }
+  width: 190px; min-width: 150px; max-width: 240px;
+  text-overflow: ellipsis; }
 .iolens-tile td.iol-tile-rate { text-align: right;
   font-variant-numeric: tabular-nums; }
 .iolens-tile .iol-tile-foot { display: flex; justify-content: space-between;
@@ -144,3 +147,8 @@ a.iolens-main-link:hover { opacity: 1; }
    wasted too much vertical space when only a file or two is active. */
 .iolens-tile table.iol-tile-files { min-height: 105px; }
 .iolens h3[id] { scroll-margin-top: 12px; }
+.iolens .iol-restart-notice { padding: 6px 10px; margin: 8px 0;
+  border: 1px solid var(--iol-accent); border-radius: 4px; }
+.iolens .iol-restart-btn { margin-left: 6px; }
+.iolens-tile.iol-paused .iol-tile-total,
+.iolens-tile.iol-paused .iol-tile-idle { font-style: italic; }
