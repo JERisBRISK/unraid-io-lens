@@ -96,6 +96,8 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Tile/Main status line (active total, idle, daemon error)
+  is center-justified like the footer links above/below it.
 - Tile/Main version now leads the status line itself
   (idle: vVERSION - All disks quiet - last activity...;
   active: vVERSION - N MB/s total...), footer version

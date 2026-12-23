@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>I/O Lens tile centered status regression (synthetic)</title>
+<link rel="stylesheet" href="../source/usr/local/emhttp/plugins/io.lens/io-lens.css">
+<style>
+  html { font-size: 62.5%; }
+  body { font-family: system-ui, sans-serif; font-size: 1.3rem;
+    margin: 0; background: #1c1e21; color: #e8e8e8; }
+  .box { width: 460px; max-width: 100%; border: 1px solid #3a3a3a;
+    background: #262626; padding: 10px 14px; margin: 12px; }
+  a { color: #ffa94d; }
+</style>
+</head>
+<body>
+<div class="box"><div id="iolens-tile"></div></div>
+<div class="box"><div id="iolens-main-summary"></div></div>
+<pre id="results">pending</pre>
+<script>
+/* Regression fixture (build 2026.12.23g): tile/Main status line
+   (active total, idle, daemon error) is center-justified like the
+   footer links. ?state=idle|active|error; measurements in
+   #results as JSON. Synthetic data only. */
+window.__errors = [];
+window.addEventListener('error', function (e) {
+  window.__errors.push(String(e.message || e.error));
+});
+(function () {
+  var state = new URLSearchParams(location.search).get('state') || 'idle';
+  var active = state === 'active';
+  var snap = {
+    time: new Date().toISOString(), window_sec: 2,
+    disks: [
+      { device: 'parity', read_mbs: 0, write_mbs: 0, util_pct: 0 },
+      { device: 'disk1', read_mbs: active ? 42.5 : 0,
+        write_mbs: 0, util_pct: active ? 31 : 0 },
+      { device: 'cache', read_mbs: 0, write_mbs: 0, util_pct: 0 },
+      { device: 'flash', read_mbs: 0, write_mbs: 0, util_pct: 0 }
+    ],
+    reads: active ? [{ rel: 'media/Movies/Alpha (2024)/movie.mkv',
+      reads: 400, writes: 0, disks: ['disk1'],
+      sources: ['SMB 192.0.2.10 (user)'] }] : [],
+    writes: [], processes: [], smb_open: []
+  };
+  window.fetch = function (url) {
+    if (String(url).indexOf('state') !== -1 && state === 'error') {
+      return Promise.resolve(new Response(
+        JSON.stringify({ error: 'daemon_not_running' }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }));
+    }
+    var body = String(url).indexOf('state') !== -1 ? snap
+      : { color_preset: 'classic', color_read: '#4caf7d',
+          color_write: '#e8a33d' };
+    return Promise.resolve(new Response(JSON.stringify(body),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  };
+  window.IOLENS_CONFIG = { version: '2026.12.23g',
+    stateUrl: 'state.php', configUrl: 'config.php',
+    fullPageUrl: '#full-page' };
+})();
+</script>
+<script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>
+<script>
+IOLens.initTile(document.getElementById('iolens-tile'));
+IOLens.initMainSummary(document.getElementById('iolens-main-summary'));
+setTimeout(function () {
+  function measure(rootId) {
+    var root = document.getElementById(rootId);
+    var line = Array.prototype.slice.call(root.querySelectorAll(
+      '.iol-tile-total, .iol-tile-idle')).filter(function (n) {
+        return n.style.display !== 'none' && n.textContent.trim();
+      })[0];
+    var range = document.createRange();
+    range.selectNodeContents(line);
+    var textRect = range.getBoundingClientRect();
+    var rootRect = root.getBoundingClientRect();
+    return {
+      text: line.textContent.trim(),
+      align: getComputedStyle(line).textAlign,
+      centerOffset: Math.round(((textRect.left + textRect.right) / 2 -
+        (rootRect.left + rootRect.right) / 2) * 10) / 10
+    };
+  }
+  document.getElementById('results').textContent = JSON.stringify({
+    tile: measure('iolens-tile'),
+    main: measure('iolens-main-summary'),
+    errors: window.__errors
+  });
+}, 900);
+</script>
+</body>
+</html>
