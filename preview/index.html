@@ -155,6 +155,42 @@ document.getElementById('preview-fold').addEventListener('click', function () {
             { status: 409,
               headers: { 'Content-Type': 'application/json' } }));
         }
+        if (params.get('action') === 'get_file') {
+          var files = {
+            state: { path: '/var/local/emhttp/plugins/io.lens/state.json',
+              size: 1420000, truncated: false, offset: 0,
+              content: JSON.stringify({ time: new Date().toISOString(),
+                reads: [{ path: 'media/<img src=x onerror=alert(1)>.mkv',
+                          source: 'SMB 192.0.2.10 (synthetic)' }],
+                history: [{ time: new Date().toISOString() }] }) },
+            config: { path: '/boot/config/plugins/io.lens/io.lens.cfg',
+              size: 187, truncated: false, offset: 0,
+              content: '# I/O Lens configuration.\nenabled="yes"\n' +
+                'interval="2"\nmain_links="yes"\n' },
+            log: { path: '/var/log/io-lensd.log', size: 3145728,
+              truncated: true, offset: 1048576,
+              content: 'io-lensd: synthetic log tail\n' +
+                'io-lensd: <script>alert(1)</' + 'script> in a filename\n' +
+                'io-lensd: metadata marks ok\n' },
+            pidfile: { path: '/var/run/io-lensd.pid', size: 6,
+              truncated: false, offset: 0, content: '12345\n' }
+          };
+          var f = files[params.get('file')];
+          if (!f) {
+            return Promise.resolve(new Response(
+              JSON.stringify({ ok: false, error: 'bad_file' }),
+              { status: 400,
+                headers: { 'Content-Type': 'application/json' } }));
+          }
+          return Promise.resolve(new Response(JSON.stringify({
+            ok: true, file: params.get('file'), path: f.path,
+            exists: true, size: f.size,
+            mtime: Math.floor(Date.now() / 1000),
+            content: f.content, truncated: f.truncated,
+            shown_bytes: f.content.length, offset: f.offset }),
+            { status: 200,
+              headers: { 'Content-Type': 'application/json' } }));
+        }
         if (params.get('action') === 'purge_data') {
           previewPurged = true;
           return Promise.resolve(new Response(
@@ -187,7 +223,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     return realFetch(url, opts);
   };
 })();
-window.IOLENS_CONFIG = { version: '2026.12.22w', stateUrl: 'state.php', configUrl: 'config.php',
+window.IOLENS_CONFIG = { version: '2026.12.22x', stateUrl: 'state.php', configUrl: 'config.php',
                          fullPageUrl: '#full-page' };
 </script>
 <script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>

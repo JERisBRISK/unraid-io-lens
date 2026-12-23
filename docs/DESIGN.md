@@ -576,3 +576,28 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   absent; refreshed with the 10s lock re-check). Path buttons
   opt out of Dynamix button uppercase (`text-transform: none`)
   so paths render true-case monospace.
+
+- Settings file viewer (2026.12.22x, Jer): Settings section is
+  two columns on wide screens — setting rows left, a sticky file
+  viewer right in the previously empty space; narrow screens
+  stack the viewer below. Tabs State/Config/Log/Pidfile over a
+  scrollable true-case monospace `pre`, size/mtime header,
+  Refresh + Copy buttons, Wrap toggle, opt-in Auto-refresh
+  (5s, only while the document is visible); manual refresh and
+  tab switch re-read. Clicking an Accumulated-data file section
+  or its path opens that tab (⧉ beside the path copies it).
+  state.json pretty-prints when whole and parseable, raw
+  otherwise. Backend: `config.php` POST `action=get_file` with
+  `file` an enum mapped to the four fixed paths (no path input,
+  no traversal), same dual-CSRF fail-closed check, read capped
+  at 2 MiB (full state ring ~1.4 MB fits whole; log returns its
+  tail, others their head) with `truncated`/`shown_bytes`/
+  `offset` in the JSON and a truncation notice in the UI;
+  absent file is a clean `exists:false`, not an error. The
+  update lock does not gate reads. Contents are what the UI
+  already displays (state.json carries the same filenames and
+  client addresses as the tables), served same-origin to the
+  authenticated webGui session; rendering is `textContent`
+  only, so a hostile filename cannot inject markup (harness
+  regression: `<img onerror>` / `<script>` filename strings
+  stay inert text).

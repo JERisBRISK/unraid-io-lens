@@ -123,9 +123,10 @@
         if (cb) cb(null, 'classic', colors.read, colors.write);
       });
   }
-  // done(ok, errText). errText carries the server's reason so a failed
-  // save is diagnosable from the toast, not a bare "Save failed".
-  function saveConfig(root, fields, done) {
+  // POST to config.php with the dual CSRF fields; resolves
+  // {status, res, text} (res = parsed JSON or null), rejects
+  // only on network failure.
+  function postConfig(fields) {
     var body = new URLSearchParams();
     Object.keys(fields).forEach(function (k) { body.set(k, fields[k]); });
     if (CFG.csrf) {
@@ -135,23 +136,31 @@
       body.set('csrf_token', CFG.csrf);
       body.set('iolens_csrf', CFG.csrf);
     }
-    fetch(CONFIG_URL, { method: 'POST', body: body })
+    return fetch(CONFIG_URL, { method: 'POST', body: body })
       .then(function (r) {
         return r.text().then(function (text) {
           var res = null;
           try { res = JSON.parse(text); } catch (e) { /* not JSON */ }
-          if (res && res.ok) { done(true); return; }
-          if (res && res.error) {
-            done(false, res.error + ' (HTTP ' + r.status + ')');
-          } else if (!text) {
-            // local_prepend.php exits with an empty body when it
-            // rejects a POST (missing/wrong csrf_token, stale session).
-            done(false, 'empty response — Unraid rejected the request ' +
-              '(stale session? reload the page)');
-          } else {
-            done(false, 'unexpected response (HTTP ' + r.status + ')');
-          }
+          return { status: r.status, res: res, text: text };
         });
+      });
+  }
+  // done(ok, errText). errText carries the server's reason so a failed
+  // save is diagnosable from the toast, not a bare "Save failed".
+  function saveConfig(root, fields, done) {
+    postConfig(fields)
+      .then(function (out) {
+        if (out.res && out.res.ok) { done(true); return; }
+        if (out.res && out.res.error) {
+          done(false, out.res.error + ' (HTTP ' + out.status + ')');
+        } else if (!out.text) {
+          // local_prepend.php exits with an empty body when it
+          // rejects a POST (missing/wrong csrf_token, stale session).
+          done(false, 'empty response — Unraid rejected the request ' +
+            '(stale session? reload the page)');
+        } else {
+          done(false, 'unexpected response (HTTP ' + out.status + ')');
+        }
       })
       .catch(function () { done(false, 'network error'); });
   }
@@ -1005,7 +1014,8 @@
       'state.json rewritten each collection interval. Nothing ' +
       'is written to array, cache, or flash besides the config ' +
       'file. Accumulated data clears on reboot, daemon ' +
-      'restart, or purge. Click a path to copy it.');
+      'restart, or purge. Click a file to view it in the ' +
+      'file viewer; ⧉ copies its path.');
     var dataBox = el('div', 'iol-data');
     /* Per-file sections (2026.12.22w): each file carries its
        own size and the stats relevant to it, instead of one
@@ -1028,21 +1038,37 @@
     DATA_FILES.forEach(function (spec) {
       var sec = el('div', 'iol-data-file');
       sec.setAttribute('data-iol-file', spec[0]);
+      sec.title = 'View ' + spec[1] + ' in the file viewer';
       var head = el('div', 'iol-data-file-head');
       head.appendChild(el('span', 'iol-data-file-name', spec[1]));
       var size = el('span', 'iol-data-file-size', '…');
       head.appendChild(size);
       sec.appendChild(head);
+      var pathRow = el('div', 'iol-data-path-row');
       var b = el('button', 'iol-path-copy', spec[2]);
       b.type = 'button';
-      b.title = 'Copy path: ' + spec[2];
+      b.title = 'View file: ' + spec[2];
       b.setAttribute('data-iol-path', spec[2]);
-      b.addEventListener('click', function () {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        openFileViewer(spec[0], true);
+      });
+      pathRow.appendChild(b);
+      var copyBtn = el('button', 'iol-copybtn', '⧉');
+      copyBtn.type = 'button';
+      copyBtn.title = 'Copy path: ' + spec[2];
+      copyBtn.setAttribute('aria-label', 'Copy path ' + spec[2]);
+      copyBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
         copyText(root, spec[2]);
       });
-      sec.appendChild(b);
+      pathRow.appendChild(copyBtn);
+      sec.appendChild(pathRow);
       var detail = el('div', 'iol-data-file-detail', spec[3]);
       sec.appendChild(detail);
+      sec.addEventListener('click', function () {
+        openFileViewer(spec[0], true);
+      });
       dataBox.appendChild(sec);
       dataSections[spec[0]] = { size: size, detail: detail,
         note: spec[3] };
@@ -1140,12 +1166,171 @@
         }
       });
     });
-    settingsHolder.appendChild(setForm);
+    /* Settings two columns (2026.12.22x, Jer): rows left, file
+       viewer right in the empty space, sticky; narrow screens
+       stack the viewer below. Viewer reads our own four files
+       via config.php action=get_file (enum -> fixed path, dual
+       CSRF, 2 MiB cap, log tail). Contents render via
+       textContent only — a hostile filename in state.json
+       cannot inject markup. */
+    var settingsLayout = el('div', 'iol-settings-layout');
+    var settingsCol = el('div', 'iol-settings-col');
+    settingsCol.appendChild(setForm);
+    var viewer = el('div', 'iol-viewer');
+    viewer.setAttribute('aria-label', 'I/O Lens file viewer');
+    var viewerHead = el('div', 'iol-viewer-head');
+    viewerHead.appendChild(el('span', 'iol-viewer-title',
+      'File viewer'));
+    var viewerTabs = el('span', 'iol-viewer-tabs');
+    viewerHead.appendChild(viewerTabs);
+    viewer.appendChild(viewerHead);
+    var viewerMeta = el('div', 'iol-viewer-meta', '…');
+    viewer.appendChild(viewerMeta);
+    var viewerBar = el('div', 'iol-viewer-bar');
+    var viewerRefreshBtn = el('button', 'iol-viewer-btn', 'Refresh');
+    viewerRefreshBtn.type = 'button';
+    viewerRefreshBtn.title = 'Re-read this file from disk';
+    var viewerCopyBtn = el('button', 'iol-viewer-btn', 'Copy');
+    viewerCopyBtn.type = 'button';
+    viewerCopyBtn.title = 'Copy the displayed contents';
+    var wrapLabel = el('label', 'iol-viewer-check');
+    var wrapBox = document.createElement('input');
+    wrapBox.type = 'checkbox';
+    wrapLabel.appendChild(wrapBox);
+    wrapLabel.appendChild(document.createTextNode(' Wrap'));
+    var autoLabel = el('label', 'iol-viewer-check');
+    autoLabel.title = 'Re-read every 5s while this tab is visible';
+    var autoBox = document.createElement('input');
+    autoBox.type = 'checkbox';
+    autoLabel.appendChild(autoBox);
+    autoLabel.appendChild(document.createTextNode(' Auto-refresh'));
+    viewerBar.appendChild(viewerRefreshBtn);
+    viewerBar.appendChild(viewerCopyBtn);
+    viewerBar.appendChild(wrapLabel);
+    viewerBar.appendChild(autoLabel);
+    viewer.appendChild(viewerBar);
+    var viewerTrunc = el('div', 'iol-viewer-trunc');
+    viewerTrunc.style.display = 'none';
+    viewer.appendChild(viewerTrunc);
+    var viewerPre = el('pre', 'iol-viewer-pre', 'Loading…');
+    viewerPre.setAttribute('data-iol-viewer-pre', '');
+    viewer.appendChild(viewerPre);
+    settingsLayout.appendChild(settingsCol);
+    settingsLayout.appendChild(viewer);
+    settingsHolder.appendChild(settingsLayout);
+
+    var viewerFile = 'state';
+    var viewerText = '';
+    var viewerLoading = false;
+    var viewerTabBtns = {};
+    DATA_FILES.forEach(function (spec) {
+      var tb = el('button', 'iol-viewer-tab', spec[1]);
+      tb.type = 'button';
+      tb.setAttribute('data-iol-viewer-tab', spec[0]);
+      tb.addEventListener('click', function () {
+        openFileViewer(spec[0], false);
+      });
+      viewerTabs.appendChild(tb);
+      viewerTabBtns[spec[0]] = tb;
+    });
+    function paintViewerTabs() {
+      Object.keys(viewerTabBtns).forEach(function (k) {
+        viewerTabBtns[k].classList.toggle('iol-on', k === viewerFile);
+      });
+    }
+    function loadViewerFile() {
+      if (viewerLoading) return;
+      viewerLoading = true;
+      viewerRefreshBtn.disabled = true;
+      var which = viewerFile;
+      postConfig({ action: 'get_file', file: which })
+        .then(function (out) {
+          viewerLoading = false;
+          viewerRefreshBtn.disabled = false;
+          if (which !== viewerFile) { loadViewerFile(); return; }
+          var res = out.res;
+          if (!res || !res.ok) {
+            viewerMeta.textContent = which + ' — failed to load';
+            viewerText = '';
+            viewerPre.textContent = 'Could not read file: ' +
+              ((res && res.error) || ('HTTP ' + out.status)) +
+              '. Reload the page if the session is stale.';
+            viewerTrunc.style.display = 'none';
+            return;
+          }
+          var spec = DATA_FILES.filter(function (s) {
+            return s[0] === which;
+          })[0];
+          if (!res.exists) {
+            viewerMeta.textContent = res.path + ' · not created yet';
+            viewerText = '';
+            viewerPre.textContent = '(file does not exist yet — ' +
+              (which === 'config'
+                ? 'created on first settings save'
+                : 'created when the daemon runs') + ')';
+            viewerTrunc.style.display = 'none';
+            return;
+          }
+          var when = res.mtime
+            ? new Date(res.mtime * 1000) : null;
+          viewerMeta.textContent = res.path + ' · ' +
+            fmtBytes(res.size) + (when
+              ? ' · modified ' + fmtTime(when) : '');
+          viewerMeta.title = spec ? spec[3] : '';
+          var text = String(res.content || '');
+          /* Pretty-print state.json when whole; truncated or
+             unparseable content shows raw. */
+          if (which === 'state' && !res.truncated) {
+            try {
+              text = JSON.stringify(JSON.parse(text), null, 2);
+            } catch (e) { /* raw */ }
+          }
+          viewerText = text;
+          viewerPre.textContent = text;
+          if (res.truncated) {
+            viewerTrunc.textContent = '⚠️ Truncated: showing ' +
+              fmtBytes(res.shown_bytes) + ' of ' +
+              fmtBytes(res.size) + (res.offset
+                ? ' (tail, from byte ' + res.offset + ')'
+                : ' (head)') + '.';
+            viewerTrunc.style.display = '';
+          } else {
+            viewerTrunc.style.display = 'none';
+          }
+        })
+        .catch(function () {
+          viewerLoading = false;
+          viewerRefreshBtn.disabled = false;
+          viewerPre.textContent = 'Could not read file: network error.';
+        });
+    }
+    function openFileViewer(which, scroll) {
+      viewerFile = which;
+      paintViewerTabs();
+      loadViewerFile();
+      if (scroll && viewer.scrollIntoView) {
+        viewer.scrollIntoView({ behavior: 'smooth',
+          block: 'nearest' });
+      }
+    }
+    viewerRefreshBtn.addEventListener('click', loadViewerFile);
+    viewerCopyBtn.addEventListener('click', function () {
+      copyText(root, viewerText);
+    });
+    wrapBox.addEventListener('change', function () {
+      viewerPre.classList.toggle('iol-wrap', wrapBox.checked);
+    });
+    setInterval(function () {
+      if (autoBox.checked && !document.hidden) loadViewerFile();
+    }, 5000);
+    paintViewerTabs();
+    loadViewerFile();
+
     updateNotice = el('div', 'iol-update-notice',
       '⏳ Update in progress — plugin install/remove is running; ' +
       'Start, Restart and Purge are disabled until it finishes.');
     updateNotice.style.display = 'none';
-    settingsHolder.appendChild(updateNotice);
+    settingsCol.appendChild(updateNotice);
     var restartNotice = el('div', 'iol-restart-notice');
     restartNotice.style.display = 'none';
     var restartText = el('span');
@@ -1158,7 +1343,7 @@
     restartNotice.appendChild(restartText);
     restartNotice.appendChild(document.createTextNode(' '));
     restartNotice.appendChild(restartBtn);
-    settingsHolder.appendChild(restartNotice);
+    settingsCol.appendChild(restartNotice);
     var configuredInterval = null; // from config, once loaded
     var runningWindow = null;      // window_sec of latest snapshot
     var restarting = false;

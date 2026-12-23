@@ -27,6 +27,19 @@
  * daemon binary (same identity check as rc stop); no user
  * input reaches the signal.
  *
+ * POST action=get_file&file=state|config|log|pidfile
+ * (2026.12.22x) returns one of our own four files for the
+ * Settings file viewer, so users need no terminal to inspect
+ * them. `file` is an enum mapped to a fixed path — no path
+ * input exists, so no traversal. Read-only, capped at 2 MiB
+ * (log returns its tail, others their head) with a truncated
+ * flag. Same dual CSRF check; the update lock does NOT gate
+ * it (reading during an update is harmless and useful).
+ * Contents are what the UI already shows (state.json carries
+ * the same filenames/client addresses as the tables), served
+ * same-origin to the authenticated webGui session, and the
+ * viewer renders via textContent only.
+ *
  * Update lock (2026.12.22u): the .plg install/remove blocks
  * create /var/local/emhttp/plugins/io.lens/update.lock before
  * stopping/installing and remove it after daemon start (or
@@ -155,9 +168,65 @@ if ($expected === '' || !hash_equals($expected, $given)) {
 if (isset($_POST['action'])) {
     if (!is_string($_POST['action'])
         || !in_array($_POST['action'],
-            ['start_daemon', 'restart_daemon', 'purge_data'], true)) {
+            ['start_daemon', 'restart_daemon', 'purge_data',
+             'get_file'], true)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_action']);
+        exit;
+    }
+    if ($_POST['action'] === 'get_file') {
+        // File viewer (2026.12.22x): enum -> fixed path only.
+        // No user input reaches a filesystem path.
+        $files = [
+            'state'   => '/var/local/emhttp/plugins/io.lens/state.json',
+            'config'  => $cfgFile,
+            'log'     => '/var/log/io-lensd.log',
+            'pidfile' => $pidFile,
+        ];
+        $which = $_POST['file'] ?? '';
+        if (!is_string($which) || !isset($files[$which])) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'error' => 'bad_file']);
+            exit;
+        }
+        $path = $files[$which];
+        $size = @filesize($path);
+        if ($size === false) {
+            echo json_encode(['ok' => true, 'file' => $which,
+                              'path' => $path, 'exists' => false,
+                              'size' => null, 'mtime' => null,
+                              'content' => '', 'truncated' => false,
+                              'shown_bytes' => 0, 'offset' => 0]);
+            exit;
+        }
+        // Cap the read: full state.json ring is ~1.4 MB, so
+        // 2 MiB shows it whole; the log tail is what matters.
+        $cap = 2 * 1024 * 1024;
+        $offset = 0;
+        if ($size > $cap && $which === 'log') {
+            $offset = $size - $cap;
+        }
+        $fh = @fopen($path, 'rb');
+        if ($fh === false) {
+            http_response_code(500);
+            echo json_encode(['ok' => false,
+                              'error' => 'file_unreadable']);
+            exit;
+        }
+        if ($offset > 0) @fseek($fh, $offset);
+        $content = stream_get_contents($fh, $cap);
+        fclose($fh);
+        if ($content === false) $content = '';
+        $mtime = @filemtime($path);
+        echo json_encode([
+            'ok' => true, 'file' => $which, 'path' => $path,
+            'exists' => true, 'size' => $size,
+            'mtime' => $mtime === false ? null : $mtime,
+            'content' => $content,
+            'truncated' => $size > strlen($content),
+            'shown_bytes' => strlen($content),
+            'offset' => $offset,
+        ], JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
     // Update lock gate: no start/restart/purge while the plugin

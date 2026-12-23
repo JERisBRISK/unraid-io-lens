@@ -100,6 +100,11 @@ READS/WRITES link injection is opt-in and OFF by default.
   reads/writes, by-disk groups, processes, SMB open files),
   freeze + click-to-copy, Main tab, opt-in Main tab links.
 - Daemon serve mode with JSON snapshot; smbstatus attribution.
+- Settings file viewer in the empty space right of the
+  setting rows (stacks below on narrow screens): tabs for
+  state/config/log/pidfile, scrollable monospace contents,
+  refresh/copy/wrap/auto-refresh, truncation notice.
+  Read-only enum endpoint, dual CSRF, 2 MiB cap.
 - Settings Accumulated data readout restructured into
   per-file sections (state/config/log/pidfile), each with
   its own size and relevant stats; paths render true-case
