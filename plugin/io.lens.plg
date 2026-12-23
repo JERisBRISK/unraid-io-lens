@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.23o">
+<!ENTITY version "2026.12.23p">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.23o-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23o/io.lens-2026.12.23o-x86_64-1.txz">
-<!ENTITY packageSHA256 "002f4cf326d97b8b1fdcc9df3060227689db168ea176343dc0a9b9376767bcf1">
-<!ENTITY packageMD5 "339e636d01ebf9696d950b8a6c0e3402">
+<!ENTITY package "io.lens-2026.12.23p-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.23p/io.lens-2026.12.23p-x86_64-1.txz">
+<!ENTITY packageSHA256 "942d7ffd217e6ab7fbfbdb8b89640f99d88c66626846e90db1a1e4107f794fb2">
+<!ENTITY packageMD5 "e38cffffa18a7c33af207268d32f08b2">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,7 +24,17 @@ telemetry, never reads array files). Optional Main tab
 READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
-### 2026.12.23o
+### 2026.12.23p
+- Stop daemon button on the Settings Daemon status line,
+  behind a warning dialog (disk activity monitoring ceases
+  and I/O Lens will not function properly until the daemon
+  is started again) with Cancel as the default choice.
+  Backend action=stop_daemon joins start/restart: same dual
+  CSRF, whitelist map to the fixed rc verb, update lock
+  refuses it mid-install. rc stop only signals a
+  verified-pid daemon and now also removes the RAM
+  state.json so the tile and banner show the stopped state
+  (with Start) instead of a stale snapshot.
 - Sortable table headers on every full-page table (Heaviest
   reads/writes, By disk, Metadata events, Processes, SMB
   open files): click a column header to sort by it, click
