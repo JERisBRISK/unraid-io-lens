@@ -1,5 +1,6 @@
 Menu="Dashboard:0"
 Icon="io-lens-icon.png"
+Tag="io-lens-icon.png"
 ---
 <?php
 /* No Title= header above: the tabless layout renders a
@@ -44,7 +45,8 @@ EOT;
 window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
   stateUrl: '/plugins/io.lens/state.php',
   configUrl: '/plugins/io.lens/config.php',
-  fullPageUrl: '/Settings/IOLens'
+  fullPageUrl: '/Settings/IOLens',
+  version: <?= json_encode(trim(@file_get_contents(__DIR__ . '/version.txt') ?: '')) ?>
 };
 </script>
 <script src="/plugins/io.lens/io-lens.js"></script>

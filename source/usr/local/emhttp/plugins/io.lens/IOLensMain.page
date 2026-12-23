@@ -1,5 +1,6 @@
 Menu="Main:9"
 Icon="io-lens-icon.png"
+Tag="io-lens-icon.png"
 ---
 <?php
 /* Compact summary section at the bottom of the Main tab (supported
@@ -24,7 +25,8 @@ if ($cfg && ($cfg['main_summary'] ?? 'yes') === 'no') return;
 window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
   stateUrl: '/plugins/io.lens/state.php',
   configUrl: '/plugins/io.lens/config.php',
-  fullPageUrl: '/Settings/IOLens'
+  fullPageUrl: '/Settings/IOLens',
+  version: <?= json_encode(trim(@file_get_contents(__DIR__ . '/version.txt') ?: '')) ?>
 };
 </script>
 <script src="/plugins/io.lens/io-lens.js"></script>

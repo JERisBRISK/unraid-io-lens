@@ -522,6 +522,49 @@
   }
 
 
+
+  function pluginVersion() {
+    return (window.IOLENS_CONFIG && window.IOLENS_CONFIG.version) || '';
+  }
+  /* Version right-justified in the Dynamix banner strip: the
+     tabless layout emits an empty span.right in div.title
+     immediately preceding our root. Fail-silent if that markup
+     changes; toolbar fallback. */
+  function showVersionInBanner(root) {
+    var v = pluginVersion();
+    if (!v) return;
+    try {
+      var node = root, title = null;
+      while (node && !title) {
+        var sib = node.previousElementSibling;
+        while (sib && !title) {
+          if (sib.matches && sib.matches('div.title')) title = sib;
+          else if (sib.querySelector) {
+            var inner = sib.querySelectorAll('div.title');
+            if (inner.length) title = inner[inner.length - 1];
+          }
+          sib = sib.previousElementSibling;
+        }
+        node = node.parentElement;
+      }
+      if (title && title.textContent.indexOf('I/O Lens') !== -1) {
+        var right = title.querySelector('span.right');
+        if (right && !right.querySelector('.iol-version')) {
+          var span = el('span', 'iol-version', 'v' + v);
+          span.title = 'I/O Lens version ' + v;
+          right.appendChild(span);
+          return;
+        }
+      }
+    } catch (e) { /* fall through to toolbar */ }
+    var tb = root.querySelector('.iol-toolbar');
+    if (tb && !tb.querySelector('.iol-version')) {
+      var s2 = el('span', 'iol-version', 'v' + v);
+      s2.style.marginLeft = 'auto';
+      tb.appendChild(s2);
+    }
+  }
+
   /* ================= full page ================= */
   function initFull(root) {
     if (!root) return;
@@ -578,6 +621,7 @@
     toolbar.appendChild(refreshLabel);
     toolbar.appendChild(status);
     root.appendChild(toolbar);
+    showVersionInBanner(root);
 
     var banner = el('div', 'iol-paused-banner');
     root.appendChild(banner);
@@ -1873,6 +1917,12 @@
     });
     foot.appendChild(footNote);
     foot.appendChild(nav);
+    if (pluginVersion()) {
+      var verSpan = el('span', 'iol-version iol-tile-version',
+        'v' + pluginVersion());
+      verSpan.title = 'I/O Lens version ' + pluginVersion();
+      foot.appendChild(verSpan);
+    }
     var idleLine = el('div', 'iol-tile-idle');
     idleLine.style.display = 'none';
     var idleText = el('span');

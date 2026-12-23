@@ -1,6 +1,7 @@
 Menu="Utilities"
 Title="I/O Lens"
 Icon="io-lens-icon.png"
+Tag="io-lens-icon.png"
 ---
 <?php
 /* I/O Lens full page: Settings -> User Utilities.
@@ -8,6 +9,7 @@ Icon="io-lens-icon.png"
    opt-in Main-links toggle via config.php (CSRF-checked). */
 global $var;
 $csrf = isset($var['csrf_token']) ? $var['csrf_token'] : '';
+$iolVersion = trim(@file_get_contents(__DIR__ . '/version.txt') ?: '');
 ?>
 <link rel="stylesheet" href="/plugins/io.lens/io-lens.css">
 <div id="iolens-app">Loading I/O Lens…</div>
@@ -16,7 +18,8 @@ window.IOLENS_CONFIG = {
   stateUrl: '/plugins/io.lens/state.php',
   configUrl: '/plugins/io.lens/config.php',
   fullPageUrl: '/Settings/IOLens',
-  csrf: <?= json_encode($csrf) ?>
+  csrf: <?= json_encode($csrf) ?>,
+  version: <?= json_encode($iolVersion) ?>
 };
 </script>
 <script src="/plugins/io.lens/io-lens.js"></script>

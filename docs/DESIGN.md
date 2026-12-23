@@ -550,3 +550,18 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   `io-lens-icon.png` at plugin root (Settings tile/CA URL) and
   `icons/` (Dynamix Icon= resolution), `Icon=` updated on all
   three pages, CA wrapper Icon URL updated to match.
+
+- Banner icon root cause (2026.12.22v): Dynamix `tab_title()`
+  reads the page `Tag=` header, NOT `Icon=` (Icon is the
+  Settings panel tile). With no Tag it derives
+  `icons/<title-lowercase-no-spaces>.png` — for "I/O Lens"
+  that is `icons/i/olens.png`, which cannot exist, so the
+  banner always fell back to fa-th grid. Fix: `Tag=
+  "io-lens-icon.png"` on all pages; verified by running
+  Dynamix's own tab_title() under PHP CLI on Erebor (emits
+  the icon img; without Tag emits fa-th). Version display:
+  build script stamps `version.txt` into the package from
+  the build VERSION (single source, no manual drift);
+  pages embed it in IOLENS_CONFIG; full page puts `v<version>`
+  right-justified in the banner strip's empty span.right
+  (toolbar fallback), tile/Main footer shows it small.

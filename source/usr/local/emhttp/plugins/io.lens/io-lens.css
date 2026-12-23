@@ -300,3 +300,6 @@ a.iolens-main-link:hover { opacity: 1; }
   opacity: .9; }
 .iolens .iol-setting-data { align-items: start; }
 .iolens .iol-setting-data .iol-setting-label { padding-top: 1px; }
+
+.iolens .iol-version, div.title .iol-version { opacity: .65; font-size: 12px; font-variant-numeric: tabular-nums; }
+.iolens .iol-tile-version { margin-left: 8px; }

@@ -29,6 +29,7 @@ echo "== building daemon (static) =="
 echo "== assembling package tree =="
 cp -a source/. "$STAGE/pkg/"
 mkdir -p "$STAGE/pkg/usr/local/emhttp/plugins/io.lens"
+printf '%s\n' "$VERSION" > "$STAGE/pkg/usr/local/emhttp/plugins/io.lens/version.txt"
 install -m 0755 "$STAGE/io-lensd" \
   "$STAGE/pkg/usr/local/emhttp/plugins/io.lens/io-lensd"
 chmod 0755 "$STAGE/pkg/etc/rc.d/rc.io.lens"
@@ -99,9 +100,10 @@ READS/WRITES link injection is opt-in and OFF by default.
   reads/writes, by-disk groups, processes, SMB open files),
   freeze + click-to-copy, Main tab, opt-in Main tab links.
 - Daemon serve mode with JSON snapshot; smbstatus attribution.
-- Settings accumulated-data readout + purge (no restart),
-  mover banner stale marking, update lock during install/
-  remove, cache-busted icon name (io-lens-icon.png).
+- Version shown right-justified in the Settings banner
+  (stamped at build time into version.txt); banner icon
+  fixed via Tag= header (Dynamix tab_title reads Tag,
+  not Icon).
 </CHANGES>
 <FILE Run="/bin/bash">
 <INLINE><![CDATA[
