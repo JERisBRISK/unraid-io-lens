@@ -96,6 +96,11 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Section anchor links (tile/Main footer, gear) now land on
+  the section heading: scroll-margin-top on section headings
+  raised from 12px to 76px so the heading clears Dynamix's
+  sticky tab bar instead of hiding under it with only the
+  first data line visible.
 - Metadata events: renames now split into separate
   File (old name) and File (new name) columns so each can
   be sorted and copied independently (sorting by the new

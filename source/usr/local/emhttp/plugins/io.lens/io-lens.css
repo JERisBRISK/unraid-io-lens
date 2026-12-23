@@ -332,7 +332,13 @@ a.iolens-main-link:hover { opacity: 1; }
   justify-content: flex-start; align-content: flex-start; }
 .iolens-tile table.iol-tile-files { flex: none; }
 .iolens-tile table.iol-tile-files td { vertical-align: middle; }
-.iolens h3[id] { scroll-margin-top: 12px; }
+/* Section anchors target the h3 itself. Dynamix's sticky tab
+   bar overlays the top of the viewport, so the scroll margin
+   must clear it (plus breathing room) or the heading and its
+   provenance line land hidden under the bar and only the first
+   data line shows (Jer, 2026-12-23). Applies to native footer
+   link clicks and the JS scroll-on-load deep link alike. */
+.iolens h3[id] { scroll-margin-top: 76px; }
 .iolens .iol-restart-notice { padding: 6px 10px; margin: 8px 0;
   border: 1px solid var(--iol-accent); border-radius: 4px; }
 .iolens .iol-restart-btn { margin-left: 6px; }

@@ -48,6 +48,20 @@
 </style>
 </head>
 <body>
+<script>
+/* ?stickynav=1 (2026.12.23r): simulate Dynamix's sticky tab bar
+   overlaying the viewport top, so section-anchor landing
+   (scroll-margin-top on h3[id]) can be regression-tested. */
+if (new URLSearchParams(location.search).get('stickynav') === '1') {
+  var nav = document.createElement('div');
+  nav.id = 'preview-sticky-nav';
+  nav.textContent = 'DASHBOARD  MAIN  SHARES  USERS  SETTINGS  PLUGINS';
+  nav.style.cssText = 'position:sticky;top:0;z-index:999;height:56px;' +
+    'display:flex;align-items:center;padding:0 20px;background:#f2f2f2;' +
+    'color:#222;font-weight:700;letter-spacing:.08em;';
+  document.body.appendChild(nav);
+}
+</script>
 <header>
   <h1>I/O Lens — UI preview</h1>
   <p>Synthetic data only (invented filenames, TEST-NET addresses). This page
