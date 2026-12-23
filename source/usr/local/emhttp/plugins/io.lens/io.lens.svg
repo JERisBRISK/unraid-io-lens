@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+  <!-- I/O Lens mark: microscope lens over NAND package + half platter.
+       Monochrome currentColor so it inherits the Unraid theme like
+       the native icons. Actuator arm ("byte"): thick base at the
+       pivot cylinder below/outside the platter, tapering to a point
+       about halfway across the platter. -->
+  <!-- microscope lens: barrel, wide ring, short cone, glass ellipse -->
+  <path d="M106 6 L150 6 L150 32 L106 32 Z"/>
+  <rect x="90" y="32" width="76" height="16" rx="8"/>
+  <path d="M110 48 L146 48 L140 74 L116 74 Z"/>
+  <ellipse cx="128" cy="80" rx="16" ry="5.5"/>
+  <!-- NAND package, left, trace legs bottom and left -->
+  <rect x="32" y="112" width="74" height="88" rx="10"/>
+  <path d="M50 140 H86 M50 164 H86"/>
+  <path d="M48 200 V226 M69 200 V226 M90 200 V226"/>
+  <path d="M32 132 H14 M32 156 H14 M32 180 H14"/>
+  <!-- half-circle platter, right, flat edge facing chip -->
+  <path d="M150 98 A62 62 0 0 1 150 222 Z"/>
+  <path d="M150 122 A38 38 0 0 1 150 198"/>
+  <circle cx="150" cy="160" r="6" fill="currentColor" stroke="none"/>
+  <!-- actuator arm: base ~50% narrower than first Alt draft
+       (was 104,217 -> 152,247; now 116,225 -> 140,240) -->
+  <polygon points="116,225 140,240 182,148" fill="currentColor" stroke="none"/>
+  <circle cx="128" cy="232" r="14"/>
+  <circle cx="128" cy="232" r="4.5" fill="currentColor" stroke="none"/>
+</svg>

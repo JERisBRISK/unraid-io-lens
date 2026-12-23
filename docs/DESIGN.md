@@ -341,3 +341,21 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   show whole. Also fixed: parentheses in `default.cfg` `#` comments
   made PHP `parse_ini_file` fail wholesale, silently voiding every
   default; comments are now paren-free.
+- Icon final + tile footer links (2026.12.22k, Jer): one monochrome
+  mark everywhere — microscope lens over a NAND package (left, trace
+  legs) and half-circle platter (right) crossed by the actuator arm,
+  thick base at the pivot cylinder below/outside the platter tapering
+  to a point about halfway across it (base narrowed ~50% from the
+  first Alt draft at Jer's request). Hand-authored SVG
+  (`io.lens.svg`, `currentColor`, inherits theme like native icons),
+  inlined in the dashboard tile header (replacing fa-search), the
+  Main summary banner (replacing fa-th), and the full-page toolbar.
+  Dynamix `Icon=` slots (Settings tile, page banners) use
+  `io.lens.png`, the same artwork rendered 256px in mid-gray
+  (#8c8c8c) on transparency so it reads on both dark and light
+  themes; CA wrapper Icon URL points at that PNG on raw GitHub.
+  Tile footer nav links enlarged per Jer: 11px -> 16px (old size
+  ~8.25pt + 4pt) in two rows (Full page/Reads/Writes, then
+  By disk/Processes/SMB) with padded tap targets; the
+  events/s note stays small at left. Main summary shares the tile
+  footer, so it matches.

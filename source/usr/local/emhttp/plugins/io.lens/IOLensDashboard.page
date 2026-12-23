@@ -20,7 +20,7 @@ $mytiles['io.lens']['column1'] = <<<EOT
 <tr><td>
 <span class="tile-header">
   <span class="tile-header-left">
-    <i class="fa fa-search f32"></i>
+    <svg class="iol-icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"> <path d="M106 6 L150 6 L150 32 L106 32 Z"/> <rect x="90" y="32" width="76" height="16" rx="8"/> <path d="M110 48 L146 48 L140 74 L116 74 Z"/> <ellipse cx="128" cy="80" rx="16" ry="5.5"/> <rect x="32" y="112" width="74" height="88" rx="10"/> <path d="M50 140 H86 M50 164 H86"/> <path d="M48 200 V226 M69 200 V226 M90 200 V226"/> <path d="M32 132 H14 M32 156 H14 M32 180 H14"/> <path d="M150 98 A62 62 0 0 1 150 222 Z"/> <path d="M150 122 A38 38 0 0 1 150 198"/> <circle cx="150" cy="160" r="6" fill="currentColor" stroke="none"/> <polygon points="116,225 140,240 182,148" fill="currentColor" stroke="none"/> <circle cx="128" cy="232" r="14"/> <circle cx="128" cy="232" r="4.5" fill="currentColor" stroke="none"/> </svg>
     <div class="section">
       <h3 class="tile-header-main">I/O Lens</h3>
       <span id="iolens-tile-summary">Why are my disks active?</span>

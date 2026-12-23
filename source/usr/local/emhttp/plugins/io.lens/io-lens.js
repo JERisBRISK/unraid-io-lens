@@ -439,6 +439,11 @@
     return a.rel < b.rel ? -1 : (a.rel > b.rel ? 1 : 0);
   }
 
+  /* I/O Lens mark (io.lens.svg): monochrome currentColor, same
+     artwork as the tile/Main inline SVG and the Icon= PNG. Static
+     trusted markup only — never interpolate daemon strings here. */
+  var IOLENS_ICON_SVG = '<svg class="iol-icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"> <path d="M106 6 L150 6 L150 32 L106 32 Z"/> <rect x="90" y="32" width="76" height="16" rx="8"/> <path d="M110 48 L146 48 L140 74 L116 74 Z"/> <ellipse cx="128" cy="80" rx="16" ry="5.5"/> <rect x="32" y="112" width="74" height="88" rx="10"/> <path d="M50 140 H86 M50 164 H86"/> <path d="M48 200 V226 M69 200 V226 M90 200 V226"/> <path d="M32 132 H14 M32 156 H14 M32 180 H14"/> <path d="M150 98 A62 62 0 0 1 150 222 Z"/> <path d="M150 122 A38 38 0 0 1 150 198"/> <circle cx="150" cy="160" r="6" fill="currentColor" stroke="none"/> <polygon points="116,225 140,240 182,148" fill="currentColor" stroke="none"/> <circle cx="128" cy="232" r="14"/> <circle cx="128" cy="232" r="4.5" fill="currentColor" stroke="none"/> </svg>';
+
   /* ================= full page ================= */
   function initFull(root) {
     if (!root) return;
@@ -461,6 +466,9 @@
 
     root.textContent = '';
     var toolbar = el('div', 'iol-toolbar');
+    var toolbarIcon = el('span', 'iol-toolbar-icon');
+    toolbarIcon.innerHTML = IOLENS_ICON_SVG;
+    toolbar.appendChild(toolbarIcon);
     var pauseBtn = el('button', 'iol-pause-btn');
     pauseBtn.type = 'button';
     var refreshLabel = el('label', 'iol-refresh');
@@ -1080,14 +1088,21 @@
     var footNote = el('span', 'iol-tile-note',
       'Ranked by events/s (attributed)');
     var nav = el('span', 'iol-tile-nav');
-    [['Full page', ''], ['Reads', '#iol-reads'],
-     ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
-     ['Processes', '#iol-processes'], ['SMB', '#iol-smb']
-    ].forEach(function (pair, i) {
-      if (i) nav.appendChild(document.createTextNode(' · '));
-      var a = el('a', '', pair[0]);
-      a.href = FULL_URL + pair[1];
-      nav.appendChild(a);
+    /* Two rows of larger links (Jer, live tile): 16px = old 11px
+       (~8.25pt) + 4pt, with padding for real tap targets. */
+    [[['Full page', ''], ['Reads', '#iol-reads'],
+      ['Writes', '#iol-writes']],
+     [['By disk', '#iol-by-disk'], ['Processes', '#iol-processes'],
+      ['SMB', '#iol-smb']]
+    ].forEach(function (rowPairs) {
+      var row = el('span', 'iol-tile-nav-row');
+      rowPairs.forEach(function (pair, i) {
+        if (i) row.appendChild(document.createTextNode(' · '));
+        var a = el('a', '', pair[0]);
+        a.href = FULL_URL + pair[1];
+        row.appendChild(a);
+      });
+      nav.appendChild(row);
     });
     foot.appendChild(footNote);
     foot.appendChild(nav);

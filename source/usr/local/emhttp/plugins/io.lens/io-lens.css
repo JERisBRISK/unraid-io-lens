@@ -1,6 +1,13 @@
 /* I/O Lens plugin styles. Original code; uses Dynamix theme variables
    where available with neutral fallbacks so the preview harness and
    both Unraid themes render sensibly. No external assets. */
+/* I/O Lens mark: inline SVG, currentColor inherits theme text color.
+   Tile header (32px, replacing fa-search), Main banner (20px),
+   full-page toolbar (28px). Scoped to our class only. */
+svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
+.title svg.iol-icon { width: 20px; height: 20px; }
+.iolens .iol-toolbar-icon { display: inline-flex; }
+.iolens .iol-toolbar-icon svg.iol-icon { width: 28px; height: 28px; }
 .iolens { --iol-border: var(--border-color, #8884); --iol-accent: #e8590c;
   --iol-read: #4caf7d; --iol-write: #e8a33d; --iol-muted: var(--text-color, inherit);
   font-size: 13px; }
@@ -130,8 +137,16 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile td.iol-tile-rate { text-align: right;
   font-variant-numeric: tabular-nums; }
 .iolens-tile .iol-tile-foot { display: flex; justify-content: space-between;
-  gap: 8px; opacity: .7; font-size: 11px; margin-top: 7px;
+  align-items: flex-start; gap: 8px; font-size: 11px; margin-top: 7px;
   border-top: 1px solid var(--iol-border); padding-top: 6px; }
+.iolens-tile .iol-tile-note { opacity: .7; padding-top: 5px; }
+/* Footer nav: two rows, 16px links (old 11px + 4pt) with padding
+   tap targets; note stays small/muted at left. */
+.iolens-tile .iol-tile-nav { text-align: right; }
+.iolens-tile .iol-tile-nav-row { display: block; white-space: nowrap;
+  line-height: 1.35; }
+.iolens-tile .iol-tile-nav a { font-size: 16px; display: inline-block;
+  padding: 3px 4px; }
 .iolens-tile .iol-tile-idle { opacity: .8; font-size: 12px; padding: 4px 0; }
 
 /* Tile chrome harmonization: header/gear/chevron are native Dynamix
@@ -140,8 +155,6 @@ a.iolens-main-link:hover { opacity: 1; }
    theme-variable based so light and dark webGui themes both work. */
 #iolens-tile-summary { display: block; font-size: 13px; opacity: .85; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; max-width: 34ch; }
-.iolens-tile .iol-tile-nav { white-space: nowrap; }
-.iolens-tile .iol-tile-note { opacity: .8; }
 /* Reserve ~5 file rows so the expanded tile doesn't lurch as the
    top-files list grows/shrinks between polls; full 10-row reserve
    wasted too much vertical space when only a file or two is active. */
