@@ -743,3 +743,35 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   monotonic per metric+selection within a session, stepping
   up only when a peak exceeds it. Lines/smoothed/area share the
   stable axis/ceiling.
+
+- Planned: opt-in extended history retention (2026-12-23, Jer).
+  Default remains 60 minutes in RAM only. Extended retention is
+  available only when Unraid reports a cache pool; the plugin
+  writes to that pool as Unraid virtualizes it (one device, a
+  mirrored pair, or a larger pool are the same target from the
+  plugin's point of view). No cache pool means the option is
+  disabled with an explanation. There is no flash fallback
+  (small, slow, wear-sensitive boot device; settings only) and
+  no array fallback (retention must not wake array disks).
+  Configurable depth up to 24 hours, bounded by both time and a
+  hard size cap, whichever is reached first, because active
+  systems generate more attribution data than quiet ones.
+  Initial sizing from Erebor: a typical active history point is
+  about 0.8 KB; at the 2-second collection interval, 24 hours
+  is 43,200 points, or roughly 35 MB before metadata/SMB event
+  records and filesystem overhead. Quiet periods should cost
+  materially less; busy systems are protected by the size cap
+  and by dropping oldest segments first. Storage format should
+  be append-only circular segments so a crash loses at most the
+  current segment, with bounded write/fsync frequency. The
+  daemon must exclude its own history writes from attribution
+  so retention does not create a feedback loop on the cache.
+  Privacy fidelity is a simple filenames on/off choice for the
+  retained history: on keeps full-fidelity file attribution;
+  off keeps disk/process/source aggregates without filenames.
+  No obfuscation mode in the first version. Retained tables
+  need pagination before this ships, especially metadata and
+  SMB events, which can be noisy during client housekeeping.
+  Purge must clear RAM and retained history together, and the
+  Accumulated-data readout must show retained size, span, cap,
+  and pool location.
