@@ -74,7 +74,7 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .iolens .iol-graph-toggle .iol-graph-metric:focus-visible {
   outline: 2px solid var(--iol-accent); outline-offset: 1px; z-index: 2; }
 .iolens .iol-graph-legend { font-size: 11px; margin: 6px 0 2px;
-  display: flex; gap: 16px; }
+  display: flex; gap: 4px 16px; flex-wrap: wrap; }
 .iolens .iol-graph-box { position: relative; }
 .iolens .iol-graph-svg { display: block; width: 100%; height: auto; }
 .iolens .iol-graph-grid { stroke: var(--iol-border); stroke-width: 1;

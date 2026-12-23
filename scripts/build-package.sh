@@ -98,6 +98,22 @@ by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Pause now freezes one shared snapshot: pausing captures the
+  snapshot on screen into browser storage, and the full page,
+  dashboard tile, and Main summary all render that same frozen
+  data -- including after navigating away and back, where
+  Heaviest reads/writes and By disk previously came back empty
+  because each view fetched one fresh (quiet) window and held
+  it. Paused status shows the pause time; Resume clears the
+  frozen snapshot and jumps to latest. Storage is bounded
+  (history trims first if it will not fit); no server state.
+- Disk graph multi-select: ctrl/cmd+click toggles disk cards,
+  shift+click selects the range from the anchor disk (plain
+  click stays single). Each selected disk graphs its read and
+  write lines in attenuated variants of the theme colors,
+  named in the legend; hover files cover all selected disks
+  with the disk named, and avg/peak stats are the combined
+  simultaneous sums. Selection persists in browser storage.
 - Installed Plugins list metadata: the plugin README now starts
   with a bold I/O Lens title and a concise description instead
   of a Markdown H1 (which rendered huge, "I/O Lens plugin

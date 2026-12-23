@@ -42,6 +42,54 @@
     return storedRefresh('iolens.refreshSec', 2);
   }
 
+  /* Shared frozen snapshot (2026.12.23t): pausing captures the
+     snapshot on screen into localStorage so EVERY view — full
+     page, dashboard tile, Main summary, including after navigating
+     away and back — renders that same frozen data, instead of
+     each view fetching one fresh (possibly quiet) window and
+     holding that. Bounded: if the full snapshot will not fit,
+     history is trimmed, then history file lists dropped, then
+     history dropped entirely; the tables always survive. Resume
+     clears it and fetches latest. No server state involved. */
+  var FROZEN_KEY = 'iolens.frozenSnapshot';
+  function loadFrozen() {
+    try {
+      var raw = localStorage.getItem(FROZEN_KEY);
+      if (!raw) return null;
+      var f = JSON.parse(raw);
+      if (!f || !f.snap || !Array.isArray(f.snap.disks)) return null;
+      return f;
+    } catch (e) { return null; }
+  }
+  function storeFrozen(snap, pausedAt) {
+    if (!snap) return;
+    var at = (pausedAt || new Date()).toISOString();
+    var variants = [snap];
+    if (Array.isArray(snap.history) && snap.history.length > 600) {
+      var trimmed = JSON.parse(JSON.stringify(snap));
+      trimmed.history = trimmed.history.slice(-600);
+      variants.push(trimmed);
+    }
+    if (Array.isArray(snap.history) && snap.history.length) {
+      var noFiles = JSON.parse(JSON.stringify(snap));
+      noFiles.history.forEach(function (h) { delete h.files; });
+      variants.push(noFiles);
+      var noHist = JSON.parse(JSON.stringify(snap));
+      noHist.history = [];
+      variants.push(noHist);
+    }
+    for (var i = 0; i < variants.length; i++) {
+      try {
+        localStorage.setItem(FROZEN_KEY, JSON.stringify(
+          { pausedAt: at, snap: variants[i] }));
+        return;
+      } catch (e) { /* quota: try the next smaller variant */ }
+    }
+  }
+  function clearFrozen() {
+    try { localStorage.removeItem(FROZEN_KEY); } catch (e) {}
+  }
+
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -756,6 +804,8 @@
   // scheduled until setIntervalMs(>0) resumes with an immediate fetch.
   function poller(onSnapshot, onError, intervalMs) {
     var stopped = false, timer = null, inFlight = false;
+    var lastDelivered = null;
+    function deliver(snap) { lastDelivered = snap; onSnapshot(snap); }
     var interval = (intervalMs === undefined) ? POLL_MS : intervalMs;
     function schedule() {
       clearTimeout(timer);
@@ -777,7 +827,14 @@
           return { ok: r.ok, body: j }; }); })
         .then(function (res) {
           if (stopped) return;
-          if (res.ok && res.body && !res.body.error) onSnapshot(res.body);
+          if (res.ok && res.body && !res.body.error) {
+            /* Paused with no frozen snapshot (pause was set before
+               any view had data): this one fetch becomes the
+               frozen snapshot every view then shares. */
+            if (interval <= 0 && !loadFrozen())
+              storeFrozen(res.body, new Date());
+            deliver(res.body);
+          }
           else onError(res.body || {});
         })
         .catch(function (e) {
@@ -792,16 +849,30 @@
           inFlight = false; schedule();
         });
     }
-    tick();
+    /* Opened while paused: render the shared frozen snapshot,
+       never fetch a fresh window to hold. Fetch once only when
+       no frozen snapshot exists yet. */
+    if (interval <= 0) {
+      var frozen0 = loadFrozen();
+      if (frozen0) deliver(frozen0.snap); else tick();
+    } else tick();
     return {
       stop: function () { stopped = true; clearTimeout(timer); },
       setIntervalMs: function (ms) {
         var wasPaused = interval <= 0;
         interval = ms;
         if (interval > 0) {
-          if (wasPaused) tick(); else schedule();
+          if (wasPaused) { clearFrozen(); tick(); } else schedule();
         } else {
           clearTimeout(timer);
+          /* Paused from another view: adopt its frozen snapshot
+             so this view shows the same data. Paused here with
+             none stored yet: freeze what is on screen. */
+          var frozen = loadFrozen();
+          if (frozen && frozen.snap !== lastDelivered)
+            deliver(frozen.snap);
+          else if (!frozen && lastDelivered)
+            storeFrozen(lastDelivered, new Date());
         }
       }
     };
@@ -911,7 +982,11 @@
     var refreshSec = storedRefreshSec();
     var lastNonZeroSec = storedRefresh('iolens.refreshSecPrev', 2) || 2;
     if (refreshSec > 0) lastNonZeroSec = refreshSec;
-    var pausedAt = refreshSec === 0 ? new Date() : null;
+    var frozenInit = refreshSec === 0 ? loadFrozen() : null;
+    var pausedAt = refreshSec === 0
+      ? (frozenInit && frozenInit.pausedAt
+          ? new Date(frozenInit.pausedAt) : new Date())
+      : null;
     function isPaused() { return refreshSec === 0; }
 
     root.textContent = '';
@@ -1234,8 +1309,10 @@
         '<path d="M14 34 h10 l5-12 8 22 5-10 h8"/>')
     };
     var diskHolder = section('Disks',
-      'Measured — /proc/diskstats deltas. Click a card to graph it: ' +
-      'read / write over the daemon history ring (Settings colors).',
+      'Measured — /proc/diskstats deltas. Click a card to graph it; ' +
+      'ctrl/cmd+click toggles disks, shift+click selects a range. ' +
+      'Read / write over the daemon history ring (Settings colors, ' +
+      'attenuated per additional disk).',
       'iol-disks', ICONS.disks);
     var readsHolder = section('Heaviest reads',
       'Attributed — fanotify/smbstatus join; the heaviest files by ' +
@@ -1337,6 +1414,14 @@
         if (wasPaused) status.textContent = 'Resuming…';
       } else if (!wasPaused) {
         pausedAt = new Date();
+        /* Freeze exactly what is on screen for every view. If
+           nothing has rendered yet, the poller's one fetch
+           becomes the frozen snapshot instead. */
+        if (lastSnap) storeFrozen(lastSnap, pausedAt);
+      } else {
+        /* Paused from another view/tab: adopt its timestamp. */
+        var f = loadFrozen();
+        if (f && f.pausedAt) pausedAt = new Date(f.pausedAt);
       }
       try {
         localStorage.setItem('iolens.refreshSec', String(refreshSec));
@@ -2402,20 +2487,102 @@
     diskLayout.appendChild(graphPanel);
     diskHolder.appendChild(diskLayout);
 
-    var selectedDisk = wantDisk || null;
+    /* Multi-select (2026.12.23t): plain click = single disk,
+       ctrl/cmd+click toggles, shift+click selects the range from
+       the anchor disk, ctrl+shift+click adds the range. Selection
+       persists in localStorage; ?disk= deep link wins as single. */
+    var selectedDisks = [];
+    var anchorDisk = null;
+    var diskOrder = [];
+    if (wantDisk) selectedDisks = [wantDisk];
+    else {
+      try {
+        var savedSel = JSON.parse(
+          localStorage.getItem('iolens.diskGraphSelection') || '[]');
+        if (Array.isArray(savedSel))
+          selectedDisks = savedSel.filter(function (x) {
+            return typeof x === 'string' && x; });
+      } catch (e) { selectedDisks = []; }
+    }
+    anchorDisk = selectedDisks[0] || null;
+    function persistSelection() {
+      try { localStorage.setItem('iolens.diskGraphSelection',
+        JSON.stringify(selectedDisks)); } catch (e) {}
+    }
+    function selectionTitle() {
+      if (!selectedDisks.length) return '—';
+      if (selectedDisks.length === 1) return selectedDisks[0];
+      var idx = selectedDisks.map(function (d) {
+        return diskOrder.indexOf(d); });
+      var contiguous = idx.every(function (v, i) {
+        return v >= 0 && (i === 0 || v === idx[i - 1] + 1); });
+      if (contiguous && selectedDisks.length > 2)
+        return selectedDisks[0] + '–' +
+          selectedDisks[selectedDisks.length - 1] + ' (' +
+          selectedDisks.length + ' disks)';
+      return selectedDisks.join(' + ');
+    }
+    /* Attenuated theme variants per selected disk: each further
+       disk mixes its read/write color toward neutral gray and
+       drops opacity, so lines stay in-theme but distinguishable.
+       The legend swatches carry the same attenuated colors. */
+    function attenuate(hex, i) {
+      if (!i) return { color: hex, opacity: 1 };
+      var m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+      if (!m) return { color: hex, opacity: Math.max(0.35, 1 - i * 0.16) };
+      var n = parseInt(m[1], 16);
+      var f = Math.min(0.68, i * 0.2);
+      function mix(c) { return Math.round(c + (128 - c) * f); }
+      var r = mix((n >> 16) & 255), g = mix((n >> 8) & 255),
+          b = mix(n & 255);
+      return { color: 'rgb(' + r + ',' + g + ',' + b + ')',
+               opacity: Math.max(0.4, 1 - i * 0.13) };
+    }
     var graphMetric = 'iops';
     try {
       if (localStorage.getItem('iolens.diskGraphMetric') === 'mbs')
         graphMetric = 'mbs';
     } catch (e) { /* keep default */ }
 
-    function selectDisk(name) {
-      selectedDisk = name;
+    function paintSelection() {
       Object.keys(diskCards).forEach(function (k) {
-        diskCards[k].classList.toggle('iol-selected', k === name);
-        diskCards[k].setAttribute('aria-pressed',
-          k === name ? 'true' : 'false');
+        var on = selectedDisks.indexOf(k) >= 0;
+        diskCards[k].classList.toggle('iol-selected', on);
+        diskCards[k].setAttribute('aria-pressed', on ? 'true' : 'false');
       });
+    }
+    function selectDisk(name, ev) {
+      var toggle = ev && (ev.ctrlKey || ev.metaKey);
+      var range = ev && ev.shiftKey && anchorDisk &&
+        diskOrder.indexOf(anchorDisk) >= 0 &&
+        diskOrder.indexOf(name) >= 0;
+      if (range) {
+        var a = diskOrder.indexOf(anchorDisk);
+        var b = diskOrder.indexOf(name);
+        var slice = diskOrder.slice(Math.min(a, b), Math.max(a, b) + 1);
+        if (toggle) {
+          slice.forEach(function (d) {
+            if (selectedDisks.indexOf(d) < 0) selectedDisks.push(d);
+          });
+          selectedDisks.sort(function (x, y) {
+            return diskOrder.indexOf(x) - diskOrder.indexOf(y); });
+        } else selectedDisks = slice;
+      } else if (toggle) {
+        var i = selectedDisks.indexOf(name);
+        if (i >= 0) {
+          if (selectedDisks.length > 1) selectedDisks.splice(i, 1);
+        } else {
+          selectedDisks.push(name);
+          selectedDisks.sort(function (x, y) {
+            return diskOrder.indexOf(x) - diskOrder.indexOf(y); });
+        }
+        anchorDisk = name;
+      } else {
+        selectedDisks = [name];
+        anchorDisk = name;
+      }
+      persistSelection();
+      paintSelection();
       if (lastSnap) renderDiskGraph(lastSnap);
     }
 
@@ -2435,7 +2602,7 @@
     function renderGraphFiles(point) {
       graphFiles.textContent = '';
       var head = el('div', 'iol-graph-files-head',
-        (selectedDisk || '—') + ' files · ' +
+        selectionTitle() + ' files · ' +
         (point ? fmtTime(new Date(point.t)) : '—'));
       graphFiles.appendChild(head);
       var files = point ? arr(point.files) : [];
@@ -2451,8 +2618,9 @@
         if (mr >= 0.1 || mw >= 0.1) {
           graphFiles.appendChild(el('div',
             'iol-graph-files-empty iol-unattributed',
-            'No attributed files at this point, but the disk ' +
-            'is active (read ' + fmtMBs(mr) + ' · write ' +
+            'No attributed files at this point, but the ' +
+            (selectedDisks.length > 1 ? 'selected disks are' : 'disk is') +
+            ' active (read ' + fmtMBs(mr) + ' · write ' +
             fmtMBs(mw) + ' MB/s) with no current file — likely ' +
             'writeback / parity read-modify-write flush or ' +
             'metadata from a finished copy.'));
@@ -2470,6 +2638,7 @@
         var name = el('span', 'iol-graph-file-name', shortPath(f.rel));
         name.title = f.rel;
         var meta = el('div', 'iol-graph-file-meta',
+          (selectedDisks.length > 1 && f.disk ? f.disk + ' · ' : '') +
           (f.source || '—') + ' · ' + (f.rate_mbs
             ? '~' + fmtMBs(f.rate_mbs) + ' MB/s (process)'
             : fmtAxis(f.evs || 0) + ' ev/s'));
@@ -2483,27 +2652,51 @@
       Object.keys(metricBtns).forEach(function (m) {
         metricBtns[m].classList.toggle('iol-on', m === graphMetric);
       });
-      graphTitle.textContent = selectedDisk || '—';
+      graphTitle.textContent = selectionTitle();
       graphLegend.textContent = '';
-      [['\u2191 Read ' + unit, colors.read],
-       ['\u2193 Write ' + unit, colors.write]]
-        .forEach(function (pair) {
-          var s = el('span', 'iol-graph-key', '— ' + pair[0]);
-          s.style.color = pair[1];
-          graphLegend.appendChild(s);
-        });
+      selectedDisks.forEach(function (disk, di) {
+        [['\u2191', colors.read], ['\u2193', colors.write]]
+          .forEach(function (pair) {
+            var att = attenuate(pair[1], di);
+            var label = selectedDisks.length > 1
+              ? disk + ' ' + pair[0] + ' ' +
+                (pair[0] === '\u2191' ? 'Read' : 'Write')
+              : pair[0] + ' ' +
+                (pair[0] === '\u2191' ? 'Read' : 'Write') + ' ' + unit;
+            var s = el('span', 'iol-graph-key', '— ' + label);
+            s.style.color = att.color;
+            s.style.opacity = String(att.opacity);
+            graphLegend.appendChild(s);
+          });
+      });
       var hist = arr(snap.history);
       var hasIOPS = hist.some(function (h) {
-        return h.iops && h.iops[selectedDisk];
+        return h.iops && selectedDisks.some(function (d) {
+          return h.iops[d]; });
       });
+      /* Aggregate across selected disks: r/w are the simultaneous
+         sums (so avg and peak are of the combined series), while
+         per-disk series are kept for the attenuated lines. */
       var pts = hist.map(function (h) {
         var src = graphMetric === 'iops' ? h.iops : h.disks;
-        var d = src && src[selectedDisk];
-        var md = h.disks && h.disks[selectedDisk];
-        return { t: new Date(h.time).getTime(),
-                 r: d ? (d[0] || 0) : 0, w: d ? (d[1] || 0) : 0,
-                 mr: md ? (md[0] || 0) : 0, mw: md ? (md[1] || 0) : 0,
-                 files: (h.files && h.files[selectedDisk]) || [] };
+        var pt = { t: new Date(h.time).getTime(), r: 0, w: 0,
+                   mr: 0, mw: 0, files: [], per: {} };
+        selectedDisks.forEach(function (disk) {
+          var d = src && src[disk];
+          var md = h.disks && h.disks[disk];
+          var r = d ? (d[0] || 0) : 0, w = d ? (d[1] || 0) : 0;
+          pt.per[disk] = { r: r, w: w };
+          pt.r += r; pt.w += w;
+          pt.mr += md ? (md[0] || 0) : 0;
+          pt.mw += md ? (md[1] || 0) : 0;
+          ((h.files && h.files[disk]) || []).forEach(function (f) {
+            var copy = {}; Object.keys(f).forEach(function (k) {
+              copy[k] = f[k]; });
+            copy.disk = disk;
+            pt.files.push(copy);
+          });
+        });
+        return pt;
       });
       // Drop leading points with no time (defensive; daemon always sets it).
       pts = pts.filter(function (p) { return isFinite(p.t); });
@@ -2513,7 +2706,7 @@
       svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
       svg.setAttribute('class', 'iol-graph-svg');
       svg.setAttribute('role', 'img');
-      svg.setAttribute('aria-label', (selectedDisk || 'disk') + ' ' +
+      svg.setAttribute('aria-label', selectionTitle() + ' ' +
         unit + ' history graph');
       function svgEl(tag, attrs, text) {
         var n = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -2561,21 +2754,32 @@
       function xOf(p) { return L + (p.t - t0) / (t1 - t0) * iw; }
       function yOf(v) { return T + ih - (v / yMax) * ih; }
       if (pts.length >= 2) {
-        [['r', colors.read], ['w', colors.write]].forEach(function (s) {
-          svgEl('polyline', { fill: 'none', stroke: s[1],
-            'stroke-width': 1.8,
-            points: pts.map(function (p) {
-              return xOf(p).toFixed(1) + ',' + yOf(p[s[0]]).toFixed(1);
-            }).join(' ') });
+        selectedDisks.forEach(function (disk, di) {
+          [['r', colors.read], ['w', colors.write]].forEach(function (s) {
+            var att = attenuate(s[1], di);
+            svgEl('polyline', { fill: 'none', stroke: att.color,
+              'stroke-opacity': att.opacity,
+              'stroke-width': di === 0 ? 1.8 : 1.5,
+              'data-disk': disk, 'data-dir': s[0],
+              points: pts.map(function (p) {
+                return xOf(p).toFixed(1) + ',' +
+                  yOf(p.per[disk][s[0]]).toFixed(1);
+              }).join(' ') });
+          });
         });
       }
       // Hover: nearest point, crosshair + tooltip with clock + values.
       var hoverLine = svgEl('line', { y1: T, y2: T + ih,
         'class': 'iol-graph-hover', visibility: 'hidden' });
-      var hoverR = svgEl('circle', { r: 3.5, fill: colors.read,
-        visibility: 'hidden' });
-      var hoverW = svgEl('circle', { r: 3.5, fill: colors.write,
-        visibility: 'hidden' });
+      var hoverDots = [];
+      selectedDisks.forEach(function (disk, di) {
+        [['r', colors.read], ['w', colors.write]].forEach(function (s) {
+          var att = attenuate(s[1], di);
+          hoverDots.push({ disk: disk, dir: s[0],
+            node: svgEl('circle', { r: 3.5, fill: att.color,
+              'fill-opacity': att.opacity, visibility: 'hidden' }) });
+        });
+      });
       var overlay = svgEl('rect', { x: L, y: T, width: iw, height: ih,
         fill: 'transparent' });
       overlay.addEventListener('mousemove', function (ev) {
@@ -2590,15 +2794,15 @@
         var bx = xOf(best);
         hoverLine.setAttribute('x1', bx); hoverLine.setAttribute('x2', bx);
         hoverLine.setAttribute('visibility', 'visible');
-        hoverR.setAttribute('cx', bx);
-        hoverR.setAttribute('cy', yOf(best.r));
-        hoverR.setAttribute('visibility', 'visible');
-        hoverW.setAttribute('cx', bx);
-        hoverW.setAttribute('cy', yOf(best.w));
-        hoverW.setAttribute('visibility', 'visible');
+        hoverDots.forEach(function (hd) {
+          hd.node.setAttribute('cx', bx);
+          hd.node.setAttribute('cy', yOf(best.per[hd.disk][hd.dir]));
+          hd.node.setAttribute('visibility', 'visible');
+        });
         graphTip.textContent = fmtTime(new Date(best.t)) +
           ' · read ' + fmtAxis(best.r) + ' · write ' +
-          fmtAxis(best.w) + ' ' + unit;
+          fmtAxis(best.w) + ' ' + unit +
+          (selectedDisks.length > 1 ? ' (combined)' : '');
         graphTip.style.display = 'block';
         var boxRect = graphBox.getBoundingClientRect();
         var px = ev.clientX - boxRect.left;
@@ -2613,8 +2817,8 @@
         hoverPoint = null;
         renderGraphFiles(pts.length ? pts[pts.length - 1] : null);
         hoverLine.setAttribute('visibility', 'hidden');
-        hoverR.setAttribute('visibility', 'hidden');
-        hoverW.setAttribute('visibility', 'hidden');
+        hoverDots.forEach(function (hd) {
+          hd.node.setAttribute('visibility', 'hidden'); });
         graphTip.style.display = 'none';
       });
       // Swap svg in place (tooltip div stays as sibling on top).
@@ -2626,6 +2830,7 @@
           'update the plugin, or switch to MB/s.';
       } else if (pts.length) {
         graphStats.textContent =
+          (selectedDisks.length > 1 ? 'Combined ' : '') +
           '\u2191 Read: avg ' + fmtAxis(sumR / pts.length) + ' · peak ' +
           fmtAxis(peakR) + ' ' + unit + '   |   \u2193 Write: avg ' +
           fmtAxis(sumW / pts.length) + ' · peak ' + fmtAxis(peakW) +
@@ -2648,24 +2853,26 @@
 
     function renderDisks(snap) {
       var disks = arr(snap.disks).slice().sort(diskSort);
+      diskOrder = disks.map(function (d) { return d.device; });
       var seen = {};
       disks.forEach(function (d) {
         seen[d.device] = true;
         var card = diskCards[d.device];
         if (!card) {
           card = el('div', 'iol-disk');
-          card.title = 'Graph ' + d.device;
+          card.title = 'Graph ' + d.device +
+            ' (ctrl/cmd+click toggles, shift+click selects a range)';
           card.setAttribute('role', 'button');
           card.setAttribute('tabindex', '0');
           card.setAttribute('aria-pressed',
-            d.device === selectedDisk ? 'true' : 'false');
+            selectedDisks.indexOf(d.device) >= 0 ? 'true' : 'false');
           (function (name) {
-            card.addEventListener('click', function () {
-              selectDisk(name);
+            card.addEventListener('click', function (ev) {
+              selectDisk(name, ev);
             });
             card.addEventListener('keydown', function (ev) {
               if (ev.key === 'Enter' || ev.key === ' ') {
-                ev.preventDefault(); selectDisk(name);
+                ev.preventDefault(); selectDisk(name, ev);
               }
             });
           })(d.device);
@@ -2722,20 +2929,22 @@
       // Default selection: busiest disk (total MB/s, IOPS tie-break)
       // at first snapshot or if the selected disk vanished. A user
       // click (or ?disk=) is sticky across polls.
-      if (!selectedDisk || !seen[selectedDisk]) {
+      selectedDisks = selectedDisks.filter(function (d) {
+        return seen[d]; });
+      if (!selectedDisks.length) {
         var busiest = null, bestScore = -1;
         disks.forEach(function (d) {
           var score = ((d.read_mbs || 0) + (d.write_mbs || 0)) * 100000 +
             (d.read_iops || 0) + (d.write_iops || 0);
           if (score > bestScore) { bestScore = score; busiest = d.device; }
         });
-        selectedDisk = busiest;
+        if (busiest) selectedDisks = [busiest];
       }
-      Object.keys(diskCards).forEach(function (k) {
-        diskCards[k].classList.toggle('iol-selected', k === selectedDisk);
-        diskCards[k].setAttribute('aria-pressed',
-          k === selectedDisk ? 'true' : 'false');
-      });
+      selectedDisks.sort(function (x, y) {
+        return diskOrder.indexOf(x) - diskOrder.indexOf(y); });
+      if (!anchorDisk || !seen[anchorDisk])
+        anchorDisk = selectedDisks[0] || null;
+      paintSelection();
       renderDiskGraph(snap);
     }
 
@@ -2981,9 +3190,10 @@
     }
 
     viewPoller = poller(function (snap) {
-        // Paused: hold the view, but still render the very first
-        // snapshot so a view opened while paused isn't blank.
-        if (!isPaused() || !lastSnap) render(snap);
+        /* Paused deliveries are the shared frozen snapshot:
+           render it (it may differ from what this view last
+           fetched live). Live polls render as before. */
+        render(snap);
       },
       function (err) {
         if (isPaused() && lastSnap) return;
@@ -3079,7 +3289,9 @@
     function paintPaused() {
       var paused = refreshSec === 0;
       root.classList.toggle('iol-paused', paused);
-      var suffix = paused ? ' · paused' : '';
+      var fz = paused ? loadFrozen() : null;
+      var suffix = paused ? ' · paused' + (fz && fz.pausedAt
+        ? ' at ' + fmtTime(new Date(fz.pausedAt)) : '') : '';
       var summaryEl = document.getElementById('iolens-tile-summary');
       if (summaryEl && summaryBase) {
         summaryEl.textContent = summaryBase + suffix;

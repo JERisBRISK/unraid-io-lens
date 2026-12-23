@@ -664,3 +664,20 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   13px/90%/600 weight; tile/Main footer version stays small.
 
 - 2026.12.22aa: Diagnostics own section (grouped copyable rows/chips, anchor iol-diagnostics, tile footer link); horizontal-overflow guards (table scroll wrappers, shrinkable flex/grid children, anywhere wrapping) after a tiny bottom scrollbar on the full page.
+
+- Shared frozen pause + graph multi-select (2026.12.23t, Jer):
+  pausing captures the on-screen snapshot to localStorage
+  (`iolens.frozenSnapshot`, bounded — history trims, then drops
+  history file lists, then history, if quota refuses) and every
+  view renders that same frozen data, including after
+  navigation; previously each view fetched one fresh window on
+  open and held it, so returning to Settings while paused
+  showed empty Heaviest/By-disk tables. Resume clears the
+  frozen snapshot and fetches latest; paused status carries
+  the pause timestamp. Disk graph: ctrl/cmd+click toggles
+  cards, shift+click ranges from the anchor, ctrl+shift adds a
+  range, plain click single; selection persists in
+  localStorage. Per-disk read/write lines use attenuated
+  (gray-mixed, lower-opacity) variants of the theme colors,
+  named in the legend; hover files span selected disks; stats
+  avg/peak are of the combined simultaneous series.
