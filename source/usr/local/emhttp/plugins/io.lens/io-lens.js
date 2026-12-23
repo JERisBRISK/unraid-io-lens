@@ -264,7 +264,11 @@
       (snap ? ' — window ' + (+snap.window_sec || 0).toFixed(1) + 's' : ''));
     var head = [];
     table.querySelectorAll('thead th').forEach(function (th) {
-      if (!th.hasAttribute('data-nocopy')) head.push(th.textContent.trim());
+      if (!th.hasAttribute('data-nocopy')) {
+        /* Label only: the sort arrow is decoration, not data. */
+        head.push(th.getAttribute('data-iol-label') ||
+          th.textContent.trim());
+      }
     });
     lines.push(head.join('\t'));
     table.querySelectorAll('tbody tr').forEach(function (tr) {
@@ -275,10 +279,132 @@
   }
 
   /* ---------- table rendering with keyed row reuse ---------- */
-  // columns: [{label, num, value(row)->string, copy(row)->string}]
-  function makeTable(title, columns) {
+  /* Sortable headers (Jer 2026-12-22): click a column header to
+     sort by it, click again to invert; the arrow shows the
+     direction. Default sort is each table's leftmost column
+     ascending — except Metadata events, whose leftmost column
+     is time and stays newest-first (descending), as its
+     provenance line promises. The chosen column+direction per
+     table persists in flash config `table_sorts`
+     ("reads=file:asc;meta=count:desc;bydisk-disk3=events:desc"),
+     saved on header click and restored on load, so it survives
+     sessions, reboots and updates like the viewer prefs.
+     config.php whitelists table/column/dir; unknown entries are
+     dropped there and ignored here. Sort state lives outside
+     the snapshot, so it persists across polls and new data
+     re-sorts into place; the incoming default order is the
+     tie-break. Copy-table reads the DOM, so it always matches
+     the displayed order.
+     columns: [{id, label, num, value(row)->string,
+                copy(row)->string, sort(row)->number|string,
+                sortType:'num'|'date'|'str'}]
+     sort defaults to the displayed value (parsed numeric for
+     num columns, natural string otherwise). */
+  var tableSortState = {}; // tableId -> {col, dir: 1 asc | -1 desc}
+  var tableSortDirty = {}; // clicked before config load finished
+  var allSortTables = [];
+  function defaultTableSort(columns) {
+    var c = columns[0];
+    return { col: c.id, dir: c.sortType === 'date' ? -1 : 1 };
+  }
+  function serializeTableSorts() {
+    return Object.keys(tableSortState).sort().map(function (id) {
+      var s = tableSortState[id];
+      return id + '=' + s.col + ':' + (s.dir > 0 ? 'asc' : 'desc');
+    }).join(';');
+  }
+  var sortSaveChain = Promise.resolve();
+  function saveTableSorts(table) {
+    var value = serializeTableSorts();
+    sortSaveChain = sortSaveChain.then(function () {
+      return postConfig({ table_sorts: value }).then(function (out) {
+        if (!(out.res && out.res.ok)) {
+          var root = table.closest('.iolens') || table;
+          toast(root, 'Sort save failed: ' +
+            ((out.res && out.res.error) || ('HTTP ' + out.status)),
+            4000);
+        }
+      }).catch(function () { /* offline preview; sort still works */ });
+    });
+  }
+  /* Restore persisted sorts from config. Tables already clicked
+     this session keep the user's newer choice. */
+  function applyPersistedTableSorts(raw) {
+    if (typeof raw !== 'string') return;
+    raw.split(';').forEach(function (entry) {
+      var m = /^([a-z0-9][a-z0-9_-]*)=([a-z0-9_]+):(asc|desc)$/
+        .exec(entry.trim());
+      if (!m || tableSortDirty[m[1]]) return;
+      tableSortState[m[1]] = { col: m[2],
+        dir: m[3] === 'asc' ? 1 : -1 };
+    });
+    allSortTables.forEach(function (table) {
+      var s = tableSortState[table._iolTableId];
+      if (!s) return;
+      /* Ignore a persisted column this table no longer has. */
+      var known = table._iolColumns.some(function (c) {
+        return c.id === s.col;
+      });
+      if (!known) return;
+      table._iolSort = s;
+      paintSortHeaders(table);
+      var last = table._iolLast;
+      if (last) renderRows(table, last.rows, last.keyOf,
+        last.emptyText);
+    });
+  }
+  function sortValue(c, row) {
+    if (c.sort) return c.sort(row);
+    var v = c.value(row);
+    return c.num ? (parseFloat(v) || 0) : v;
+  }
+  function applyTableSort(table, rows) {
+    var s = table._iolSort;
+    if (!s || rows.length < 2) return rows;
+    var c = null;
+    table._iolColumns.forEach(function (col) {
+      if (col.id === s.col) c = col;
+    });
+    if (!c) return rows;
+    return rows.map(function (row, i) { return [row, i]; })
+      .sort(function (x, y) {
+        var a = sortValue(c, x[0]), b = sortValue(c, y[0]), d;
+        if (typeof a === 'number' && typeof b === 'number') {
+          d = a - b;
+        } else {
+          d = naturalCmp(a, b);
+        }
+        return d ? d * s.dir : x[1] - y[1];
+      })
+      .map(function (pair) { return pair[0]; });
+  }
+  function paintSortHeaders(table) {
+    var s = table._iolSort;
+    table.querySelectorAll('thead th[data-iol-label]')
+      .forEach(function (th) {
+        var arrow = th.querySelector('.iol-sort-arrow');
+        if (s && th.getAttribute('data-iol-col') === s.col) {
+          th.setAttribute('aria-sort',
+            s.dir > 0 ? 'ascending' : 'descending');
+          if (arrow) arrow.textContent = s.dir > 0 ? '▲' : '▼';
+          th.classList.add('iol-sorted');
+        } else {
+          th.removeAttribute('aria-sort');
+          if (arrow) arrow.textContent = '↕';
+          th.classList.remove('iol-sorted');
+        }
+      });
+  }
+  function makeTable(title, columns, tableId) {
     var table = el('table', 'iol-table');
     table.setAttribute('data-iol-title', title);
+    table._iolColumns = columns;
+    table._iolTableId = tableId;
+    if (!tableSortState[tableId]) {
+      tableSortState[tableId] = defaultTableSort(columns);
+    }
+    table._iolSort = tableSortState[tableId];
+    allSortTables.push(table);
     var thead = el('thead'), htr = el('tr');
     var corner = el('th'); corner.setAttribute('data-nocopy', '');
     var cb = el('button', 'iol-copybtn', '⧉');
@@ -286,11 +412,42 @@
     cb.setAttribute('data-iol-copy', 'table');
     corner.appendChild(cb); htr.appendChild(corner);
     columns.forEach(function (c) {
-      htr.appendChild(el('th', c.num ? 'iol-num' : '', c.label));
+      var th = el('th', c.num ? 'iol-num' : '');
+      th.scope = 'col';
+      th.setAttribute('data-iol-label', c.label);
+      th.setAttribute('data-iol-col', c.id);
+      var btn = el('button', 'iol-sortbtn');
+      btn.type = 'button';
+      btn.title = 'Sort by ' + c.label +
+        ' (click again to invert; remembered)';
+      btn.appendChild(el('span', '', c.label));
+      var arrow = el('span', 'iol-sort-arrow', '↕');
+      arrow.setAttribute('aria-hidden', 'true');
+      btn.appendChild(arrow);
+      btn.addEventListener('click', function () {
+        var cur = table._iolSort;
+        if (cur && cur.col === c.id) {
+          cur.dir = -cur.dir;
+        } else {
+          /* First click on a column: strings A→Z; numbers and
+             dates largest/newest first. */
+          table._iolSort = { col: c.id,
+            dir: (c.num || c.sortType === 'date') ? -1 : 1 };
+          tableSortState[tableId] = table._iolSort;
+        }
+        tableSortDirty[tableId] = true;
+        paintSortHeaders(table);
+        var last = table._iolLast;
+        if (last) renderRows(table, last.rows, last.keyOf,
+          last.emptyText);
+        saveTableSorts(table);
+      });
+      th.appendChild(btn);
+      htr.appendChild(th);
     });
     thead.appendChild(htr); table.appendChild(thead);
     table.appendChild(el('tbody'));
-    table._iolColumns = columns;
+    paintSortHeaders(table);
     /* Scoped horizontal scroll: a table whose min-content (nowrap
        numeric headers, long sources) exceeds the page width must
        scroll inside its own box, never widen the whole page
@@ -302,6 +459,12 @@
   }
   function renderRows(table, rows, keyOf, emptyText) {
     if (table._iolTable) table = table._iolTable;
+    /* Remember the default-ordered rows so a header click can
+       re-render immediately, and apply any chosen sort on every
+       poll so fresh data lands in sorted position. */
+    table._iolLast = { rows: rows, keyOf: keyOf,
+      emptyText: emptyText };
+    rows = applyTableSort(table, rows);
     var tbody = table.querySelector('tbody');
     var columns = table._iolColumns;
     var existing = {};
@@ -351,31 +514,53 @@
   /* ---------- shared column sets ---------- */
   function fileColumns(dir) {
     return [
-      { label: 'File', cls: 'iol-path',
+      { id: 'file', label: 'File', cls: 'iol-path',
         value: function (r) { return (r.dir ? '📁 ' : '') + shortPath(r.rel); },
         copy: function (r) { return r.rel; },
-        title: function (r) { return r.rel; } },
-      { label: 'Disk(s)', value: function (r) { return arr(r.disks).join(', ') || '—'; } },
-      { label: 'Source', value: function (r) { return arr(r.sources).join(', ') || '—'; } },
-      { label: dir === 'read' ? 'Read events' : 'Write events', num: true,
+        title: function (r) { return r.rel; },
+        sort: function (r) { return r.rel || ''; } },
+      { id: 'disks', label: 'Disk(s)',
+        value: function (r) { return arr(r.disks).join(', ') || '—'; },
+        sort: function (r) { return arr(r.disks).join(', '); } },
+      { id: 'source', label: 'Source',
+        value: function (r) { return arr(r.sources).join(', ') || '—'; },
+        sort: function (r) { return arr(r.sources).join(', '); } },
+      { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true,
         value: function (r) { return r.mover ? '—'
-          : String(dir === 'read' ? r.reads : r.writes); } },
-      { label: 'Other dir', num: true,
+          : String(dir === 'read' ? r.reads : r.writes); },
+        sort: function (r) {
+          return (dir === 'read' ? r.reads : r.writes) || 0; } },
+      { id: 'other', label: 'Other dir', num: true,
         value: function (r) { return r.mover ? '—'
-          : String(dir === 'read' ? r.writes : r.reads); } },
-      { label: 'Last seen', num: true,
+          : String(dir === 'read' ? r.writes : r.reads); },
+        sort: function (r) {
+          return (dir === 'read' ? r.writes : r.reads) || 0; } },
+      { id: 'last_seen', label: 'Last seen', num: true, sortType: 'date',
         value: function (r) {
           return r.last_seen ? fmtTime(new Date(r.last_seen)) : '—';
-        } }
+        },
+        sort: function (r) { return Date.parse(r.last_seen) || 0; } }
     ];
   }
   var procColumns = [
-    { label: 'Process', value: function (p) { return p.comm || ('pid ' + p.pid); } },
-    { label: 'PID', num: true, value: function (p) { return String(p.pid); } },
-    { label: 'Read MB/s', num: true, value: function (p) { return fmtMBs(p.read_mbs); } },
-    { label: 'Write MB/s', num: true, value: function (p) { return fmtMBs(p.write_mbs); } },
-    { label: 'Block R MB/s', num: true, value: function (p) { return fmtMBs(p.block_read_mbs); } },
-    { label: 'Block W MB/s', num: true, value: function (p) { return fmtMBs(p.block_write_mbs); } }
+    { id: 'process', label: 'Process',
+      value: function (p) { return p.comm || ('pid ' + p.pid); },
+      sort: function (p) { return p.comm || ''; } },
+    { id: 'pid', label: 'PID', num: true,
+      value: function (p) { return String(p.pid); },
+      sort: function (p) { return p.pid || 0; } },
+    { id: 'read_mbs', label: 'Read MB/s', num: true,
+      value: function (p) { return fmtMBs(p.read_mbs); },
+      sort: function (p) { return p.read_mbs || 0; } },
+    { id: 'write_mbs', label: 'Write MB/s', num: true,
+      value: function (p) { return fmtMBs(p.write_mbs); },
+      sort: function (p) { return p.write_mbs || 0; } },
+    { id: 'block_read', label: 'Block R MB/s', num: true,
+      value: function (p) { return fmtMBs(p.block_read_mbs); },
+      sort: function (p) { return p.block_read_mbs || 0; } },
+    { id: 'block_write', label: 'Block W MB/s', num: true,
+      value: function (p) { return fmtMBs(p.block_write_mbs); },
+      sort: function (p) { return p.block_write_mbs || 0; } }
   ];
   /* Metadata events: rename old -> new, create, delete. Paths are
      mount-relative share/.../name; display shortens, copy/title
@@ -386,35 +571,48 @@
     return f(m.path);
   }
   var metaColumns = [
-    { label: 'Time (local)', cls: 'iol-meta-time',
+    { id: 'time_local', label: 'Time (local)', cls: 'iol-meta-time', sortType: 'date',
       value: function (m) {
         return m.time ? fmtDateTime(new Date(m.time), false) : '—';
-      } },
-    { label: 'Time (UTC)', cls: 'iol-meta-time',
+      },
+      sort: function (m) { return Date.parse(m.time) || 0; } },
+    { id: 'time_utc', label: 'Time (UTC)', cls: 'iol-meta-time', sortType: 'date',
       value: function (m) {
         return m.time ? fmtDateTime(new Date(m.time), true) : '—';
-      } },
-    { label: 'Type', cls: 'iol-meta-type',
-      value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); } },
-    { label: 'File', cls: 'iol-path',
+      },
+      sort: function (m) { return Date.parse(m.time) || 0; } },
+    { id: 'type', label: 'Type', cls: 'iol-meta-type',
+      value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); },
+      sort: function (m) { return m.type || ''; } },
+    { id: 'file', label: 'File', cls: 'iol-path',
       value: function (m) { return metaWhat(m, false); },
       copy: function (m) { return metaWhat(m, true); },
-      title: function (m) { return metaWhat(m, true); } },
-    { label: 'Disk', value: function (m) { return m.disk || '—'; } },
-    { label: 'Source', value: function (m) { return m.source || '—'; } },
-    { label: 'Count', num: true,
-      value: function (m) { return String(m.count || 1); } }
+      title: function (m) { return metaWhat(m, true); },
+      sort: function (m) { return metaWhat(m, true); } },
+    { id: 'disk', label: 'Disk', value: function (m) { return m.disk || '—'; },
+      sort: function (m) { return m.disk || ''; } },
+    { id: 'source', label: 'Source', value: function (m) { return m.source || '—'; },
+      sort: function (m) { return m.source || ''; } },
+    { id: 'count', label: 'Count', num: true,
+      value: function (m) { return String(m.count || 1); },
+      sort: function (m) { return m.count || 1; } }
   ];
   var smbColumns = [
-    { label: 'Client', value: function (f) { return f.client || '—'; } },
-    { label: 'User', value: function (f) { return f.user || '—'; } },
-    { label: 'Share', value: function (f) { return f.share || '—'; } },
-    { label: 'File', cls: 'iol-path',
+    { id: 'client', label: 'Client', value: function (f) { return f.client || '—'; },
+      sort: function (f) { return f.client || ''; } },
+    { id: 'user', label: 'User', value: function (f) { return f.user || '—'; },
+      sort: function (f) { return f.user || ''; } },
+    { id: 'share', label: 'Share', value: function (f) { return f.share || '—'; },
+      sort: function (f) { return f.share || ''; } },
+    { id: 'file', label: 'File', cls: 'iol-path',
       value: function (f) { return shortPath(f.rel); },
       copy: function (f) { return f.rel; },
-      title: function (f) { return f.rel; } },
-    { label: 'Access', value: function (f) { return f.access || '—'; } },
-    { label: 'PID', num: true, value: function (f) { return String(f.pid); } }
+      title: function (f) { return f.rel; },
+      sort: function (f) { return f.rel || ''; } },
+    { id: 'access', label: 'Access', value: function (f) { return f.access || '—'; },
+      sort: function (f) { return f.access || ''; } },
+    { id: 'pid', label: 'PID', num: true, value: function (f) { return String(f.pid); },
+      sort: function (f) { return f.pid || 0; } }
   ];
 
   /* Mover (2026.12.22t): shfs server-side copy generates almost
@@ -906,11 +1104,14 @@
       'read / write over the daemon history ring (Settings colors).',
       'iol-disks', ICONS.disks);
     var readsHolder = section('Heaviest reads',
-      'Attributed — fanotify/smbstatus join, ranked by coalesced read ' +
-      'events in the window (not bytes; see Processes for measured rates).', 'iol-reads', ICONS.reads);
+      'Attributed — fanotify/smbstatus join; the heaviest files by ' +
+      'coalesced read events in the window (not bytes; see Processes ' +
+      'for measured rates). Click any table column header to sort ' +
+      'by it, again to invert; the choice is remembered.', 'iol-reads', ICONS.reads);
     var writesHolder = section('Heaviest writes',
-      'Attributed — fanotify/smbstatus join, ranked by coalesced write ' +
-      'events in the window (not bytes; see Processes for measured rates).', 'iol-writes', ICONS.writes);
+      'Attributed — fanotify/smbstatus join; the heaviest files by ' +
+      'coalesced write events in the window (not bytes; see Processes ' +
+      'for measured rates).', 'iol-writes', ICONS.writes);
     var byDiskHolder = section('By disk',
       'Attributed — same rows grouped by the disk(s) they touched. ' +
       'A directory browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
@@ -962,11 +1163,11 @@
       'count too.'));
     supportHolder.appendChild(supportP);
 
-    var readsTable = makeTable('Heaviest reads', fileColumns('read'));
-    var writesTable = makeTable('Heaviest writes', fileColumns('write'));
-    var metaTable = makeTable('Metadata events', metaColumns);
-    var procTable = makeTable('Processes', procColumns);
-    var smbTable = makeTable('SMB open files', smbColumns);
+    var readsTable = makeTable('Heaviest reads', fileColumns('read'), 'reads');
+    var writesTable = makeTable('Heaviest writes', fileColumns('write'), 'writes');
+    var metaTable = makeTable('Metadata events', metaColumns, 'meta');
+    var procTable = makeTable('Processes', procColumns, 'proc');
+    var smbTable = makeTable('SMB open files', smbColumns, 'smb');
     readsHolder.appendChild(readsTable);
     writesHolder.appendChild(writesTable);
     metaHolder.appendChild(metaTable);
@@ -1941,6 +2142,7 @@
         paintViewerOpen();
         viewerPrefsLoaded = true;
         if (viewerOpen) loadViewerFile();
+        applyPersistedTableSorts(cfg.table_sorts);
         configuredInterval = nearestCollectStep(
           parseInt(cfg.interval, 10) || 2);
         collectSlider.disabled = false;
@@ -2418,7 +2620,8 @@
           });
           var body = el('div', 'iol-group-body');
           var table = makeTable('By disk — ' + name, fileColumns(
-            wantDir === 'write' ? 'write' : 'read'));
+            wantDir === 'write' ? 'write' : 'read'),
+            'bydisk-' + name);
           body.appendChild(table);
           g.appendChild(head); g.appendChild(body);
           g._head = head; g._table = table;

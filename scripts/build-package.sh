@@ -96,6 +96,17 @@ READS/WRITES link injection is opt-in and OFF by default.
 </DESCRIPTION>
 <CHANGES>
 ### ${VERSION}
+- Sortable table headers on every full-page table (Heaviest
+  reads/writes, By disk, Metadata events, Processes, SMB
+  open files): click a column header to sort by it, click
+  again to invert, arrow shows direction, keyboard
+  accessible with aria-sort. Default sort is each table's
+  leftmost column ascending, except Metadata events whose
+  leftmost time column stays newest-first. The chosen
+  column and direction per table persist in flash config
+  (table_sorts, whitelist-validated in config.php), saved
+  on header click and restored on load. Copy-table follows
+  the displayed order.
 - Settings grid alignment: every row (Color preset, Preview,
   Main tab toggles, Daemon status/collection, Accumulated
   data, View refresh) shares one label column and one control

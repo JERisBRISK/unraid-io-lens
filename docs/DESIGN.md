@@ -612,7 +612,17 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   file is being viewed), clicking an Accumulated-data file
   opens it and a tab switches; both save.
   (View refresh rate and disk-graph metric remain
-  localStorage-only for now.) Clicking an Accumulated-data
+  localStorage-only for now.) Table sorts are likewise
+  remembered (2026.12.23o, Jer): every full-page table header
+  is a sort button (click sorts, click again inverts, arrow
+  + aria-sort show direction, keyboard accessible); default
+  is each table's leftmost column ascending except Metadata
+  events, whose leftmost time column stays newest-first.
+  Chosen column+direction per table persist in flash config
+  `table_sorts` (semicolon entries table=column:asc|desc,
+  table/column/dir whitelist-validated in config.php, max
+  32), saved on header click, restored on load; copy-table
+  follows the displayed order. Clicking an Accumulated-data
   file section or its path opens that tab (⧉ beside the
   path copies it).
   state.json pretty-prints when whole and parseable, raw

@@ -120,6 +120,21 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .iolens .iol-copybtn { border: none; background: none; font-size: 13px; padding: 0 2px;
   opacity: .6; }
 .iolens .iol-copybtn:hover { opacity: 1; }
+/* Sortable headers: a real button (keyboard Enter/Space) reset
+   against Dynamix base-button margins/min-width/gradient. The
+   faint ↕ is the affordance; ▲/▼ on the sorted column is the
+   direction, full opacity. */
+.iolens .iol-sortbtn { display: inline-flex; align-items: baseline;
+  gap: 4px; width: 100%; margin: 0; padding: 0; min-width: 0;
+  border: none; background: none; color: inherit; font: inherit;
+  text-transform: none; letter-spacing: normal;
+  text-align: inherit; cursor: pointer; }
+.iolens th.iol-num .iol-sortbtn { justify-content: flex-end; }
+.iolens .iol-sortbtn:hover { text-decoration: underline dotted; }
+.iolens .iol-sortbtn:focus-visible { outline: 2px solid var(--iol-accent);
+  outline-offset: 2px; }
+.iolens .iol-sort-arrow { font-size: 10px; opacity: .35; }
+.iolens th.iol-sorted .iol-sort-arrow { opacity: 1; }
 .iolens .iol-empty { opacity: .65; font-style: italic; padding: 4px 6px; }
 .iolens .iol-group { border: 1px solid var(--iol-border); border-radius: 6px;
   margin: 6px 0; }

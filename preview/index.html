@@ -107,6 +107,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                      viewer_wrap: 'no', viewer_autorefresh: 'no',
                      viewer_open: 'yes', viewer_file: 'state',
                      color_preset: 'classic', custom_presets: [],
+                     table_sorts: '',
                      color_read: '#4caf7d', color_write: '#e8a33d',
                      update_in_progress: false,
                      data_files: { config_bytes: 187, log_bytes: 4210,
@@ -135,6 +136,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     previewCfg.color_read = '#582bd4';
     previewCfg.color_write = '#fbd789';
   }
+  /* table_sorts persists across preview reloads via
+     localStorage, simulating flash config. */
+  try {
+    previewCfg.table_sorts =
+      localStorage.getItem('iolens.preview.table_sorts') || '';
+  } catch (e) { /* storage unavailable */ }
   window.__previewPosts = [];
   /* ?swaporder=1 regression (2026.12.23k): alternate the input
      order of other_disks / metadata_mounts / processes / smb_open
@@ -270,6 +277,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
           params.delete('custom_presets');
         }
         params.forEach(function (v, k) { previewCfg[k] = v; });
+        if (params.has('table_sorts')) {
+          try {
+            localStorage.setItem('iolens.preview.table_sorts',
+              params.get('table_sorts'));
+          } catch (e) { /* storage unavailable */ }
+        }
         return Promise.resolve(new Response(
           JSON.stringify({ ok: true, cfg: previewCfg }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }));

@@ -226,6 +226,75 @@ function iolens_normalize_colors($cfg) {
         ?? $defWrite ?? IOLENS_PRESETS['classic'][1];
     return $cfg;
 }
+// Table sort preferences (2026.12.23o, Jer): chosen sort
+// column+direction per full-page table, persisted in flash so
+// they survive sessions, reboots and updates. Stored as
+// table_sorts="reads=file:asc;meta=count:desc;bydisk-disk3=events:desc".
+// Strict whitelist: table ids are the five fixed tables plus
+// bydisk-<diskname>; column ids are whitelisted per table kind;
+// direction is asc|desc. Anything else is rejected on POST
+// (bad_table_sorts) and dropped when normalizing a hand-edited
+// cfg, so the value can never inject cfg lines.
+const IOLENS_TABLE_SORT_COLUMNS = [
+    'file' => ['file', 'disks', 'source', 'events', 'other',
+               'last_seen'],
+    'meta' => ['time_local', 'time_utc', 'type', 'file', 'disk',
+               'source', 'count'],
+    'proc' => ['process', 'pid', 'read_mbs', 'write_mbs',
+               'block_read', 'block_write'],
+    'smb'  => ['client', 'user', 'share', 'file', 'access',
+               'pid'],
+];
+const IOLENS_MAX_TABLE_SORTS = 32;
+function iolens_table_sort_kind($table) {
+    if ($table === 'reads' || $table === 'writes'
+        || preg_match('/^bydisk-[a-z0-9][a-z0-9_-]{0,31}$/',
+                      $table)) {
+        return 'file';
+    }
+    return in_array($table, ['meta', 'proc', 'smb'], true)
+        ? $table : null;
+}
+// Parse + validate; null on any invalid entry (POST rejects).
+// Empty string is valid (no saved sorts; UI defaults apply).
+function iolens_validate_table_sorts($v) {
+    if (!is_string($v)) return null;
+    $v = trim($v);
+    if ($v === '') return '';
+    $entries = explode(';', $v);
+    if (count($entries) > IOLENS_MAX_TABLE_SORTS) return null;
+    $out = [];
+    foreach ($entries as $entry) {
+        if (!preg_match(
+                '/^([a-z0-9][a-z0-9_-]*)=([a-z0-9_]+):(asc|desc)$/',
+                trim($entry), $m)) {
+            return null;
+        }
+        $kind = iolens_table_sort_kind($m[1]);
+        if ($kind === null
+            || !in_array($m[2],
+                IOLENS_TABLE_SORT_COLUMNS[$kind], true)) {
+            return null;
+        }
+        $out[$m[1]] = $m[1] . '=' . $m[2] . ':' . $m[3];
+    }
+    ksort($out);
+    return implode(';', $out);
+}
+// Hand-edited cfg: keep only valid entries, never fail.
+function iolens_normalize_table_sorts($v) {
+    if (!is_string($v) || trim($v) === '') return '';
+    $kept = [];
+    foreach (explode(';', $v) as $entry) {
+        $clean = iolens_validate_table_sorts(trim($entry));
+        if ($clean !== null && $clean !== '') {
+            $kept[] = $clean;
+            if (count($kept) >= IOLENS_MAX_TABLE_SORTS) break;
+        }
+    }
+    // Re-validate the joined form for dedupe + canonical order.
+    return iolens_validate_table_sorts(implode(';', $kept)) ?? '';
+}
 // Daemon collection interval: only these steps are accepted, so a
 // hand-edited or hostile value can never reach the daemon flag.
 const IOLENS_INTERVALS = [1, 2, 5, 10];
@@ -260,6 +329,8 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
         ['state', 'config', 'log', 'pidfile'], true)
         ? $viewerFile : 'state';
     $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
+    $cfg['table_sorts'] =
+        iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
     return iolens_normalize_colors($cfg);
 }
 
@@ -448,6 +519,16 @@ if (isset($_POST['viewer_file'])) {
     }
     $cfg['viewer_file'] = $_POST['viewer_file'];
 }
+if (isset($_POST['table_sorts'])) {
+    $sorts = iolens_validate_table_sorts($_POST['table_sorts']);
+    if ($sorts === null) {
+        http_response_code(400);
+        echo json_encode(['ok' => false,
+                          'error' => 'bad_table_sorts']);
+        exit;
+    }
+    $cfg['table_sorts'] = $sorts;
+}
 if (isset($_POST['interval'])) {
     $n = intval($_POST['interval']);
     if (!in_array($n, IOLENS_INTERVALS, true)
@@ -522,13 +603,15 @@ $cfg['viewer_file'] = in_array($viewerFile,
     ? $viewerFile : 'state';
 $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
+$cfg['table_sorts'] =
+    iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
 $cfg = iolens_normalize_colors($cfg);
 $out = "# I/O Lens configuration. Written by config.php on change.\n";
 foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'viewer_wrap', 'viewer_autorefresh', 'viewer_open',
           'viewer_file',
           'color_preset', 'color_read', 'color_write',
-          'custom_presets_b64'] as $k) {
+          'custom_presets_b64', 'table_sorts'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';
