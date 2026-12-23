@@ -866,6 +866,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   the browser so export writes nothing on the server; escape
   CSV/TSV correctly, guard spreadsheet formula injection,
   and warn that exports can contain filenames, share names,
-  usernames, and client IPs. Retained
+  usernames, and client IPs. Export snapshot opens a dialog
+  offering .zip or .tar.gz and an optional password checkbox
+  with password entry. Password is used only in the browser,
+  never sent to or stored on the server. ZIP encryption must
+  use a modern AES mode rather than legacy ZipCrypto, with
+  filename metadata visibility disclosed. tar.gz has no
+  native password encryption, so password with tar.gz needs
+  either disabling that combination or an outer encrypted
+  container format; open decision. Retained
   history pagination must be server-side/cursor-based so a
   24-hour audit is never loaded into the browser at once.
