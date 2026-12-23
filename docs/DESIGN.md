@@ -894,7 +894,6 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   that size represents based on the last N observed days,
   with N and average bytes/day visible. Estimates update as
   the rolling average changes and must be labelled estimates,
-  not guarantees. Open: configured depth is currently capped
-  at 24 hours, so an estimate above one day either displays
-  as capped at 24 hours or depth options expand to multiple
-  days.
+  not guarantees. Depth options are 1, 3, and 7 days (Jer,
+  2026-12-23); with the feature off, the default remains
+  60 minutes in RAM only.
