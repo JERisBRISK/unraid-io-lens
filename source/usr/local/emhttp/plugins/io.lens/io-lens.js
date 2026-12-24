@@ -2971,7 +2971,8 @@
     supportP.appendChild(document.createTextNode(
       'If it helped you find what was grinding your disks, ' +
       'you can chip in toward development, or toward our ' +
-      'family as we care for our daughter through FND, at '));
+      'family as we care for our daughter through Functional ' +
+      'Neurological Disorder (FND), at '));
     var supportA = el('a', '', 'the support page');
     supportA.href = 'https://jerisbrisk.github.io/unraid-io-lens/support/';
     supportA.target = '_blank';
@@ -2979,9 +2980,16 @@
     supportP.appendChild(supportA);
     supportP.appendChild(document.createTextNode(
       '. If money is tight, sharing I/O Lens with another ' +
-      'Unraid user and sharing Elly\'s GoFundMe are both ' +
-      'great ways to help. Bug reports and kind words ' +
-      'count too.'));
+      'Unraid user and sharing '));
+    var gofundmeA = el('a', '', 'Elly\'s GoFundMe');
+    gofundmeA.href =
+      'https://www.gofundme.com/f/help-elly-fight-sudden-dystonia-and-fnd';
+    gofundmeA.target = '_blank';
+    gofundmeA.rel = 'noopener noreferrer';
+    supportP.appendChild(gofundmeA);
+    supportP.appendChild(document.createTextNode(
+      ' are both great ways to help. Bug reports and kind ' +
+      'words are always appreciated.'));
     supportHolder.appendChild(supportP);
     var readsTable = makeTable('Heaviest reads', fileColumns('read'), 'reads');
     var writesTable = makeTable('Heaviest writes', fileColumns('write'), 'writes');

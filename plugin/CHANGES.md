@@ -1,4 +1,7 @@
 ### Unreleased - feature/extended-history
+- Support copy spells out Functional Neurological Disorder
+  (FND), links Elly's GoFundMe directly, and says bug reports
+  and kind words are always appreciated.
 - Deep-link anchors land reliably: #iol-support (and every
   other section anchor, including #iol-history and the
   Settings subsections) auto-opens its target and settles

@@ -317,7 +317,7 @@ report — pause first, then click to copy.
 I/O Lens is free and open source, with nothing gated. If it helped
 you find what was grinding your disks and you'd like to give back,
 the [support page](https://jerisbrisk.github.io/unraid-io-lens/support/)
-has the options — entirely optional. If money is tight, sharing I/O Lens with another Unraid user and sharing Elly's GoFundMe are both great ways to help.
+has the options, entirely optional. If money is tight, sharing I/O Lens with another Unraid user and sharing [Elly's GoFundMe](https://www.gofundme.com/f/help-elly-fight-sudden-dystonia-and-fnd) are both great ways to help. Bug reports and kind words are always appreciated.
 
 - [Support development via PayPal](https://www.paypal.com/paypalme/jeremya)
 - [Support development via Venmo](https://venmo.com/u/jerisbrisk)
