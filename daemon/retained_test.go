@@ -489,3 +489,88 @@ func TestPurgeExtendedOnlySegmentsAndBuffer(t *testing.T) {
 			estimateBefore, got)
 	}
 }
+
+func TestRetainedStoredDetailActualRecords(t *testing.T) {
+	cfg := retainedConfig{Enabled: true, DepthHours: 168,
+		MinPercent: 0.01, MaxPercent: 0.1, PressurePercent: 0.5,
+		CaptureFilenames: true, Filenames: false}
+	m, dir := testRetained(t, cfg, 1_000_000_000_000, 900_000_000_000)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seg := filepath.Join(dir, "segment-20261224T110000.000.jsonl")
+	lines := []string{
+		`{"v":1,"aggregate_only":true,"time":"2026-12-24T11:00:00Z","window_sec":2,"meta_agg":[{"disk":"disk1","type":"rename","source":"shfs (share)","count":1}]}`,
+		`{"v":1,"time":"2026-12-24T12:00:20Z","window_sec":2,"metadata":[{"time":"2026-12-24T12:00:19Z","type":"rename","old":"media/a.mkv","new":"media/b.mkv","disk":"disk1","source":"shfs (share)","count":1}]}`,
+		`{"v":1,"time":"2026-12-24T12:00:22Z","window_sec":2,"disks":[{"device":"disk1","read_mbs":1}]}`,
+	}
+	if err := os.WriteFile(seg, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Policy says aggregate, but actual stored records are
+	// mixed: one aggregate, one full metadata record, and one
+	// quiet record with no filename detail.
+	st := m.tick(Snapshot{Time: time.Date(2026, 12, 24, 12, 0, 24, 0, time.UTC),
+		WindowSec: 2}, nil)
+	if st.StoredDetail != "mixed" || st.StoredFullRecords != 1 ||
+		st.StoredAggregateRecords != 3 || !st.StoredDetailScanComplete {
+		t.Fatalf("stored detail = %+v, want mixed full=1 aggregate=3", st)
+	}
+	// Buffered full-detail record counts before flush.
+	m.enqueue([]byte(`{"v":1,"time":"2026-12-24T12:00:26Z","window_sec":2,"reads":[{"rel":"media/c.mkv","share":"media","disks":["disk1"],"reads":1}]}`),
+		time.Date(2026, 12, 24, 12, 0, 26, 0, time.UTC))
+	st, _, _ = m.context(nil)
+	m.finishStats(&st, dir, true, time.Date(2026, 12, 24, 12, 0, 26, 0, time.UTC))
+	if st.StoredDetail != "mixed" || st.StoredFullRecords != 2 {
+		t.Fatalf("buffered stored detail = %+v, want mixed full=2", st)
+	}
+	// Aggregate rewrite preserves mtimes; cache invalidation
+	// must still make the next stats pass see aggregates only.
+	if err := m.aggregateExisting(nil); err != nil {
+		t.Fatal(err)
+	}
+	st, _, _ = m.context(nil)
+	m.finishStats(&st, dir, true, time.Date(2026, 12, 24, 12, 0, 28, 0, time.UTC))
+	if st.StoredDetail != "aggregate" || st.StoredFullRecords != 0 ||
+		st.StoredAggregateRecords != 5 {
+		t.Fatalf("post-aggregate stored detail = %+v, want aggregate full=0 aggregate=5", st)
+	}
+}
+
+func TestRetainedStoredDetailAppendAndPartialTail(t *testing.T) {
+	m, dir := testRetained(t, retainedConfig{Enabled: true,
+		DepthHours: 24, MinPercent: 0.01, MaxPercent: 0.1,
+		PressurePercent: 0.5, CaptureFilenames: true,
+		Filenames: true}, 1_000_000_000_000, 900_000_000_000)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seg := filepath.Join(dir, "segment-20261224T120000.000.jsonl")
+	full := `{"v":1,"time":"2026-12-24T12:00:20Z","window_sec":2,"metadata":[{"time":"2026-12-24T12:00:19Z","type":"rename","old":"media/a.mkv","new":"media/b.mkv","disk":"disk1","source":"shfs (share)","count":1}]}` + "\n"
+	if err := os.WriteFile(seg, []byte(full), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := m.tick(Snapshot{Time: time.Date(2026, 12, 24, 12, 0, 22, 0, time.UTC),
+		WindowSec: 2}, nil)
+	if st.StoredDetail != "mixed" || st.StoredFullRecords != 1 ||
+		st.StoredAggregateRecords != 1 {
+		t.Fatalf("initial stored detail = %+v, want mixed full=1 aggregate=1 (quiet tick record)", st)
+	}
+	f, err := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"v":1,"aggregate_only":true,"time":"2026-12-24T12:00:24Z","window_sec":2}` + "\n" +
+		`{"v":1,"time":"2026-12-24T12:00:26Z","reads":[{"rel":"media/partial`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, _, _ = m.context(nil)
+	m.finishStats(&st, dir, true, time.Date(2026, 12, 24, 12, 0, 28, 0, time.UTC))
+	if st.StoredDetail != "mixed" || st.StoredFullRecords != 1 ||
+		st.StoredAggregateRecords != 2 {
+		t.Fatalf("appended stored detail = %+v, want mixed full=1 aggregate=2 (partial tail ignored)", st)
+	}
+}

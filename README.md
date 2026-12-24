@@ -43,6 +43,13 @@ events by mount, and metadata counts by type:
 
 ![I/O Lens diagnostics with synthetic data](docs/screenshots/diagnostics.png)
 
+Snapshots timeline — drag-select any recent range (RAM last
+60 minutes, plus Extended History when enabled) and every view
+below restricts to it, aggregated across its capture windows,
+while capture continues live:
+
+![I/O Lens snapshots timeline with synthetic data](docs/screenshots/snapshots.png)
+
 Extended history explorer (opt-in, off by default) — query a time
 range across reads, writes, metadata, processes, SMB, overflow, and
 disks, with per-disk activity graphed for the selected range:
@@ -62,6 +69,19 @@ filename-detail choice:
 *All screenshots use synthetic sample data, not a real server.*
 
 ## Features
+
+- **UTC timestamps + correlation** — stored instants are UTC
+  RFC3339Nano; Settings → Display time zone (default UTC,
+  Local browser, or IANA) transforms presentation only. Time
+  is the first column in every table (event receipt for
+  metadata, capture window otherwise), each capture window
+  carries a sortable Correlation ID (boot epoch + sequence),
+  and copy/export include `time_utc`, `time_kind`, window
+  bounds, and the full correlation ID.
+- **Snapshots selection** — drag or keyboard-select a range
+  on the overall timeline after Settings; all views restrict
+  to it while capture continues live, and CLEAR / LIVE
+  returns to live.
 
 - **Dashboard tile** in the native Dynamix tile layout (fold, gear,
   column placement): per-disk read/write rates with LED-style cells, a

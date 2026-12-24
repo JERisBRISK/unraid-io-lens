@@ -113,7 +113,8 @@ func TestRetainedMetadataQueueBoundAndPurge(t *testing.T) {
 	}
 
 	// Purge clears queue and watermark: queued-but-undrained events
-	// never appear, and sequence restarts.
+	// never appear. Sequence does not restart: event identity is
+	// monotonic for the daemon boot.
 	s.add(MetadataEvent{Time: now, Type: "create", Path: "sync/queued",
 		Disk: "cache", Source: "rsync", Count: 1, pid: 11})
 	s.purge()
@@ -124,7 +125,10 @@ func TestRetainedMetadataQueueBoundAndPurge(t *testing.T) {
 	s.add(MetadataEvent{Time: now, Type: "create", Path: "sync/after",
 		Disk: "cache", Source: "rsync", Count: 1, pid: 11})
 	_, rec = metaTick(t, s)
-	if len(rec.Metadata) != 1 || rec.MetadataSeqFrom != 1 || rec.MetadataSeqTo != 1 {
+	if len(rec.Metadata) != 1 || rec.MetadataSeqFrom != 7 || rec.MetadataSeqTo != 7 ||
+		rec.Metadata[0].EventSequence != 7 ||
+		rec.Metadata[0].CaptureCorrelationID == "" ||
+		rec.Metadata[0].CaptureCorrelationID != rec.CorrelationID {
 		t.Fatalf("post-purge seq wrong: %+v %d..%d", rec.Metadata,
 			rec.MetadataSeqFrom, rec.MetadataSeqTo)
 	}

@@ -79,8 +79,8 @@ assert.doesNotMatch(code, /\['record_time'\]\s*=/,
   'record_time is never emitted');
 assert.doesNotMatch(code, /\['time_unix'\]\s*=/,
   'time_unix is never emitted');
-assert.match(code, /'record_time' => 'time_local'/);
-assert.match(code, /'time_unix' => 'time_local'/);
+assert.match(code, /'record_time' => 'capture_time'/);
+assert.match(code, /'time_unix' => 'capture_time'/);
 assert.match(code, /'aggregate' => 'detail'/);
 assert.match(code, /'disk' => 'disks'/);
 assert.match(code, /'source' => 'sources'/);
@@ -89,8 +89,46 @@ console.log('ok single instant + legacy sort migration');
 /* Paged query reports dataset-wide detail counts and sorts
  * display-column ids by normalized values. */
 assert.match(code, /'detail' => \['aggregate' => \$detailAggregate/);
-assert.match(code, /'time_local', 'time_utc'/);
+assert.match(code, /'capture_time', 'time_local', 'time_utc'/);
 assert.match(code, /function iolens_retained_sort_value/);
 console.log('ok detail counts + sort aliases');
+
+/* Metadata belongs to its event-time range, with a bounded
+ * scan lookahead for events drained into later records;
+ * scanned_records is the whole segment scan (prefix included)
+ * while records_in_range is the in-range record count. */
+for (const needle of [
+  'function iolens_retained_metadata_row_in_range',
+  'IOLENS_RETAINED_METADATA_LOOKAHEAD_SEC = 3600',
+  'iolens_retained_scan_end($table, $range)',
+  "'records_in_range' => $recordsInRange",
+  'iolens_retained_record_in_range($range, $recTime)'
+]) {
+  assert.ok(code.includes(needle), 'missing: ' + needle);
+}
+assert.ok((code.match(/iolens_retained_metadata_row_in_range\(/g) || [])
+  .length >= 3, 'cursor + paged metadata range filters present');
+console.log('ok metadata event-time range + scan counts');
+
+/* Timestamp/correlation contract: UTC instant parsing with
+ * nanoseconds, row decoration, correlation filter, RAM
+ * source, display-zone validation. */
+for (const needle of [
+  'function iolens_parse_instant',
+  'function iolens_retained_decorate_row',
+  'function iolens_retained_correlation_param',
+  'function iolens_legacy_correlation_id',
+  'function iolens_normalize_display_time_zone',
+  'function iolens_retained_source_param',
+  "'correlation_id' => $correlation",
+  'bad_display_time_zone',
+  'bad_correlation_id',
+  'bad_source',
+  "$row['time_kind'] = 'event'",
+  'iol-snapshots'
+]) {
+  assert.ok(code.includes(needle), 'missing: ' + needle);
+}
+console.log('ok timestamp/correlation/source contract');
 
 console.log('retained-schema-php tests passed');

@@ -276,6 +276,7 @@ func boolToInt(v bool) int {
 }
 
 func (a *aggregator) add(e FileEvent) {
+	e.Time = utcTime(e.Time)
 	if !a.captureFilenames {
 		a.addAggregate(e)
 		return

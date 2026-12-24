@@ -23,10 +23,10 @@ NODE_PATH=/tmp/iolens-test/node_modules \
 - `retained-explorer.test.js` drives the real `io-lens.js`
   full page in jsdom with mocked state/config endpoints:
   all-aggregate (badge instead of an Aggregate column,
-  unified Disk/Sources, Time (Local)/(UTC) only), mixed
+  unified Disk/Sources, Time first in the display zone (default UTC) + Correlation), mixed
   (compact Detail column), full, all-empty Share/Sources
   hiding, legacy saved-sort migration, normalized sort ids,
-  metadata event-time pair, copy view, and CSV export schema.
+  metadata event vs capture window, display-zone transform, Snapshots placement, copy view, and CSV export schema.
 - `retained-schema-php.test.js` parses `config.php` with
   php-parser (no PHP binary assumed), checks for
   unparenthesized nested ternaries in the retained code, and

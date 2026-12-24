@@ -67,6 +67,7 @@ func main() {
 		os.Exit(2)
 	}
 	retainedMgr := newRetainedManager(retainedCfg)
+	ramHist := newRAMHistory("")
 	if *serve {
 		if err := validateStatePath(*statePath); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -165,6 +166,9 @@ func main() {
 			mgr.reconcile()
 		case <-purge:
 			purgeAccumulated(&history, meta, mgr.metaWatchers())
+			if err := ramHist.purge(); err != nil {
+				fmt.Fprintln(os.Stderr, "purge RAM history:", err)
+			}
 			if err := retainedMgr.purge(mgr.statuses()); err != nil {
 				fmt.Fprintln(os.Stderr, "purge accumulated:", err)
 			}
@@ -215,6 +219,9 @@ func main() {
 					fidCount, lastStateBytes)
 				retainedStats := retainedMgr.tick(snap, snap.Mounts)
 				snap.Retained = &retainedStats
+				if ramStats, err := ramHist.tick(snap); err == nil {
+					snap.RAMHistory = &ramStats
+				}
 				if n, err := writeSnapshotAtomic(*statePath, snap); err != nil {
 					// Log once per distinct error: a persistent
 					// failure must not fill the RAM log.

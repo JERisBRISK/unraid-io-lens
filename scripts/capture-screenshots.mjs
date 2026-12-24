@@ -524,6 +524,15 @@ async function main() {
     await capture('diagnostics.png',
       sectionRect('iol-diagnostics'));
 
+    /* 5b. Snapshots timeline (after Settings, above Disks) */
+    await scrollTo('#iol-snapshots');
+    await waitFor(
+      `document.querySelector('.iol-snap-readout') &&
+       document.querySelector('.iol-snap-graph')`,
+      'snapshots timeline');
+    await sleep(350);
+    await capture('snapshots.png', sectionRect('iol-snapshots'));
+
     /* 6. Extended history explorer. Scrolling into view is
        what triggers the auto-query, like a real user. */
     await scrollTo('#iol-history');

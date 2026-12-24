@@ -127,6 +127,10 @@ func (mm *mountManager) reconcile() {
 					st.Metadata = mw.markKind
 				} else if time.Since(mm.failedAt["meta"+key]) > 30*time.Second {
 					mw, err := newMetaWatcherMount(m)
+					if err == nil {
+						mw.captureFilenames = mm.captureFilenames
+						mw.seed = mm.seed
+					}
 					if err != nil {
 						st.Metadata = "failed"
 						mm.failedAt["meta"+key] = time.Now()

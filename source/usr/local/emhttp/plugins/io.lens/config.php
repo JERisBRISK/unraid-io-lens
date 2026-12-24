@@ -260,21 +260,27 @@ function iolens_normalize_colors($cfg) {
 // (bad_table_sorts) and dropped when normalizing a hand-edited
 // cfg, so the value can never inject cfg lines.
 const IOLENS_TABLE_SORT_COLUMNS = [
-    'file' => ['file', 'disks', 'source', 'events', 'other',
+    'file' => ['time', 'correlation_id', 'file', 'share',
+               'disks', 'source', 'events', 'other',
                'last_seen'],
-    'meta' => ['time_local', 'time_utc', 'type', 'file_old',
-               'file_new', 'disk', 'source', 'count'],
-    'proc' => ['process', 'pid', 'read_mbs', 'write_mbs',
+    'meta' => ['time', 'correlation_id', 'event_sequence',
+               'type', 'file_old', 'file_new', 'disk',
+               'source', 'pid', 'count',
+               'time_local', 'time_utc'],
+    'proc' => ['time', 'correlation_id', 'process', 'pid',
+               'read_mbs', 'write_mbs',
                'block_read', 'block_write'],
-    'smb'  => ['client', 'user', 'share', 'file', 'access',
-               'pid'],
+    'smb'  => ['time', 'correlation_id', 'client', 'user',
+               'share', 'file', 'access', 'count', 'pid'],
     /* Retained explorer columns are the normalized schema
      * (time_local/time_utc, detail, unified disks/sources);
      * legacy ids stay whitelisted here only so saved sorts
      * migrate in iolens_validate_table_sorts below instead of
      * being dropped as invalid. */
-    'retained' => ['time_local', 'time_utc', 'event_time_local',
-               'event_time_utc', 'window_sec', 'detail', 'disks',
+    'retained' => ['time', 'capture_time', 'correlation_id',
+               'event_sequence', 'time_local', 'time_utc',
+               'event_time_local', 'event_time_utc',
+               'window_sec', 'detail', 'disks',
                'share', 'sources', 'client', 'user', 'process',
                'comm', 'type', 'access', 'pid', 'file', 'rel',
                'path', 'old', 'new', 'dir', 'directory',
@@ -324,6 +330,10 @@ function iolens_validate_table_sorts($v) {
         // meta=file sort to file_new (the displayed name).
         $col = ($m[1] === 'meta' && $m[2] === 'file')
             ? 'file_new' : $m[2];
+        if ($m[1] === 'meta'
+            && in_array($col, ['time_local', 'time_utc'], true)) {
+            $col = 'time';
+        }
         /* Retained explorer schema normalization: the old
          * Time/Record Time/Time Unix trio is now the
          * Time (Local)/(UTC) pair, Disk/Disks and Source/Sources
@@ -332,10 +342,13 @@ function iolens_validate_table_sorts($v) {
          * instead of dropping the user's preference. */
         if (strpos($m[1], 'retained-') === 0) {
             $legacySortCols = [
-                'time' => 'time_local',
-                'record_time' => 'time_local',
-                'time_unix' => 'time_local',
-                'event_time' => 'event_time_local',
+                'time_local' => 'capture_time',
+                'time_utc' => 'capture_time',
+                'record_time' => 'capture_time',
+                'time_unix' => 'capture_time',
+                'event_time' => 'time',
+                'event_time_local' => 'time',
+                'event_time_utc' => 'time',
                 'disk' => 'disks', 'device' => 'disks',
                 'logical' => 'disks', 'pool' => 'disks',
                 'source' => 'sources',
@@ -372,7 +385,7 @@ function iolens_normalize_table_sorts($v) {
 // Daemon collection interval: only these steps are accepted, so a
 // hand-edited or hostile value can never reach the daemon flag.
 const IOLENS_SECTION_IDS = ['iol-settings', 'iol-settings-extended',
-    'iol-settings-data', 'iol-disks', 'iol-reads', 'iol-writes',
+    'iol-settings-data', 'iol-snapshots', 'iol-disks', 'iol-reads', 'iol-writes',
     'iol-by-disk', 'iol-metadata', 'iol-processes', 'iol-smb',
     'iol-history', 'iol-diagnostics'];
 function iolens_validate_section_states($v) {
@@ -473,6 +486,18 @@ function iolens_normalize_filename_policy($cfg) {
     }
     return $cfg;
 }
+/* Display time zone: presentation only. Stored instants stay
+ * UTC; the browser transforms the one Time column into this
+ * zone. Values: "UTC" (default), "local" (browser zone), or
+ * an IANA name. Anything else normalizes to UTC. */
+function iolens_normalize_display_time_zone($v) {
+    if ($v === 'local' || $v === 'UTC') return $v;
+    if (is_string($v)
+        && in_array($v, DateTimeZone::listIdentifiers(), true)) {
+        return $v;
+    }
+    return 'UTC';
+}
 function iolens_normalize_retained($cfg) {
     $cfg['retained_enabled'] = (($cfg['retained_enabled'] ?? 'no') === 'yes') ? 'yes' : 'no';
     $cfg = iolens_normalize_filename_policy($cfg);
@@ -496,6 +521,95 @@ function iolens_normalize_interval($v) {
         if (abs($step - $n) < abs($best - $n)) $best = $step;
     }
     return (string) $best;
+}
+
+/* Timestamp correlation helpers.
+ *
+ * Stored instants are one UTC RFC3339Nano string per
+ * snapshot/record/event. Legacy segments/state may carry a
+ * local offset; parsing here converts to UTC while
+ * preserving nanoseconds (PHP DateTime only keeps
+ * microseconds, so the fraction is handled as text).
+ * Ranges are unix-second bounds from the UI: `from` is
+ * inclusive, `to` covers its whole second, so an event at
+ * 12:00:55.9 belongs to a range ending 12:00:55. Sorting
+ * and range checks compare the full instant, never the
+ * displayed zone. */
+function iolens_format_instant_utc($sec, $nanos) {
+    $base = gmdate('Y-m-d\TH:i:s', $sec);
+    if ($nanos <= 0) return $base . 'Z';
+    $frac = rtrim(sprintf('%09d', $nanos), '0');
+    return $base . '.' . $frac . 'Z';
+}
+function iolens_parse_instant($v) {
+    if (!is_string($v)) return null;
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})'
+        . '(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/', $v, $m)) {
+        return null;
+    }
+    $year = intval($m[1]); $month = intval($m[2]);
+    $day = intval($m[3]); $hour = intval($m[4]);
+    $min = intval($m[5]); $secOfMin = intval($m[6]);
+    if (!checkdate($month, $day, $year) || $hour > 23
+        || $min > 59 || $secOfMin > 60) {
+        return null;
+    }
+    $nanos = isset($m[7]) && $m[7] !== ''
+        ? intval(str_pad($m[7], 9, '0')) : 0;
+    $offset = 0;
+    if ($m[8] !== 'Z') {
+        $oh = intval(substr($m[8], 1, 2));
+        $om = intval(substr($m[8], 4, 2));
+        if ($oh > 14 || $om > 59) return null;
+        $offset = ($oh * 3600 + $om * 60)
+            * ($m[8][0] === '-' ? -1 : 1);
+    }
+    $sec = gmmktime($hour, $min, $secOfMin, $month, $day, $year)
+        - $offset;
+    if ($sec === false) return null;
+    return ['sec' => $sec, 'nanos' => $nanos,
+        'utc' => iolens_format_instant_utc($sec, $nanos),
+        'sort' => gmdate('Y-m-d\TH:i:s', $sec) . '.'
+            . sprintf('%09d', $nanos) . 'Z'];
+}
+function iolens_normalize_instant_utc($v) {
+    $p = iolens_parse_instant($v);
+    return $p === null ? null : $p['utc'];
+}
+function iolens_instant_add_seconds($instant, $deltaSec) {
+    if ($instant === null) return null;
+    $totalNanos = intval(round($deltaSec * 1000000000));
+    $sec = $instant['sec'] + intdiv($totalNanos, 1000000000);
+    $nanos = $instant['nanos'] + ($totalNanos % 1000000000);
+    if ($nanos >= 1000000000) { $sec++; $nanos -= 1000000000; }
+    if ($nanos < 0) { $sec--; $nanos += 1000000000; }
+    return ['sec' => $sec, 'nanos' => $nanos,
+        'utc' => iolens_format_instant_utc($sec, $nanos),
+        'sort' => gmdate('Y-m-d\TH:i:s', $sec) . '.'
+            . sprintf('%09d', $nanos) . 'Z'];
+}
+function iolens_instant_in_range($instant, $range) {
+    if ($instant === null) return false;
+    if ($range['from'] !== null
+        && $instant['sec'] < $range['from']) return false;
+    if ($range['to'] !== null
+        && $instant['sec'] > $range['to']) return false;
+    return true;
+}
+function iolens_valid_correlation_id($v) {
+    return is_string($v) && $v !== '' && strlen($v) <= 128
+        && preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]*$/', $v);
+}
+/* Legacy records predate correlation IDs: derive a stable
+ * fallback from segment + record instant + byte offset and
+ * label it legacy, never pretending it was stored. */
+function iolens_legacy_correlation_id($segment, $offset, $capture) {
+    $stem = is_string($segment)
+        ? preg_replace('/\.jsonl$/', '', $segment) : 'segment';
+    $stamp = $capture === null ? 'unknown-time'
+        : preg_replace('/[^0-9A-Za-z]/', '', $capture['utc']);
+    return 'legacy-' . $stem . '-' . $stamp . '-'
+        . sprintf('%012d', max(0, intval($offset)));
 }
 
 /* Retained-history query (feature/extended-history).
@@ -809,6 +923,116 @@ function iolens_retained_normalize_rows($rows, $table) {
     }
     return $out;
 }
+/* Decorate one retained row with its timestamp/correlation
+ * facts. The record supplies the capture window and
+ * correlation ID (rows inherit them; they are not repeated
+ * per row in the segment). Metadata rows keep event receipt
+ * distinct from the capture window that drained them.
+ * Legacy records derive a labelled legacy correlation ID
+ * from segment + instant + offset. */
+function iolens_retained_decorate_row($row, $table, $rec,
+                                      $segment, $offset) {
+    if (!is_array($row)) return $row;
+    $rawRowTime = $row['time'] ?? null;
+    $capture = iolens_parse_instant($rec['time'] ?? null);
+    $window = iolens_retained_record_window($rec);
+    $windowEnd = iolens_parse_instant($rec['window_end'] ?? null);
+    if ($windowEnd === null) $windowEnd = $capture;
+    $windowStart = iolens_parse_instant(
+        $rec['window_start'] ?? null);
+    if ($windowStart === null && $windowEnd !== null
+        && $window !== null) {
+        $windowStart = iolens_instant_add_seconds(
+            $windowEnd, -$window);
+    }
+    $correlation = $rec['correlation_id'] ?? null;
+    $legacy = !iolens_valid_correlation_id($correlation);
+    if ($legacy) {
+        $correlation = iolens_legacy_correlation_id(
+            $segment, $offset, $capture);
+    }
+    $row['correlation_id'] = $correlation;
+    $row['correlation_legacy'] = $legacy;
+    $row['sequence'] = isset($rec['sequence'])
+        && is_numeric($rec['sequence'])
+        ? intval($rec['sequence']) : null;
+    $boot = iolens_normalize_instant_utc($rec['boot_epoch'] ?? null);
+    $row['boot_epoch'] = $boot;
+    $row['capture_time'] = $capture === null ? null : $capture['utc'];
+    $row['capture_time_utc'] = $row['capture_time'];
+    $row['window_start_utc'] = $windowStart === null
+        ? null : $windowStart['utc'];
+    $row['window_end_utc'] = $windowEnd === null
+        ? null : $windowEnd['utc'];
+    $row['window_sec'] = $window;
+    /* Compat: row.time remains the capture instant. The
+     * displayed/exported primary instant is time_utc. */
+    $row['time'] = $row['capture_time'];
+    if (isset($row['last_seen'])) {
+        $seen = iolens_normalize_instant_utc($row['last_seen']);
+        if ($seen === null) unset($row['last_seen']);
+        else $row['last_seen'] = $seen;
+    }
+    if ($table === 'metadata') {
+        $eventRaw = $row['event_time'] ?? ($row['event_time_last']
+            ?? $rawRowTime);
+        /* Full rows arrive with event receipt in time, which
+         * the capture assignment above overwrote; callers
+         * pass it through event_time. Aggregate rows carry
+         * event_time_first/last when stored. */
+        $event = iolens_parse_instant($eventRaw);
+        $eventFirst = iolens_parse_instant(
+            $row['event_time_first'] ?? null);
+        $row['event_time'] = $event === null ? null : $event['utc'];
+        $row['event_time_utc'] = $row['event_time'];
+        $row['event_time_first'] = $eventFirst === null
+            ? $row['event_time'] : $eventFirst['utc'];
+        $row['event_sequence'] = isset($row['event_sequence'])
+            && is_numeric($row['event_sequence'])
+            ? intval($row['event_sequence']) : null;
+        $row['event_sequence_last'] =
+            isset($row['event_sequence_last'])
+            && is_numeric($row['event_sequence_last'])
+            ? intval($row['event_sequence_last']) : null;
+        $captureCorr = $row['capture_correlation_id'] ?? null;
+        $row['capture_correlation_id'] =
+            iolens_valid_correlation_id($captureCorr)
+            ? $captureCorr : $correlation;
+        unset($row['event_time_last']);
+        if ($event !== null) {
+            $row['time_utc'] = $event['utc'];
+            $row['time_kind'] = 'event';
+        } else {
+            $row['time_utc'] = $row['capture_time'];
+            $row['time_kind'] = 'capture_window';
+        }
+    } else {
+        $row['time_utc'] = $row['capture_time'];
+        $row['time_kind'] = 'capture_window';
+    }
+    return $row;
+}
+function iolens_retained_correlation_match($row, $filter) {
+    if ($filter === null || $filter === '') return true;
+    foreach (['correlation_id', 'capture_correlation_id'] as $key) {
+        $v = $row[$key] ?? null;
+        if (is_string($v) && ($v === $filter
+            || strpos($v, $filter) === 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+function iolens_retained_correlation_param() {
+    $v = $_POST['correlation_id'] ?? '';
+    if ($v === null || $v === '') return null;
+    if (!is_string($v) || strlen($v) > 128
+        || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]*$/', $v)) {
+        iolens_retained_error(400, 'bad_correlation_id');
+    }
+    return $v;
+}
+
 /* Rows for one table from one record. Mixed aggregate/full
  * datasets (privacy switch in either direction) return both
  * kinds, each labelled aggregate=true/false, so columns union
@@ -908,7 +1132,8 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
     if ($table === 'metadata') {
         $agg = [];
         $addAgg = function ($disk, $type, $share, $source, $pid,
-                            $isDir, $count) use (&$agg) {
+                            $isDir, $count, $facts = [])
+            use (&$agg) {
             if ($share === '[REDACTED]') $share = '';
             $pid = intval($pid);
             $isDir = !empty($isDir);
@@ -930,6 +1155,38 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
             }
             $count = intval($count);
             $agg[$key]['count'] += $count > 0 ? $count : 1;
+            /* Event receipt/sequence/capture facts survive
+             * aggregation: first is the earliest, last the
+             * latest, sequences span the group. */
+            foreach (['event_time_first', 'event_time_last'] as $tk) {
+                $instant = iolens_parse_instant($facts[$tk] ?? null);
+                if ($instant === null) continue;
+                $existing = iolens_parse_instant(
+                    $agg[$key][$tk] ?? null);
+                if ($existing === null
+                    || ($tk === 'event_time_first'
+                        && $instant['sort'] < $existing['sort'])
+                    || ($tk === 'event_time_last'
+                        && $instant['sort'] > $existing['sort'])) {
+                    $agg[$key][$tk] = $instant['utc'];
+                }
+            }
+            $seqFirst = intval($facts['event_sequence'] ?? 0);
+            if ($seqFirst > 0
+                && (empty($agg[$key]['event_sequence'])
+                    || $seqFirst < $agg[$key]['event_sequence'])) {
+                $agg[$key]['event_sequence'] = $seqFirst;
+            }
+            $seqLast = intval($facts['event_sequence_last'] ?? 0);
+            if ($seqLast > intval(
+                    $agg[$key]['event_sequence_last'] ?? 0)) {
+                $agg[$key]['event_sequence_last'] = $seqLast;
+            }
+            if (iolens_valid_correlation_id(
+                    $facts['capture_correlation_id'] ?? null)) {
+                $agg[$key]['capture_correlation_id'] =
+                    $facts['capture_correlation_id'];
+            }
         };
         $hasMetaAgg = false;
         foreach ($list('meta_agg') as $a) {
@@ -948,7 +1205,7 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
             $addAgg($aggDisks ? $aggDisks[0] : '',
                 $str($a, 'type'), $aggShare,
                 implode(', ', $aggSources), $a['pid'] ?? 0,
-                $a['dir'] ?? false, $a['count'] ?? 0);
+                $a['dir'] ?? false, $a['count'] ?? 0, $a);
         }
         $out = [];
         foreach ($list('metadata') as $row) {
@@ -976,7 +1233,18 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
             $addAgg($disks ? $disks[0] : '',
                 $str($row, 'type'), $share,
                 implode(', ', $sources), $row['pid'] ?? 0,
-                $row['dir'] ?? false, $row['count'] ?? 0);
+                $row['dir'] ?? false, $row['count'] ?? 0, [
+                    'event_time_first' =>
+                        $row['event_time_first']
+                        ?? ($row['time'] ?? null),
+                    'event_time_last' => $row['time'] ?? null,
+                    'event_sequence' =>
+                        $row['event_sequence'] ?? null,
+                    'event_sequence_last' =>
+                        $row['event_sequence_last'] ?? null,
+                    'capture_correlation_id' =>
+                        $row['capture_correlation_id'] ?? null,
+                ]);
         }
         foreach ($agg as $a) $out[] = $a;
         return iolens_retained_normalize_rows($out, $table);
@@ -1215,7 +1483,17 @@ function iolens_retained_disks_echo($disks) {
  * symlinked directory, realpath must be the validated path, and
  * segment names are shape-checked non-symlink files. No request
  * input reaches a filesystem path. */
-function iolens_retained_context() {
+function iolens_retained_source_param() {
+    $v = $_POST['source'] ?? 'extended';
+    if ($v !== 'extended' && $v !== 'ram') {
+        iolens_retained_error(400, 'bad_source');
+    }
+    return $v;
+}
+/* One query path serves extended history (cache pool) and
+ * the RAM last-hour ring (tmpfs, Snapshots selection). The
+ * RAM path is a fixed literal; no request input reaches it. */
+function iolens_retained_context($source = 'extended') {
     $statePath = '/var/local/emhttp/plugins/io.lens/state.json';
     $stateSize = @filesize($statePath);
     $state = null;
@@ -1223,13 +1501,20 @@ function iolens_retained_context() {
         $state = json_decode(
             (string) @file_get_contents($statePath), true);
     }
-    $ret = is_array($state) && isset($state['retained'])
-        && is_array($state['retained']) ? $state['retained'] : [];
-    $path = $ret['path'] ?? null;
-    if (!is_string($path)
-        || !preg_match('#^/mnt/[A-Za-z0-9_-]+/\.io-lens/history$#',
-                       $path)) {
-        $path = null;
+    if ($source === 'ram') {
+        $ret = is_array($state) && isset($state['ram_history'])
+            && is_array($state['ram_history'])
+            ? $state['ram_history'] : [];
+        $path = '/var/local/emhttp/plugins/io.lens/ram-history';
+    } else {
+        $ret = is_array($state) && isset($state['retained'])
+            && is_array($state['retained']) ? $state['retained'] : [];
+        $path = $ret['path'] ?? null;
+        if (!is_string($path)
+            || !preg_match('#^/mnt/[A-Za-z0-9_-]+/\.io-lens/history$#',
+                           $path)) {
+            $path = null;
+        }
     }
     $available = $path !== null && is_dir($path) && !is_link($path)
         && @realpath($path) === $path;
@@ -1263,10 +1548,8 @@ function iolens_retained_context() {
             }
         }
     }
-    $oldest = isset($ret['oldest']) && is_string($ret['oldest'])
-        ? $ret['oldest'] : null;
-    $newest = isset($ret['newest']) && is_string($ret['newest'])
-        ? $ret['newest'] : null;
+    $oldest = iolens_normalize_instant_utc($ret['oldest'] ?? null);
+    $newest = iolens_normalize_instant_utc($ret['newest'] ?? null);
     if ($oldest === null && $segments
         && $segments[0]['start'] !== null) {
         $oldest = gmdate('Y-m-d\TH:i:s\Z', $segments[0]['start']);
@@ -1288,6 +1571,7 @@ function iolens_retained_context() {
         && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $ret['pool'])
         ? $ret['pool'] : null;
     $retainedInfo = [
+        'source' => $source,
         'available' => $available,
         'path' => $path,
         'pool' => $pool,
@@ -1394,6 +1678,59 @@ function iolens_retained_download() {
     exit;
 }
 
+/* Metadata range semantics: a rename/create/delete belongs to
+ * the range containing its event time, not merely the tick
+ * record that drained it. Watcher conversion or a busy daemon
+ * can drain an event into the next record (or, during a long
+ * aggregate rewrite, a much later one), while the disk-rate
+ * spike it caused is already visible in the earlier record.
+ * Full metadata rows therefore match by event_time; aggregate
+ * rows carry no event time and match by record-window overlap.
+ * Scans look ahead up to an hour past `to` for metadata only.
+ * scanned_records counts every segment line examined,
+ * including the active segment prefix before `from` and this
+ * lookahead; records_in_range counts record timestamps inside
+ * [from,to], so a 44-second slice of a 76-minute segment does
+ * not read as 2,276 in-range records. */
+const IOLENS_RETAINED_METADATA_LOOKAHEAD_SEC = 3600;
+function iolens_retained_record_window($rec) {
+    return isset($rec['window_sec'])
+        && is_numeric($rec['window_sec'])
+        ? floatval($rec['window_sec']) : null;
+}
+function iolens_retained_metadata_row_in_range($row, $range,
+                                               $recTime, $window) {
+    $eventLast = iolens_parse_instant(
+        $row['event_time_last'] ?? ($row['event_time']
+            ?? ($row['time'] ?? null)));
+    $eventFirst = iolens_parse_instant(
+        $row['event_time_first'] ?? null);
+    if ($eventLast !== null) {
+        $first = $eventFirst === null ? $eventLast : $eventFirst;
+        return ($range['from'] === null
+                || $eventLast['sec'] >= $range['from'])
+            && ($range['to'] === null
+                || $first['sec'] <= $range['to']);
+    }
+    $windowStart = $recTime - ($window === null ? 0 : $window);
+    return ($range['from'] === null
+            || $recTime >= $range['from'])
+        && ($range['to'] === null
+            || $windowStart <= $range['to'] + 1);
+}
+function iolens_retained_scan_end($table, $range) {
+    if ($range['to'] === null) return null;
+    return $table === 'metadata'
+        ? $range['to'] + IOLENS_RETAINED_METADATA_LOOKAHEAD_SEC
+        : $range['to'];
+}
+function iolens_retained_record_in_range($range, $recTime) {
+    /* $recTime is capture-window end epoch seconds; the
+     * range covers the whole `to` second. */
+    return ($range['from'] === null || $recTime >= $range['from'])
+        && ($range['to'] === null || $recTime <= $range['to']);
+}
+
 function iolens_retained_query() {
     $deadline = microtime(true) + IOLENS_RETAINED_SCAN_SECONDS;
     $table = $_POST['table'] ?? '';
@@ -1410,6 +1747,7 @@ function iolens_retained_query() {
     $range = iolens_retained_range_params(false);
     $disks = iolens_retained_disks_param();
     list($disk, $diskList) = iolens_retained_disks_echo($disks);
+    $correlation = iolens_retained_correlation_param();
     $q = $_POST['q'] ?? '';
     if ($q === null) $q = '';
     if (!is_string($q) || strlen($q) > 200
@@ -1422,7 +1760,7 @@ function iolens_retained_query() {
     $fingerprint = substr(hash('sha256', json_encode(
         [$table, $range['from'], $range['to'],
          $diskList === null || count($diskList) === 1
-             ? $disk : $diskList, $q])), 0, 16);
+             ? $disk : $diskList, $q, $correlation, $source])), 0, 16);
     $cursor = null;
     if (isset($_POST['cursor']) && $_POST['cursor'] !== ''
         && $_POST['cursor'] !== null) {
@@ -1433,19 +1771,23 @@ function iolens_retained_query() {
         }
     }
 
+    $source = iolens_retained_source_param();
     list($available, $path, $segments, $retainedInfo) =
-        iolens_retained_context();
+        iolens_retained_context($source);
     $respond = function ($rows, $nextCursor, $scannedRecords,
-                         $scannedBytes, $truncated, $malformed)
+                         $scannedBytes, $truncated, $malformed,
+                         $recordsInRange = 0)
             use ($table, $limit, $range, $disk, $diskList, $q,
-                 $retainedInfo) {
+                 $correlation, $retainedInfo) {
         echo json_encode([
             'ok' => true, 'table' => $table, 'limit' => $limit,
             'from' => $range['from'], 'to' => $range['to'],
             'disk' => $disk, 'disks' => $diskList,
+            'correlation_id' => $correlation,
             'q' => $q, 'rows' => $rows,
             'next_cursor' => $nextCursor,
             'scanned_records' => $scannedRecords,
+            'records_in_range' => $recordsInRange,
             'scanned_bytes' => $scannedBytes,
             'truncated_scan' => $truncated,
             'malformed_records' => $malformed,
@@ -1499,11 +1841,13 @@ function iolens_retained_query() {
 
     $rows = [];
     $scannedRecords = 0;
+    $recordsInRange = 0;
     $scannedBytes = 0;
     $malformed = 0;
     $truncated = false;
     $nextCursor = null;
     $done = false;
+    $scanEnd = iolens_retained_scan_end($table, $range);
     $segCount = count($segments);
     for ($si = $startSeg; $si < $segCount && !$done; $si++) {
         $seg = $segments[$si];
@@ -1513,8 +1857,8 @@ function iolens_retained_query() {
             && $seg['mtime'] < $range['from']) {
             continue; // whole segment before the range
         }
-        if ($range['to'] !== null && $seg['start'] !== null
-            && $seg['start'] > $range['to']
+        if ($scanEnd !== null && $seg['start'] !== null
+            && $seg['start'] > $scanEnd
             && !($si === $startSeg && $cursor !== null)) {
             break; // chronological: nothing later is in range
         }
@@ -1589,8 +1933,8 @@ function iolens_retained_query() {
                 $firstRecord = false;
                 continue;
             }
-            if ($range['to'] !== null && $recTime > $range['to']) {
-                $done = true; // chronological range end
+            if ($scanEnd !== null && $recTime > $scanEnd) {
+                $done = true; // chronological scan end
                 break;
             }
             if ($range['from'] !== null
@@ -1598,15 +1942,16 @@ function iolens_retained_query() {
                 $firstRecord = false;
                 continue;
             }
+            if (iolens_retained_record_in_range($range, $recTime)) {
+                $recordsInRange++;
+            }
             $rawRows = iolens_retained_rows($rec, $table);
             $rowStart = $firstRecord ? $startRow : 0;
             if ($rowStart > count($rawRows)) {
                 fclose($fh);
                 iolens_retained_error(400, 'bad_cursor');
             }
-            $window = isset($rec['window_sec'])
-                && is_numeric($rec['window_sec'])
-                ? floatval($rec['window_sec']) : null;
+            $window = iolens_retained_record_window($rec);
             $rawCount = count($rawRows);
             for ($ri = $rowStart; $ri < $rawCount; $ri++) {
                 if (($ri & 1023) === 1023
@@ -1620,15 +1965,20 @@ function iolens_retained_query() {
                 }
                 $row = $rawRows[$ri];
                 if (!is_array($row)) continue;
+                if ($table === 'metadata'
+                    && !iolens_retained_metadata_row_in_range(
+                        $row, $range, $recTime, $window)) {
+                    continue;
+                }
                 if (!iolens_retained_disk_match($row, $disks)) {
                     continue;
                 }
-                if ($table === 'metadata'
-                    && isset($row['time'])) {
-                    $row['event_time'] = $row['time'];
+                $row = iolens_retained_decorate_row(
+                    $row, $table, $rec, $seg['name'], $lineStart);
+                if (!iolens_retained_correlation_match(
+                        $row, $correlation)) {
+                    continue;
                 }
-                $row['time'] = $rec['time'];
-                $row['window_sec'] = $window;
                 if ($q !== '') {
                     $hay = json_encode($row,
                         JSON_INVALID_UTF8_SUBSTITUTE);
@@ -1667,7 +2017,7 @@ function iolens_retained_query() {
         fclose($fh);
     }
     $respond($rows, $nextCursor, $scannedRecords, $scannedBytes,
-             $truncated, $malformed);
+             $truncated, $malformed, $recordsInRange);
 }
 
 
@@ -1701,23 +2051,27 @@ function iolens_retained_query() {
  * prefix. A scan-cap hit returns complete=false and totals for
  * the scanned prefix only, labelled as such by the UI. */
 function iolens_retained_sort_value($row, $key, $recTime, $window) {
-    /* Display-column ids and their legacy spellings sort by the
-     * same normalized value: Time (Local)/(UTC) by the record
-     * instant, Disk by the unified disks list, Sources by the
-     * unified sources list, Detail by aggregate-ness. */
-    if (in_array($key, ['time', 'time_local', 'time_utc',
+    /* Display-column ids and legacy spellings sort by the
+     * same instant: `time` is the primary displayed instant
+     * (metadata event receipt, capture window otherwise),
+     * `capture_time` is always the record capture window.
+     * Instant sort keys are normalized UTC strings with
+     * nanosecond fractions, so ordering is exact. */
+    if (!is_array($row)) return null;
+    if (in_array($key, ['capture_time', 'time_local', 'time_utc',
                         'record_time', 'time_unix'], true)) {
-        return $recTime;
+        $capture = iolens_parse_instant(
+            $row['capture_time'] ?? ($row['time'] ?? null));
+        return $capture === null ? $recTime : $capture['sort'];
+    }
+    if (in_array($key, ['time', 'event_time', 'event_time_local',
+                        'event_time_utc'], true)) {
+        $primary = iolens_parse_instant(
+            $row['time_utc'] ?? ($row['event_time']
+                ?? ($row['time'] ?? null)));
+        return $primary === null ? null : $primary['sort'];
     }
     if ($key === 'window_sec') return $window;
-    if (!is_array($row)) return null;
-    if (in_array($key, ['event_time', 'event_time_local',
-                        'event_time_utc'], true)) {
-        $eventTime = $row['event_time'] ?? ($row['time'] ?? null);
-        if (!is_string($eventTime)) return null;
-        $t = strtotime($eventTime);
-        return $t === false ? null : $t;
-    }
     if (in_array($key, ['disk', 'device', 'logical', 'pool'],
                  true)) {
         $key = 'disks';
@@ -1742,9 +2096,12 @@ function iolens_retained_sort_value($row, $key, $recTime, $window) {
     }
     if (is_string($v)) {
         if ($v === '') return null; // unknown identity last
-        if ($key === 'last_seen') {
-            $t = strtotime($v);
-            return $t === false ? $v : $t;
+        if (in_array($key, ['last_seen', 'boot_epoch',
+                            'window_start_utc',
+                            'window_end_utc',
+                            'event_time_first'], true)) {
+            $instant = iolens_parse_instant($v);
+            return $instant === null ? $v : $instant['sort'];
         }
         return $v;
     }
@@ -1802,6 +2159,7 @@ function iolens_retained_query_paged() {
     $range = iolens_retained_range_params(false);
     $disks = iolens_retained_disks_param();
     list($disk, $diskList) = iolens_retained_disks_echo($disks);
+    $correlation = iolens_retained_correlation_param();
     $q = $_POST['q'] ?? '';
     if ($q === null) $q = '';
     if (!is_string($q) || strlen($q) > 200
@@ -1809,13 +2167,18 @@ function iolens_retained_query_paged() {
         || preg_match('/[\x00-\x1F\x7F]/', $q)) {
         iolens_retained_error(400, 'bad_q');
     }
+    $source = iolens_retained_source_param();
     list($available, $path, $segments, $retainedInfo) =
-        iolens_retained_context();
+        iolens_retained_context($source);
 
     $offset = ($page - 1) * $limit;
+    /* Capture-time order is segment order. Primary `time`
+     * order is too, except metadata, where event receipt can
+     * drain into a later record and must really sort. */
     $chronSort = in_array($sort,
-        ['time', 'time_local', 'time_utc', 'record_time',
-         'time_unix'], true);
+        ['capture_time', 'time_local', 'time_utc', 'record_time',
+         'time_unix'], true)
+        || ($sort === 'time' && $table !== 'metadata');
     $chronAsc = $chronSort && $dir === 'asc';
     $chronDesc = $chronSort && $dir === 'desc';
     // Chronological-desc keeps a ring of the last offset+limit
@@ -1831,11 +2194,13 @@ function iolens_retained_query_paged() {
     $detailFull = 0;
     $seq = 0;
     $scannedRecords = 0;
+    $recordsInRange = 0;
     $scannedBytes = 0;
     $malformed = 0;
     $truncated = false;
     $ioError = false;
     $done = false;
+    $scanEnd = iolens_retained_scan_end($table, $range);
     $segCount = count($segments);
     if ($available) {
         for ($si = 0; $si < $segCount && !$done; $si++) {
@@ -1844,8 +2209,8 @@ function iolens_retained_query_paged() {
                 && $seg['mtime'] < $range['from']) {
                 continue;
             }
-            if ($range['to'] !== null && $seg['start'] !== null
-                && $seg['start'] > $range['to']) {
+            if ($scanEnd !== null && $seg['start'] !== null
+                && $seg['start'] > $scanEnd) {
                 break;
             }
             if ($seg['size'] <= 0) continue;
@@ -1894,8 +2259,8 @@ function iolens_retained_query_paged() {
                         substr($line, 0, 160), $m)) {
                     $recTime = strtotime($m[1]);
                 }
-                if ($recTime !== false && $range['to'] !== null
-                    && $recTime > $range['to']) {
+                if ($recTime !== false && $scanEnd !== null
+                    && $recTime > $scanEnd) {
                     $done = true;
                     break;
                 }
@@ -1923,7 +2288,7 @@ function iolens_retained_query_paged() {
                     $malformed++;
                     continue;
                 }
-                if ($range['to'] !== null && $recTime > $range['to']) {
+                if ($scanEnd !== null && $recTime > $scanEnd) {
                     $done = true;
                     break;
                 }
@@ -1931,23 +2296,30 @@ function iolens_retained_query_paged() {
                     && $recTime < $range['from']) {
                     continue;
                 }
-                $window = isset($rec['window_sec'])
-                    && is_numeric($rec['window_sec'])
-                    ? floatval($rec['window_sec']) : null;
+                if (iolens_retained_record_in_range(
+                        $range, $recTime)) {
+                    $recordsInRange++;
+                }
+                $window = iolens_retained_record_window($rec);
                 $rawRows = iolens_retained_rows($rec, $table);
                 foreach ($rawRows as $ri => $row) {
                     if (!is_array($row)) continue;
+                    if ($table === 'metadata'
+                        && !iolens_retained_metadata_row_in_range(
+                            $row, $range, $recTime, $window)) {
+                        continue;
+                    }
                     if (!iolens_retained_disk_match($row, $disks)) {
                         continue;
                     }
+                    $probe = iolens_retained_decorate_row(
+                        $row, $table, $rec, $seg['name'],
+                        $lineStart);
+                    if (!iolens_retained_correlation_match(
+                            $probe, $correlation)) {
+                        continue;
+                    }
                     if ($q !== '') {
-                        $probe = $row;
-                        if ($table === 'metadata'
-                            && isset($probe['time'])) {
-                            $probe['event_time'] = $probe['time'];
-                        }
-                        $probe['time'] = $rec['time'];
-                        $probe['window_sec'] = $window;
                         $hay = json_encode($probe,
                             JSON_INVALID_UTF8_SUBSTITUTE);
                         if ($hay === false
@@ -1985,7 +2357,7 @@ function iolens_retained_query_paged() {
                         } else {
                             $locators[] = [
                                 iolens_retained_sort_value(
-                                    $row, $sort, $recTime, $window),
+                                    $probe, $sort, $recTime, $window),
                                 $seq, $si, $lineStart, $ri,
                                 $recTime, $window];
                         }
@@ -2054,11 +2426,8 @@ function iolens_retained_query_paged() {
         if (!is_array($row)) {
             iolens_retained_error(409, 'page_expired');
         }
-        if ($table === 'metadata' && isset($row['time'])) {
-            $row['event_time'] = $row['time'];
-        }
-        $row['time'] = $cacheRec['time'];
-        $row['window_sec'] = $loc[6];
+        $row = iolens_retained_decorate_row(
+            $row, $table, $cacheRec, $seg['name'], $loc[3]);
         $rows[] = $row;
     }
     foreach ($handles as $fh) fclose($fh);
@@ -2080,9 +2449,11 @@ function iolens_retained_query_paged() {
                      'full' => $detailFull],
         'from' => $range['from'], 'to' => $range['to'],
         'disk' => $disk, 'disks' => $diskList,
+        'correlation_id' => $correlation,
         'q' => $q, 'rows' => $rows,
         'next_cursor' => null,
         'scanned_records' => $scannedRecords,
+        'records_in_range' => $recordsInRange,
         'scanned_bytes' => $scannedBytes,
         'truncated_scan' => $truncated,
         'malformed_records' => $malformed,
@@ -2134,8 +2505,9 @@ function iolens_retained_disk_series() {
     // Inclusive end can add one final bucket (24h / 240 = 360s
     // buckets, the sample exactly at `to` lands in bucket 240).
     $bucketCount = intdiv($to - $from, $bucketSec) + 1;
+    $source = iolens_retained_source_param();
     list($available, $path, $segments, $retainedInfo) =
-        iolens_retained_context();
+        iolens_retained_context($source);
 
     $agg = []; // disk -> bucket -> [rW, wW, win, rPeak, wPeak, n]
     $scannedRecords = 0;
@@ -2376,6 +2748,9 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
         ['state', 'config', 'estimate', 'log', 'pidfile', 'retained'], true)
         ? $viewerFile : 'state';
     $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
+    $cfg['display_time_zone'] =
+        iolens_normalize_display_time_zone(
+            $cfg['display_time_zone'] ?? 'UTC');
     $cfg['table_sorts'] =
         iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
     $cfg['page_sizes'] =
@@ -2630,6 +3005,17 @@ if (isset($_POST['enabled'])) {
 if (isset($_POST['main_summary'])) {
     $cfg['main_summary'] = $_POST['main_summary'] === 'no' ? 'no' : 'yes';
 }
+if (isset($_POST['display_time_zone'])) {
+    $tz = $_POST['display_time_zone'];
+    if (!is_string($tz)
+        || iolens_normalize_display_time_zone($tz) !== $tz) {
+        http_response_code(400);
+        echo json_encode(['ok' => false,
+                          'error' => 'bad_display_time_zone']);
+        exit;
+    }
+    $cfg['display_time_zone'] = $tz;
+}
 foreach (['viewer_wrap', 'viewer_autorefresh'] as $k) {
     if (isset($_POST[$k])) {
         $cfg[$k] = $_POST[$k] === 'yes' ? 'yes' : 'no';
@@ -2810,6 +3196,9 @@ $cfg['viewer_file'] = in_array($viewerFile,
     ['state', 'config', 'estimate', 'log', 'pidfile', 'retained'], true)
     ? $viewerFile : 'state';
 $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
+$cfg['display_time_zone'] =
+    iolens_normalize_display_time_zone(
+        $cfg['display_time_zone'] ?? 'UTC');
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));
 $cfg['table_sorts'] =
     iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
@@ -2826,6 +3215,7 @@ $cfg['section_states'] =
 $cfg = iolens_normalize_colors($cfg);
 $out = "# I/O Lens configuration. Written by config.php on change.\n";
 foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
+          'display_time_zone',
           'viewer_wrap', 'viewer_autorefresh', 'viewer_open',
           'viewer_file',
           'color_preset', 'color_read', 'color_write',

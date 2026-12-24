@@ -72,16 +72,26 @@ const (
 // mount (share/.../name form, like JoinedRow.Rel). Count > 1 means
 // identical events coalesced inside the coalesce window.
 type MetadataEvent struct {
-	Time   time.Time `json:"time"`
-	Type   string    `json:"type"` // rename | create | delete
-	Old    string    `json:"old,omitempty"`
-	New    string    `json:"new,omitempty"`
-	Path   string    `json:"path,omitempty"` // create/delete
-	Disk   string    `json:"disk"`
-	Source string    `json:"source"`
-	PID    int32     `json:"pid,omitempty"`
-	Dir    bool      `json:"dir,omitempty"`
-	Count  int       `json:"count"`
+	// Time is the latest event receipt instant (UTC
+	// RFC3339Nano); EventTimeFirst is the first receipt in
+	// a coalesced group. EventSequence..EventSequenceLast
+	// is the monotonic per-boot occurrence range;
+	// CaptureCorrelationID is the capture window that most
+	// recently drained an occurrence into extended history.
+	Time                 time.Time `json:"time"`
+	EventTimeFirst       time.Time `json:"event_time_first,omitempty"`
+	EventSequence        uint64    `json:"event_sequence,omitempty"`
+	EventSequenceLast    uint64    `json:"event_sequence_last,omitempty"`
+	CaptureCorrelationID string    `json:"capture_correlation_id,omitempty"`
+	Type                 string    `json:"type"` // rename | create | delete
+	Old                  string    `json:"old,omitempty"`
+	New                  string    `json:"new,omitempty"`
+	Path                 string    `json:"path,omitempty"` // create/delete
+	Disk                 string    `json:"disk"`
+	Source               string    `json:"source"`
+	PID                  int32     `json:"pid,omitempty"`
+	Dir                  bool      `json:"dir,omitempty"`
+	Count                int       `json:"count"`
 	// Aggregate marks a filename-redacted count row grouped
 	// by disk/type/source/pid/dir: Old/New/Path "[REDACTED]",
 	// Count is occurrences. Source/PID identity survives.
@@ -414,7 +424,7 @@ func (w *metaWatcher) convertAggregate(raw rawMetaEvent, now time.Time) (Metadat
 		return MetadataEvent{}, false
 	}
 	ev := MetadataEvent{
-		Time: now, Type: typ, Disk: w.logical,
+		Time: utcTime(now), Type: typ, Disk: w.logical,
 		Source: w.aggregateSourceForPID(raw.pid),
 		PID:    raw.pid, Dir: raw.mask&fanOndir != 0,
 		Count: 1, Aggregate: true, pid: raw.pid,
@@ -437,7 +447,7 @@ func (w *metaWatcher) convert(raw rawMetaEvent, now time.Time) (MetadataEvent, b
 		return w.convertAggregate(raw, now)
 	}
 	ev := MetadataEvent{
-		Time: now, Disk: w.logical, Count: 1,
+		Time: utcTime(now), Disk: w.logical, Count: 1,
 		Dir: raw.mask&fanOndir != 0, pid: raw.pid, PID: raw.pid,
 		Source: metaSource(raw.pid),
 	}
@@ -489,7 +499,6 @@ func (w *metaWatcher) run(out chan<- MetadataEvent, overflows chan<- struct{}) {
 		if err != nil {
 			return
 		}
-		now := time.Now()
 		for off := 0; off < n; {
 			raw, eventLen, ok := parseMetaEvent(buf[off:n])
 			if !ok {
@@ -503,7 +512,9 @@ func (w *metaWatcher) run(out chan<- MetadataEvent, overflows chan<- struct{}) {
 				}
 				continue
 			}
-			if ev, ok := w.convert(raw, now); ok {
+			// Receipt instant per event, not per read batch:
+			// events drained together still order by receipt.
+			if ev, ok := w.convert(raw, time.Now().UTC()); ok {
 				out <- ev
 			}
 		}
@@ -577,7 +588,10 @@ func metaPendingKey(ev MetadataEvent) string {
 // record. Identical identities coalesce within the tick; Count is
 // therefore the delta since the previous tick. Distinct identities
 // beyond pendingCap are dropped and counted, never queued silently.
-func (s *metadataStore) queueDelta(ev MetadataEvent) {
+// queueDelta returns the occurrence sequence range assigned
+// to this event (first,last), so the live coalesced event
+// can carry the same identity as its retained delta.
+func (s *metadataStore) queueDelta(ev MetadataEvent) (uint64, uint64) {
 	if s.pendingIndex == nil {
 		s.pendingIndex = make(map[string]int)
 	}
@@ -588,31 +602,29 @@ func (s *metadataStore) queueDelta(ev MetadataEvent) {
 	if count <= 0 {
 		count = 1
 	}
+	ev.Time = utcTime(ev.Time)
+	first := s.nextSeq + 1
+	s.nextSeq += uint64(count)
+	last := s.nextSeq
+	if s.seqFrom == 0 {
+		s.seqFrom = first
+	}
+	s.seqTo = last
 	key := metaPendingKey(ev)
 	if i, ok := s.pendingIndex[key]; ok {
 		s.pending[i].Count += count
-		s.pending[i].Time = ev.Time
-		s.nextSeq += uint64(count)
-		s.seqTo = s.nextSeq
-		if s.seqFrom == 0 {
-			s.seqFrom = s.seqTo - uint64(count) + 1
+		if s.pending[i].EventTimeFirst.IsZero() {
+			s.pending[i].EventTimeFirst = s.pending[i].Time
 		}
-		return
+		s.pending[i].Time = ev.Time
+		s.pending[i].EventSequenceLast = last
+		s.pending[i].seq = last
+		return first, last
 	}
 	if len(s.pending) >= s.pendingCap {
 		s.pendingDrop += count
-		s.nextSeq += uint64(count)
-		s.seqTo = s.nextSeq
-		if s.seqFrom == 0 {
-			s.seqFrom = s.seqTo - uint64(count) + 1
-		}
-		return
+		return first, last
 	}
-	s.nextSeq += uint64(count)
-	if s.seqFrom == 0 {
-		s.seqFrom = s.nextSeq - uint64(count) + 1
-	}
-	s.seqTo = s.nextSeq
 	delta := ev
 	delta.Count = count
 	if delta.PID == 0 {
@@ -620,16 +632,38 @@ func (s *metadataStore) queueDelta(ev MetadataEvent) {
 	}
 	delta.pid = delta.PID
 	delta.dedupeHash = 0
-	delta.seq = s.nextSeq
+	delta.seq = last
+	delta.EventSequence = first
+	delta.EventSequenceLast = last
+	if delta.EventTimeFirst.IsZero() {
+		delta.EventTimeFirst = delta.Time
+	}
 	s.pendingIndex[key] = len(s.pending)
 	s.pending = append(s.pending, delta)
+	return first, last
 }
 
-// drainPending returns and clears the retained delta queue.
-func (s *metadataStore) drainPending() (events []MetadataEvent, dropped int, seqFrom, seqTo uint64) {
+// drainPending returns and clears the retained delta queue,
+// stamping each delta (and the live coalesced event it came
+// from) with the draining window's correlation ID.
+func (s *metadataStore) drainPending(correlationID string) (events []MetadataEvent, dropped int, seqFrom, seqTo uint64) {
 	events = s.pending
+	for i := range events {
+		events[i].CaptureCorrelationID = correlationID
+		events[i].Time = utcTime(events[i].Time)
+		events[i].EventTimeFirst = utcTime(events[i].EventTimeFirst)
+	}
 	dropped = s.pendingDrop
 	seqFrom, seqTo = s.seqFrom, s.seqTo
+	if correlationID != "" && seqTo > 0 {
+		for _, e := range s.events {
+			if e.EventSequenceLast >= seqFrom &&
+				e.EventSequence <= seqTo &&
+				e.EventSequenceLast > 0 {
+				e.CaptureCorrelationID = correlationID
+			}
+		}
+	}
 	s.pending = nil
 	s.pendingIndex = make(map[string]int)
 	s.pendingDrop = 0
@@ -662,7 +696,7 @@ func (s *metadataStore) addAggregate(ev MetadataEvent) {
 		pid = ev.pid
 	}
 	scrubbed := MetadataEvent{
-		Time: ev.Time, Type: ev.Type, Disk: ev.Disk,
+		Time: utcTime(ev.Time), Type: ev.Type, Disk: ev.Disk,
 		Source: aggregateMetadataSource(ev.Source),
 		PID:    pid, Dir: ev.Dir,
 		Count: count, Aggregate: true, pid: pid,
@@ -703,19 +737,31 @@ func (s *metadataStore) addAggregate(ev MetadataEvent) {
 		}
 		s.recent[hash] = metaRecent{disk: ev.Disk, time: ev.Time}
 	}
-	s.queueDelta(scrubbed)
+	first, last := s.queueDelta(scrubbed)
 	for i := len(s.events) - 1; i >= 0; i-- {
 		e := s.events[i]
 		if e.Type == scrubbed.Type && e.Disk == scrubbed.Disk &&
 			e.Source == scrubbed.Source && e.PID == scrubbed.PID &&
 			e.Dir == scrubbed.Dir && e.Aggregate {
 			e.Count += count
+			if e.EventTimeFirst.IsZero() {
+				e.EventTimeFirst = e.Time
+			}
 			e.Time = scrubbed.Time
+			if e.EventSequence == 0 {
+				e.EventSequence = first
+			}
+			e.EventSequenceLast = last
+			e.seq = last
 			s.events = append(append(s.events[:i], s.events[i+1:]...), e)
 			return
 		}
 	}
 	e := scrubbed
+	e.EventSequence = first
+	e.EventSequenceLast = last
+	e.EventTimeFirst = e.Time
+	e.seq = last
 	s.events = append(s.events, &e)
 	if len(s.events) > metaCap {
 		s.events = s.events[len(s.events)-metaCap:]
@@ -723,6 +769,7 @@ func (s *metadataStore) addAggregate(ev MetadataEvent) {
 }
 
 func (s *metadataStore) add(ev MetadataEvent) {
+	ev.Time = utcTime(ev.Time)
 	if !s.captureFilenames {
 		s.addAggregate(ev)
 		return
@@ -749,15 +796,27 @@ func (s *metadataStore) add(ev MetadataEvent) {
 			// Coalesce identical repeats (bulk tools touching the
 			// same name, retry loops) into a count.
 			e.Count++
+			if e.EventTimeFirst.IsZero() {
+				e.EventTimeFirst = e.Time
+			}
 			e.Time = ev.Time
-			s.queueDelta(ev)
+			first, last := s.queueDelta(ev)
+			if e.EventSequence == 0 {
+				e.EventSequence = first
+			}
+			e.EventSequenceLast = last
+			e.seq = last
 			// Move to newest position.
 			s.events = append(append(s.events[:i], s.events[i+1:]...), e)
 			return
 		}
 	}
-	s.queueDelta(ev)
+	first, last := s.queueDelta(ev)
 	e := ev
+	e.EventSequence = first
+	e.EventSequenceLast = last
+	e.EventTimeFirst = e.Time
+	e.seq = last
 	s.events = append(s.events, &e)
 	if len(s.events) > metaCap {
 		s.events = s.events[len(s.events)-metaCap:]
@@ -797,7 +856,9 @@ func (s *metadataStore) purge() {
 	s.pending = nil
 	s.pendingIndex = make(map[string]int)
 	s.pendingDrop = 0
-	s.nextSeq = 0
+	// nextSeq is deliberately not reset: event sequences are
+	// monotonic for the daemon boot, so a purge cannot make
+	// a later event reuse an earlier event's identity.
 	s.seqFrom, s.seqTo = 0, 0
 }
 

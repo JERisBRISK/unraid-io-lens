@@ -187,7 +187,7 @@ func (w *watcher) preScrub(now time.Time, mask uint64, pid int32, path string) (
 		return FileEvent{}, false
 	}
 	ev := FileEvent{
-		Time: now, Mount: w.mount, Class: w.info.Class,
+		Time: utcTime(now), Mount: w.mount, Class: w.info.Class,
 		Logical: w.info.Logical, Mask: mask, PID: pid,
 		preScrubbed: true,
 		disk:        aggregateDiskName(w.info.Class, w.info.Logical, w.mount),
@@ -219,7 +219,6 @@ func (w *watcher) run(out chan<- FileEvent) {
 		if err != nil {
 			return
 		}
-		now := time.Now()
 		for off := 0; off+24 <= n; {
 			eventLen, mask, efd, pid, ok := parseEventMetadata(buf[off:n])
 			if !ok {
@@ -232,12 +231,14 @@ func (w *watcher) run(out chan<- FileEvent) {
 				}
 				syscall.Close(int(efd))
 			}
+			// Receipt instant per event (UTC), not per batch.
+			now := time.Now().UTC()
 			if !w.captureFilenames {
 				if ev, ok := w.preScrub(now, mask, pid, path); ok {
 					out <- ev
 				}
 			} else {
-				out <- FileEvent{Time: now, Mount: w.mount, Class: w.info.Class, Logical: w.info.Logical, Mask: mask, PID: pid, Path: path}
+				out <- FileEvent{Time: utcTime(now), Mount: w.mount, Class: w.info.Class, Logical: w.info.Logical, Mask: mask, PID: pid, Path: path}
 			}
 			off += eventLen
 		}

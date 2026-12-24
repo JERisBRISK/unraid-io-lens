@@ -17,8 +17,18 @@ import (
 // rates are measured, file rows are attributed by fanotify/smbstatus
 // join, event counts are coalesced activity ranking, not operations.
 type Snapshot struct {
-	Time      time.Time `json:"time"`
-	WindowSec float64   `json:"window_sec"`
+	// Time is the capture-window end, UTC RFC3339Nano.
+	// WindowStart/WindowEnd bound the coalesced window;
+	// BootEpoch+Sequence form the sortable CorrelationID
+	// shared by this snapshot, its RAM history point, and
+	// the extended-history record for the same tick.
+	Time          time.Time `json:"time"`
+	WindowSec     float64   `json:"window_sec"`
+	WindowStart   time.Time `json:"window_start"`
+	WindowEnd     time.Time `json:"window_end"`
+	BootEpoch     time.Time `json:"boot_epoch"`
+	Sequence      uint64    `json:"sequence"`
+	CorrelationID string    `json:"correlation_id"`
 	// Filename policy in force for this snapshot. Both are
 	// always present (false is meaningful): capture governs
 	// live detail, retained governs extended history. The
@@ -60,6 +70,9 @@ type Snapshot struct {
 	// (feature/extended-history); present even when disabled so
 	// the UI can show pool availability and the size estimate.
 	Retained *RetainedStats `json:"retained,omitempty"`
+	// RAMHistory is the tmpfs last-hour record ring behind
+	// the Snapshots selection (ramhistory.go).
+	RAMHistory *RAMHistoryStats `json:"ram_history,omitempty"`
 	// Full ranked joined rows for retained history (not in state
 	// JSON): Reads/Writes above are the live topN slice, retained
 	// records carry every attributed row. Bounded by the
@@ -138,8 +151,8 @@ func computeDataStats(history []HistoryPoint, meta *metadataStore,
 		ds.MetadataCount = len(meta.events)
 	}
 	if len(history) > 0 {
-		ds.HistoryOldest = history[0].Time
-		ds.HistoryNewest = history[len(history)-1].Time
+		ds.HistoryOldest = utcTime(history[0].Time)
+		ds.HistoryNewest = utcTime(history[len(history)-1].Time)
 		ds.HistorySpanSec = ds.HistoryNewest.Sub(ds.HistoryOldest).Seconds()
 		if ds.HistorySpanSec < 0 {
 			ds.HistorySpanSec = 0
@@ -173,9 +186,15 @@ func purgeAccumulated(history *[]HistoryPoint, meta *metadataStore,
 // the expanded disk graph. IOPS is additive (2026.12.22r): older UIs
 // ignore it, newer UIs tolerate its absence from an older daemon.
 type HistoryPoint struct {
-	Time  time.Time             `json:"time"`
-	Disks map[string][2]float64 `json:"disks"`          // name -> [read MB/s, write MB/s]
-	IOPS  map[string][2]float64 `json:"iops,omitempty"` // name -> [read IOPS, write IOPS]
+	Time          time.Time             `json:"time"`
+	WindowStart   time.Time             `json:"window_start,omitempty"`
+	WindowEnd     time.Time             `json:"window_end,omitempty"`
+	WindowSec     float64               `json:"window_sec,omitempty"`
+	BootEpoch     time.Time             `json:"boot_epoch,omitempty"`
+	Sequence      uint64                `json:"sequence,omitempty"`
+	CorrelationID string                `json:"correlation_id,omitempty"`
+	Disks         map[string][2]float64 `json:"disks"`          // name -> [read MB/s, write MB/s]
+	IOPS          map[string][2]float64 `json:"iops,omitempty"` // name -> [read IOPS, write IOPS]
 	// Files is the bounded top-files-per-disk at this point (top 2
 	// reads + top 2 writes per disk with attributed rows, plus any
 	// named Mover copy) for the graph hover legend (2026.12.22t).
@@ -294,17 +313,27 @@ func buildSnapshotWithBaseline(agg *aggregator, meta *metadataStore,
 	deviceName map[string]string, scanner procScanner) Snapshot {
 
 	capture := agg == nil || agg.captureFilenames
+	identity := nextCaptureIdentity()
+	now := time.Now().UTC()
+	windowStart, windowEnd := windowBounds(now, elapsed)
 	snap := Snapshot{
-		Time: time.Now(), WindowSec: elapsed, Overflows: overflows,
+		Time: now, WindowSec: elapsed, Overflows: overflows,
+		WindowStart: windowStart, WindowEnd: windowEnd,
+		BootEpoch: identity.BootEpoch, Sequence: identity.Sequence,
+		CorrelationID:    identity.CorrelationID,
 		CaptureFilenames: capture, captureSet: true,
 		DroppedPID0: agg.droppedPID0, Events: agg.eventsByMount,
 		SampledDropped: agg.droppedSampled,
 		Overflow:       agg.overflowSnapshot(),
 	}
 	if meta != nil {
-		snap.Metadata = meta.snapshotEvents()
+		// Drain first: drained deltas and the live events they
+		// came from are stamped with this window's correlation
+		// ID, and the live copies below must carry it.
 		snap.retainedMetadata, snap.metadataTruncated,
-			snap.metadataSeqFrom, snap.metadataSeqTo = meta.drainPending()
+			snap.metadataSeqFrom, snap.metadataSeqTo =
+			meta.drainPending(snap.CorrelationID)
+		snap.Metadata = meta.snapshotEvents()
 		snap.metadataDrained = true
 		snap.MetadataDropped = snap.metadataTruncated
 		if len(meta.windowCounts) > 0 {
@@ -418,6 +447,13 @@ func buildSnapshotWithBaseline(agg *aggregator, meta *metadataStore,
 	} else {
 		snap.Writes = rankedWrites
 	}
+	for _, rows := range [][]*JoinedRow{snap.allReads, snap.allWrites} {
+		for _, r := range rows {
+			if r != nil {
+				r.LastSeen = utcTime(r.LastSeen)
+			}
+		}
+	}
 	return snap
 }
 
@@ -478,9 +514,15 @@ func writeSnapshotAtomic(path string, snap Snapshot) (int, error) {
 }
 
 func historyPoint(snap Snapshot) HistoryPoint {
-	hp := HistoryPoint{Time: snap.Time,
-		Disks: make(map[string][2]float64),
-		IOPS:  make(map[string][2]float64)}
+	hp := HistoryPoint{Time: utcTime(snap.Time),
+		WindowStart:   utcTime(snap.WindowStart),
+		WindowEnd:     utcTime(snap.WindowEnd),
+		WindowSec:     snap.WindowSec,
+		BootEpoch:     utcTime(snap.BootEpoch),
+		Sequence:      snap.Sequence,
+		CorrelationID: snap.CorrelationID,
+		Disks:         make(map[string][2]float64),
+		IOPS:          make(map[string][2]float64)}
 	for _, d := range snap.Disks {
 		hp.Disks[d.Device] = [2]float64{d.ReadMBs, d.WriteMBs}
 		hp.IOPS[d.Device] = [2]float64{d.ReadIOPS, d.WriteIOPS}

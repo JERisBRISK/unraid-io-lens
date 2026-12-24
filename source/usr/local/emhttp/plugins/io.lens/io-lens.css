@@ -1137,3 +1137,33 @@ body.iol-popout-page #content {
   display: none !important; }
 .iolens.iol-popout .iol-popout-bar { margin: 6px 0 2px; }
 .iolens.iol-popout h3.iol-section-head { margin-top: 8px; }
+
+/* Time / correlation / snapshots (feature/extended-history) */
+.iolens .iol-col-time { white-space: nowrap; }
+.iolens .iol-col-correlation { font-family: monospace;
+  white-space: nowrap; }
+.iolens .iol-cell-main { display: block; }
+.iolens .iol-cell-sub { display: block; font-size: 0.82em;
+  opacity: 0.72; white-space: nowrap; }
+.iolens .iol-time-zone-select { max-width: 320px; }
+.iolens .iol-snap-graph-wrap { margin: 4px 0; }
+.iolens .iol-snap-graph-box { position: relative;
+  border: 1px solid rgba(128,128,128,0.35);
+  border-radius: 6px; overflow: hidden; }
+.iolens .iol-snap-graph { display: block; width: 100%;
+  cursor: crosshair; touch-action: none; }
+.iolens .iol-snap-graph:focus { outline: 2px solid
+  var(--iol-read, #4caf7d); outline-offset: -2px; }
+.iolens .iol-snap-sel { position: absolute;
+  background: rgba(86,180,233,0.22);
+  border-left: 1px solid rgba(86,180,233,0.9);
+  border-right: 1px solid rgba(86,180,233,0.9);
+  pointer-events: none; }
+.iolens .iol-snap-tip { position: absolute; z-index: 5;
+  max-width: 280px; white-space: pre-line;
+  background: rgba(20,22,25,0.92); color: #f2f2f2;
+  border-radius: 6px; padding: 6px 8px; font-size: 12px;
+  pointer-events: none; }
+.iolens .iol-snap-bar { display: flex; gap: 10px;
+  align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.iolens .iol-snap-readout { flex: 1 1 320px; }

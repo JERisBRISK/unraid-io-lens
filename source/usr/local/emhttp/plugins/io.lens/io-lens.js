@@ -115,50 +115,440 @@
     if (v > 0) return v.toFixed(1);
     return '0';
   }
+  /* ---------- timestamps & correlation ----------
+   * Stored instants are always UTC RFC3339Nano strings. The
+   * display time zone (Settings, default UTC) only transforms
+   * presentation; sorting, ranges, copy and export use the
+   * stored instant. Fractional digits beyond milliseconds
+   * are preserved as text so nanoseconds survive JS. */
+  var displayTimeZone = 'UTC';
+  function browserTimeZoneName() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone ||
+        'local';
+    } catch (e) { return 'local'; }
+  }
+  function validDisplayTimeZone(v) {
+    if (v === 'local' || v === 'UTC') return v;
+    if (typeof v !== 'string' || !v) return 'UTC';
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: v });
+      return v;
+    } catch (e) { return 'UTC'; }
+  }
+  function effectiveTimeZone() {
+    return displayTimeZone === 'local'
+      ? undefined : displayTimeZone;
+  }
+  function displayZoneName() {
+    return displayTimeZone === 'local'
+      ? browserTimeZoneName() : displayTimeZone;
+  }
+  var INSTANT_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:?\d{2})?$/;
+  function parseInstant(v) {
+    if (v instanceof Date) {
+      if (isNaN(v.getTime())) return null;
+      v = v.toISOString();
+    }
+    if (typeof v === 'number' && isFinite(v)) {
+      v = new Date(v).toISOString();
+    }
+    if (typeof v !== 'string') return null;
+    var m = INSTANT_RE.exec(v.trim());
+    if (!m) {
+      var parsed = Date.parse(v);
+      if (isNaN(parsed)) return null;
+      return parseInstant(new Date(parsed).toISOString());
+    }
+    var frac = (m[7] || '') + '000000000';
+    var nanos = frac.slice(0, 9);
+    var msPart = parseInt(nanos.slice(0, 3), 10);
+    var offsetMin = 0;
+    if (m[8] && m[8] !== 'Z') {
+      var sign = m[8][0] === '-' ? -1 : 1;
+      var digits = m[8].slice(1).replace(':', '');
+      offsetMin = sign * (parseInt(digits.slice(0, 2), 10) * 60 +
+        parseInt(digits.slice(2, 4), 10));
+    }
+    var epochMs = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4],
+      +m[5], +m[6], msPart) - offsetMin * 60000;
+    var d = new Date(epochMs);
+    if (isNaN(d.getTime())) return null;
+    var utcFrac = nanos.replace(/0+$/, '');
+    var utc = d.toISOString().replace(/\.\d{3}Z$/,
+      (utcFrac ? '.' + utcFrac : '') + 'Z');
+    return { ms: epochMs, nanos: nanos, utc: utc,
+      sort: d.toISOString().replace(/\.\d{3}Z$/,
+        '.' + nanos + 'Z'),
+      sec: Math.floor(epochMs / 1000), date: d };
+  }
+  function normalizeInstantUTC(v) {
+    var p = parseInstant(v);
+    return p ? p.utc : null;
+  }
+  function instantSortKey(v) {
+    var p = parseInstant(v);
+    return p ? p.sort : null;
+  }
+  function zoneParts(date, zone) {
+    var opts = { year: 'numeric', month: '2-digit',
+      day: '2-digit', hour: '2-digit', minute: '2-digit',
+      second: '2-digit', hourCycle: 'h23',
+      timeZoneName: 'short' };
+    if (zone) opts.timeZone = zone;
+    var parts = {};
+    try {
+      new Intl.DateTimeFormat('en-US', opts)
+        .formatToParts(date).forEach(function (part) {
+          parts[part.type] = part.value;
+        });
+    } catch (e) {
+      opts.timeZone = 'UTC';
+      new Intl.DateTimeFormat('en-US', opts)
+        .formatToParts(date).forEach(function (part) {
+          parts[part.type] = part.value;
+        });
+    }
+    return parts;
+  }
+  function zoneOffsetLabel(date, zone) {
+    if (!zone || zone === 'UTC') return 'UTC+00:00';
+    var opts = { timeZone: zone, timeZoneName: 'longOffset',
+      hour: '2-digit', hourCycle: 'h23' };
+    var name = '';
+    try {
+      new Intl.DateTimeFormat('en-US', opts)
+        .formatToParts(date).forEach(function (part) {
+          if (part.type === 'timeZoneName') name = part.value;
+        });
+    } catch (e) { /* fall through */ }
+    var m = /GMT([+-])(\d{2}):(\d{2})/.exec(name || '');
+    if (m) return 'UTC' + m[1] + m[2] + ':' + m[3];
+    if (/GMT/.test(name || '')) return 'UTC+00:00';
+    return '';
+  }
+  function zoneAbbreviation(date, zone) {
+    if (displayTimeZone === 'UTC' && !zone) return 'UTC';
+    var parts = zoneParts(date || new Date(),
+      zone || effectiveTimeZone());
+    var abbr = parts.timeZoneName || '';
+    if (!abbr || /^GMT/.test(abbr)) {
+      abbr = zoneOffsetLabel(date || new Date(),
+        zone || effectiveTimeZone() || browserTimeZoneName())
+        .replace('UTC', 'GMT');
+    }
+    return abbr;
+  }
+  function timeHeaderLabel(instant, prefix) {
+    var p = parseInstant(instant) ||
+      parseInstant(new Date().toISOString());
+    return (prefix || 'Time') + ' (' +
+      zoneAbbreviation(p.date) + ')';
+  }
+  /* "2026-12-24 02:14:07 PST · UTC-08:00" in the selected
+   * display zone. */
+  function fmtInstant(v) {
+    var p = parseInstant(v);
+    if (!p) return '—';
+    if (displayTimeZone === 'UTC') {
+      return p.utc.replace('T', ' ')
+        .replace(/(\.\d+)?Z$/, '') + ' UTC';
+    }
+    var zone = effectiveTimeZone();
+    var parts = zoneParts(p.date, zone);
+    var abbr = zoneAbbreviation(p.date, zone);
+    var offset = zoneOffsetLabel(p.date,
+      zone || browserTimeZoneName());
+    return parts.year + '-' + parts.month + '-' + parts.day +
+      ' ' + parts.hour + ':' + parts.minute + ':' +
+      parts.second + ' ' + abbr +
+      (offset ? ' · ' + offset : '');
+  }
+  function fmtInstantUTC(v) {
+    var p = parseInstant(v);
+    return p ? p.utc : '—';
+  }
   function fmtTime(d) {
-    function p(n) { return (n < 10 ? '0' : '') + n; }
-    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    var p = parseInstant(d instanceof Date ? d.toISOString() : d);
+    if (!p) return '—';
+    if (displayTimeZone === 'UTC') {
+      return p.utc.slice(11, 19) + ' UTC';
+    }
+    var parts = zoneParts(p.date, effectiveTimeZone());
+    return parts.hour + ':' + parts.minute + ':' + parts.second +
+      ' ' + zoneAbbreviation(p.date);
   }
-  /* Full date-time with seconds for Metadata events. Daemon emits
-     RFC3339/ISO instants; render the same instant in the browser's
-     local zone (with its label) and in UTC. */
+  function fmtClockAxis(d) {
+    var p = parseInstant(d instanceof Date ? d.toISOString() : d);
+    if (!p) return '—';
+    if (displayTimeZone === 'UTC') return p.utc.slice(11, 19);
+    var parts = zoneParts(p.date, effectiveTimeZone());
+    return parts.hour + ':' + parts.minute + ':' + parts.second;
+  }
   function fmtDateTime(d, utc) {
-    if (!d || isNaN(d.getTime())) return '—';
-    var opts = { year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-      hourCycle: 'h23' };
-    if (utc) opts.timeZone = 'UTC';
-    else opts.timeZoneName = 'shortOffset';
-    var parts = {};
-    new Intl.DateTimeFormat('en-CA', opts).formatToParts(d)
-      .forEach(function (part) { parts[part.type] = part.value; });
-    var zone = utc ? 'UTC' : ((Intl.DateTimeFormat()
-      .resolvedOptions().timeZone || 'local') +
-      (parts.timeZoneName ? ' ' + parts.timeZoneName : ''));
-    return parts.year + '-' + parts.month + '-' + parts.day + ' ' +
-      parts.hour + ':' + parts.minute + ':' + parts.second +
-      ' ' + zone;
+    return utc ? fmtInstantUTC(d) : fmtInstant(d);
   }
-  /* Compact date-time for the extended-history explorer
-   * (Jer): "2026-12-24 02:14:07 PST" — zone abbreviation (or
-   * GMT offset where the locale has no abbreviation), never
-   * the full IANA name repeated on every row. The UTC form
-   * ends in UTC. Copy/export use this same text, so a pasted
-   * row still names its zone unambiguously. */
   function fmtDateTimeCompact(d, utc) {
-    if (!d || isNaN(d.getTime())) return '—';
-    var opts = { year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-      hourCycle: 'h23' };
-    if (utc) opts.timeZone = 'UTC';
-    else opts.timeZoneName = 'short';
-    var parts = {};
-    new Intl.DateTimeFormat('en-US', opts).formatToParts(d)
-      .forEach(function (part) { parts[part.type] = part.value; });
-    var zone = utc ? 'UTC' : (parts.timeZoneName || 'local');
-    return parts.year + '-' + parts.month + '-' + parts.day + ' ' +
-      parts.hour + ':' + parts.minute + ':' + parts.second +
-      ' ' + zone;
+    return utc ? fmtInstantUTC(d) : fmtInstant(d);
+  }
+  /* Wall-clock input value in the selected display zone. */
+  function inputValueInZone(epochSec) {
+    var d = new Date(epochSec * 1000);
+    if (displayTimeZone === 'UTC') {
+      return d.toISOString().slice(0, 19);
+    }
+    var parts = zoneParts(d, effectiveTimeZone());
+    return parts.year + '-' + parts.month + '-' + parts.day +
+      'T' + parts.hour + ':' + parts.minute + ':' + parts.second;
+  }
+  function zoneOffsetMinutesAt(epochMs, zone) {
+    var parts = zoneParts(new Date(epochMs), zone);
+    var asUTC = Date.UTC(+parts.year, +parts.month - 1,
+      +parts.day, +parts.hour, +parts.minute, +parts.second);
+    return Math.round((asUTC - epochMs) / 60000);
+  }
+  /* Interpret a datetime-local value as wall time in the
+   * selected display zone; returns epoch seconds or null.
+   * Iterating the offset handles DST transitions. */
+  function epochFromInputInZone(value) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/
+      .exec(String(value || '').trim());
+    if (!m) return null;
+    var wallUTC = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4],
+      +m[5], +(m[6] || 0));
+    if (displayTimeZone === 'UTC') return wallUTC / 1000;
+    var zone = effectiveTimeZone() || browserTimeZoneName();
+    var guess = wallUTC;
+    for (var i = 0; i < 3; i++) {
+      guess = wallUTC - zoneOffsetMinutesAt(guess, zone) * 60000;
+    }
+    return Math.round(guess / 1000);
+  }
+  function compactCorrelation(id, legacy) {
+    if (!id) return '—';
+    if (legacy) return 'legacy';
+    var m = /-([0-9a-f]{4})-0*(\d+)$/.exec(id);
+    if (m) return '…' + m[1] + '-' + m[2];
+    return id.length > 18 ? '…' + id.slice(-16) : id;
+  }
+  function legacyCorrelationFor(instant) {
+    var p = parseInstant(instant);
+    return 'legacy:' + (p ? p.utc : 'unknown');
+  }
+  function snapshotFacts(snap) {
+    if (!snap) return {};
+    var capture = normalizeInstantUTC(snap.time);
+    var windowSec = typeof snap.window_sec === 'number'
+      ? snap.window_sec : null;
+    var end = normalizeInstantUTC(snap.window_end) || capture;
+    var start = normalizeInstantUTC(snap.window_start);
+    if (!start && end && windowSec !== null) {
+      var p = parseInstant(end);
+      start = new Date(p.ms - windowSec * 1000).toISOString();
+    }
+    var legacy = !snap.correlation_id;
+    return {
+      capture_time_utc: capture, window_start_utc: start,
+      window_end_utc: end, window_sec: windowSec,
+      correlation_id: snap.correlation_id ||
+        legacyCorrelationFor(capture),
+      correlation_legacy: legacy,
+      boot_epoch: normalizeInstantUTC(snap.boot_epoch),
+      sequence: typeof snap.sequence === 'number'
+        ? snap.sequence : null
+    };
+  }
+  function stampLiveRows(snap) {
+    var facts = snapshotFacts(snap);
+    function stamp(rows, kind) {
+      arr(rows).forEach(function (row) {
+        if (!row || typeof row !== 'object') return;
+        row._window_start_utc = facts.window_start_utc;
+        row._window_end_utc = facts.window_end_utc;
+        row._window_sec = facts.window_sec;
+        row._correlation_id = facts.correlation_id;
+        row._correlation_legacy = facts.correlation_legacy;
+        row._boot_epoch = facts.boot_epoch;
+        row._sequence = facts.sequence;
+        row._capture_time_utc = facts.capture_time_utc;
+        if (kind === 'event') {
+          row._time_utc = normalizeInstantUTC(row.time) ||
+            facts.capture_time_utc;
+          row._time_kind = 'event';
+          row._event_sequence =
+            typeof row.event_sequence === 'number'
+              ? row.event_sequence : null;
+          row._event_sequence_last =
+            typeof row.event_sequence_last === 'number'
+              ? row.event_sequence_last : null;
+          row._capture_correlation_id =
+            row.capture_correlation_id || facts.correlation_id;
+        } else {
+          row._time_utc = facts.capture_time_utc;
+          row._time_kind = 'capture_window';
+        }
+      });
+    }
+    stamp(snap.reads); stamp(snap.writes);
+    stamp(snap.processes); stamp(snap.smb_open);
+    stamp(snap.disks); stamp(snap.other_disks);
+    stamp(snap.metadata, 'event');
+    stamp(snap.overflow);
+    if (snap.mover) stamp(snap.mover.files);
+    return facts;
+  }
+  function timeTooltip(row) {
+    var lines = [];
+    var kind = row._time_kind || row.time_kind;
+    var primary = row._time_utc || row.time_utc || row.time;
+    if (kind === 'event') {
+      lines.push('Event time (receipt)');
+      lines.push('UTC: ' + fmtInstantUTC(primary));
+      var first = row.event_time_first;
+      if (first && normalizeInstantUTC(first) !==
+          normalizeInstantUTC(primary)) {
+        lines.push('First event UTC: ' + fmtInstantUTC(first));
+      }
+    } else {
+      lines.push('Capture window (coalesced)');
+      lines.push('Window end UTC: ' + fmtInstantUTC(primary));
+    }
+    var start = row._window_start_utc || row.window_start_utc;
+    var end = row._window_end_utc || row.window_end_utc;
+    var windowSec = row._window_sec !== undefined
+      ? row._window_sec : row.window_sec;
+    if (start || end) {
+      lines.push('Capture window: ' + fmtInstantUTC(start) +
+        ' → ' + fmtInstantUTC(end) +
+        (windowSec !== null && windowSec !== undefined
+          ? ' (' + windowSec + 's)' : ''));
+    }
+    var corr = row._correlation_id || row.correlation_id;
+    if (corr) {
+      lines.push('Correlation ID: ' + corr +
+        ((row._correlation_legacy || row.correlation_legacy)
+          ? ' (legacy fallback)' : ''));
+    }
+    return lines.join('\n');
+  }
+  function timeColumn() {
+    return {
+      id: 'time',
+      label: function () { return timeHeaderLabel(); },
+      cls: 'iol-col-time iol-col-compact', width: '24rem',
+      sortType: 'date',
+      value: function (r) {
+        return fmtInstant(r._time_utc || r.time_utc || r.time);
+      },
+      sub: function (r) {
+        var kind = r._time_kind || r.time_kind;
+        if (kind === 'event') return 'event time';
+        var w = r._window_sec !== undefined
+          ? r._window_sec : r.window_sec;
+        return 'capture window' +
+          (w !== null && w !== undefined ? ' · ' + w + 's' : '');
+      },
+      copy: function (r) {
+        return normalizeInstantUTC(r._time_utc || r.time_utc ||
+          r.time) || '';
+      },
+      title: function (r) { return timeTooltip(r); },
+      sortValue: function (r) {
+        return instantSortKey(r._time_utc || r.time_utc || r.time);
+      }
+    };
+  }
+  function correlationColumn() {
+    return {
+      id: 'correlation_id', label: 'Correlation',
+      cls: 'iol-col-correlation iol-col-compact', width: '15rem',
+      value: function (r) {
+        return compactCorrelation(
+          r._correlation_id || r.correlation_id,
+          r._correlation_legacy || r.correlation_legacy);
+      },
+      sub: function (r) {
+        return (r._correlation_legacy || r.correlation_legacy)
+          ? 'legacy fallback' : '';
+      },
+      copy: function (r) {
+        return r._correlation_id || r.correlation_id || '';
+      },
+      title: function (r) {
+        var id = r._correlation_id || r.correlation_id || '';
+        return 'Correlation ID: ' + id +
+          ((r._correlation_legacy || r.correlation_legacy)
+            ? '\nLegacy fallback derived from segment/time; ' +
+              'not stored with the record.' : '') +
+          '\nClick to copy the full ID.';
+      },
+      sortValue: function (r) {
+        return r._correlation_id || r.correlation_id || null;
+      }
+    };
+  }
+  /* Machine-readable export schema: the displayed Time column
+   * expands to stored-UTC fields; Correlation stays whole. */
+  function exportColumns(columns) {
+    var out = [];
+    (columns || []).forEach(function (c) {
+      if (c.id === 'time') {
+        ['time_utc', 'time_kind', 'window_start_utc',
+         'window_end_utc', 'window_sec'].forEach(function (id) {
+          out.push({ id: id, label: id });
+        });
+      } else if (c.id === 'capture_time') {
+        out.push({ id: 'capture_time_utc',
+          label: 'capture_time_utc' });
+      } else {
+        out.push({ id: c.id,
+          label: (typeof c.label === 'function' ||
+            c.id === 'correlation_id' ||
+            c.id === 'event_sequence')
+            ? c.id : c.label, column: c });
+      }
+    });
+    return out;
+  }
+  function exportValue(row, exp) {
+    switch (exp.id) {
+      case 'time_utc':
+        return normalizeInstantUTC(row._time_utc ||
+          row.time_utc || row.time) || '';
+      case 'time_kind':
+        return row._time_kind || row.time_kind || '';
+      case 'window_start_utc':
+        return row._window_start_utc || row.window_start_utc || '';
+      case 'window_end_utc':
+        return row._window_end_utc || row.window_end_utc || '';
+      case 'window_sec': {
+        var w = row._window_sec !== undefined
+          ? row._window_sec : row.window_sec;
+        return w === null || w === undefined ? '' : w;
+      }
+      case 'capture_time_utc':
+        return row._capture_time_utc || row.capture_time_utc ||
+          row.capture_time || '';
+      case 'correlation_id':
+        return row._correlation_id || row.correlation_id || '';
+      case 'correlation_legacy':
+        return (row._correlation_legacy ||
+          row.correlation_legacy) ? 'true' : 'false';
+      case 'event_sequence':
+        return row._event_sequence !== undefined &&
+          row._event_sequence !== null
+          ? row._event_sequence
+          : (row.event_sequence === null ||
+             row.event_sequence === undefined
+             ? '' : row.event_sequence);
+      default:
+        if (exp.column) {
+          return exp.column.copy
+            ? exp.column.copy(row) : exp.column.value(row);
+        }
+        return row[exp.id] === null || row[exp.id] === undefined
+          ? '' : row[exp.id];
+    }
   }
   function arr(v) { return Array.isArray(v) ? v : []; }
   var REDACTED = '[REDACTED]';
@@ -349,6 +739,8 @@
       .then(function (r) { return r.json(); })
       .then(function (cfg) {
         cfg = cfg || {};
+        displayTimeZone = validDisplayTimeZone(
+          cfg.display_time_zone);
         if (cfg.capture_filenames === 'no') {
           scrubFrozenForCaptureOff();
         }
@@ -496,21 +888,31 @@
     });
     return out;
   }
-  function rowTSV(tr) { return rowCells(tr).join('\t'); }
+  function rowTSV(tr) {
+    if (tr._iolRow && tr._iolColumns) {
+      return exportColumns(tr._iolColumns).map(function (c) {
+        return exportValue(tr._iolRow, c);
+      }).join('\t');
+    }
+    return rowCells(tr).join('\t');
+  }
   function tableTSV(table, snap) {
     var lines = [];
     var title = table.getAttribute('data-iol-title') || 'I/O Lens';
     var when = snap && snap.time ? new Date(snap.time) : new Date();
-    lines.push('# I/O Lens — ' + title + ' — snapshot ' + when.toISOString() +
-      (snap ? ' — window ' + (+snap.window_sec || 0).toFixed(1) + 's' : ''));
-    var head = [];
-    table.querySelectorAll('thead th').forEach(function (th) {
-      if (!th.hasAttribute('data-nocopy')) {
-        /* Label only: the sort arrow is decoration, not data. */
-        head.push(th.getAttribute('data-iol-label') ||
-          th.textContent.trim());
-      }
-    });
+    var facts = snap ? snapshotFacts(snap) : {};
+    lines.push('# I/O Lens — ' + title + ' — snapshot ' +
+      (normalizeInstantUTC(when.toISOString()) ||
+        when.toISOString()) +
+      (snap ? ' — window ' + (+snap.window_sec || 0).toFixed(1) +
+        's' : '') +
+      ' — display_time_zone=' + displayZoneName() +
+      (facts.correlation_id
+        ? ' — correlation_id=' + facts.correlation_id : ''));
+    lines.push('# Times are stored UTC (time_utc); ' +
+      'time_kind is event or capture_window.');
+    var head = exportColumns(table._iolColumns || [])
+      .map(function (c) { return c.label; });
     lines.push(head.join('\t'));
     table.querySelectorAll('tbody tr').forEach(function (tr) {
       if (tr.hasAttribute('data-iol-empty')) return;
@@ -794,12 +1196,11 @@
     }).join('\r\n') + '\r\n';
   }
   function tableMatrix(table, rows) {
-    var matrix = [table._iolColumns.map(function (c) {
-      return c.label;
-    })];
+    var cols = exportColumns(table._iolColumns);
+    var matrix = [cols.map(function (c) { return c.label; })];
     (rows || []).forEach(function (row) {
-      matrix.push(table._iolColumns.map(function (c) {
-        return c.copy ? c.copy(row) : c.value(row);
+      matrix.push(cols.map(function (c) {
+        return exportValue(row, c);
       }));
     });
     return matrix;
@@ -1221,10 +1622,22 @@
         page_size: table._iolPageSize || 25
       });
     });
+    var facts = snap ? snapshotFacts(snap) : {};
     var manifest = {
       generated_at: new Date().toISOString(),
-      snapshot_time: snap && snap.time ? snap.time : null,
+      snapshot_time_utc: normalizeInstantUTC(
+        snap && snap.time),
+      window_start_utc: facts.window_start_utc || null,
+      window_end_utc: facts.window_end_utc || null,
       window_sec: snap ? (+snap.window_sec || null) : null,
+      boot_epoch: facts.boot_epoch || null,
+      sequence: facts.sequence,
+      correlation_id: facts.correlation_id || null,
+      correlation_legacy: !!facts.correlation_legacy,
+      display_time_zone: displayZoneName(),
+      time_provenance: 'time_utc is the stored UTC instant; ' +
+        'time_kind is event (metadata receipt) or ' +
+        'capture_window (coalesced snapshot/extended record).',
       plugin_version: pluginVersion() || null,
       format: format,
       encrypted: !!encrypted,
@@ -1685,6 +2098,10 @@
          meant the displayed name, so migrate it to file_new. */
       var col = (m[1] === 'meta' && m[2] === 'file')
         ? 'file_new' : m[2];
+      if (m[1] === 'meta' &&
+          (col === 'time_local' || col === 'time_utc')) {
+        col = 'time';
+      }
       tableSortState[m[1]] = { col: col,
         dir: m[3] === 'asc' ? 1 : -1 };
     });
@@ -1711,7 +2128,11 @@
         last.emptyText);
     });
   }
+  function colLabel(c) {
+    return typeof c.label === 'function' ? c.label() : c.label;
+  }
   function sortValue(c, row) {
+    if (c.sortValue) return c.sortValue(row);
     if (c.sort) return c.sort(row);
     var v = c.value(row);
     return c.num ? (parseFloat(v) || 0) : v;
@@ -1738,6 +2159,19 @@
   }
   function paintSortHeaders(table) {
     var s = table._iolSort;
+    table.querySelectorAll('thead th[data-iol-col]')
+      .forEach(function (th) {
+        var col = null;
+        table._iolColumns.forEach(function (c) {
+          if (c.id === th.getAttribute('data-iol-col')) col = c;
+        });
+        if (col && typeof col.label === 'function') {
+          var label = colLabel(col);
+          th.setAttribute('data-iol-label', label);
+          var span = th.querySelector('.iol-sortbtn span');
+          if (span) span.textContent = label;
+        }
+      });
     table.querySelectorAll('thead th[data-iol-label]')
       .forEach(function (th) {
         var arrow = th.querySelector('.iol-sort-arrow');
@@ -1811,13 +2245,13 @@
     columns.forEach(function (c) {
       var th = el('th', (c.num ? 'iol-num ' : '') + (c.cls || ''));
       th.scope = 'col';
-      th.setAttribute('data-iol-label', c.label);
+      th.setAttribute('data-iol-label', colLabel(c));
       th.setAttribute('data-iol-col', c.id);
       var btn = el('button', 'iol-sortbtn');
       btn.type = 'button';
-      btn.title = 'Sort by ' + c.label +
+      btn.title = 'Sort by ' + colLabel(c) +
         ' (click again to invert; remembered)';
-      btn.appendChild(el('span', '', c.label));
+      btn.appendChild(el('span', '', colLabel(c)));
       var arrow = el('span', 'iol-sort-arrow', '↕');
       arrow.setAttribute('aria-hidden', 'true');
       btn.appendChild(arrow);
@@ -1888,7 +2322,7 @@
     var same = table._iolColumns.length === columns.length &&
       table._iolColumns.every(function (c, i) {
         return c.id === columns[i].id &&
-          c.label === columns[i].label;
+          colLabel(c) === colLabel(columns[i]);
       });
     if (same) return;
     table._iolColumns = columns;
@@ -1920,6 +2354,7 @@
     rows = rows.slice((table._iolPage - 1) * table._iolPageSize,
       table._iolPage * table._iolPageSize);
     paintPagination(table);
+    paintSortHeaders(table);
     var tbody = table.querySelector('tbody');
     var columns = table._iolColumns;
     var existing = {};
@@ -1952,17 +2387,30 @@
         c0.appendChild(b); tr.appendChild(c0);
         columns.forEach(function () { tr.appendChild(el('td')); });
       }
+      tr._iolRow = row;
+      tr._iolColumns = columns;
       columns.forEach(function (c, i) {
         var td = tr.children[i + 1];
         var v = c.value(row);
-        if (td.textContent !== v) td.textContent = v;
+        var sub = c.sub ? c.sub(row) : '';
+        var main = td.querySelector('.iol-cell-main');
+        if (!main) {
+          td.textContent = '';
+          main = el('span', 'iol-cell-main');
+          td.appendChild(main);
+          td.appendChild(el('span', 'iol-cell-sub'));
+        }
+        if (main.textContent !== v) main.textContent = v;
+        var subEl = td.querySelector('.iol-cell-sub');
+        if (subEl.textContent !== sub) subEl.textContent = sub;
+        subEl.style.display = sub ? '' : 'none';
         td.className = (c.num ? 'iol-num ' : '') + (c.cls || '');
         td.setAttribute('data-copy', c.copy ? c.copy(row) : v);
         /* Full value as tooltip: compact cells ellipsis-clip,
            and reused rows must not keep a stale title. */
         td.title = c.title ? c.title(row)
           : (c.copy ? c.copy(row) : v);
-        makeCopyable(td, 'Copy ' + c.label + ': ' +
+        makeCopyable(td, 'Copy ' + colLabel(c) + ': ' +
           (c.copy ? c.copy(row) : v));
       });
       var ref = tbody.children[idx];
@@ -1976,6 +2424,7 @@
   /* ---------- shared column sets ---------- */
   function fileColumns(dir) {
     return [
+      timeColumn(), correlationColumn(),
       { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
         value: function (r) { return (r.dir ? '📁 ' : '') + shortPath(r.rel); },
         copy: function (r) { return r.rel; },
@@ -2000,14 +2449,24 @@
           : String(dir === 'read' ? r.writes : r.reads); },
         sort: function (r) {
           return (dir === 'read' ? r.writes : r.reads) || 0; } },
-      { id: 'last_seen', label: 'Last seen', num: true, width: '10rem', sortType: 'date',
+      { id: 'last_seen', label: function () {
+          return timeHeaderLabel(null, 'Last seen'); },
+        cls: 'iol-col-time iol-col-compact', width: '24rem',
+        sortType: 'date',
         value: function (r) {
-          return r.last_seen ? fmtTime(new Date(r.last_seen)) : '—';
+          return r.last_seen ? fmtInstant(r.last_seen) : '—';
         },
-        sort: function (r) { return Date.parse(r.last_seen) || 0; } }
+        sub: function () { return 'last event in window'; },
+        copy: function (r) {
+          return normalizeInstantUTC(r.last_seen) || ''; },
+        title: function (r) {
+          return 'Last seen UTC: ' + fmtInstantUTC(r.last_seen); },
+        sortValue: function (r) {
+          return instantSortKey(r.last_seen); } }
     ];
   }
   var procColumns = [
+    timeColumn(), correlationColumn(),
     { id: 'process', label: 'Process', cls: 'iol-col-wrap', minWidth: '20rem',
       value: function (p) { return p.comm || ('pid ' + p.pid); },
       sort: function (p) { return p.comm || ''; } },
@@ -2043,16 +2502,36 @@
   }
   function metaColumns(hasRename) {
     var cols = [
-      { id: 'time_local', label: 'Time (local)', cls: 'iol-meta-time iol-col-compact', width: '32rem', sortType: 'date',
+      timeColumn(), correlationColumn(),
+      { id: 'event_sequence', label: 'Event seq',
+        cls: 'iol-col-compact', width: '12rem', num: true,
         value: function (m) {
-          return m.time ? fmtDateTime(new Date(m.time), false) : '—';
+          var first = m._event_sequence !== undefined
+            ? m._event_sequence : m.event_sequence;
+          var last = m._event_sequence_last !== undefined
+            ? m._event_sequence_last : m.event_sequence_last;
+          if (first === null || first === undefined) return '—';
+          return last && last !== first
+            ? '#' + first + '–' + last : '#' + first;
         },
-        sort: function (m) { return Date.parse(m.time) || 0; } },
-      { id: 'time_utc', label: 'Time (UTC)', cls: 'iol-meta-time iol-col-compact', width: '20rem', sortType: 'date',
-        value: function (m) {
-          return m.time ? fmtDateTime(new Date(m.time), true) : '—';
+        copy: function (m) {
+          var first = m._event_sequence !== undefined
+            ? m._event_sequence : m.event_sequence;
+          return first === null || first === undefined
+            ? '' : String(first);
         },
-        sort: function (m) { return Date.parse(m.time) || 0; } },
+        title: function (m) {
+          return 'Metadata event sequence (daemon boot): ' +
+            (m.event_sequence || '—') +
+            (m.event_sequence_last &&
+             m.event_sequence_last !== m.event_sequence
+              ? '–' + m.event_sequence_last : '') +
+            '\nCapture correlation: ' +
+            (m._capture_correlation_id ||
+             m.capture_correlation_id || '—');
+        },
+        sortValue: function (m) {
+          return m.event_sequence || null; } },
       { id: 'type', label: 'Type', cls: 'iol-meta-type iol-col-compact', width: '9.5rem',
         value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); },
         sort: function (m) { return m.type || ''; } }
@@ -2087,6 +2566,7 @@
     return cols;
   }
   var smbColumns = [
+    timeColumn(), correlationColumn(),
     { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '17rem', value: function (f) { return f.client || '—'; }, title: function (f) { return f.client || ''; },
       sort: function (f) { return f.client || ''; } },
     { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.user || '—'; }, title: function (f) { return f.user || ''; },
@@ -2122,7 +2602,17 @@
         dir: false, mover: true, moverFrom: f.from || '',
         moverRate: f.rate_mbs || m.rate_mbs || 0,
         aggregate: !!f.aggregate, files: f.count || f.files || 1,
-        direction: 'write', last_seen: snap.time };
+        direction: 'write', last_seen: snap.time,
+        _time_utc: normalizeInstantUTC(snap.time),
+        _time_kind: 'capture_window',
+        _window_start_utc: normalizeInstantUTC(snap.window_start),
+        _window_end_utc: normalizeInstantUTC(snap.window_end) ||
+          normalizeInstantUTC(snap.time),
+        _window_sec: snap.window_sec,
+        _correlation_id: snap.correlation_id ||
+          legacyCorrelationFor(snap.time),
+        _correlation_legacy: !snap.correlation_id,
+        _capture_time_utc: normalizeInstantUTC(snap.time) };
     });
   }
   function moverText(snap) {
@@ -2376,7 +2866,7 @@
       'by-disk': 'iol-by-disk',
       metadata: 'iol-metadata', processes: 'iol-processes',
       smb: 'iol-smb', diagnostics: 'iol-diagnostics',
-      history: 'iol-history'
+      history: 'iol-history', snapshots: 'iol-snapshots'
     };
     var popoutSlug = (params.get('popout') || '')
       .replace(/^iol-/, '');
@@ -2940,7 +3430,8 @@
       reads: [1120, 820], writes: [1120, 820],
       'by-disk': [1120, 860], history: [1180, 880],
       metadata: [1120, 820], processes: [1120, 820],
-      smb: [1120, 820], diagnostics: [1040, 860]
+      smb: [1120, 820], diagnostics: [1040, 860],
+      snapshots: [1180, 640]
     };
     function openPopout(id, title) {
       var slug = id.replace(/^iol-/, '');
@@ -3137,35 +3628,35 @@
         '<path d="M10 24 h44 M20 14 v36 M20 34 h24 M20 43 h16"/>')
     };
     var diskHolder = section('Disks',
-      'Measured — /proc/diskstats deltas. Click a card to graph it; ' +
+      'Measured — /proc/diskstats deltas. Time is the capture window. Click a card to graph it; ' +
       'ctrl/cmd+click toggles disks, shift+click selects a range. ' +
       'Read / write over the daemon history ring (Settings colors, ' +
       'hue-shifted per additional disk so lines stay distinct).',
       'iol-disks', ICONS.disks);
     var readsHolder = section('Heaviest reads',
-      'Attributed — fanotify/smbstatus join; the heaviest files by ' +
+      'Attributed — fanotify/smbstatus join; Time is the capture window. The heaviest files by ' +
       'coalesced read events in the window (not bytes; see Processes ' +
       'for measured rates). Click any table column header to sort ' +
       'by it, again to invert; the choice is remembered.', 'iol-reads', ICONS.reads);
     var writesHolder = section('Heaviest writes',
-      'Attributed — fanotify/smbstatus join; the heaviest files by ' +
+      'Attributed — fanotify/smbstatus join; Time is the capture window. The heaviest files by ' +
       'coalesced write events in the window (not bytes; see Processes ' +
       'for measured rates).', 'iol-writes', ICONS.writes);
     var byDiskHolder = section('By disk',
-      'Attributed — same rows grouped by the disk(s) they touched. ' +
+      'Attributed — Time is the capture window. Same rows grouped by the disk(s) they touched. ' +
       'A directory browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
     var metaHolder = section('Metadata events',
-      'Measured — fanotify directory-entry events at the disk layer: ' +
+      'Measured — Time is event receipt time. Fanotify directory-entry events at the disk layer: ' +
       'renames (old and new name in separate columns), ' +
       'creates, deletes, most recent first. ' +
       'Share operations report source “shfs (share)”. Metadata is ' +
       'not byte I/O, so these never enter the heaviest lists above.',
       'iol-metadata', ICONS.metadata);
     var procHolder = section('Processes',
-      'Measured — /proc/<pid>/io deltas for processes seen touching files. ' +
+      'Measured — Time is the capture window. /proc/<pid>/io deltas for processes seen touching files. ' +
       'Syscall bytes (Read/Write) vs block-device bytes (Block R/W).', 'iol-processes', ICONS.processes);
     var smbHolder = section('SMB open files',
-      'Measured — smbstatus --json. The reliable client attribution when ' +
+      'Measured — Time is the capture window. smbstatus --json. The reliable client attribution when ' +
       'async SMB writes produce no fanotify accessor event.', 'iol-smb', ICONS.smb);
     var diagHolder = section('Diagnostics',
       'Measured — daemon counters for this window, grouped so the ' +
@@ -3179,7 +3670,10 @@
       'Opt-in cache-pool history, queried server-side by cursor so ' +
       'multi-day ranges are never loaded into the browser at once. ' +
       'Rows are extended-history samples; provenance follows the selected ' +
-      'table (disk/process/SMB measured, file rows attributed).',
+      'table (disk/process/SMB measured, file rows attributed). ' +
+      'Time is event receipt for Metadata and the capture ' +
+      'window for every other table; Metadata also shows the ' +
+      'capture window when it differs from the event.',
       'iol-history', ICONS.retained);
     var supportIcon =
       '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" ' +
@@ -3265,7 +3759,7 @@
       scannedRecords: 0, scannedBytes: 0, truncated: false,
       preset: '24h', presetSeconds: 86400, autoQueried: false,
       page: 1, totalRows: 0, totalPages: 1,
-      sort: { col: 'time_local', dir: 1 }, complete: true,
+      sort: { col: 'time', dir: 1 }, complete: true,
       columnsTable: null, columnsKey: '', detailCounts: null,
       sortTruncated: false,
       hasData: false, graphSeries: [], graphMeta: null,
@@ -3574,9 +4068,18 @@
     }
     var retainedSearch = document.createElement('input');
     retainedSearch.type = 'search';
-    retainedSearch.placeholder = 'file, process, client…';
+    retainedSearch.placeholder =
+      'file, process, client, correlation ID…';
     retainedSearch.setAttribute('aria-label', 'Search extended history');
     retainedControl('Search', retainedSearch);
+    var retainedCorrelation = document.createElement('input');
+    retainedCorrelation.type = 'search';
+    retainedCorrelation.placeholder = 'correlation ID or prefix';
+    retainedCorrelation.setAttribute('aria-label',
+      'Filter extended history by correlation ID');
+    retainedCorrelation.title = 'Exact correlation ID or ' +
+      'prefix; legacy records match their derived legacy ID';
+    retainedControl('Correlation', retainedCorrelation);
     var retainedQueryBtn = el('button', 'iol-pager-btn', 'QUERY');
     retainedQueryBtn.type = 'button';
     retainedControls.appendChild(retainedQueryBtn);
@@ -3716,10 +4219,7 @@
     retainedHolder.appendChild(retainedPager);
 
     function localInputValue(d) {
-      function p(n) { return (n < 10 ? '0' : '') + n; }
-      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' +
-        p(d.getDate()) + 'T' + p(d.getHours()) + ':' +
-        p(d.getMinutes()) + ':' + p(d.getSeconds());
+      return inputValueInZone(Math.floor(d.getTime() / 1000));
     }
     function setRetainedPreset(name, seconds, query) {
       retainedExplorer.preset = name;
@@ -3740,10 +4240,11 @@
       if (query) runRetainedQuery(1, true);
     }
     function retainedRange() {
-      var from = Math.floor(new Date(retainedFrom.value).getTime() / 1000);
-      var to = Math.floor(new Date(retainedTo.value).getTime() / 1000);
-      return { from: from, to: to, valid: isFinite(from) &&
-        isFinite(to) && from < to };
+      /* From/To are wall time in the selected display zone. */
+      var from = epochFromInputInZone(retainedFrom.value);
+      var to = epochFromInputInZone(retainedTo.value);
+      return { from: from, to: to, valid: from !== null &&
+        to !== null && from < to };
     }
     function retainedBaseParams(limit) {
       var range = retainedRange();
@@ -3754,6 +4255,7 @@
         from: String(range.from), to: String(range.to),
         limit: String(limit),
         disk: diskParams.disk, disks: diskParams.disks,
+        correlation_id: retainedCorrelation.value.trim(),
         q: retainedSearch.value.trim()
       };
     }
@@ -3829,20 +4331,22 @@
      * displayed column instead of losing the preference.
      * config.php migrates the persisted form the same way. */
     var RETAINED_SORT_ALIASES = {
-      time: 'time_local', record_time: 'time_local',
-      time_unix: 'time_local', timestamp: 'time_local',
-      ts: 'time_local', event_time: 'event_time_local',
+      time_local: 'capture_time', time_utc: 'capture_time',
+      record_time: 'capture_time', time_unix: 'capture_time',
+      timestamp: 'capture_time', ts: 'capture_time',
+      event_time: 'time', event_time_local: 'time',
+      event_time_utc: 'time',
       disk: 'disks', device: 'disks', logical: 'disks',
       pool: 'disks', source: 'sources', aggregate: 'detail'
     };
     function retainedSortColumn(col) {
-      return RETAINED_SORT_ALIASES[col] || col || 'time_local';
+      return RETAINED_SORT_ALIASES[col] || col || 'time';
     }
     function syncRetainedSort() {
       var saved = tableSortState[retainedSortId()];
       retainedExplorer.sort = saved
         ? { col: retainedSortColumn(saved.col), dir: saved.dir }
-        : { col: 'time_local', dir: 1 };
+        : { col: 'time', dir: 1 };
     }
     /* Explorer column schema (Jer): one normalized set per
      * table, derived from the rows actually present.
@@ -3866,41 +4370,47 @@
      * Copy view and CSV export use this same column set, so
      * what is copied is what is shown. */
     var RETAINED_INTERNAL_KEYS = {
-      time: 1, record_time: 1, time_unix: 1, timestamp: 1,
-      ts: 1, event_time: 1, aggregate: 1, detail: 1,
+      record_time: 1, time_unix: 1, timestamp: 1,
+      ts: 1, event_time: 1, event_time_utc: 1,
+      event_time_first: 1, capture_time_utc: 1,
+      time_kind: 1, window_start_utc: 1, window_end_utc: 1,
+      window_sec: 1, boot_epoch: 1, sequence: 1,
+      correlation_legacy: 1, capture_correlation_id: 1,
+      event_sequence_last: 1,
+      aggregate: 1, detail: 1,
       disk: 1, device: 1,
       logical: 1, pool: 1, source: 1, members: 1, pids: 1,
       aggregate_only: 1, v: 1, system_noise: 1, overflows: 1,
       sampled_dropped: 1
     };
     var RETAINED_TABLE_ORDER = {
-      reads: ['time_local', 'time_utc', 'window_sec', 'detail',
+      reads: ['time', 'correlation_id', 'detail',
         'disks', 'share', 'sources', 'rel', 'dir', 'files',
         'reads', 'writes', 'events', 'last_seen'],
-      writes: ['time_local', 'time_utc', 'window_sec', 'detail',
+      writes: ['time', 'correlation_id', 'detail',
         'disks', 'share', 'sources', 'rel', 'dir', 'files',
         'writes', 'reads', 'events', 'last_seen'],
-      metadata: ['time_local', 'time_utc', 'event_time_local',
-        'event_time_utc', 'window_sec', 'detail', 'type',
+      metadata: ['time', 'correlation_id', 'capture_time',
+        'event_sequence', 'detail', 'type',
         'old', 'new', 'path', 'disks', 'share', 'sources',
         'pid', 'dir', 'count'],
       processes: ['time_local', 'time_utc', 'window_sec',
         'detail', 'comm', 'pid', 'read_mbs', 'write_mbs',
         'block_read_mbs', 'block_write_mbs', 'count'],
-      smb: ['time_local', 'time_utc', 'window_sec', 'detail',
+      smb: ['time', 'correlation_id', 'detail',
         'client', 'user', 'share', 'rel', 'access', 'count',
         'pid', 'deleted'],
       overflow: ['time_local', 'time_utc', 'window_sec',
         'detail', 'disks', 'process', 'pid', 'dir', 'reads',
         'writes', 'opens', 'events', 'distinct_refused',
         'distinct_lower_bound'],
-      disks: ['time_local', 'time_utc', 'window_sec', 'detail',
+      disks: ['time', 'correlation_id', 'detail',
         'disks', 'read_mbs', 'write_mbs', 'read_iops',
         'write_iops', 'util_pct']
     };
     var RETAINED_KEY_PRIORITY = [
-      'time_local', 'time_utc', 'event_time_local',
-      'event_time_utc', 'window_sec', 'detail', 'disks',
+      'time', 'correlation_id', 'capture_time',
+      'event_sequence', 'detail', 'disks',
       'client', 'user', 'share', 'sources', 'process', 'comm',
       'type', 'access', 'pid', 'old', 'new', 'path', 'rel',
       'file', 'dir', 'directory', 'direction', 'files',
@@ -3968,6 +4478,41 @@
       if (full) return 'full';
       return 'none';
     }
+    /* Legacy rows (old segments / preview data) get the same
+     * time/correlation facts client-side, labelled legacy. */
+    function decorateRetainedRowClient(row, table) {
+      if (!row || row._decorated) return row;
+      row._decorated = true;
+      var capture = normalizeInstantUTC(row.capture_time_utc ||
+        row.capture_time || row.time);
+      if (!row.capture_time_utc) row.capture_time_utc = capture;
+      if (!row.capture_time) row.capture_time = capture;
+      if (!row.window_end_utc) row.window_end_utc = capture;
+      if (!row.window_start_utc && capture &&
+          typeof row.window_sec === 'number') {
+        var cp = parseInstant(capture);
+        row.window_start_utc = new Date(
+          cp.ms - row.window_sec * 1000).toISOString();
+      }
+      if (table === 'metadata') {
+        var event = normalizeInstantUTC(row.event_time_utc ||
+          row.event_time || (row.time_kind === 'event'
+            ? row.time_utc : null));
+        if (event) {
+          row.event_time = event;
+          row.event_time_utc = event;
+          if (!row.time_utc) row.time_utc = event;
+          if (!row.time_kind) row.time_kind = 'event';
+        }
+      }
+      if (!row.time_utc) row.time_utc = capture;
+      if (!row.time_kind) row.time_kind = 'capture_window';
+      if (!row.correlation_id) {
+        row.correlation_id = legacyCorrelationFor(capture);
+        row.correlation_legacy = true;
+      }
+      return row;
+    }
     function retainedColumns(rows, table, detailCounts) {
       rows = (rows || []).filter(function (row) {
         return row && typeof row === 'object';
@@ -3981,22 +4526,28 @@
           candidates[k] = true;
         });
       });
-      if (rows.some(function (row) { return row.time; })) {
-        candidates.time_local = true;
-        candidates.time_utc = true;
-      }
-      /* Event-time pair only when it says something the
-       * record time does not. */
-      var eventDiffers = rows.some(function (row) {
-        if (!row.event_time) return false;
-        var eventMs = Date.parse(row.event_time);
-        var recordMs = Date.parse(row.time || '');
-        return isFinite(eventMs) &&
-          (!isFinite(recordMs) || eventMs !== recordMs);
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, table);
       });
-      if (eventDiffers) {
-        candidates.event_time_local = true;
-        candidates.event_time_utc = true;
+      if (rows.some(function (row) { return row.time_utc; })) {
+        candidates.time = true;
+        candidates.correlation_id = true;
+      }
+      /* Capture-window column only when metadata event time
+       * and record capture time both exist and differ. */
+      var captureDiffers = table === 'metadata' &&
+        rows.some(function (row) {
+          return row.time_kind === 'event' &&
+            row.capture_time_utc &&
+            normalizeInstantUTC(row.capture_time_utc) !==
+              normalizeInstantUTC(row.time_utc);
+        });
+      if (captureDiffers) candidates.capture_time = true;
+      if (table === 'metadata' && rows.some(function (row) {
+            return row.event_sequence !== null &&
+              row.event_sequence !== undefined;
+          })) {
+        candidates.event_sequence = true;
       }
       if (rows.some(function (row) {
         return retainedRowDisks(row).length;
@@ -4008,9 +4559,9 @@
         candidates.detail = true;
       }
       var keys = Object.keys(candidates).filter(function (key) {
-        if (key === 'time_local' || key === 'time_utc' ||
-            key === 'event_time_local' ||
-            key === 'event_time_utc' || key === 'detail') {
+        if (key === 'time' || key === 'correlation_id' ||
+            key === 'capture_time' ||
+            key === 'event_sequence' || key === 'detail') {
           return true;
         }
         /* Direction is implied by the Reads/Writes table
@@ -4024,7 +4575,9 @@
            file rows; Time (Local)/(UTC) already carry it. */
         if (key === 'last_seen' && rows.every(function (row) {
               return !row.last_seen || !row.time ||
-                Date.parse(row.last_seen) === Date.parse(row.time);
+                normalizeInstantUTC(row.last_seen) ===
+                  normalizeInstantUTC(row.capture_time_utc ||
+                    row.time);
             })) {
           return false;
         }
@@ -4077,9 +4630,10 @@
       });
     }
     function retainedInstant(row, key) {
-      var raw = key.indexOf('event_time') === 0
-        ? (row && (row.event_time || row.time))
-        : (row && row.time);
+      var raw = key === 'capture_time'
+        ? (row && (row.capture_time_utc || row.capture_time ||
+            row.time))
+        : (row && (row.time_utc || row.event_time || row.time));
       if (!raw) return null;
       var d = typeof raw === 'number'
         ? new Date(raw > 100000000000 ? raw : raw * 1000)
@@ -4087,13 +4641,21 @@
       return isNaN(d.getTime()) ? null : d;
     }
     function retainedRawValue(row, key) {
-      if (key === 'time_local' || key === 'event_time_local') {
-        var local = retainedInstant(row, key);
-        return local ? fmtDateTimeCompact(local, false) : '';
+      if (key === 'time') {
+        return normalizeInstantUTC(row && (row.time_utc ||
+          row.time)) || '';
       }
-      if (key === 'time_utc' || key === 'event_time_utc') {
-        var utc = retainedInstant(row, key);
-        return utc ? fmtDateTimeCompact(utc, true) : '';
+      if (key === 'capture_time') {
+        return normalizeInstantUTC(row &&
+          (row.capture_time_utc || row.capture_time ||
+           row.time)) || '';
+      }
+      if (key === 'correlation_id') {
+        return (row && row.correlation_id) || '';
+      }
+      if (key === 'event_sequence') {
+        var seq = row && row.event_sequence;
+        return seq === null || seq === undefined ? '' : String(seq);
       }
       if (key === 'detail')
         return row && row.aggregate === true
@@ -4108,6 +4670,21 @@
       return String(v);
     }
     function retainedDisplayValue(row, key) {
+      if (key === 'time') return fmtInstant(row && row.time_utc);
+      if (key === 'capture_time')
+        return fmtInstant(row && (row.capture_time_utc ||
+          row.capture_time));
+      if (key === 'correlation_id') {
+        return compactCorrelation(row && row.correlation_id,
+          row && row.correlation_legacy);
+      }
+      if (key === 'event_sequence') {
+        var first = row && row.event_sequence;
+        var last = row && row.event_sequence_last;
+        if (first === null || first === undefined) return '—';
+        return last && last !== first
+          ? '#' + first + '–' + last : '#' + first;
+      }
       if (key === 'detail')
         return row && row.aggregate === true
           ? 'Aggregate' : 'Full';
@@ -4127,7 +4704,7 @@
         var seen = new Date(v);
         if (!isNaN(seen.getTime()) &&
             seen.getFullYear() > 2000) {
-          return fmtDateTimeCompact(seen, false);
+          return fmtInstant(seen);
         }
         return '—';
       }
@@ -4139,9 +4716,10 @@
     }
     function retainedLabel(key) {
       var labels = {
-        time_local: 'Time (Local)', time_utc: 'Time (UTC)',
-        event_time_local: 'Event Time (Local)',
-        event_time_utc: 'Event Time (UTC)',
+        time: timeHeaderLabel(),
+        capture_time: timeHeaderLabel(null, 'Capture window'),
+        correlation_id: 'Correlation',
+        event_sequence: 'Event seq',
         window_sec: 'Window (s)', detail: 'Detail',
         disks: 'Disk', sources: 'Sources', share: 'Share',
         rel: 'File', comm: 'Process', pid: 'PID',
@@ -4163,10 +4741,14 @@
      * and Direction are tight (Jer): headers fit, values are
      * short, and the freed width goes to File/Sources. */
     function retainedColumnLayout(key, table) {
-      if (/^(time_local|time_utc|event_time_local|event_time_utc|last_seen)$/
-          .test(key))
-        return { id: key, width: '18.5rem',
-          cls: 'iol-meta-time iol-col-compact' };
+      if (/^(time|capture_time|last_seen)$/.test(key))
+        return { id: key, width: '24rem',
+          cls: 'iol-col-time iol-col-compact' };
+      if (key === 'correlation_id')
+        return { id: key, width: '15rem',
+          cls: 'iol-col-correlation iol-col-compact' };
+      if (key === 'event_sequence')
+        return { id: key, width: '12rem', cls: 'iol-num' };
       if (/^(file|rel|path|old|new)$/.test(key))
         return { id: key, minWidth: '26rem', cls: 'iol-path' };
       if (key === 'dir' && table !== 'overflow')
@@ -4246,7 +4828,8 @@
         retainedTableSel.value, x.detailCounts);
       var queryKey = [retainedTableSel.value, retainedFrom.value,
         retainedTo.value, retainedDiskSelection.join(','),
-        retainedSearch.value.trim()].join('|');
+        retainedSearch.value.trim(),
+        retainedCorrelation.value.trim()].join('|');
       if (x.columnsKey === queryKey && x.columns.length) {
         var union = {};
         x.columns.concat(fresh).forEach(function (k) {
@@ -4316,7 +4899,17 @@
         tr0.appendChild(td0); tbody.appendChild(tr0);
       }
       x.rows.forEach(function (row) {
+        decorateRetainedRowClient(row, retainedTableSel.value);
         var tr = el('tr');
+        tr._iolRow = row;
+        tr._iolRetainedColumns = x.columns;
+        tr._iolColumns = x.columns.map(function (key) {
+          return { id: key, label: retainedLabel(key),
+            value: function (r) {
+              return retainedRawValue(r, key); },
+            copy: function (r) {
+              return retainedRawValue(r, key); } };
+        });
         var c0 = el('td', 'iol-col-corner');
         c0.setAttribute('data-nocopy', '');
         var b = el('button', 'iol-copybtn', '⧉');
@@ -4326,20 +4919,46 @@
         c0.appendChild(b); tr.appendChild(c0);
         x.columns.forEach(function (key) {
           var td = el('td',
-            retainedColumnLayout(key, retainedTableSel.value).cls,
+            retainedColumnLayout(key, retainedTableSel.value).cls);
+          var main = el('span', 'iol-cell-main',
             retainedDisplayValue(row, key));
+          td.appendChild(main);
+          var subText = '';
+          if (key === 'time') {
+            subText = row.time_kind === 'event'
+              ? 'event time'
+              : 'capture window' +
+                (row.window_sec !== null &&
+                 row.window_sec !== undefined
+                  ? ' · ' + row.window_sec + 's' : '');
+          } else if (key === 'capture_time') {
+            subText = 'capture window' +
+              (row.window_sec !== null &&
+               row.window_sec !== undefined
+                ? ' · ' + row.window_sec + 's' : '');
+          } else if (key === 'correlation_id' &&
+              row.correlation_legacy) {
+            subText = 'legacy fallback';
+          }
+          if (subText) {
+            td.appendChild(el('span', 'iol-cell-sub', subText));
+          }
           td.setAttribute('data-copy', retainedRawValue(row, key));
           td.title = row.aggregate === true &&
               (/^(file|rel|path|old|new|directory)$/.test(key) ||
                retainedRawValue(row, key) === REDACTED)
             ? RETAIN_REDACTED_TITLE
-            : (/^(time_local|time_utc|event_time_local|event_time_utc)$/
-                .test(key)
-              ? String(key.indexOf('event_time') === 0
-                  ? (row.event_time || row.time || '')
-                  : (row.time || ''))
-              : (retainedRawValue(row, key) ||
-                 retainedLabel(key)));
+            : (key === 'time' || key === 'capture_time'
+              ? timeTooltip(row)
+              : key === 'correlation_id'
+                ? 'Correlation ID: ' + row.correlation_id +
+                  (row.correlation_legacy
+                    ? '\nLegacy fallback derived from ' +
+                      'segment/time; not stored with the record.'
+                    : '') +
+                  '\nClick to copy the full ID.'
+                : (retainedRawValue(row, key) ||
+                   retainedLabel(key)));
           makeCopyable(td, 'Copy ' + retainedLabel(key));
           tr.appendChild(td);
         });
@@ -4877,8 +5496,10 @@
         (stacked ? '↑ read stack / ↓ write stack · bucket '
                  : '↑ read solid / ↓ write dashed · bucket ') +
         fmtBucketSec(bucketSec) + ' averages · ' + status +
-        ' · ' + (+meta.scanned_records || 0) +
-        ' records scanned · drag to slice time');
+        ' · ' + (+meta.records_in_range || 0) +
+        ' records in range · segment scan ' +
+        (+meta.scanned_records || 0) +
+        ' records · drag to slice time');
       canvas.setAttribute('aria-label',
         'Extended-history disk activity for ' + names.join(', ') +
         ', ' + graphType + ' graph, read and write average MB/s ' +
@@ -4918,9 +5539,9 @@
       ctx.fillStyle = 'rgba(128,128,128,.95)';
       ctx.font = '11px sans-serif';
       ctx.fillText(fmtMBs(maxV) + ' MB/s', 2, padT + 4);
-      ctx.fillText(fmtTime(new Date(from * 1000)), padL,
+      ctx.fillText(fmtClockAxis(new Date(from * 1000)), padL,
         height - 6);
-      var endLabel = fmtTime(new Date(to * 1000));
+      var endLabel = fmtClockAxis(new Date(to * 1000));
       ctx.fillText(endLabel,
         Math.max(padL, width - padR -
           ctx.measureText(endLabel).width), height - 6);
@@ -5172,7 +5793,7 @@
       } else {
         /* First click: strings A→Z; numbers/dates largest or
            newest first, matching live tables. */
-        var numeric = /^(time_local|time_utc|event_time_local|event_time_utc|window_sec|pid|reads|writes|opens|events|count|files|distinct_refused|read_mbs|write_mbs|block_read_mbs|block_write_mbs|read_iops|write_iops|iops|util|util_pct|total_mbs|rate_mbs|last_seen)$/
+        var numeric = /^(time|capture_time|event_sequence|window_sec|pid|reads|writes|opens|events|count|files|distinct_refused|read_mbs|write_mbs|block_read_mbs|block_write_mbs|read_iops|write_iops|iops|util|util_pct|total_mbs|rate_mbs|last_seen)$/
           .test(key);
         x.sort = { col: key, dir: numeric ? -1 : 1 };
       }
@@ -5203,6 +5824,7 @@
           x.complete = res.complete !== false;
           x.sortTruncated = !!res.sort_truncated;
           x.scannedRecords = +res.scanned_records || 0;
+          x.recordsInRange = +res.records_in_range || 0;
           x.scannedBytes = +res.scanned_bytes || 0;
           x.truncated = !!res.truncated_scan;
           if (!clampRetry && x.totalRows > 0 &&
@@ -5224,7 +5846,8 @@
               ' / ' + x.totalPages + ' · ' + sortText
             : x.rows.length + ' rows · ' + x.totalRows +
               ' matching · Page ' + x.page + ' / ' + x.totalPages +
-              ' · ' + sortText + ' · scanned ' +
+              ' · ' + sortText + ' · ' + x.recordsInRange +
+              ' records in range · segment scan ' +
               x.scannedRecords + ' records (' +
               fmtBytes(x.scannedBytes) + ')' +
               (x.complete ? ''
@@ -5249,10 +5872,28 @@
         });
     }
     function retainedMatrix(rows, columns) {
-      var matrix = [columns.map(retainedLabel)];
+      var cols = exportColumns(columns.map(function (key) {
+        return { id: key, label: retainedLabel(key),
+          value: function (r) {
+            return retainedRawValue(r, key); },
+          copy: function (r) {
+            return retainedRawValue(r, key); } };
+      }));
+      /* Correlation legacy flag rides along in export. */
+      var corrAt = -1;
+      cols.forEach(function (c, i) {
+        if (c.id === 'correlation_id') corrAt = i;
+      });
+      if (corrAt >= 0) {
+        cols.splice(corrAt + 1, 0,
+          { id: 'correlation_legacy',
+            label: 'correlation_legacy' });
+      }
+      var matrix = [cols.map(function (c) { return c.label; })];
       rows.forEach(function (row) {
-        matrix.push(columns.map(function (key) {
-          return retainedRawValue(row, key);
+        decorateRetainedRowClient(row, retainedTableSel.value);
+        matrix.push(cols.map(function (c) {
+          return exportValue(row, c);
         }));
       });
       return matrix;
@@ -5298,8 +5939,13 @@
       var x = retainedExplorer;
       var lines = ['# I/O Lens — Extended history — ' +
         retainedTableSel.value + ' — ' +
-        new Date(retainedFrom.value).toISOString() + ' to ' +
-        new Date(retainedTo.value).toISOString() +
+        new Date(retainedRange().from * 1000).toISOString() +
+        ' to ' +
+        new Date(retainedRange().to * 1000).toISOString() +
+        ' — display_time_zone=' + displayZoneName() +
+        (retainedCorrelation.value.trim()
+          ? ' — correlation_id=' +
+            retainedCorrelation.value.trim() : '') +
         ' — sorted by ' + retainedLabel(x.sort.col) + ' ' +
         (x.sort.dir > 0 ? 'asc' : 'desc') +
         ' across the full matching range — page ' + x.page +
@@ -5334,8 +5980,10 @@
       /* Time (Local)/(UTC) ascending is the chronological
          cursor walk; every other sort exports through one
          bounded server-side sorted query. */
-      var sortedExport = !((x.sort.col === 'time_local' ||
-          x.sort.col === 'time_utc') && x.sort.dir > 0);
+      var sortedExport = !(((x.sort.col === 'capture_time') ||
+          (x.sort.col === 'time' &&
+           retainedTableSel.value !== 'metadata')) &&
+          x.sort.dir > 0);
       var truncated = false, boundHit = false, cancelled = false;
       function finish(err) {
         if (exportSeq !== x.exportSeq) return; // purged mid-export
@@ -5413,7 +6061,9 @@
           });
           retainedProgress.value = rows.length;
           retainedStatus.textContent = 'Exporting… ' + rows.length +
-            ' rows, ' + pages + ' pages, scanned ' +
+            ' rows, ' + pages + ' pages, ' +
+            (+res.records_in_range || 0) +
+            ' records in range, segment scan ' +
             (+res.scanned_records || 0) + ' records' +
             (truncated ? ' · ⚠️ truncated scan' : '');
           cursor = res.next_cursor || '';
@@ -5700,6 +6350,777 @@
       if (sec !== refreshSec) setRefresh(sec);
     });
 
+    /* ---------- Snapshots selection ----------
+     * Overall capture timeline: RAM last hour always, plus
+     * extended history when enabled. Drag (or Shift+arrows +
+     * Enter) selects an absolute range; every view below is
+     * restricted to captures/events in that range, aggregated
+     * honestly across the selected windows, while capture
+     * continues live in the background. The selection is
+     * fixed in absolute time, so as the timeline advances it
+     * visually slides right-to-left. CLEAR / LIVE returns to
+     * the live snapshot. */
+    var snapshotsHolder = section('Snapshots',
+      'Overall capture timeline — RAM last 60 minutes, plus ' +
+      'Extended History when enabled. Drag to select a range ' +
+      '(or focus the graph, Shift+←/→, Enter): Disks, reads, ' +
+      'writes, by-disk, metadata, processes, SMB, diagnostics ' +
+      'and Extended History then show only that range, ' +
+      'aggregated across its capture windows. Capture ' +
+      'continues live; the fixed selection slides left as ' +
+      'time advances. CLEAR / LIVE returns to live.',
+      'iol-snapshots', ICONS.retained);
+    var snapGraphWrap = el('div', 'iol-snap-graph-wrap');
+    var snapGraphBox = el('div', 'iol-snap-graph-box');
+    var snapGraph = document.createElement('canvas');
+    snapGraph.className = 'iol-snap-graph';
+    snapGraph.tabIndex = 0;
+    snapGraph.setAttribute('role', 'img');
+    snapGraph.setAttribute('aria-label',
+      'Overall capture timeline. Drag to select a time range. ' +
+      'Keyboard: left and right arrows move the inspection ' +
+      'point, Shift plus arrows extends a selection, Enter ' +
+      'applies it, Escape clears to live.');
+    var snapSelOverlay = el('div', 'iol-snap-sel');
+    snapSelOverlay.style.display = 'none';
+    var snapTip = el('div', 'iol-snap-tip');
+    snapTip.style.display = 'none';
+    snapTip.setAttribute('role', 'status');
+    snapGraphBox.appendChild(snapGraph);
+    snapGraphBox.appendChild(snapSelOverlay);
+    snapGraphBox.appendChild(snapTip);
+    snapGraphWrap.appendChild(snapGraphBox);
+    var snapBar = el('div', 'iol-snap-bar');
+    var snapReadout = el('span', 'iol-snap-readout',
+      'Live — drag on the timeline to restrict every view ' +
+      'to a selected range.');
+    snapReadout.setAttribute('aria-live', 'polite');
+    var snapClearBtn = el('button', 'iol-pager-btn',
+      'CLEAR / LIVE');
+    snapClearBtn.type = 'button';
+    snapClearBtn.disabled = true;
+    snapBar.appendChild(snapReadout);
+    snapBar.appendChild(snapClearBtn);
+    snapshotsHolder.appendChild(snapGraphWrap);
+    snapshotsHolder.appendChild(snapBar);
+    var snapshotSelection = null; // {from,to,source,records}
+    var snapExtendedSeries = null; // {from,to,points:[{t,r,w}]}
+    var snapExtendedFetchedAt = 0;
+    var snapGeom = null;
+    var snapDrag = null;
+    var snapHover = null;
+    var snapKeyboard = null; // {anchor, cursor} epoch sec
+
+    function snapHistoryPoints(snap) {
+      return arr(snap && snap.history).map(function (h) {
+        var r = 0, w = 0;
+        Object.keys(h.disks || {}).forEach(function (k) {
+          r += (h.disks[k] || [])[0] || 0;
+          w += (h.disks[k] || [])[1] || 0;
+        });
+        var p = parseInstant(h.time);
+        return { t: p ? p.ms / 1000 : 0, r: r, w: w,
+          correlation_id: h.correlation_id || null,
+          window_start_utc: h.window_start || null,
+          window_end_utc: h.window_end || h.time || null };
+      }).filter(function (pt) { return pt.t > 0; });
+    }
+    function snapDomain(snap) {
+      var now = snap ? (parseInstant(snap.time) || {}).ms / 1000
+        : Date.now() / 1000;
+      if (!now) now = Date.now() / 1000;
+      var from = now - 3600;
+      if (snapExtendedSeries &&
+          snapExtendedSeries.from < from) {
+        from = snapExtendedSeries.from;
+      }
+      if (snapshotSelection &&
+          snapshotSelection.from < from) {
+        from = snapshotSelection.from;
+      }
+      return { from: from, to: now };
+    }
+    function maybeFetchSnapExtended(snap) {
+      var r = snap && snap.retained;
+      if (!r || !r.enabled || !r.available) {
+        snapExtendedSeries = null;
+        return;
+      }
+      if (Date.now() - snapExtendedFetchedAt < 60000) return;
+      snapExtendedFetchedAt = Date.now();
+      var snapP = parseInstant(snap.time);
+      var to = snapP ? Math.floor(snapP.ms / 1000)
+        : Math.floor(Date.now() / 1000);
+      var depth = (+r.depth_hours || 24) * 3600;
+      var from = to - depth;
+      postConfig({ action: 'retained_disk_series',
+        source: 'extended', from: String(from),
+        to: String(to), buckets: '360', disk: '', disks: '' })
+        .then(function (out) {
+          if (!out.res || !out.res.ok) return;
+          var byBucket = {};
+          arr(out.res.series).forEach(function (entry) {
+            arr(entry.points).forEach(function (pt) {
+              var t = Array.isArray(pt) ? pt[0] : pt.t;
+              var read = Array.isArray(pt) ? pt[1]
+                : pt.read_mbs;
+              var write = Array.isArray(pt) ? pt[2]
+                : pt.write_mbs;
+              var b = byBucket[t] ||
+                (byBucket[t] = { t: t, r: 0, w: 0,
+                  bucket_sec: out.res.bucket_sec || 0 });
+              b.r += read || 0;
+              b.w += write || 0;
+            });
+          });
+          var points = Object.keys(byBucket).map(function (k) {
+            return byBucket[k];
+          }).sort(function (a, b) { return a.t - b.t; });
+          snapExtendedSeries = { from: from, to: to,
+            points: points };
+          drawSnapGraph(lastSnap);
+        }).catch(function () { /* RAM timeline still draws */ });
+    }
+    function drawSnapGraph(snap) {
+      var domain = snapDomain(snap);
+      var width = snapGraphBox.clientWidth || 900;
+      var height = 150;
+      var dpr = window.devicePixelRatio || 1;
+      snapGraph.width = Math.round(width * dpr);
+      snapGraph.height = Math.round(height * dpr);
+      snapGraph.style.height = height + 'px';
+      var ctx = snapGraph.getContext &&
+        snapGraph.getContext('2d');
+      snapGeom = { from: domain.from, to: domain.to,
+        width: width, height: height, padL: 44, padR: 8,
+        padT: 8, padB: 20 };
+      paintSnapOverlay();
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      var ram = snapHistoryPoints(snap);
+      var ext = snapExtendedSeries
+        ? snapExtendedSeries.points : [];
+      var max = 1;
+      ram.concat(ext).forEach(function (pt) {
+        max = Math.max(max, pt.r + pt.w);
+      });
+      var plotW = width - snapGeom.padL - snapGeom.padR;
+      var plotH = height - snapGeom.padT - snapGeom.padB;
+      function x(t) {
+        return snapGeom.padL + plotW *
+          (t - domain.from) / Math.max(1, domain.to - domain.from);
+      }
+      function y(v) {
+        return snapGeom.padT + plotH * (1 - v / max);
+      }
+      ctx.strokeStyle = 'rgba(128,128,128,0.35)';
+      ctx.beginPath();
+      ctx.moveTo(snapGeom.padL, snapGeom.padT);
+      ctx.lineTo(snapGeom.padL, snapGeom.padT + plotH);
+      ctx.lineTo(snapGeom.padL + plotW, snapGeom.padT + plotH);
+      ctx.stroke();
+      function line(points, key, color) {
+        if (points.length < 2) return;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        points.forEach(function (pt, i) {
+          var px = x(pt.t), py = y(pt[key]);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+      }
+      line(ext, 'r', colors.read);
+      line(ext, 'w', colors.write);
+      line(ram, 'r', colors.read);
+      line(ram, 'w', colors.write);
+      ctx.fillStyle = 'rgba(128,128,128,0.9)';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(fmtMBs(max) + ' MB/s', 2, snapGeom.padT + 10);
+      function axisLabel(t) {
+        var d = new Date(t * 1000);
+        var clock = fmtClockAxis(d) + ' ' + zoneAbbreviation(d);
+        if (domain.to - domain.from > 86400) {
+          return fmtInstant(d.toISOString()).slice(0, 10) +
+            ' ' + clock;
+        }
+        return clock;
+      }
+      ctx.fillText(axisLabel(domain.from),
+        snapGeom.padL, height - 5);
+      var endLabel = axisLabel(domain.to);
+      ctx.fillText(endLabel,
+        width - snapGeom.padR -
+          ctx.measureText(endLabel).width, height - 5);
+      if (snapHover) {
+        ctx.strokeStyle = 'rgba(128,128,128,0.7)';
+        ctx.beginPath();
+        ctx.moveTo(x(snapHover.t), snapGeom.padT);
+        ctx.lineTo(x(snapHover.t), snapGeom.padT + plotH);
+        ctx.stroke();
+      }
+    }
+    function paintSnapOverlay() {
+      if (!snapGeom) return;
+      var sel = snapDrag
+        ? { from: Math.min(snapDrag.from, snapDrag.to),
+            to: Math.max(snapDrag.from, snapDrag.to) }
+        : snapshotSelection;
+      if (!sel) {
+        snapSelOverlay.style.display = 'none';
+        return;
+      }
+      var plotW = snapGeom.width - snapGeom.padL - snapGeom.padR;
+      var span = Math.max(1, snapGeom.to - snapGeom.from);
+      var left = snapGeom.padL + plotW *
+        (sel.from - snapGeom.from) / span;
+      var right = snapGeom.padL + plotW *
+        (sel.to - snapGeom.from) / span;
+      left = Math.max(snapGeom.padL, left);
+      right = Math.min(snapGeom.width - snapGeom.padR, right);
+      if (right <= left) {
+        snapSelOverlay.style.display = 'none';
+        return;
+      }
+      snapSelOverlay.style.display = '';
+      snapSelOverlay.style.left = left + 'px';
+      snapSelOverlay.style.width = (right - left) + 'px';
+      snapSelOverlay.style.top = snapGeom.padT + 'px';
+      snapSelOverlay.style.height =
+        (snapGeom.height - snapGeom.padT - snapGeom.padB) + 'px';
+    }
+    function snapTimeAt(clientX) {
+      if (!snapGeom) return null;
+      var rect = snapGraph.getBoundingClientRect();
+      var px = clientX - rect.left;
+      var plotW = snapGeom.width - snapGeom.padL - snapGeom.padR;
+      var frac = (px - snapGeom.padL) / Math.max(1, plotW);
+      frac = Math.max(0, Math.min(1, frac));
+      return snapGeom.from + frac * (snapGeom.to - snapGeom.from);
+    }
+    function snapNearest(t) {
+      var ram = snapHistoryPoints(lastSnap);
+      var best = null;
+      ram.forEach(function (pt) {
+        if (!best || Math.abs(pt.t - t) <
+            Math.abs(best.t - t)) best = pt;
+      });
+      if (best && Math.abs(best.t - t) <= 120) return best;
+      var ext = snapExtendedSeries
+        ? snapExtendedSeries.points : [];
+      best = null;
+      ext.forEach(function (pt) {
+        if (!best || Math.abs(pt.t - t) <
+            Math.abs(best.t - t)) best = pt;
+      });
+      return best;
+    }
+    function snapTipText(t) {
+      var near = snapNearest(t);
+      var lines = [
+        fmtInstant(new Date(t * 1000).toISOString()),
+        'UTC: ' + new Date(t * 1000).toISOString()
+      ];
+      if (near && near.correlation_id) {
+        lines.push('Correlation ID: ' + near.correlation_id);
+        if (near.window_start_utc) {
+          lines.push('Capture window: ' +
+            fmtInstantUTC(near.window_start_utc) + ' → ' +
+            fmtInstantUTC(near.window_end_utc));
+        }
+      } else if (near && near.bucket_sec) {
+        lines.push('Extended bucket: ' +
+          fmtInstantUTC(new Date(near.t * 1000).toISOString()) +
+          ' → ' + fmtInstantUTC(new Date(
+            (near.t + near.bucket_sec) * 1000).toISOString()));
+      }
+      if (near) {
+        lines.push('Read ' + fmtMBs(near.r) + ' MB/s · Write ' +
+          fmtMBs(near.w) + ' MB/s');
+      }
+      if (snapshotSelection) {
+        lines.push('Selected: ' +
+          fmtInstantUTC(new Date(
+            snapshotSelection.from * 1000).toISOString()) +
+          ' → ' + fmtInstantUTC(new Date(
+            snapshotSelection.to * 1000).toISOString()));
+      }
+      return lines.join('\n');
+    }
+    snapGraph.addEventListener('mousemove', function (ev) {
+      var t = snapTimeAt(ev.clientX);
+      if (t === null) return;
+      snapHover = { t: t };
+      if (snapDrag) snapDrag.to = t;
+      snapTip.textContent = snapTipText(t);
+      snapTip.style.display = '';
+      var rect = snapGraphBox.getBoundingClientRect();
+      snapTip.style.left = Math.min(rect.width - 280,
+        Math.max(0, ev.clientX - rect.left + 12)) + 'px';
+      snapTip.style.top = '8px';
+      drawSnapGraph(lastSnap);
+    });
+    snapGraph.addEventListener('mouseleave', function () {
+      snapHover = null;
+      snapTip.style.display = 'none';
+      drawSnapGraph(lastSnap);
+    });
+    snapGraph.addEventListener('mousedown', function (ev) {
+      var t = snapTimeAt(ev.clientX);
+      if (t === null) return;
+      snapDrag = { from: t, to: t };
+      paintSnapOverlay();
+    });
+    document.addEventListener('mouseup', function () {
+      if (!snapDrag) return;
+      var from = Math.floor(Math.min(snapDrag.from, snapDrag.to));
+      var to = Math.ceil(Math.max(snapDrag.from, snapDrag.to));
+      snapDrag = null;
+      if (to - from >= 2) applySnapshotSelection(from, to);
+      else paintSnapOverlay();
+    });
+    snapGraph.addEventListener('keydown', function (ev) {
+      var domain = snapDomain(lastSnap);
+      var step = Math.max(2, (domain.to - domain.from) / 120);
+      if (!snapKeyboard) {
+        snapKeyboard = { anchor: domain.to - step,
+          cursor: domain.to - step };
+      }
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        snapKeyboard = null;
+        clearSnapshotSelection();
+        return;
+      }
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        var from = Math.floor(Math.min(
+          snapKeyboard.anchor, snapKeyboard.cursor));
+        var to = Math.ceil(Math.max(
+          snapKeyboard.anchor, snapKeyboard.cursor));
+        if (to - from >= 2) applySnapshotSelection(from, to);
+        return;
+      }
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' &&
+          ev.key !== 'Home' && ev.key !== 'End') return;
+      ev.preventDefault();
+      if (ev.key === 'Home') snapKeyboard.cursor = domain.from;
+      else if (ev.key === 'End') snapKeyboard.cursor = domain.to;
+      else {
+        snapKeyboard.cursor +=
+          (ev.key === 'ArrowLeft' ? -step : step);
+      }
+      snapKeyboard.cursor = Math.max(domain.from,
+        Math.min(domain.to, snapKeyboard.cursor));
+      if (!ev.shiftKey) snapKeyboard.anchor = snapKeyboard.cursor;
+      snapHover = { t: snapKeyboard.cursor };
+      snapTip.textContent = snapTipText(snapKeyboard.cursor) +
+        (ev.shiftKey
+          ? '\nSelection: ' + fmtInstantUTC(new Date(
+              Math.min(snapKeyboard.anchor,
+                snapKeyboard.cursor) * 1000).toISOString()) +
+            ' → ' + fmtInstantUTC(new Date(
+              Math.max(snapKeyboard.anchor,
+                snapKeyboard.cursor) * 1000).toISOString()) +
+            ' — Enter applies'
+          : '');
+      snapTip.style.display = '';
+      snapTip.style.left = '12px';
+      snapTip.style.top = '8px';
+      if (ev.shiftKey) {
+        snapDrag = { from: snapKeyboard.anchor,
+          to: snapKeyboard.cursor };
+        paintSnapOverlay();
+        snapDrag = null;
+        /* Keep the pending keyboard selection visible. */
+        snapDrag = { from: snapKeyboard.anchor,
+          to: snapKeyboard.cursor };
+      }
+      drawSnapGraph(lastSnap);
+      if (ev.shiftKey) paintSnapOverlay();
+    });
+    snapClearBtn.addEventListener('click', function () {
+      clearSnapshotSelection();
+    });
+
+    function selectionQueryTable(table, sel) {
+      var rows = [];
+      var cursor = '';
+      var pages = 0;
+      function walk() {
+        return postConfig({ action: 'retained_query',
+          source: sel.source, table: table,
+          from: String(sel.from), to: String(sel.to),
+          limit: '500', cursor: cursor, disk: '', disks: '',
+          correlation_id: '', q: '' }).then(function (out) {
+          if (!out.res || !out.res.ok) {
+            throw new Error((out.res && out.res.error) ||
+              ('HTTP ' + out.status));
+          }
+          rows = rows.concat(arr(out.res.rows));
+          sel.records = Math.max(sel.records || 0,
+            +out.res.records_in_range || 0);
+          cursor = out.res.next_cursor || '';
+          pages++;
+          if (cursor && pages < 40 && rows.length < 20000) {
+            return walk();
+          }
+          sel.truncated = sel.truncated || !!cursor;
+          return rows;
+        });
+      }
+      return walk();
+    }
+    function aggKey(parts) { return parts.join('\u0000'); }
+    function aggregateFileRows(rows, dir) {
+      var by = {};
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, dir);
+        var key = aggKey([row.rel || '', row.share || '',
+          arr(row.disks).join(','), arr(row.sources).join(','),
+          row.aggregate ? 'agg' : 'full']);
+        var out = by[key];
+        if (!out) {
+          out = by[key] = Object.assign({}, row,
+            { reads: 0, writes: 0, events: 0, _windows: 0 });
+        }
+        out.reads += +row.reads || 0;
+        out.writes += +row.writes || 0;
+        out.events += +row.events || 0;
+        out.files = Math.max(out.files || 0, row.files || 0);
+        out._windows++;
+        if ((row.capture_time_utc || '') >
+            (out.capture_time_utc || '')) {
+          out.capture_time_utc = row.capture_time_utc;
+          out.time_utc = row.capture_time_utc;
+          out._time_utc = row.capture_time_utc;
+          out._correlation_id = row.correlation_id;
+          out.correlation_id = row.correlation_id;
+          out._window_start_utc = row.window_start_utc;
+          out._window_end_utc = row.window_end_utc;
+          out._window_sec = row.window_sec;
+          out.last_seen = row.last_seen || out.last_seen;
+        }
+        out._time_kind = 'capture_window';
+        out.time_kind = 'capture_window';
+        out._correlation_legacy = !!row.correlation_legacy;
+      });
+      return Object.keys(by).map(function (k) { return by[k]; })
+        .sort(function (a, b) {
+          return (dir === 'reads' ? b.reads - a.reads
+            : b.writes - a.writes);
+        });
+    }
+    function aggregateMetadataRows(rows) {
+      var by = {};
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, 'metadata');
+        var key = aggKey([row.type || '', row.old || '',
+          row.new || '', row.path || '', row.disk || '',
+          arr(row.disks).join(','), row.source || '',
+          arr(row.sources).join(','), row.pid || 0,
+          row.aggregate ? 'agg' : 'full']);
+        var out = by[key];
+        if (!out) {
+          out = by[key] = Object.assign({}, row, { count: 0 });
+          out.disk = row.disk || arr(row.disks)[0] || '';
+          out.source = row.source ||
+            arr(row.sources).join(', ');
+        }
+        out.count += +row.count || 1;
+        if ((row.time_utc || '') > (out.time_utc || '')) {
+          out.time = row.time_utc;
+          out.time_utc = row.time_utc;
+          out._time_utc = row.time_utc;
+          out.event_time_first = out.event_time_first ||
+            row.event_time_first;
+          out._correlation_id = row.correlation_id;
+          out._capture_correlation_id =
+            row.capture_correlation_id || row.correlation_id;
+          out._window_start_utc = row.window_start_utc;
+          out._window_end_utc = row.window_end_utc;
+          out._window_sec = row.window_sec;
+          out._capture_time_utc = row.capture_time_utc;
+        }
+        if (row.event_sequence &&
+            (!out._event_sequence ||
+             row.event_sequence < out._event_sequence)) {
+          out._event_sequence = row.event_sequence;
+          out.event_sequence = row.event_sequence;
+        }
+        if (row.event_sequence_last &&
+            row.event_sequence_last >
+              (out._event_sequence_last || 0)) {
+          out._event_sequence_last = row.event_sequence_last;
+          out.event_sequence_last = row.event_sequence_last;
+        }
+        out._time_kind = 'event';
+        out.time_kind = 'event';
+        out._correlation_legacy = !!row.correlation_legacy;
+      });
+      return Object.keys(by).map(function (k) { return by[k]; })
+        .sort(function (a, b) {
+          return String(b.time_utc || '')
+            .localeCompare(String(a.time_utc || ''));
+        });
+    }
+    function aggregateProcessRows(rows) {
+      var by = {};
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, 'processes');
+        var key = aggKey([row.comm || '', row.pid || 0]);
+        var out = by[key];
+        if (!out) {
+          out = by[key] = Object.assign({}, row,
+            { read_mbs: 0, write_mbs: 0, block_read_mbs: 0,
+              block_write_mbs: 0, _weight: 0 });
+        }
+        var w = +row.window_sec || 1;
+        out.read_mbs += (+row.read_mbs || 0) * w;
+        out.write_mbs += (+row.write_mbs || 0) * w;
+        out.block_read_mbs += (+row.block_read_mbs || 0) * w;
+        out.block_write_mbs += (+row.block_write_mbs || 0) * w;
+        out._weight += w;
+        out._time_utc = row.capture_time_utc;
+        out._time_kind = 'capture_window';
+        out._correlation_id = row.correlation_id;
+        out._correlation_legacy = !!row.correlation_legacy;
+        out._window_start_utc = row.window_start_utc;
+        out._window_end_utc = row.window_end_utc;
+        out._window_sec = row.window_sec;
+        out._capture_time_utc = row.capture_time_utc;
+      });
+      return Object.keys(by).map(function (k) {
+        var out = by[k];
+        var w = out._weight || 1;
+        out.read_mbs /= w; out.write_mbs /= w;
+        out.block_read_mbs /= w; out.block_write_mbs /= w;
+        return out;
+      }).sort(function (a, b) {
+        return (b.read_mbs + b.write_mbs) -
+          (a.read_mbs + a.write_mbs);
+      });
+    }
+    function aggregateSMBRows(rows) {
+      var by = {};
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, 'smb');
+        var key = aggKey([row.client || '', row.user || '',
+          row.share || '', row.rel || '', row.access || '',
+          row.pid || 0]);
+        var out = by[key];
+        if (!out) out = by[key] = Object.assign({}, row);
+        out.count = Math.max(out.count || 1, row.count || 1);
+        out._time_utc = row.capture_time_utc;
+        out._time_kind = 'capture_window';
+        out._correlation_id = row.correlation_id;
+        out._correlation_legacy = !!row.correlation_legacy;
+        out._window_start_utc = row.window_start_utc;
+        out._window_end_utc = row.window_end_utc;
+        out._window_sec = row.window_sec;
+        out._capture_time_utc = row.capture_time_utc;
+      });
+      return Object.keys(by).map(function (k) { return by[k]; });
+    }
+    function selectionSnapClone(sel, diskRows, overflowRows) {
+      var snap = Object.assign({}, lastSnap || {});
+      var points = arr(snap.history).filter(function (h) {
+        var p = parseInstant(h.time);
+        return p && p.ms / 1000 >= sel.from &&
+          p.ms / 1000 <= sel.to;
+      });
+      snap.history = points;
+      if (diskRows && diskRows.length) {
+        var byDisk = {};
+        diskRows.forEach(function (row) {
+          decorateRetainedRowClient(row, 'disks');
+          var name = arr(row.disks)[0] || row.disk ||
+            row.device || '';
+          if (!name) return;
+          var out = byDisk[name] || (byDisk[name] = {
+            device: name, read_mbs: 0, write_mbs: 0,
+            read_iops: 0, write_iops: 0, util_pct: 0,
+            _n: 0, _time_utc: row.capture_time_utc,
+            _time_kind: 'capture_window',
+            _correlation_id: row.correlation_id,
+            _correlation_legacy: !!row.correlation_legacy,
+            _window_start_utc: row.window_start_utc,
+            _window_end_utc: row.window_end_utc,
+            _window_sec: row.window_sec,
+            _capture_time_utc: row.capture_time_utc });
+          out.read_mbs += +row.read_mbs || 0;
+          out.write_mbs += +row.write_mbs || 0;
+          out.read_iops += +row.read_iops || 0;
+          out.write_iops += +row.write_iops || 0;
+          out.util_pct += +row.util_pct || 0;
+          out._n++;
+        });
+        snap.disks = Object.keys(byDisk).map(function (k) {
+          var out = byDisk[k];
+          ['read_mbs', 'write_mbs', 'read_iops', 'write_iops',
+           'util_pct'].forEach(function (f) {
+            out[f] = out._n ? out[f] / out._n : 0;
+          });
+          return out;
+        });
+      }
+      /* Diagnostics counters summed over selected history
+       * points (RAM) — honest totals for the range. */
+      var diag = { overflows: 0, dropped_pid0: 0,
+        system_noise: 0, sampled_dropped: 0,
+        events_by_mount: {}, metadata_counts: {} };
+      points.forEach(function (h) {
+        var d = h.diag || {};
+        diag.overflows += +d.overflows || 0;
+        diag.dropped_pid0 += +d.dropped_pid0 || 0;
+        diag.system_noise += +d.system_noise || 0;
+        diag.sampled_dropped += +d.sampled_dropped || 0;
+        Object.keys(d.events_by_mount || {}).forEach(
+          function (k) {
+            diag.events_by_mount[k] =
+              (diag.events_by_mount[k] || 0) +
+              (+d.events_by_mount[k] || 0);
+          });
+        Object.keys(d.metadata_counts || {}).forEach(
+          function (k) {
+            diag.metadata_counts[k] =
+              (diag.metadata_counts[k] || 0) +
+              (+d.metadata_counts[k] || 0);
+          });
+      });
+      snap.overflows = diag.overflows;
+      snap.dropped_pid0 = diag.dropped_pid0;
+      snap.system_noise = diag.system_noise;
+      snap.sampled_dropped = diag.sampled_dropped;
+      snap.events_by_mount = diag.events_by_mount;
+      snap.metadata_counts = diag.metadata_counts;
+      snap.overflow = overflowRows || [];
+      return snap;
+    }
+    function paintSnapReadout() {
+      if (!snapshotSelection) {
+        snapReadout.textContent = 'Live — drag on the ' +
+          'timeline to restrict every view to a selected range.';
+        snapClearBtn.disabled = true;
+        return;
+      }
+      var sel = snapshotSelection;
+      snapClearBtn.disabled = false;
+      snapReadout.textContent = 'Selected ' +
+        fmtInstant(new Date(sel.from * 1000).toISOString()) +
+        ' → ' +
+        fmtInstant(new Date(sel.to * 1000).toISOString()) +
+        ' · UTC ' +
+        new Date(sel.from * 1000).toISOString() + ' → ' +
+        new Date(sel.to * 1000).toISOString() +
+        ' · ' + (sel.records || 0) + ' capture windows (' +
+        sel.source + ')' +
+        (sel.truncated ? ' · ⚠️ row cap reached' : '') +
+        ' · capture continues live';
+      snapReadout.title = 'Views below aggregate only this ' +
+        'range. Correlation range: ' +
+        (sel.fromCorrelation || '—') + ' → ' +
+        (sel.toCorrelation || '—');
+    }
+    function applySnapshotSelection(from, to) {
+      var now = Math.floor(Date.now() / 1000);
+      var sel = { from: from, to: to,
+        source: from >= now - 3900 ? 'ram' : 'extended',
+        records: 0, truncated: false };
+      snapshotSelection = sel;
+      snapDrag = null;
+      paintSnapReadout();
+      drawSnapGraph(lastSnap);
+      snapReadout.textContent = 'Querying selected range…';
+      var tables = ['reads', 'writes', 'metadata',
+        'processes', 'smb', 'disks', 'overflow'];
+      Promise.all(tables.map(function (table) {
+        return selectionQueryTable(table, sel)
+          .then(function (rows) { return [table, rows]; })
+          .catch(function () { return [table, []]; });
+      })).then(function (pairs) {
+        if (snapshotSelection !== sel) return;
+        var byTable = {};
+        pairs.forEach(function (pair) {
+          byTable[pair[0]] = pair[1];
+        });
+        var all = [];
+        pairs.forEach(function (pair) {
+          all = all.concat(pair[1]);
+        });
+        var corrs = all.map(function (r) {
+          return r.correlation_id;
+        }).filter(Boolean).sort();
+        sel.fromCorrelation = corrs[0] || null;
+        sel.toCorrelation = corrs[corrs.length - 1] || null;
+        var reads = aggregateFileRows(byTable.reads, 'reads');
+        var writes = aggregateFileRows(byTable.writes, 'writes');
+        renderRows(readsTable, reads,
+          function (r) { return fileRowKey(r, 'read'); },
+          'No reads attributed in the selected range.');
+        renderRows(writesTable, writes,
+          function (r) { return fileRowKey(r, 'write'); },
+          'No writes attributed in the selected range.');
+        var clone = selectionSnapClone(sel, byTable.disks,
+          byTable.overflow);
+        clone.reads = reads;
+        clone.writes = writes;
+        renderDisks(clone);
+        renderByDisk(clone);
+        var meta = aggregateMetadataRows(byTable.metadata);
+        setTableColumns(metaTable, metaColumns(meta.some(
+          function (m) { return m.type === 'rename'; })));
+        renderRows(metaTable, meta,
+          function (m) {
+            return m.type + '|' + (m.old || '') + '|' +
+              (m.new || '') + '|' + (m.path || '') + '|' +
+              (m.disk || '') + '|' + (m.source || '');
+          },
+          'No metadata events in the selected range.');
+        renderRows(procTable,
+          aggregateProcessRows(byTable.processes),
+          function (p) {
+            return (p.comm || '') + '|pid' + p.pid;
+          },
+          'No process activity in the selected range.');
+        renderRows(smbTable, aggregateSMBRows(byTable.smb),
+          function (f) {
+            return [f.rel || '', f.share || '', f.client || '',
+              f.user || '', f.pid || 0, f.access || '']
+              .join('|');
+          },
+          'No SMB files open in the selected range.');
+        renderDiagnostics(clone);
+        /* Extended History explorer follows the selection. */
+        retainedFrom.value = inputValueInZone(sel.from);
+        retainedTo.value = inputValueInZone(sel.to);
+        retainedExplorer.preset = 'custom';
+        Object.keys(retainedPresetBtns).forEach(function (k) {
+          retainedPresetBtns[k].setAttribute('aria-pressed',
+            k === 'custom' ? 'true' : 'false');
+        });
+        resetRetainedPage();
+        if (retainedExplorer.canQuery) {
+          runRetainedQuery(1, true);
+        }
+        paintSnapReadout();
+        drawSnapGraph(lastSnap);
+      });
+    }
+    function clearSnapshotSelection() {
+      if (!snapshotSelection) {
+        paintSnapReadout();
+        return;
+      }
+      snapshotSelection = null;
+      snapDrag = null;
+      paintSnapReadout();
+      drawSnapGraph(lastSnap);
+      if (lastSnap) render(lastSnap);
+    }
+
     /* ---- settings: Main-links toggle + read/write colors ---- */
     var settingsHolder = section('Settings',
       'Arrows are disk-centric: \u2191 read is data coming up off the ' +
@@ -5819,6 +7240,58 @@
     captureFilesControl.appendChild(captureFilesBox);
     captureFilesLabel.appendChild(captureFilesControl);
     setForm.appendChild(captureFilesLabel);
+    var timeZoneLabel = el('label', 'iol-setting');
+    timeZoneLabel.title = 'Time zone used to display times. ' +
+      'Stored timestamps are always UTC at nanosecond ' +
+      'precision; this setting only changes presentation. ' +
+      'Copy and export always include the stored UTC instant. ' +
+      'Default is UTC.';
+    timeZoneLabel.appendChild(el('span', 'iol-setting-label',
+      'Display time zone'));
+    var timeZoneSelect = document.createElement('select');
+    timeZoneSelect.className = 'iol-time-zone-select';
+    timeZoneSelect.disabled = true;
+    timeZoneSelect.setAttribute('aria-label',
+      'Display time zone');
+    (function buildTimeZoneOptions() {
+      var zones = null;
+      try {
+        if (Intl.supportedValuesOf) {
+          zones = Intl.supportedValuesOf('timeZone');
+        }
+      } catch (e) { zones = null; }
+      if (!zones || !zones.length) {
+        zones = ['Africa/Cairo', 'Africa/Johannesburg',
+          'America/Anchorage', 'America/Chicago',
+          'America/Denver', 'America/Los_Angeles',
+          'America/Mexico_City', 'America/New_York',
+          'America/Phoenix', 'America/Sao_Paulo',
+          'America/Toronto', 'Asia/Dubai', 'Asia/Kolkata',
+          'Asia/Seoul', 'Asia/Shanghai', 'Asia/Singapore',
+          'Asia/Tokyo', 'Australia/Perth', 'Australia/Sydney',
+          'Europe/Berlin', 'Europe/London', 'Europe/Moscow',
+          'Europe/Paris', 'Pacific/Auckland',
+          'Pacific/Honolulu'];
+      }
+      var utcOpt = el('option', '', 'UTC');
+      utcOpt.value = 'UTC';
+      timeZoneSelect.appendChild(utcOpt);
+      var localOpt = el('option', '',
+        'Local browser (' + browserTimeZoneName() + ')');
+      localOpt.value = 'local';
+      timeZoneSelect.appendChild(localOpt);
+      zones.forEach(function (zone) {
+        if (zone === 'UTC') return;
+        var o = el('option', '', zone);
+        o.value = zone;
+        timeZoneSelect.appendChild(o);
+      });
+      timeZoneSelect.value = displayTimeZone;
+    })();
+    var timeZoneControl = el('span', 'iol-setting-control');
+    timeZoneControl.appendChild(timeZoneSelect);
+    timeZoneLabel.appendChild(timeZoneControl);
+    setForm.appendChild(timeZoneLabel);
     var mainSummaryLabel = el('label', 'iol-setting');
     mainSummaryLabel.title = 'Show the compact I/O Lens summary ' +
       'section at the bottom of the Main tab. Turn off to remove it ' +
@@ -6272,6 +7745,38 @@
       return (r.bytes || 0) > 0 || (r.segments || 0) > 0 ||
         (r.buffered_bytes || 0) > 0;
     }
+    /* Stored detail is what is actually in segments + the RAM
+       batch (daemon stored_detail counts), not the current
+       policy flag: older full records remain aggregatable
+       after switching policy, and new full records count even
+       if a config change has not restarted the daemon yet.
+       Older daemons without the counts fall back to the
+       policy flag. */
+    function retainedStoredFullExists() {
+      var r = retainedSnap || {};
+      if (!retainedDataExists()) return false;
+      if (r.stored_full_records != null ||
+          r.stored_detail != null) {
+        return (+r.stored_full_records || 0) > 0 ||
+          r.stored_detail === 'full' ||
+          r.stored_detail === 'mixed';
+      }
+      return r.filenames !== false;
+    }
+    function retainedStoredDetailText(r) {
+      if (r.stored_detail === 'mixed') {
+        return 'mixed aggregate + full detail';
+      }
+      if (r.stored_detail === 'full') return 'full detail';
+      if (r.stored_detail === 'aggregate') {
+        return 'aggregates only';
+      }
+      if (r.stored_detail === 'none') return 'none';
+      return r.filenames === false
+        ? 'aggregates only'
+        : 'filenames retained (may include older ' +
+          'aggregate rows)';
+    }
 
     /* Privacy switch helpers: switching Retain filenames ->
        Aggregates only rewrites existing history in place in
@@ -6582,7 +8087,7 @@
       var needsAggregate =
         retainedCfg.retained_filenames !== 'no' &&
         retainedDataExists() &&
-        (!retainedSnap || retainedSnap.filenames !== false);
+        (!retainedSnap || retainedStoredFullExists());
       if (!needsAggregate) {
         finishCaptureOff();
         return;
@@ -6639,7 +8144,7 @@
       var switchingOff = !retainedFiles.checked &&
         retainedCfg.retained_filenames !== 'no' &&
         retainedDataExists() &&
-        (!retainedSnap || retainedSnap.filenames !== false);
+        (!retainedSnap || retainedStoredFullExists());
       if (switchingOff) {
         /* Hold the checkbox until aggregation succeeds; a
            silent save would leave filename records behind. */
@@ -6687,14 +8192,27 @@
         return;
       }
       var switchingOn = retainedFiles.checked &&
-        retainedCfg.retained_filenames === 'no' &&
-        retainedDataExists();
-      saveRetained();
+        retainedCfg.retained_filenames === 'no';
       if (switchingOn) {
-        toast(root, 'Existing aggregate history cannot ' +
-          'recover filenames; only new records will carry ' +
-          'full detail after the daemon restarts.', 6000);
+        /* Apply immediately like Capture-on: saving alone left
+           the daemon writing aggregates while config said
+           retain, so stored detail and Metadata disagreed
+           with the checkboxes until a manual restart. */
+        saveRetained(function (saved, saveErr) {
+          if (!saved) {
+            retainedFiles.checked = false;
+            paintRetained();
+            toast(root, 'Save failed: ' + saveErr, 5000);
+            return;
+          }
+          paintRetained();
+          restartDaemonAfterCaptureChange(
+            'Retain filenames on for new records; existing ' +
+            'aggregates cannot recover filenames.');
+        }, true);
+        return;
       }
+      saveRetained();
     });
     retainedDepth.input.addEventListener('input', function () {
       retainedCfg.retained_depth_hours =
@@ -6780,7 +8298,7 @@
         return reducingDetail() &&
           ((originalCapture && !state.capture) ||
            (retainedDataExists() &&
-            (!retainedSnap || retainedSnap.filenames !== false)));
+            (!retainedSnap || retainedStoredFullExists())));
       }
       var applyState = 'idle'; // aggregating|saving|restarting|polling|success|error
       var applyError = '';
@@ -6934,7 +8452,7 @@
       function applyWizard() {
         var needsAggregate = originalFilenames &&
           !state.filenames && retainedDataExists() &&
-          (!retainedSnap || retainedSnap.filenames !== false);
+          (!retainedSnap || retainedStoredFullExists());
         if (needsAggregate && applyState !== 'aggregated') {
           step = 6;
           step3b = false;
@@ -7055,7 +8573,7 @@
         if (step3b) {
           var canDownload = originalFilenames &&
             retainedDataExists() &&
-            (!retainedSnap || retainedSnap.filenames !== false);
+            (!retainedSnap || retainedStoredFullExists());
           q = el('h4', '', 'Reduce filename detail?');
           p = el('p', '', canDownload
             ? aggregateSwitchBody(originalCapture && !state.capture)
@@ -7795,10 +9313,7 @@
             (r.paused ? ' · paused above floor' : '') +
             (r.bytes > 0
               ? ' · stored detail: ' +
-                (r.filenames === false
-                  ? 'aggregates only'
-                  : 'filenames retained (may include older ' +
-                    'aggregate rows)') +
+                retainedStoredDetailText(r) +
                 (!r.enabled
                   ? '; collection off, aggregate/purge ' +
                     'available here'
@@ -7812,7 +9327,7 @@
         if (retainedAggregateBtn) {
           retainedAggregateBtn.disabled = updateInProgress ||
             daemonState === 'stopped' || !(r.bytes > 0) ||
-            r.filenames === false;
+            !retainedStoredFullExists();
         }
       }
       if (!dataSections) return;
@@ -7838,7 +9353,12 @@
         fmtSpan(d.history_span_sec) + ' (~' +
         fmtBytes(d.history_bytes) + ') · metadata events ' +
         (d.metadata_count || 0) + ' · fid cache ' +
-        (d.fid_cache_count || 0) + ' entries.';
+        (d.fid_cache_count || 0) + ' entries' +
+        (snap && snap.ram_history
+          ? ' · Snapshots RAM ring ' +
+            fmtBytes(snap.ram_history.bytes || 0) + ' (' +
+            (snap.ram_history.segments || 0) +
+            ' segments, last hour, tmpfs)' : '') + '.';
     }
     var purging = false;
     purgeBtn.addEventListener('click', function () {
@@ -8347,6 +9867,12 @@
      settingsHolder.previousSibling, settingsHolder].forEach(function (n) {
       root.insertBefore(n, disksH3);
     });
+    /* Snapshots immediately after Settings, above Disks. */
+    [snapshotsHolder.previousSibling.previousSibling,
+     snapshotsHolder.previousSibling, snapshotsHolder]
+      .forEach(function (n) {
+        root.insertBefore(n, disksH3);
+      });
     /* Pause control just above Disks, near the data it freezes. */
     var pauseBar = el('div', 'iol-toolbar iol-pause-bar');
     pauseBar.appendChild(pauseBtn);
@@ -8574,6 +10100,8 @@
         paintDataFiles();
         mainLinksBox.checked = cfg.main_links === 'yes';
         mainLinksBox.disabled = false;
+        timeZoneSelect.value = displayTimeZone;
+        timeZoneSelect.disabled = false;
         mainSummaryBox.checked = cfg.main_summary !== 'no';
         ['capture_filenames','retained_enabled',
          'retained_depth_hours','retained_min_pct',
@@ -8676,6 +10204,44 @@
           if (ok) toast(root, 'Saved — reload the Main tab to apply');
           else { mainLinksBox.checked = !mainLinksBox.checked;
                  toast(root, 'Save failed: ' + err, 4000); }
+        });
+    });
+    timeZoneSelect.addEventListener('change', function () {
+      var previous = displayTimeZone;
+      var next = validDisplayTimeZone(timeZoneSelect.value);
+      /* Preserve the absolute retained range across the
+       * display change: read it in the old zone, rewrite the
+       * inputs in the new zone. */
+      var range = retainedRange();
+      displayTimeZone = next;
+      timeZoneSelect.value = next;
+      if (range && range.valid) {
+        retainedFrom.value = inputValueInZone(range.from);
+        retainedTo.value = inputValueInZone(range.to);
+      }
+      if (lastSnap) render(lastSnap);
+      renderRetainedRows();
+      drawRetainedGraph();
+      timeZoneSelect.disabled = true;
+      saveConfig(root, { display_time_zone: next },
+        function (ok, err) {
+          timeZoneSelect.disabled = false;
+          if (!ok) {
+            displayTimeZone = previous;
+            timeZoneSelect.value = previous;
+            if (range && range.valid) {
+              retainedFrom.value = inputValueInZone(range.from);
+              retainedTo.value = inputValueInZone(range.to);
+            }
+            if (lastSnap) render(lastSnap);
+            renderRetainedRows();
+            drawRetainedGraph();
+            toast(root, 'Display time zone save failed: ' + err,
+              4000);
+          } else {
+            toast(root, 'Display time zone: ' +
+              displayZoneName());
+          }
         });
     });
     mainSummaryBox.addEventListener('change', function () {
@@ -10281,6 +11847,17 @@
       var plug = diagGroup('Plugin');
       diagRow(plug._body, 'Version',
         pluginVersion() ? 'v' + pluginVersion() : 'unknown');
+      var diagFacts = snapshotFacts(snap);
+      diagRow(plug._body, 'Snapshot time',
+        fmtInstant(snap.time) + ' · UTC ' +
+        fmtInstantUTC(snap.time));
+      diagRow(plug._body, 'Correlation ID',
+        diagFacts.correlation_id +
+        (diagFacts.correlation_legacy ? ' (legacy)' : ''));
+      diagRow(plug._body, 'Boot epoch / sequence',
+        (diagFacts.boot_epoch || '—') + ' / ' +
+        (diagFacts.sequence === null
+          ? '—' : diagFacts.sequence));
       /* Mounts watched/degraded lives inside the Plugin box
          (Jer 2026-12-23): version on top, mounts subsection
          below, instead of a separate mostly-empty grid box. */
@@ -10435,6 +12012,7 @@
     }
     function render(snap) {
       lastSnap = snap;
+      var snapFacts = stampLiveRows(snap);
       if (daemonState !== 'running') setDaemonState('running');
       if (snap.window_sec) {
         runningWindow = +snap.window_sec;
@@ -10442,11 +12020,31 @@
       }
       var age = (Date.now() - new Date(snap.time).getTime()) / 1000;
       var stale = age > Math.max(10, (snap.window_sec || 2) * 4);
-      status.textContent = 'Snapshot ' + fmtTime(new Date(snap.time)) +
+      status.textContent = 'Snapshot ' + fmtTime(snap.time) +
         ' · window ' + (+snap.window_sec || 0).toFixed(1) + 's · ' +
-        Math.max(0, Math.round(age)) + 's old';
+        Math.max(0, Math.round(age)) + 's old · correlation ' +
+        compactCorrelation(snapFacts.correlation_id,
+          snapFacts.correlation_legacy);
+      status.title = 'Capture window: ' +
+        fmtInstantUTC(snapFacts.window_start_utc) + ' → ' +
+        fmtInstantUTC(snapFacts.window_end_utc) +
+        '\nCorrelation ID: ' + snapFacts.correlation_id +
+        (snapFacts.correlation_legacy
+          ? ' (legacy fallback)' : '') +
+        '\nDisplay time zone: ' + displayZoneName();
       status.classList.toggle('iol-warn', stale);
       if (stale) status.textContent += ' — stale, is the daemon running?';
+      maybeFetchSnapExtended(snap);
+      drawSnapGraph(snap);
+      if (snapshotSelection) {
+        /* Capture continues live; restricted views keep the
+         * fixed selected range until CLEAR / LIVE. The
+         * selection overlay slides left as the domain
+         * advances. */
+        paintData(snap);
+        updateRetainedExplorerState(snap);
+        return;
+      }
       renderDisks(snap);
       if (retainedExplorer.graphColorKey !==
           colors.read + '|' + colors.write + '|' + colors.preset) {

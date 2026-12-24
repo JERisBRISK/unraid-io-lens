@@ -1,4 +1,52 @@
 ### Unreleased - feature/extended-history
+- Timestamps and correlation: every snapshot, RAM history
+  point, extended record, and metadata event now carries one
+  stored UTC RFC3339Nano instant. A new Display time zone
+  setting in primary Settings (above the Main options;
+  default UTC, Local browser, or any IANA zone) transforms
+  presentation only and persists on flash. Time is the first
+  column in every table, headed `Time (UTC)` or the selected
+  zone abbreviation, with provenance sublabels/tooltips:
+  metadata shows event receipt time (plus a Capture window
+  column when it differs), everything else shows the
+  coalesced capture window with start/end/duration. Each
+  capture window has a sortable Correlation ID (daemon boot
+  epoch + random boot suffix + monotonic sequence), shown
+  compactly with full-ID tooltip/copy, inherited by rows,
+  searchable/filterable in Extended History, and exported
+  with `time_utc`, `time_kind`, window bounds, and legacy
+  flags. Metadata events carry a monotonic event sequence
+  and the capture correlation that drained them. Old
+  segments/state migrate on read; records without a stored
+  ID derive a labelled legacy fallback. Sorting and ranges
+  compare the stored instant at nanosecond precision, and
+  custom From/To inputs are wall time in the display zone.
+- Snapshots section immediately after Settings, above
+  Disks: an overall capture timeline (RAM last 60 minutes,
+  plus Extended History when enabled) with drag or keyboard
+  (Shift+arrows, Enter, Escape) range selection. Hover shows
+  display-zone time, UTC, and Correlation ID or bucket
+  range. A selection restricts Disks, reads, writes,
+  by-disk, metadata, processes, SMB, diagnostics, and
+  Extended History to that absolute range, aggregated
+  honestly across its capture windows (event/count sums,
+  window-weighted rate averages), while capture continues
+  live and the fixed selection slides right-to-left as the
+  timeline advances. CLEAR / LIVE returns to live. Recent
+  selections query a bounded tmpfs RAM record ring (last
+  hour, capture policy applied); older selections query
+  Extended History. Snapshots can be popped out.
+- Extended Metadata range matching now uses event receipt
+  time (aggregate event first/last overlap), with a bounded
+  scan lookahead for events drained into later records, so
+  a rename inside a narrow custom range is no longer hidden
+  by its record landing after the range end. Status now
+  distinguishes records in range from the whole segment
+  scan (prefix included). Stored detail and the Aggregate
+  Extended History button reflect actual stored/buffered
+  records (mixed/full/aggregate), not the current policy
+  flag; turning Retain filenames on now restarts the daemon
+  so the policy actually applies.
 - Contextual filename policy replaces the binary
   retained-filenames switch with three states: Aggregates
   everywhere, Full detail live with aggregates in extended

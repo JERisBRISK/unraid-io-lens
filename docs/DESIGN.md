@@ -1494,3 +1494,37 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   above; the binary retained-filenames wording is likewise
   superseded by the contextual filename policy (three Step 3
   cards, Step 3.b on any reduction in detail).
+
+
+## Timestamps, correlation, and Snapshots selection
+
+Stored instants are UTC RFC3339Nano everywhere (snapshot,
+RAM history point, extended record, metadata event receipt).
+Display is a transform: Settings `display_time_zone`
+(default UTC; `local` or an IANA zone) persists on flash and
+only changes presentation, graph axes, and From/To wall-time
+interpretation. Sorting, ranges, copy, and export use the
+stored instant; export carries `time_utc`, `time_kind`
+(`event` for metadata receipt, `capture_window` for coalesced
+records), window bounds, and correlation fields.
+
+Each capture window gets a Correlation ID
+`<boot-epoch-UTC>-<random-suffix>-<sequence>`, sortable by
+boot then window and unique across restarts. Rows inherit it
+from their snapshot/record rather than repeating it per row
+in segments; metadata events additionally store a monotonic
+event sequence and the capture correlation that drained
+them. Legacy records derive a labelled legacy fallback from
+segment/time/offset on read.
+
+The Snapshots section (after Settings, above Disks) graphs
+overall capture activity from RAM history plus Extended
+History when enabled. Selecting an absolute range restricts
+every view to it, aggregated across the selected windows
+(sums for events/counts, window-weighted averages for
+rates), while capture continues live; the fixed selection
+slides right-to-left as the timeline advances. Recent ranges
+query a bounded tmpfs RAM record ring (last hour, same
+record format and capture policy as extended history, purged
+with accumulated data); older ranges query Extended History
+through the same validated endpoint (`source=ram|extended`).

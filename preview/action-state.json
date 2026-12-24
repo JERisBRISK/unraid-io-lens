@@ -7,6 +7,7 @@
   ],
   "sampled_dropped": 3,
  "time": "2026-12-23T08:46:05+00:00",
+ "window_start": "2026-12-22T22:44:45Z", "window_end": "2026-12-22T22:44:47Z", "boot_epoch": "2026-12-22T22:00:00Z", "sequence": 42, "correlation_id": "20261222T220000.000000000Z-a1b2c3d4-000000000042",
  "window_sec": 2,
  "disks": [
   {

@@ -168,6 +168,19 @@ type RetainedStats struct {
 	CaptureFilenames  bool `json:"capture_filenames"`
 	Filenames         bool `json:"filenames"`
 	RetainedFilenames bool `json:"retained_filenames"`
+	// StoredDetail describes the records actually present in
+	// segments plus the RAM batch, not the daemon's current
+	// filename policy: "none", "aggregate", "mixed", or
+	// "full". Counts are records carrying filename detail
+	// (full) versus records with no filename detail
+	// (aggregate). The Aggregate button keys off these, so
+	// older full records stay aggregatable after the policy
+	// switches, and new full records are recognised even
+	// before a restart applies a config change.
+	StoredDetail             string `json:"stored_detail,omitempty"`
+	StoredFullRecords        int64  `json:"stored_full_records"`
+	StoredAggregateRecords   int64  `json:"stored_aggregate_records"`
+	StoredDetailScanComplete bool   `json:"stored_detail_scan_complete"`
 	// MinPercent/MaxPercent are percent of pool per day.
 	MinPercent       float64 `json:"min_percent"`
 	MaxPercent       float64 `json:"max_percent"`
@@ -268,6 +281,8 @@ func (e *estimateState) observedSeconds() float64 {
 // The derived span is spread across the surviving buckets so
 // later pruning subtracts a share of the denominator too.
 func normalizeEstimateState(st estimateState) estimateState {
+	st.FirstSeen = utcTime(st.FirstSeen)
+	st.LastSeen = utcTime(st.LastSeen)
 	if len(st.BucketSeconds) > 0 {
 		var sum float64
 		for _, sec := range st.BucketSeconds {
@@ -288,6 +303,7 @@ func normalizeEstimateState(st estimateState) estimateState {
 }
 
 func (e *estimateState) observe(now time.Time, n int, windowSec float64) {
+	now = utcTime(now)
 	if e.Buckets == nil {
 		e.Buckets = make(map[int64]int64)
 	}
@@ -365,6 +381,11 @@ type retainedRecord struct {
 	AggregateOnly bool            `json:"aggregate_only,omitempty"`
 	Time          time.Time       `json:"time"`
 	WindowSec     float64         `json:"window_sec"`
+	WindowStart   time.Time       `json:"window_start,omitempty"`
+	WindowEnd     time.Time       `json:"window_end,omitempty"`
+	BootEpoch     time.Time       `json:"boot_epoch,omitempty"`
+	Sequence      uint64          `json:"sequence,omitempty"`
+	CorrelationID string          `json:"correlation_id,omitempty"`
 	Disks         []DiskRate      `json:"disks,omitempty"`
 	Reads         []*JoinedRow    `json:"reads,omitempty"`
 	Writes        []*JoinedRow    `json:"writes,omitempty"`
@@ -462,6 +483,53 @@ type retainedMetaAgg struct {
 	PID    int32  `json:"pid,omitempty"`
 	Dir    bool   `json:"dir,omitempty"`
 	Count  int    `json:"count"`
+	// Event receipt range + occurrence sequence range for
+	// the grouped events; CaptureCorrelationID is the
+	// window that drained them. Legacy aggregates lack
+	// these and fall back to the record capture window.
+	EventTimeFirst       time.Time `json:"event_time_first,omitempty"`
+	EventTimeLast        time.Time `json:"event_time_last,omitempty"`
+	EventSequence        uint64    `json:"event_sequence,omitempty"`
+	EventSequenceLast    uint64    `json:"event_sequence_last,omitempty"`
+	CaptureCorrelationID string    `json:"capture_correlation_id,omitempty"`
+}
+
+// normalizeRetainedRecordTimes migrates legacy records
+// (local-offset timestamps) to UTC on rewrite, and stamps
+// window bounds for records that predate them.
+func normalizeRetainedRecordTimes(rec *retainedRecord) {
+	rec.Time = utcTime(rec.Time)
+	if rec.WindowEnd.IsZero() {
+		rec.WindowStart, rec.WindowEnd = windowBounds(rec.Time, rec.WindowSec)
+	} else {
+		rec.WindowStart = utcTime(rec.WindowStart)
+		rec.WindowEnd = utcTime(rec.WindowEnd)
+	}
+	rec.BootEpoch = utcTime(rec.BootEpoch)
+	for _, rows := range [][]*JoinedRow{rec.Reads, rec.Writes} {
+		for _, r := range rows {
+			if r != nil {
+				r.LastSeen = utcTime(r.LastSeen)
+			}
+		}
+	}
+	for i := range rec.Metadata {
+		rec.Metadata[i].Time = utcTime(rec.Metadata[i].Time)
+		rec.Metadata[i].EventTimeFirst =
+			utcTime(rec.Metadata[i].EventTimeFirst)
+		if rec.Metadata[i].CaptureCorrelationID == "" {
+			rec.Metadata[i].CaptureCorrelationID = rec.CorrelationID
+		}
+	}
+	for i := range rec.MetaAgg {
+		rec.MetaAgg[i].EventTimeFirst =
+			utcTime(rec.MetaAgg[i].EventTimeFirst)
+		rec.MetaAgg[i].EventTimeLast =
+			utcTime(rec.MetaAgg[i].EventTimeLast)
+		if rec.MetaAgg[i].CaptureCorrelationID == "" {
+			rec.MetaAgg[i].CaptureCorrelationID = rec.CorrelationID
+		}
+	}
 }
 
 func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
@@ -494,8 +562,15 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 	}
 	var smbTrunc int
 	smbOpen, smbTrunc = capRetainedList(smbOpen)
-	rec := retainedRecord{Version: 1, Time: snap.Time,
-		WindowSec: snap.WindowSec, Disks: snap.Disks,
+	windowStart, windowEnd := snap.WindowStart, snap.WindowEnd
+	if windowEnd.IsZero() {
+		windowStart, windowEnd = windowBounds(snap.Time, snap.WindowSec)
+	}
+	rec := retainedRecord{Version: 1, Time: utcTime(snap.Time),
+		WindowSec:   snap.WindowSec,
+		WindowStart: utcTime(windowStart), WindowEnd: utcTime(windowEnd),
+		BootEpoch: utcTime(snap.BootEpoch), Sequence: snap.Sequence,
+		CorrelationID: snap.CorrelationID, Disks: snap.Disks,
 		Noise: snap.Noise, Overflows: snap.Overflows,
 		ReadsTruncated:     snap.readsTruncated,
 		WritesTruncated:    snap.writesTruncated,
@@ -521,6 +596,7 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 		rec.FileAgg = append([]retainedFileAgg(nil), snap.fileAgg...)
 		rec.fileAggComplete = true
 	}
+	normalizeRetainedRecordTimes(&rec)
 	if filenames {
 		return rec
 	}
@@ -537,6 +613,7 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 // share/from/to groups, and overflow process/pid counts
 // survive; file paths, filenames, and directories do not.
 func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
+	normalizeRetainedRecordTimes(&rec)
 	agg := make(map[string]*retainedFileAgg)
 	addAgg := func(disk, dir, share, source string, files, events int) {
 		key := disk + "\x00" + dir + "\x00" + share + "\x00" + source
@@ -697,7 +774,9 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 		return !rec.SMBAgg[i].Deleted && rec.SMBAgg[j].Deleted
 	})
 	metaAgg := make(map[string]*retainedMetaAgg)
-	addMeta := func(disk, typ, source string, pid int32, dir bool, count int) {
+	addMeta := func(disk, typ, source string, pid int32, dir bool, count int,
+		eventFirst, eventLast time.Time, seqFirst, seqLast uint64,
+		captureID string) {
 		if count <= 0 {
 			count = 1
 		}
@@ -711,16 +790,44 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 			metaAgg[key] = a
 		}
 		a.Count += count
+		eventFirst, eventLast = utcTime(eventFirst), utcTime(eventLast)
+		if !eventFirst.IsZero() &&
+			(a.EventTimeFirst.IsZero() ||
+				eventFirst.Before(a.EventTimeFirst)) {
+			a.EventTimeFirst = eventFirst
+		}
+		if eventLast.After(a.EventTimeLast) {
+			a.EventTimeLast = eventLast
+		}
+		if seqFirst > 0 &&
+			(a.EventSequence == 0 || seqFirst < a.EventSequence) {
+			a.EventSequence = seqFirst
+		}
+		if seqLast > a.EventSequenceLast {
+			a.EventSequenceLast = seqLast
+		}
+		if captureID != "" {
+			a.CaptureCorrelationID = captureID
+		}
 	}
 	for _, a := range rec.MetaAgg {
-		addMeta(a.Disk, a.Type, a.Source, a.PID, a.Dir, a.Count)
+		addMeta(a.Disk, a.Type, a.Source, a.PID, a.Dir, a.Count,
+			a.EventTimeFirst, a.EventTimeLast,
+			a.EventSequence, a.EventSequenceLast,
+			a.CaptureCorrelationID)
 	}
 	for _, m := range rec.Metadata {
 		pid := m.PID
 		if pid == 0 {
 			pid = m.pid
 		}
-		addMeta(m.Disk, m.Type, m.Source, pid, m.Dir, m.Count)
+		first := m.EventTimeFirst
+		if first.IsZero() {
+			first = m.Time
+		}
+		addMeta(m.Disk, m.Type, m.Source, pid, m.Dir, m.Count,
+			first, m.Time, m.EventSequence, m.EventSequenceLast,
+			m.CaptureCorrelationID)
 	}
 	rec.MetaAgg = rec.MetaAgg[:0]
 	for _, a := range metaAgg {
@@ -805,6 +912,204 @@ type segmentInfo struct {
 	newest time.Time // mtime
 }
 
+type segmentDetailCacheEntry struct {
+	size      int64
+	mtime     time.Time
+	offset    int64 // complete lines scanned
+	full      int64
+	aggregate int64
+}
+
+// retainedLineHasFullDetail reports whether one retained JSONL
+// record carries any filename/path/directory detail. Identity
+// (share/source/client/user/pid/access) is not filename detail.
+// Aggregate-only records, legacy aggregate lists, redacted rows,
+// and quiet records with no file fields are aggregate for
+// stored-detail purposes: there is nothing for an aggregate
+// rewrite to remove from them. A malformed complete line is
+// treated as full so the UI never claims aggregates-only (and
+// disables Aggregate) over data it could not classify.
+func retainedLineHasFullDetail(line []byte) bool {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return false
+	}
+	var probe struct {
+		AggregateOnly bool `json:"aggregate_only"`
+		Reads         []struct {
+			Rel string `json:"rel"`
+		} `json:"reads"`
+		Writes []struct {
+			Rel string `json:"rel"`
+		} `json:"writes"`
+		SMBOpen []struct {
+			Rel string `json:"rel"`
+		} `json:"smb_open"`
+		Metadata []struct {
+			Old  string `json:"old"`
+			New  string `json:"new"`
+			Path string `json:"path"`
+		} `json:"metadata"`
+		Overflow []struct {
+			Dir string `json:"dir"`
+		} `json:"overflow"`
+		Mover *struct {
+			Files []struct {
+				Rel string `json:"rel"`
+			} `json:"files"`
+		} `json:"mover"`
+	}
+	if err := json.Unmarshal(line, &probe); err != nil {
+		return true
+	}
+	if probe.AggregateOnly {
+		return false
+	}
+	full := func(v string) bool {
+		return v != "" && v != "[REDACTED]"
+	}
+	for _, r := range probe.Reads {
+		if full(r.Rel) {
+			return true
+		}
+	}
+	for _, r := range probe.Writes {
+		if full(r.Rel) {
+			return true
+		}
+	}
+	for _, r := range probe.SMBOpen {
+		if full(r.Rel) {
+			return true
+		}
+	}
+	for _, r := range probe.Metadata {
+		if full(r.Old) || full(r.New) || full(r.Path) {
+			return true
+		}
+	}
+	for _, r := range probe.Overflow {
+		if full(r.Dir) {
+			return true
+		}
+	}
+	if probe.Mover != nil {
+		for _, f := range probe.Mover.Files {
+			if full(f.Rel) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// scanSegmentDetail counts full/aggregate records in one
+// segment, reusing the cache for the already-scanned prefix.
+// Only complete lines are counted; a partial active tail is
+// left for the next stats pass. A size shrink or an mtime
+// change without growth means the file was replaced, so it is
+// rescanned from the start.
+func (m *retainedManager) scanSegmentDetail(dir string,
+	seg segmentInfo) (segmentDetailCacheEntry, error) {
+	if m.detailCache == nil {
+		m.detailCache = make(map[string]segmentDetailCacheEntry)
+	}
+	entry, cached := m.detailCache[seg.name]
+	if cached && entry.size == seg.size &&
+		entry.mtime.Equal(seg.newest) && entry.offset <= seg.size {
+		return entry, nil
+	}
+	if !cached || seg.size < entry.offset ||
+		(seg.size == entry.offset && !entry.mtime.Equal(seg.newest)) {
+		entry = segmentDetailCacheEntry{}
+	}
+	f, err := os.Open(filepath.Join(dir, seg.name))
+	if err != nil {
+		return entry, err
+	}
+	defer f.Close()
+	if entry.offset > 0 {
+		if _, err := f.Seek(entry.offset, io.SeekStart); err != nil {
+			return entry, err
+		}
+	}
+	reader := bufio.NewReaderSize(f, 64<<10)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 && line[len(line)-1] == '\n' {
+			if retainedLineHasFullDetail(line) {
+				entry.full++
+			} else if len(bytes.TrimSpace(line)) > 0 {
+				entry.aggregate++
+			}
+			entry.offset += int64(len(line))
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return entry, err
+		}
+	}
+	entry.size = seg.size
+	entry.mtime = seg.newest
+	m.detailCache[seg.name] = entry
+	return entry, nil
+}
+
+// storedDetail counts filename-detail records across segments
+// plus the not-yet-flushed RAM batch.
+func (m *retainedManager) storedDetail(dir string,
+	segs []segmentInfo, hasPool bool) (full, aggregate int64, complete bool) {
+	complete = true
+	if hasPool {
+		seen := make(map[string]bool, len(segs))
+		for _, seg := range segs {
+			seen[seg.name] = true
+			entry, err := m.scanSegmentDetail(dir, seg)
+			if err != nil {
+				complete = false
+				continue
+			}
+			full += entry.full
+			aggregate += entry.aggregate
+		}
+		for name := range m.detailCache {
+			if !seen[name] {
+				delete(m.detailCache, name)
+			}
+		}
+	} else if len(m.buffer) == 0 {
+		// Segments may exist on an unavailable pool; detail is
+		// unknown rather than none.
+		complete = false
+	}
+	for _, line := range m.buffer {
+		if retainedLineHasFullDetail(line) {
+			full++
+		} else if len(bytes.TrimSpace(line)) > 0 {
+			aggregate++
+		}
+	}
+	return full, aggregate, complete
+}
+
+func storedDetailLabel(full, aggregate int64, complete bool) string {
+	if !complete && full == 0 && aggregate == 0 {
+		return ""
+	}
+	switch {
+	case full > 0 && aggregate > 0:
+		return "mixed"
+	case full > 0:
+		return "full"
+	case aggregate > 0:
+		return "aggregate"
+	default:
+		return "none"
+	}
+}
+
 type statfsFunc func(path string) (total, free int64, err error)
 
 func realStatfs(path string) (int64, int64, error) {
@@ -850,6 +1155,11 @@ type retainedManager struct {
 	lastAggregate     time.Time
 	aggregateError    string
 	aggregateAttempts int
+	// detailCache memoises per-segment stored-detail counts
+	// by name, scanning only appended complete lines after
+	// the first pass. Aggregate/purge invalidate it because
+	// rewrites preserve segment mtimes.
+	detailCache map[string]segmentDetailCacheEntry
 	// Test hooks; zero values use production defaults.
 	flushInterval time.Duration
 	flushBytes    int64
@@ -861,7 +1171,7 @@ type retainedManager struct {
 func newRetainedManager(cfg retainedConfig) *retainedManager {
 	cfg.CaptureFilenames, cfg.Filenames =
 		normalizeFilenamePolicy(cfg.CaptureFilenames, cfg.Filenames)
-	return &retainedManager{cfg: cfg, statfs: realStatfs, now: time.Now}
+	return &retainedManager{cfg: cfg, statfs: realStatfs, now: func() time.Time { return time.Now().UTC() }}
 }
 
 // poolCandidates lists pool mounts from mount-manager statuses:
@@ -1415,9 +1725,9 @@ func (m *retainedManager) finishStats(st *RetainedStats, dir string, hasPool boo
 	st.BufferedRecords = len(m.buffer)
 	st.DroppedRecords = m.droppedRecords
 	st.DroppedBytes = m.droppedBytes
-	st.LastFlush = m.lastFlush
-	st.LastSync = m.lastSync
-	st.LastAggregate = m.lastAggregate
+	st.LastFlush = utcTime(m.lastFlush)
+	st.LastSync = utcTime(m.lastSync)
+	st.LastAggregate = utcTime(m.lastAggregate)
 	st.AggregateError = m.aggregateError
 	st.AggregateAttempts = m.aggregateAttempts
 	if st.LastError == "" && m.aggregateError != "" {
@@ -1430,18 +1740,31 @@ func (m *retainedManager) finishStats(st *RetainedStats, dir string, hasPool boo
 			// Bytes = on-disk segments + RAM batch.
 			st.Bytes = segmentsBytes(segs) + m.bufferedBytes
 			if len(segs) > 0 {
-				st.Oldest = segs[0].oldest
-				st.Newest = segs[len(segs)-1].newest
+				st.Oldest = utcTime(segs[0].oldest)
+				st.Newest = utcTime(segs[len(segs)-1].newest)
 				st.SpanSec = st.Newest.Sub(st.Oldest).Seconds()
 				if st.SpanSec < 0 {
 					st.SpanSec = 0
 				}
 			}
+			full, aggregate, complete :=
+				m.storedDetail(dir, segs, true)
+			st.StoredFullRecords = full
+			st.StoredAggregateRecords = aggregate
+			st.StoredDetailScanComplete = complete
+			st.StoredDetail = storedDetailLabel(full, aggregate,
+				complete)
 		} else if st.LastError == "" {
 			st.LastError = err.Error()
 		}
 	} else {
 		st.Bytes = m.bufferedBytes
+		full, aggregate, complete := m.storedDetail(dir, nil, false)
+		st.StoredFullRecords = full
+		st.StoredAggregateRecords = aggregate
+		st.StoredDetailScanComplete = complete
+		st.StoredDetail = storedDetailLabel(full, aggregate,
+			complete)
 	}
 	st.Estimate = m.estimate.estimate(now, st.MinCapBytes, st.MaxCapBytes)
 	m.stats = *st
@@ -1655,6 +1978,10 @@ const (
 // filenames-off for new records.
 func (m *retainedManager) aggregateExisting(statuses []MountStatus) error {
 	m.aggregateAttempts++
+	// Rewrites preserve segment mtimes and may partially
+	// rename before failing; never trust cached detail counts
+	// across an aggregate attempt.
+	m.detailCache = nil
 	err := m.aggregateExistingInner(statuses)
 	if err != nil {
 		m.aggregateError = err.Error()
@@ -1905,6 +2232,7 @@ func (m *retainedManager) purgeExtended(statuses []MountStatus) error {
 }
 
 func (m *retainedManager) purgeExtendedSync(statuses []MountStatus, syncDir bool) error {
+	m.detailCache = nil
 	// RAM batch first: purged records must never flush later.
 	m.buffer = nil
 	m.bufferedBytes = 0
