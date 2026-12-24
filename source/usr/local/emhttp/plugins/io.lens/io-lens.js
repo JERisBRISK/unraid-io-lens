@@ -3727,7 +3727,9 @@
         '<path d="M14 34 h10 l5-12 8 22 5-10 h8"/>'),
       retained: sectionIcon(
         '<path d="M10 14 h44 v36 H10 Z"/>' +
-        '<path d="M10 24 h44 M20 14 v36 M20 34 h24 M20 43 h16"/>')
+        '<path d="M10 24 h44 M20 14 v36 M20 34 h24 M20 43 h16"/>'),
+      filter: sectionIcon(
+        '<path d="M10 12 h44 L38 34 v16 l-12 6 V34 Z"/>')
     };
     var diskHolder = section('Disks',
       'Measured — /proc/diskstats deltas. Time is the capture window. Click a card to graph it; ' +
@@ -6546,6 +6548,12 @@
     filterFlyover.style.display = 'none';
     filterFlyover.setAttribute('role', 'status');
     filterFlyover.setAttribute('aria-live', 'polite');
+    var filterFlyoverIcon = el('span',
+      'iol-filter-flyover-icon');
+    filterFlyoverIcon.innerHTML = ICONS.filter;
+    filterFlyoverIcon.setAttribute('role', 'img');
+    filterFlyoverIcon.setAttribute('aria-label', 'Filter');
+    filterFlyoverIcon.title = 'Filter';
     var filterFlyoverText = el('span',
       'iol-filter-flyover-text');
     var filterFlyoverClear = el('button',
@@ -6558,6 +6566,7 @@
     filterFlyoverClear.addEventListener('click', function () {
       clearSnapshotSelection();
     });
+    filterFlyover.appendChild(filterFlyoverIcon);
     filterFlyover.appendChild(filterFlyoverText);
     filterFlyover.appendChild(filterFlyoverClear);
     root.appendChild(filterFlyover);
@@ -7351,7 +7360,7 @@
         snapReadout.title = 'All views are filtered to ' +
           'Correlation ID: ' + sel.correlationId +
           '\nCLEAR / LIVE exits this focus.';
-        filterFlyoverText.textContent = 'Filter: capture ' +
+        filterFlyoverText.textContent = 'Capture ' +
           compactCorrelation(sel.correlationId, sel.legacy) +
           ' · ' +
           fmtInstant(new Date(sel.from * 1000).toISOString()) +
@@ -7377,7 +7386,7 @@
         'range. Correlation range: ' +
         (sel.fromCorrelation || '—') + ' → ' +
         (sel.toCorrelation || '—');
-      filterFlyoverText.textContent = 'Filter: ' +
+      filterFlyoverText.textContent =
         fmtInstant(new Date(sel.from * 1000).toISOString()) +
         ' → ' +
         fmtInstant(new Date(sel.to * 1000).toISOString()) +

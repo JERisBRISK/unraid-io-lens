@@ -346,7 +346,17 @@ function assertPurgeReloaded(page, flash) {
     const flyover = document.querySelector('.iol-filter-flyover');
     assert.notStrictEqual(flyover.style.display, 'none',
       'flyover visible while filtered');
-    assert.match(flyover.textContent, /Filter: capture/);
+    assert.doesNotMatch(flyover.textContent, /Filter:/);
+    assert.match(flyover.textContent, /Capture/);
+    const flyoverIcon = flyover.querySelector(
+      '.iol-filter-flyover-icon');
+    assert.ok(flyoverIcon, 'flyover filter icon rendered');
+    assert.strictEqual(flyoverIcon.getAttribute('role'), 'img');
+    assert.strictEqual(flyoverIcon.getAttribute('aria-label'),
+      'Filter');
+    assert.strictEqual(flyoverIcon.title, 'Filter');
+    assert.ok(flyoverIcon.querySelector('svg'),
+      'flyover filter icon is inline SVG');
     const flyoverClear = flyover.querySelector(
       '.iol-filter-flyover-clear');
     assert.strictEqual(flyoverClear.getAttribute('aria-label'),

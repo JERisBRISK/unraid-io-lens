@@ -1536,7 +1536,8 @@ focuses every view on that exact Correlation ID as a
 single-capture Snapshots selection, including the Extended
 explorer correlation filter and graph. A compact fixed
 flyover centered below the Unraid menu strip (top of the
-window in popouts) shows the active range times and capture
+window in popouts), marked with a filter icon, shows the
+active range times and capture
 count, or the exact focused capture; its accessible × and
 CLEAR / LIVE exit to live. Recent ranges query a bounded
 tmpfs RAM record ring (last hour, same record format and

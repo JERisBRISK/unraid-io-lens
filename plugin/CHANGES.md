@@ -41,8 +41,9 @@
   (or Ctrl/Cmd+Enter when focused) focuses every view on
   that exact capture; plain click still copies, and the
   tooltip spells out both. A compact flyover centered
-  below the Unraid menu strip (top in popouts) shows the
-  active filter, with an accessible × to return to Live;
+  below the Unraid menu strip (top in popouts), marked
+  with a filter icon, shows the active filter, with an
+  accessible × to return to Live;
   CLEAR / LIVE does the same. Recent selections query a
   bounded tmpfs RAM record ring (last hour, capture policy
   applied); older selections query Extended History.

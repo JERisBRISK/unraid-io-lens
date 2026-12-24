@@ -1182,7 +1182,7 @@ body.iol-popout-page #content {
 .iolens .iol-filter-flyover { position: fixed; top: 72px;
   left: 50%; transform: translateX(-50%); z-index: 9000;
   display: flex; align-items: center; gap: 8px;
-  max-width: min(92vw, 760px); padding: 5px 6px 5px 14px;
+  max-width: min(92vw, 760px); padding: 5px 6px 5px 12px;
   border: 1px solid var(--iol-accent); border-radius: 999px;
   background: var(--background-color, Canvas);
   color: var(--text-color, CanvasText);
@@ -1190,6 +1190,11 @@ body.iol-popout-page #content {
   font-size: 12px; font-weight: 600;
   font-variant-numeric: tabular-nums; }
 .iolens.iol-popout .iol-filter-flyover { top: 10px; }
+.iolens .iol-filter-flyover-icon { display: inline-flex;
+  flex: none; width: 15px; height: 15px;
+  color: var(--iol-accent); }
+.iolens .iol-filter-flyover-icon svg { display: block;
+  width: 100%; height: 100%; }
 .iolens .iol-filter-flyover-text { min-width: 0;
   overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }

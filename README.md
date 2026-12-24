@@ -85,9 +85,9 @@ filename-detail choice:
   to it while capture continues live. Ctrl/Cmd+Click any
   Correlation cell (or Ctrl/Cmd+Enter when focused) to focus
   every view on that exact capture; plain click still copies
-  the full ID. A compact flyover below the Unraid menu strip
-  shows the active range/capture, and its × or CLEAR / LIVE
-  returns to live.
+  the full ID. A compact flyover below the Unraid menu strip,
+  marked with a filter icon, shows the active
+  range/capture, and its × or CLEAR / LIVE returns to live.
 
 - **Dashboard tile** in the native Dynamix tile layout (fold, gear,
   column placement): per-disk read/write rates with LED-style cells, a
