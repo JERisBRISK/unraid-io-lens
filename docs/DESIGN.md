@@ -1138,6 +1138,29 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   persists under iol-history; the dashboard-tile footer
   links follow the same order.
 
+  Deep-link anchors (#iol-settings, #iol-disks, #iol-reads,
+  #iol-writes, #iol-by-disk, #iol-metadata, #iol-processes,
+  #iol-smb, #iol-diagnostics, #iol-history, #iol-support,
+  plus the Settings subsections) auto-open their target
+  (and the Settings parent for subsections) without
+  rewriting saved collapse preferences, and land below
+  Dynamix's sticky tab bar via a 76px scroll offset. The
+  sections are JS-built after the browser's native hash
+  jump, and config arrival (collapse states, viewer prefs),
+  the first snapshot (tables/graphs filling in), and the
+  Extended-history auto-query triggered by landing near it
+  all change heights above the target, so one scroll on
+  first render lands at an offset the layout outgrows
+  (Jer: #iol-support did not scroll). A bounded settle
+  watcher re-checks and corrects the target position for a
+  few seconds, re-armed when config and the first snapshot
+  land and on hashchange/same-page anchor clicks; wheel,
+  touch, pointer, navigation keys, or a scroll position
+  away from the target cancel it, and a cancelled anchor is
+  not re-armed by late arrivals. An explicit hash wins over
+  the ?disk= group scroll; ?disk= alone still scrolls to
+  its By-disk group.
+
   The explorer disk filter is a checkbox-list popover (All
   disks plus each known disk from the snapshot and retained
   pools), not a datalist text input: the datalist popup would

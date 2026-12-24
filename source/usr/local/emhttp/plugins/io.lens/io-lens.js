@@ -2488,6 +2488,189 @@
       rec.holder.style.display =
         (hiddenByPopout || closed) ? 'none' : '';
     }
+    /* Deep-link anchor scrolling (Jer: #iol-support landed
+       nowhere). The sections are built by JS after the browser
+       has already tried its native hash jump, and the page
+       keeps changing height above the target afterwards:
+       config arrives async and applies saved collapse states,
+       the first snapshot fills every table/graph, and landing
+       on Support makes Extended history visible, whose
+       auto-query then expands above Support. A single
+       scrollIntoView 50ms after the first render therefore
+       lands at a scroll offset the layout immediately
+       outgrows. Instead, arm a bounded settle watcher that
+       re-checks the target's position for a few seconds and
+       corrects drift, re-armed when config and the first
+       snapshot land. Any sign the user is driving (wheel,
+       touch, navigation keys, pointer, or a scroll position
+       away from the target) cancels it, and a cancelled
+       anchor is not re-armed by late config/snapshot
+       arrivals — only a fresh hashchange or anchor click
+       forces it again. */
+    var anchorScrollId = '';
+    var anchorScrollCancelledId = '';
+    var anchorScrollToken = 0;
+    var anchorScrollTimers = [];
+    var anchorScrollAttemptAt = 0;
+    function hashAnchorId() {
+      if (popoutId) return '';
+      var raw = location.hash && location.hash.length > 1
+        ? location.hash.slice(1) : '';
+      if (!raw) return popoutFallbackAnchor;
+      try { return decodeURIComponent(raw); }
+      catch (e) { return raw; }
+    }
+    function anchorTarget(id) {
+      var rec = sectionEls[id];
+      if (rec) return rec.h || rec.btn;
+      return document.getElementById(id);
+    }
+    function openAnchorSection(id) {
+      /* Settings subsections live inside Settings: open the
+         parent too, or the target stays display:none. */
+      if (id.indexOf('iol-settings-') === 0 &&
+          sectionEls['iol-settings']) {
+        sectionStates['iol-settings'] = 'open';
+        paintSection('iol-settings');
+      }
+      if (sectionEls[id] && sectionEls[id].collapsible) {
+        sectionStates[id] = 'open';
+        paintSection(id);
+      }
+    }
+    function cancelAnchorScroll(byUser) {
+      if (byUser && anchorScrollId) {
+        anchorScrollCancelledId = anchorScrollId;
+      }
+      anchorScrollToken++;
+      anchorScrollTimers.forEach(clearTimeout);
+      anchorScrollTimers = [];
+      anchorScrollId = '';
+    }
+    function anchorDesiredY(target) {
+      var rect = target.getBoundingClientRect();
+      var y = window.scrollY ||
+        document.documentElement.scrollTop || 0;
+      var margin = 76;
+      try {
+        var parsed = parseFloat(
+          window.getComputedStyle(target).scrollMarginTop);
+        /* Floor at the sticky-bar clearance: before our CSS
+           applies, computed scroll-margin reads 0. */
+        if (isFinite(parsed)) margin = Math.max(margin, parsed);
+      } catch (e) { /* keep the CSS default */ }
+      var docHeight = Math.max(
+        document.documentElement.scrollHeight || 0,
+        document.body ? document.body.scrollHeight || 0 : 0);
+      var maxY = Math.max(0,
+        docHeight - (window.innerHeight || 0));
+      return Math.min(maxY, Math.max(0, rect.top + y - margin));
+    }
+    function attemptAnchorScroll(token, id) {
+      if (token !== anchorScrollToken ||
+          hashAnchorId() !== id) return;
+      openAnchorSection(id);
+      var target = anchorTarget(id);
+      if (!target) return;
+      var desired = anchorDesiredY(target);
+      var y = window.scrollY ||
+        document.documentElement.scrollTop || 0;
+      anchorScrollAttemptAt = Date.now();
+      if (Math.abs(y - desired) > 2) {
+        /* scrollTo with the computed sticky offset, rather
+           than scrollIntoView alone, so the heading clears
+           Dynamix's sticky tab bar even if the scroll-margin
+           CSS has not applied yet. */
+        window.scrollTo({ top: desired, left: 0,
+          behavior: 'auto' });
+      }
+    }
+    function scheduleAnchorScroll(force) {
+      if (popoutId) return;
+      var id = hashAnchorId();
+      if (!id || !sectionEls[id] || !anchorTarget(id)) {
+        cancelAnchorScroll(false);
+        return;
+      }
+      if (!force && id === anchorScrollCancelledId) return;
+      if (force) anchorScrollCancelledId = '';
+      cancelAnchorScroll(false);
+      anchorScrollId = id;
+      openAnchorSection(id);
+      var token = anchorScrollToken;
+      [0, 50, 150, 350, 700, 1200, 2000, 3200, 5000]
+        .forEach(function (delay, i, delays) {
+          anchorScrollTimers.push(setTimeout(function () {
+            attemptAnchorScroll(token, id);
+            if (i === delays.length - 1 &&
+                token === anchorScrollToken) {
+              anchorScrollId = '';
+              anchorScrollTimers = [];
+            }
+          }, delay));
+        });
+    }
+    ['wheel', 'touchmove', 'pointerdown'].forEach(
+      function (type) {
+        window.addEventListener(type, function () {
+          if (anchorScrollId) cancelAnchorScroll(true);
+        }, { passive: true });
+      });
+    window.addEventListener('keydown', function (ev) {
+      if (!anchorScrollId) return;
+      var t = ev.target;
+      var tag = t && t.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' ||
+          tag === 'TEXTAREA' || (t && t.isContentEditable)) {
+        return;
+      }
+      if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp',
+           'ArrowDown', ' '].indexOf(ev.key) !== -1) {
+        cancelAnchorScroll(true);
+      }
+    });
+    window.addEventListener('scroll', function () {
+      /* A scroll position away from the target shortly after
+         our own correction means the user grabbed the
+         scrollbar (no wheel/pointer event reaches us).
+         Layout shifts alone do not fire this with an
+         off-target position: scroll anchoring moves scrollY
+         and the desired position together. */
+      if (!anchorScrollId ||
+          Date.now() - anchorScrollAttemptAt < 150) return;
+      var target = anchorTarget(anchorScrollId);
+      if (!target) return;
+      var y = window.scrollY ||
+        document.documentElement.scrollTop || 0;
+      if (Math.abs(y - anchorDesiredY(target)) > 4) {
+        cancelAnchorScroll(true);
+      }
+    }, { passive: true });
+    window.addEventListener('resize', function () {
+      if (anchorScrollId) scheduleAnchorScroll(false);
+    });
+    window.addEventListener('load', function () {
+      if (anchorScrollId) scheduleAnchorScroll(false);
+    });
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        if (anchorScrollId) scheduleAnchorScroll(false);
+      }).catch(function () { /* fonts are best-effort */ });
+    }
+    /* Same-page anchor clicks (including re-clicking the
+       current hash, which fires no hashchange). The click
+       lands after the pointerdown cancel above, so force. */
+    root.addEventListener('click', function (ev) {
+      var a = ev.target && ev.target.closest
+        ? ev.target.closest('a[href^="#"]') : null;
+      if (!a) return;
+      var id = a.getAttribute('href').slice(1);
+      if (id && sectionEls[id] && anchorTarget(id)) {
+        setTimeout(function () {
+          scheduleAnchorScroll(true);
+        }, 0);
+      }
+    });
     /* Pop-out URL/window: minimal browser chrome like the
        built-in Terminal window. Browsers may retain an address
        bar for security; popup=yes plus the toolbar/menubar/
@@ -2553,20 +2736,24 @@
         var m = /^(iol-[a-z-]+):(open|closed)$/.exec(entry.trim());
         if (m) sectionStates[m[1]] = m[2];
       });
-      /* Anchor deep link auto-opens its target for this view. */
-      var hash = decodeURIComponent(location.hash.slice(1));
-      if (sectionEls[hash]) sectionStates[hash] = 'open';
+      /* Anchor deep link auto-opens its target for this view
+         (without rewriting the saved preference). */
+      var hash = hashAnchorId();
+      if (hash) openAnchorSection(hash);
       if (wantDisk) sectionStates['iol-by-disk'] = 'open';
       if (popoutId) sectionStates[popoutId] = 'open';
       Object.keys(sectionEls).forEach(paintSection);
     }
     window.addEventListener('hashchange', function () {
       if (popoutId) return;
-      var hash = decodeURIComponent(location.hash.slice(1));
-      if (sectionEls[hash]) {
-        sectionStates[hash] = 'open';
-        paintSection(hash);
+      var hash = hashAnchorId();
+      if (!hash) {
+        cancelAnchorScroll(false);
+        anchorScrollCancelledId = '';
+        return;
       }
+      openAnchorSection(hash);
+      scheduleAnchorScroll(true);
     });
     function section(title, prov, id, iconSvg, collapsible, popout) {
       var h = el('h3', 'iol-section-h iol-section-head');
@@ -2651,6 +2838,7 @@
             /* The popout target stays expanded; collapsing it
                would also poison the saved full-page state. */
             if (popoutId === id) return;
+            if (anchorScrollId === id) cancelAnchorScroll(true);
             sectionStates[id] =
               sectionStates[id] === 'closed' ? 'open' : 'closed';
             paintSection(id);
@@ -4406,6 +4594,12 @@
         if (seq === x.graphSeq) {
           x.graphLoading = false;
           drawRetainedGraph();
+          /* A slow series scan can expand the graph above
+             Support after the anchor settle window; re-settle
+             unless the user already took over scrolling. */
+          if (hashAnchorId() === 'iol-support') {
+            scheduleAnchorScroll(false);
+          }
         }
       });
     }
@@ -4484,7 +4678,12 @@
           renderRetainedRows();
         })
         .then(function () {
-          if (seq === x.seq) { x.loading = false; paintRetainedPager(); }
+          if (seq === x.seq) {
+            x.loading = false; paintRetainedPager();
+            if (hashAnchorId() === 'iol-support') {
+              scheduleAnchorScroll(false);
+            }
+          }
         });
     }
     function retainedMatrix(rows, columns) {
@@ -6580,7 +6779,9 @@
       if (id === 'iol-settings-extended') {
         paintRetainedStateBadge();
       }
+      btn.id = id;
       btn.addEventListener('click', function () {
+        if (anchorScrollId === id) cancelAnchorScroll(true);
         sectionStates[id] =
           sectionStates[id] === 'closed' ? 'open' : 'closed';
         paintSection(id);
@@ -7129,6 +7330,10 @@
       });
     });
 
+    /* All sections exist now: first anchor attempt. Config
+       and the first snapshot re-arm the settle watcher as
+       they land and change the layout above the target. */
+    scheduleAnchorScroll(false);
     loadConfig(root, function (cfg, preset, read, write) {
       if (cfg) {
         setUpdateInProgress(!!cfg.update_in_progress);
@@ -7206,6 +7411,9 @@
       rebuildPresetOptions(preset);
       syncColorFields(read, write);
       if (lastSnap && !isPaused()) render(lastSnap);
+      /* Collapse states/viewer prefs just changed heights
+         above any deep-link target: settle again. */
+      scheduleAnchorScroll(false);
     });
     /* Re-check the update lock periodically so buttons disable
        if an install starts while this page is open (and
@@ -8361,7 +8569,7 @@
         g._head.textContent = headText(name, rows.length);
         renderRows(g._table, rows, function (r) { return r.rel; },
           'No attributed files on this disk in the window.');
-        if (name === wantDisk && !scrolled) {
+        if (name === wantDisk && !scrolled && !hashAnchorId()) {
           scrolled = true;
           setTimeout(function () {
             g.scrollIntoView({ block: 'center' });
@@ -8401,7 +8609,7 @@
         ' file' + (count === 1 ? '' : 's');
     }
 
-    var hashScrolled = false;
+    var firstSnapshotAnchorDone = false;
     /* Diagnostics as its own section (Jer 2026-12-22): grouped
        rows/chips instead of one word-salad line. Every value is
        click-to-copy via [data-copy]. */
@@ -8990,21 +9198,6 @@
         runningWindow = +snap.window_sec;
         updateRestartNotice();
       }
-      if (!hashScrolled) {
-        hashScrolled = true;
-        // Section anchor from the dashboard tile links. A ?disk=
-        // deep link scrolls to its group instead (renderByDisk).
-        if (!popoutId && !wantDisk &&
-            (location.hash.length > 1 || popoutFallbackAnchor)) {
-          var target = document.getElementById(
-            location.hash.length > 1
-              ? decodeURIComponent(location.hash.slice(1))
-              : popoutFallbackAnchor);
-          if (target) setTimeout(function () {
-            target.scrollIntoView({ block: 'start' });
-          }, 50);
-        }
-      }
       var age = (Date.now() - new Date(snap.time).getTime()) / 1000;
       var stale = age > Math.max(10, (snap.window_sec || 2) * 4);
       status.textContent = 'Snapshot ' + fmtTime(new Date(snap.time)) +
@@ -9078,6 +9271,13 @@
         function (f) { return f.rel + '|' + f.pid + '|' + (f.access || ''); },
         'No SMB files open.');
       renderDiagnostics(snap);
+      if (!firstSnapshotAnchorDone) {
+        firstSnapshotAnchorDone = true;
+        /* Tables/graphs just filled in above any deep-link
+           target: settle the anchor against the real layout.
+           Later polls do not re-arm it. */
+        scheduleAnchorScroll(false);
+      }
     }
 
     viewPoller = poller(function (snap) {

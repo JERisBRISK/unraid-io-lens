@@ -1,4 +1,12 @@
 ### Unreleased - feature/extended-history
+- Deep-link anchors land reliably: #iol-support (and every
+  other section anchor, including #iol-history and the
+  Settings subsections) auto-opens its target and settles
+  below the sticky tab bar, re-checking position as config,
+  the first snapshot, and the Extended-history auto-query
+  change layout heights above it. Scrolling or interacting
+  cancels the settle; hash changes and same-page anchor
+  clicks re-arm it.
 - Extended history's deep-link anchor is #iol-history and
   its pop-out slug is ?popout=history; the dashboard-tile
   footer link and persisted collapse state use the same

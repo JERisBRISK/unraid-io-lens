@@ -397,7 +397,8 @@ a.iolens-main-link:hover { opacity: 1; }
    provenance line land hidden under the bar and only the first
    data line shows (Jer, 2026-12-23). Applies to native footer
    link clicks and the JS scroll-on-load deep link alike. */
-.iolens h3[id] { scroll-margin-top: 76px; }
+.iolens h3[id],
+.iolens .iol-subsection-toggle[id] { scroll-margin-top: 76px; }
 .iolens .iol-restart-notice { padding: 6px 10px; margin: 8px 0;
   border: 1px solid var(--iol-accent); border-radius: 4px; }
 .iolens .iol-restart-btn { margin-left: 6px; }
