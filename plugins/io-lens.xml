@@ -1,23 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Community Applications plugin wrapper. Support points at the
-     live Unraid forum support thread. -->
+     live Unraid forum support thread. Application submitted
+     2026-12-23, awaiting manual review, not yet listed.
+     This copy is on feature/extended-history: the extended-history
+     overview text and the new screenshot main URLs below become
+     accurate/valid once the branch merges to main and releases. -->
 <Plugin>
   <Name>I/O Lens</Name>
   <PluginURL>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg</PluginURL>
   <Support>https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/</Support>
   <Project>https://github.com/JERisBRISK/unraid-io-lens</Project>
-  <Overview>Why are my disks active? Live file read/write activity per disk: which files, at what rate, and what is touching them (process, SMB client, or Mover). Native dashboard tile, full page under Settings - User Utilities with disk cards, a 60-minute IOPS/MB/s graph, heaviest reads/writes ranked by attributed events per second, metadata events, processes, SMB open files, diagnostics, paginated tables, pause, copy view, and CSV/ZIP/tar.gz export. Optional extended retained history on a cache pool, off by default, keeps up to 7 days in a hidden pool directory with per-day caps, Pressure Point yielding, a setup wizard, explorer, and export by time range. Main tab summary plus opt-in READS/WRITES deep links. Root daemon never reads or writes user files, writes only its own RAM state/log, flash config/aggregate estimate, and opt-in retained segments, and sends no telemetry. Pause stores a frozen snapshot in browser localStorage until Resume; sleeping disks stay asleep.</Overview>
+  <Overview>Why are my disks active? Live file read/write activity per disk: which files, at what rate, and what is touching them (process, SMB client, or Mover). Native dashboard tile, full page under Settings - User Utilities with disk cards, a 60-minute IOPS/MB/s graph, heaviest reads/writes ranked by attributed events per second, metadata events, processes, SMB open files, diagnostics with last-60-minutes graphs, paginated tables, pause, copy view, and CSV/ZIP/tar.gz export. Every section except Support can pop out into its own minimal-chrome window for monitoring on a second screen. Filename detail is a three-state choice: aggregates everywhere, full detail live with aggregates in extended history, or full detail everywhere; filename-off modes redact file paths/names/directories only, keeping share/client/user/source/access/PID identity. Optional extended history on a cache pool, off by default, keeps up to 7 days in a hidden pool directory with per-day caps, Pressure Point yielding, a setup wizard, explorer, and export by time range. Main tab summary plus opt-in READS/WRITES deep links. Root daemon never reads or writes user files, writes only its own RAM state/log, flash config/aggregate estimate, and opt-in extended-history segments, and sends no telemetry. Pause stores a frozen snapshot in browser localStorage until Resume; sleeping disks stay asleep.</Overview>
   <License>MIT</License>
   <ReadMe>https://github.com/JERisBRISK/unraid-io-lens#readme</ReadMe>
-  <ExtraSearchTerms>disk activity file activity io monitor fanotify reads writes mover smb retained history cache pool export</ExtraSearchTerms>
+  <ExtraSearchTerms>disk activity file activity io monitor fanotify reads writes mover smb extended history cache pool export popout diagnostics graphs filename aggregates privacy</ExtraSearchTerms>
   <Category>Tools:System Tools:Utilities</Category>
   <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/source/usr/local/emhttp/plugins/io.lens/io-lens-icon.png</Icon>
   <!-- Screenshots (synthetic sample data). CA prefers approved image
-       hosts; raw.githubusercontent.com is the preferred host. -->
+       hosts; raw.githubusercontent.com is the preferred host. The
+       extended-history URLs point at main and become valid after
+       feature/extended-history merges. -->
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/disks-graph.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/dashboard-tile.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/by-disk.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/smb-open-files.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/full-page.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/diagnostics.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/extended-history.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/extended-history-settings.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/extended-history-wizard.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/full-page.png</Screenshot>
 </Plugin>

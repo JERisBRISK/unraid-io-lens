@@ -10,11 +10,11 @@
   /* Mirror Dynamix root sizing (default-base.css): 62.5% root,
      1.3rem body = 13px, so rem-based plugin sizes render true. */
   html { font-size: 62.5%; }
-  body { font-family: system-ui, sans-serif; font-size: 1.3rem; margin: 0; background: #1c1e21; color: #e8e8e8; }
+  body { font-family: system-ui, sans-serif; font-size: 1.3rem; margin: 0; background: #1c1e21; color: #e8e8e8; --background-color: #26282c; --text-color: #e8e8e8; color-scheme: dark; }
   header { background: #26282c; padding: 12px 20px; border-bottom: 3px solid #e8590c; }
   header h1 { margin: 0; font-size: 18px; }
   header p { margin: 4px 0 0; opacity: .75; font-size: 13px; }
-  main { padding: 10px 20px 40px; max-width: 1180px; margin: 0 auto; }
+  main { padding: 10px 20px 40px; max-width: 1320px; margin: 0 auto; }
   .preview-tile { width: 460px; max-width: 100%; border: 1px solid #3a3a3a;
     border-collapse: collapse; background: #262626; }
   .preview-tile td { padding: 10px 14px; }
@@ -69,7 +69,11 @@ if (new URLSearchParams(location.search).get('stickynav') === '1') {
      <code>sample-state.json</code> with a fresh timestamp and light jitter,
      so polling, pause/refresh, and click-to-copy behave as on Unraid.
      Try: Pause and the View refresh slider (governs tile, Main summary and full page), the daemon collection interval slider + restart notice in Settings, clicking any cell, the ⧉ row/table buttons, expanding a
-     By-disk group, and adding <code>?disk=disk3&amp;dir=write</code> to the URL.</p>
+     By-disk group, and adding <code>?disk=disk3&amp;dir=write</code> to the URL.
+     The README action scene is <code>?action=1&amp;disk=disk2</code>:
+     extended history enabled for 7 days on the synthetic cache pool,
+     full filename detail, paged explorer queries, and diagnostics
+     graphs, all from invented data.</p>
 </header>
 <main>
   <h2 class="preview-h">Dashboard tile</h2>
@@ -99,7 +103,7 @@ if (new URLSearchParams(location.search).get('stickynav') === '1') {
   <div id="iolens-main-summary">Loading…</div>
 
   <h2 class="preview-h">Full page (Settings → User Utilities)</h2>
-  <div class="title" style="display:flex;justify-content:space-between;align-items:center;background:#26282c;padding:8px 12px;margin-bottom:10px"><span class="left inline-flex"><img src="../source/usr/local/emhttp/plugins/io.lens/icons/io-lens-icon.png" style="max-width:18px;max-height:18px;vertical-align:middle"> I/O Lens</span><span class="right inline-flex"></span></div>
+  <div class="title" id="preview-full-title" style="display:flex;justify-content:space-between;align-items:center;background:#26282c;padding:8px 12px;margin-bottom:10px"><span class="left inline-flex"><img src="../source/usr/local/emhttp/plugins/io.lens/icons/io-lens-icon.png" style="max-width:18px;max-height:18px;vertical-align:middle"> I/O Lens</span><span class="right inline-flex"></span></div>
   <div id="iolens-app"></div>
 </main>
 <script>
@@ -122,9 +126,20 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                      viewer_open: 'yes', viewer_file: 'state',
                      color_preset: 'classic', custom_presets: [],
                      table_sorts: '', section_states: '',
+                     page_sizes: '',
+                     capture_filenames: 'yes',
+                     retained_filenames: 'yes',
+                     retained_enabled: 'no',
+                     retained_pool: 'auto',
+                     retained_depth_hours: '24',
+                     retained_min_pct: '0.005',
+                     retained_max_pct: '0.01',
+                     retained_pressure_pct: '2',
                      color_read: '#4caf7d', color_write: '#e8a33d', graph_type: 'lines', graph_span: '60',
                      update_in_progress: false,
-                     data_files: { config_bytes: 187, log_bytes: 4210,
+                     data_files: { config_bytes: 512,
+                                   estimate_bytes: 18944,
+                                   log_bytes: 4210,
                                    pid: 12345 } };
   /* Harness hooks (synthetic): ?lock=1 simulates a fresh
      update lock; posts are recorded for assertions; purge
@@ -175,6 +190,20 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     previewCfg.color_write = '#a78bfa';
     previewCfg.viewer_open = 'no';
     previewCfg.table_sorts = '';
+    /* Current-UI action scene: full filename detail live and in
+       extended history, 7 days retained on the cache pool, and
+       compact 10-row pages so every pager is visible in shots. */
+    previewCfg.capture_filenames = 'yes';
+    previewCfg.retained_filenames = 'yes';
+    previewCfg.retained_enabled = 'yes';
+    previewCfg.retained_pool = 'cache';
+    previewCfg.retained_depth_hours = '168';
+    previewCfg.retained_min_pct = '0.005';
+    previewCfg.retained_max_pct = '0.01';
+    previewCfg.retained_pressure_pct = '2';
+    previewCfg.page_sizes = 'reads=10;writes=10;bydisk=10;' +
+      'meta=10;proc=10;smb=10;retained=10';
+    previewCfg.section_states = '';
   }
   /* table_sorts persists across preview reloads via
      localStorage, simulating flash config. */
@@ -235,6 +264,362 @@ document.getElementById('preview-fold').addEventListener('click', function () {
   var previewPurged = false;
   var previewStopped = false; // stop_daemon simulation (2026.12.23p)
   var previewWindow = 2; // simulated running daemon window_sec
+  /* Extended-history preview state. Purge/aggregate actions only
+     flip these in-memory flags; nothing leaves the tab. */
+  var previewRetainedPurged = false;
+  var previewAggregated = false;
+  var previewAggregateAttempts = 0;
+  var PREVIEW_POOL_TOTAL = 1000000000000;
+  var PREVIEW_POOL_FREE = 412000000000;
+  var PREVIEW_RETAINED_BYTES = 486539264;
+  var PREVIEW_RETAINED_SEGMENTS = 164;
+  var PREVIEW_RETAINED_SPAN_SEC = 6.8 * 86400;
+  function previewJson(obj, status) {
+    return Promise.resolve(new Response(JSON.stringify(obj),
+      { status: status || 200,
+        headers: { 'Content-Type': 'application/json' } }));
+  }
+  function previewRetainedStats(nowMs) {
+    var depth = parseInt(previewCfg.retained_depth_hours, 10) || 24;
+    var minPct = parseFloat(previewCfg.retained_min_pct) || 0;
+    var maxPct = parseFloat(previewCfg.retained_max_pct) || 0;
+    var pressurePct =
+      parseFloat(previewCfg.retained_pressure_pct) || 0;
+    var capture = previewCfg.capture_filenames !== 'no';
+    var retain = capture && !previewAggregated &&
+      previewCfg.retained_filenames !== 'no';
+    var empty = previewPurged || previewRetainedPurged;
+    var minPerDay = PREVIEW_POOL_TOTAL * minPct / 100;
+    var maxPerDay = PREVIEW_POOL_TOTAL * maxPct / 100;
+    var maxCap = Math.max(maxPerDay * depth / 24,
+      50 * 1024 * 1024);
+    var estimate = previewPurged
+      ? { observed_days: 0, avg_bytes_per_day: 0 }
+      : { observed_days: 6.8, avg_bytes_per_day: 75497472,
+          min_days: 4.86, max_days: 9.72 };
+    return {
+      enabled: previewCfg.retained_enabled === 'yes',
+      available: true,
+      pool: 'cache',
+      selected_pool: previewCfg.retained_pool || 'auto',
+      pools: [{ logical: 'cache', path: '/mnt/cache',
+        total_bytes: PREVIEW_POOL_TOTAL,
+        free_bytes: PREVIEW_POOL_FREE, selected: true }],
+      path: '/mnt/cache/.io-lens/history',
+      bytes: empty ? 0 : PREVIEW_RETAINED_BYTES,
+      segments: empty ? 0 : PREVIEW_RETAINED_SEGMENTS,
+      oldest: new Date(nowMs -
+        PREVIEW_RETAINED_SPAN_SEC * 1000).toISOString(),
+      newest: new Date(nowMs).toISOString(),
+      span_sec: empty ? 0 : PREVIEW_RETAINED_SPAN_SEC,
+      depth_hours: depth,
+      capture_filenames: capture,
+      filenames: retain,
+      retained_filenames: retain,
+      min_percent: minPct, max_percent: maxPct,
+      min_percent_per_day: minPct, max_percent_per_day: maxPct,
+      depth_days: depth / 24,
+      min_per_day_bytes: Math.round(minPerDay),
+      max_per_day_bytes: Math.round(maxPerDay),
+      min_cap_bytes: Math.round(minPerDay * depth / 24),
+      max_cap_bytes: Math.round(maxCap),
+      pool_total_bytes: PREVIEW_POOL_TOTAL,
+      pool_free_bytes: PREVIEW_POOL_FREE,
+      pressure_percent: pressurePct,
+      reserve_bytes: Math.round(
+        PREVIEW_POOL_TOTAL * pressurePct / 100),
+      pressure: false, paused: false,
+      buffered_bytes: empty ? 0 : 184320,
+      buffered_records: empty ? 0 : 42,
+      dropped_records: 0, dropped_bytes: 0,
+      last_flush: new Date(nowMs - 7000).toISOString(),
+      last_sync: new Date(nowMs - 37000).toISOString(),
+      aggregate_attempts: previewAggregateAttempts,
+      estimate: estimate
+    };
+  }
+  function previewDiag(i) {
+    /* Deterministic per-window diagnostics counters for the
+       last-60-minutes sparklines. No Math.random: repeated
+       polls and screenshot runs draw the same graphs. */
+    return {
+      overflows: i % 37 === 18 ? 1 : 0,
+      dropped_pid0: (i * 7) % 5,
+      system_noise: 18 + ((i * 13) % 29),
+      events: {
+        cache: 4200 + ((i * 613) % 2600),
+        disk1: 140 + ((i * 97) % 220),
+        disk2: 180 + ((i * 131) % 340),
+        disk3: 760 + ((i * 211) % 820),
+        disk4: 24 + ((i * 17) % 55),
+        disk5: 52 + ((i * 29) % 96),
+        user: 1500 + ((i * 389) % 1100)
+      },
+      metadata: {
+        create: (i * 3) % 7,
+        delete: (i * 5) % 4,
+        rename: i % 23 === 9 ? 2 : (i % 5 === 0 ? 1 : 0)
+      }
+    };
+  }
+  var PREVIEW_FILES = [
+    ['media', 'media/Movies/Harbor Lights (2024)/harbor-lights.mkv',
+      'disk2', 'SMB 192.0.2.25 (alex)'],
+    ['media', 'media/TV/Example Show/S01E01.mkv',
+      'disk5', 'SMB 192.0.2.25 (alex)'],
+    ['media', 'media/Music/Northern Lights/03_Northern-Lights-Aurora-Records_Stereo-DSD128_2ch128.dsf',
+      'disk3', 'SMB 192.0.2.25 (alex)'],
+    ['media', 'media/Concerts/Harbor City Philharmonic - Winter Lights Concert 1080p.mp4',
+      'disk2', 'SMB 192.0.2.25 (alex)'],
+    ['sync', 'sync/Documents/Quarterly Report.docx',
+      'disk1', 'SMB 192.0.2.25 (alex)'],
+    ['sync', 'sync/Videos/Space Station Tour - Mission Briefing.mp4',
+      'disk1', 'SMB 192.0.2.25 (alex)'],
+    ['sync', 'sync/Photos/2026/IMG_2048.jpg',
+      'disk4', 'SMB 192.0.2.25 (alex)'],
+    ['backups', 'backups/Workstation/workstation-full.vhdx',
+      'cache', 'SMB 192.0.2.25 (alex)'],
+    ['backups', 'backups/laptop/laptop-archive.tar',
+      'disk3', 'rsync'],
+    ['backups', 'backups/photos/photos-2026.zip',
+      'disk5', 'rsync'],
+    ['media', 'media/Movies/The Clockwork Observatory (2025)/The Clockwork Observatory (2025).mkv',
+      'disk3', 'SMB 192.0.2.25 (alex)'],
+    ['sync', 'sync/Projects/field-notes.pdf',
+      'disk4', 'SMB 192.0.2.25 (alex)']
+  ];
+  function previewRetainedRows(table, from, to) {
+    if (previewPurged || previewRetainedPurged) return [];
+    var span = Math.max(60, to - from);
+    var counts = { reads: 73, writes: 49, metadata: 37,
+      processes: 61, smb: 53, overflow: 19, disks: 96 };
+    var count = counts[table] || 0;
+    var disks = ['parity', 'disk1', 'disk2', 'disk3', 'disk4',
+      'disk5', 'cache', 'flash'];
+    var procs = [['smbd', 4242], ['rsync', 5177],
+      ['shfs', 3910], ['mover', 6120]];
+    var rows = [];
+    for (var i = 0; i < count; i++) {
+      var t = Math.floor(from + span * (i + 0.5) / count);
+      var iso = new Date(t * 1000).toISOString();
+      var f = PREVIEW_FILES[(i * 5 + (table === 'writes' ? 7 : 0)) %
+        PREVIEW_FILES.length];
+      var row = { time: iso, record_time: iso, time_unix: t,
+        window_sec: 2, aggregate: false };
+      if (table === 'reads' || table === 'writes') {
+        row.rel = f[1]; row.share = f[0]; row.disks = [f[2]];
+        row.sources = [f[3]]; row.dir = false;
+        row.reads = table === 'reads' ? 24 + ((i * 37) % 420) : 0;
+        row.writes = table === 'writes' ? 18 + ((i * 29) % 360) : 0;
+        row.last_seen = iso;
+      } else if (table === 'metadata') {
+        var types = ['rename', 'create', 'delete'];
+        row.type = types[i % 3]; row.disk = f[2];
+        row.source = f[3]; row.pid = 4242; row.count = 1;
+        row.event_time = iso;
+        if (row.type === 'rename') {
+          row.old = f[1].replace(/(\.[^.]+)$/, '.partial$1');
+          row.new = f[1];
+        } else {
+          row.path = f[1];
+        }
+      } else if (table === 'processes') {
+        var p = procs[i % procs.length];
+        row.comm = p[0]; row.pid = p[1];
+        row.read_mbs = +(((i * 17) % 900) / 10).toFixed(1);
+        row.write_mbs = +(((i * 23) % 760) / 10).toFixed(1);
+        row.block_read_mbs = +(((i * 7) % 90) / 10).toFixed(1);
+        row.block_write_mbs = +(((i * 11) % 70) / 10).toFixed(1);
+      } else if (table === 'smb') {
+        row.share = f[0]; row.rel = f[1];
+        row.client = '192.0.2.25'; row.user = 'alex';
+        row.pid = 4242;
+        row.access = i % 3 === 0 ? 'RW' : 'R';
+        row.deleted = false;
+      } else if (table === 'overflow') {
+        row.disk = f[2]; row.process = 'smbd'; row.pid = 4242;
+        row.dir = f[1].slice(0, f[1].lastIndexOf('/'));
+        row.reads = (i * 13) % 80; row.writes = (i * 7) % 50;
+        row.opens = (i * 3) % 20;
+        row.events = row.reads + row.writes + row.opens;
+        row.distinct_refused = 2 + (i % 9);
+      } else if (table === 'disks') {
+        var d = disks[i % disks.length];
+        var wave = Math.abs(Math.sin(i / 5 + disks.indexOf(d)));
+        row.device = d;
+        row.read_mbs = +(wave * (d === 'cache' ? 180 : 95))
+          .toFixed(2);
+        row.write_mbs = +(((i * 19) % 70) *
+          (d === 'parity' || d === 'cache' ? 1.6 : 0.7)).toFixed(2);
+        row.read_iops = Math.round(row.read_mbs * 7.5);
+        row.write_iops = Math.round(row.write_mbs * 5.2);
+        row.util_pct = Math.min(96,
+          Math.round(4 + wave * 62 + (i % 11)));
+      }
+      rows.push(row);
+    }
+    if (previewAggregated ||
+        previewCfg.capture_filenames === 'no' ||
+        previewCfg.retained_filenames === 'no') {
+      rows.forEach(function (r) {
+        if (table === 'processes' || table === 'disks') return;
+        r.aggregate = true;
+        if ('rel' in r) r.rel = '[REDACTED]';
+        if ('old' in r) r.old = '[REDACTED]';
+        if ('new' in r) r.new = '[REDACTED]';
+        if ('path' in r) r.path = '[REDACTED]';
+        if (table === 'overflow') r.dir = '[REDACTED]';
+        if (table === 'reads' || table === 'writes') {
+          r.files = 1 + (r.time_unix % 5);
+          r.events = r.reads + r.writes;
+          r.direction = table === 'reads' ? 'read' : 'write';
+        }
+        if (table === 'smb') r.count = 1 + (r.time_unix % 4);
+      });
+    }
+    return rows;
+  }
+  function previewDiskFilter(params) {
+    var names = [];
+    ['disks', 'disk'].forEach(function (k) {
+      (params.get(k) || '').split(',').forEach(function (n) {
+        n = n.trim();
+        if (n && names.indexOf(n) < 0) names.push(n);
+      });
+    });
+    return names;
+  }
+  function previewRowDisks(row) {
+    if (Array.isArray(row.disks)) return row.disks;
+    if (row.disk) return [row.disk];
+    if (row.device) return [row.device];
+    return [];
+  }
+  function previewScanned(from, to) {
+    var span = Math.max(0, to - from);
+    return {
+      records: Math.round(Math.min(span, PREVIEW_RETAINED_SPAN_SEC) / 2),
+      bytes: Math.round(PREVIEW_RETAINED_BYTES *
+        Math.min(1, span / PREVIEW_RETAINED_SPAN_SEC))
+    };
+  }
+  function previewRetainedQuery(params) {
+    var table = params.get('table') || 'reads';
+    var now = Math.floor(Date.now() / 1000);
+    var from = parseInt(params.get('from'), 10) || (now - 86400);
+    var to = parseInt(params.get('to'), 10) || now;
+    var limit = Math.max(1,
+      Math.min(50000, parseInt(params.get('limit'), 10) || 25));
+    var diskNames = previewDiskFilter(params);
+    var q = (params.get('q') || '').toLowerCase();
+    var rows = previewRetainedRows(table, from, to).filter(
+      function (row) {
+        if (diskNames.length && !previewRowDisks(row).some(
+            function (d) { return diskNames.indexOf(d) >= 0; })) {
+          return false;
+        }
+        return !q ||
+          JSON.stringify(row).toLowerCase().indexOf(q) >= 0;
+      });
+    var scanned = previewScanned(from, to);
+    var base = { ok: true, table: table, limit: limit,
+      from: from, to: to,
+      disk: diskNames.length === 1 ? diskNames[0] : '',
+      disks: diskNames.length ? diskNames : null,
+      q: params.get('q') || '',
+      scanned_records: scanned.records,
+      scanned_bytes: scanned.bytes,
+      truncated_scan: false, malformed_records: 0,
+      retained: previewRetainedStats(Date.now()) };
+    if (params.has('page') || params.has('sort') ||
+        params.has('count')) {
+      var sort = params.get('sort') || 'time';
+      var dir = params.get('dir') === 'desc' ? -1 : 1;
+      rows = rows.slice().sort(function (a, b) {
+        var av = a[sort], bv = b[sort];
+        if (Array.isArray(av)) av = av.join(', ');
+        if (Array.isArray(bv)) bv = bv.join(', ');
+        if (av == null && bv == null) return a.time_unix - b.time_unix;
+        if (av == null) return 1;
+        if (bv == null) return -1;
+        var cmp = (typeof av === 'number' && typeof bv === 'number')
+          ? av - bv
+          : String(av).localeCompare(String(bv), undefined,
+              { numeric: true, sensitivity: 'base' });
+        return cmp ? cmp * dir : a.time_unix - b.time_unix;
+      });
+      var page = Math.max(1, parseInt(params.get('page'), 10) || 1);
+      base.page = page;
+      base.total_rows = rows.length;
+      base.total_pages = Math.max(1, Math.ceil(rows.length / limit));
+      base.sort = sort;
+      base.dir = dir > 0 ? 'asc' : 'desc';
+      base.complete = true;
+      base.sort_truncated = false;
+      base.rows = rows.slice((page - 1) * limit, page * limit);
+      base.next_cursor = null;
+      return previewJson(base);
+    }
+    var cursor = params.get('cursor') || '';
+    var offset = cursor.indexOf('preview:') === 0
+      ? Math.max(0, parseInt(cursor.slice(8), 10) || 0) : 0;
+    base.rows = rows.slice(offset, offset + limit);
+    base.next_cursor = offset + limit < rows.length
+      ? 'preview:' + (offset + limit) : null;
+    return previewJson(base);
+  }
+  function previewDiskSeries(params) {
+    var now = Math.floor(Date.now() / 1000);
+    var from = parseInt(params.get('from'), 10) || (now - 86400);
+    var to = parseInt(params.get('to'), 10) || now;
+    var wantBuckets = parseInt(params.get('buckets'), 10) || 240;
+    var bucketSec = Math.max(1,
+      Math.ceil(Math.max(1, to - from) / wantBuckets));
+    var bucketCount = Math.floor((to - from) / bucketSec) + 1;
+    var diskNames = previewDiskFilter(params);
+    var all = [
+      ['parity', 2, 58], ['disk1', 34, 4], ['disk2', 92, 6],
+      ['disk3', 64, 28], ['disk4', 12, 9], ['disk5', 48, 14],
+      ['cache', 120, 145]
+    ];
+    var empty = previewPurged || previewRetainedPurged;
+    var series = empty ? [] : all.filter(function (spec) {
+      return !diskNames.length || diskNames.indexOf(spec[0]) >= 0;
+    }).map(function (spec, di) {
+      var points = [], readTotal = 0, writeTotal = 0, samples = 0;
+      for (var b = 0; b < bucketCount; b++) {
+        var wave = 0.35 + 0.65 * Math.abs(
+          Math.sin(b / 17 + di * 1.37));
+        var spike = (b + di * 29) % 83 < 4 ? 1.9 : 1;
+        var read = +(spec[1] * wave * spike).toFixed(4);
+        var write = +(spec[2] * (1.15 - wave * 0.55) *
+          ((b + di * 11) % 67 < 3 ? 1.7 : 1)).toFixed(4);
+        var n = Math.max(1, Math.round(bucketSec / 2));
+        points.push([from + b * bucketSec, read, write,
+          +(read * 1.35).toFixed(4), +(write * 1.3).toFixed(4), n]);
+        readTotal += read * bucketSec;
+        writeTotal += write * bucketSec;
+        samples += n;
+      }
+      return { disk: spec[0], points: points,
+        read_total_mb: +readTotal.toFixed(3),
+        write_total_mb: +writeTotal.toFixed(3),
+        samples: samples };
+    });
+    var scanned = previewScanned(from, to);
+    return previewJson({ ok: true, from: from, to: to,
+      disk: diskNames.length === 1 ? diskNames[0] : '',
+      disks: diskNames.length ? diskNames : null,
+      bucket_sec: bucketSec, buckets: bucketCount,
+      complete: true, truncated_scan: false,
+      disks_truncated: false,
+      scanned_records: scanned.records,
+      scanned_bytes: scanned.bytes,
+      records_in_range: scanned.records,
+      malformed_records: 0, scanned_through: to,
+      series: series,
+      retained: previewRetainedStats(Date.now()) });
+  }
   window.fetch = function (url, opts) {
     if (String(url).indexOf('state') !== -1) {
       if (previewStopped) {
@@ -264,11 +649,20 @@ document.getElementById('preview-fold').addEventListener('click', function () {
               span * i / (copy.history.length - 1)).toISOString();
           });
         }
+        copy.capture_filenames =
+          previewCfg.capture_filenames !== 'no';
+        copy.retained_filenames = copy.capture_filenames &&
+          !previewAggregated &&
+          previewCfg.retained_filenames !== 'no';
         if (actionShots) {
           ['reads', 'writes'].forEach(function (k) {
             (copy[k] || []).forEach(function (r) {
               r.last_seen = copy.time;
             });
+          });
+          copy.retained = previewRetainedStats(Date.now());
+          (copy.history || []).forEach(function (h, i) {
+            h.diag = previewDiag(i);
           });
         }
         if (appendHook && copy.history && copy.history.length) {
@@ -368,12 +762,79 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       if (opts && opts.method === 'POST') {
         var params = new URLSearchParams(opts.body);
         window.__previewPosts.push(Object.fromEntries(params));
-        if (previewCfg.update_in_progress && params.get('action')) {
+        var previewAction = params.get('action');
+        var readOnlyAction = ['get_file', 'retained_query',
+          'retained_disk_series', 'retained_download']
+          .indexOf(previewAction) >= 0;
+        if (previewCfg.update_in_progress && previewAction &&
+            !readOnlyAction) {
+          return previewJson({ ok: false,
+            error: 'update_in_progress' }, 409);
+        }
+        if (previewAction === 'retained_query') {
+          return previewRetainedQuery(params);
+        }
+        if (previewAction === 'retained_disk_series') {
+          return previewDiskSeries(params);
+        }
+        if (previewAction === 'retained_download') {
+          /* Minimal ustar stream: manifest + one synthetic
+             segment, so the download-offer export dialog works
+             in preview without any real history. */
+          var segRows = previewRetainedRows('reads',
+            Math.floor(Date.now() / 1000) - 3600,
+            Math.floor(Date.now() / 1000));
+          var segText = segRows.map(function (r) {
+            return JSON.stringify(r);
+          }).join('\n') + '\n';
+          var manifestText = JSON.stringify({
+            synthetic: true, segments: 1,
+            pool: 'cache', depth_hours: 168
+          }, null, 2) + '\n';
+          var tarParts = [];
+          [['manifest.json', manifestText],
+           ['history/segment-20261223T084605.000.jsonl', segText]]
+            .forEach(function (entry) {
+              var data = new TextEncoder().encode(entry[1]);
+              var head = new Uint8Array(512);
+              var put = function (off, text) {
+                head.set(new TextEncoder().encode(text), off);
+              };
+              put(0, entry[0]);
+              put(100, '0000644\0');
+              put(108, '0000000\0');
+              put(116, '0000000\0');
+              put(124, data.length.toString(8)
+                .padStart(11, '0') + '\0');
+              put(136, Math.floor(Date.now() / 1000)
+                .toString(8).padStart(11, '0') + '\0');
+              put(156, '0');
+              put(257, 'ustar\0');
+              put(263, '00');
+              for (var ci = 148; ci < 156; ci++) head[ci] = 32;
+              var sum = 0;
+              head.forEach(function (b) { sum += b; });
+              put(148, sum.toString(8).padStart(6, '0') + '\0 ');
+              tarParts.push(head, data);
+              var pad = (512 - (data.length % 512)) % 512;
+              if (pad) tarParts.push(new Uint8Array(pad));
+            });
+          tarParts.push(new Uint8Array(1024));
           return Promise.resolve(new Response(
-            JSON.stringify({ ok: false,
-              error: 'update_in_progress' }),
-            { status: 409,
-              headers: { 'Content-Type': 'application/json' } }));
+            new Blob(tarParts, { type: 'application/x-tar' }),
+            { status: 200,
+              headers: { 'Content-Type': 'application/x-tar' } }));
+        }
+        if (previewAction === 'purge_extended_history') {
+          previewRetainedPurged = true;
+          return previewJson({ ok: true,
+            detail: 'extended history purge signalled' });
+        }
+        if (previewAction === 'aggregate_extended_history') {
+          previewAggregated = true;
+          previewAggregateAttempts++;
+          return previewJson({ ok: true,
+            detail: 'extended history aggregate signalled' });
         }
         if (params.get('action') === 'get_file') {
           var files = {
@@ -384,9 +845,59 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                           source: 'SMB 192.0.2.10 (synthetic)' }],
                 history: [{ time: new Date().toISOString() }] }) },
             config: { path: '/boot/config/plugins/io.lens/io.lens.cfg',
-              size: 187, truncated: false, offset: 0,
-              content: '# I/O Lens configuration.\nenabled="yes"\n' +
-                'interval="2"\nmain_links="yes"\n' },
+              size: 512, truncated: false, offset: 0,
+              content: '# I/O Lens configuration (synthetic).\n' +
+                'enabled="yes"\ninterval="2"\n' +
+                'capture_filenames="' +
+                previewCfg.capture_filenames + '"\n' +
+                'retained_enabled="' +
+                previewCfg.retained_enabled + '"\n' +
+                'retained_pool="' + previewCfg.retained_pool +
+                '"\nretained_depth_hours="' +
+                previewCfg.retained_depth_hours + '"\n' +
+                'retained_min_pct="' +
+                previewCfg.retained_min_pct + '"\n' +
+                'retained_max_pct="' +
+                previewCfg.retained_max_pct + '"\n' +
+                'retained_pressure_pct="' +
+                previewCfg.retained_pressure_pct + '"\n' +
+                'retained_filenames="' +
+                previewCfg.retained_filenames + '"\n' +
+                'page_sizes="' + previewCfg.page_sizes + '"\n' },
+            estimate: {
+              path: '/boot/config/plugins/io.lens/estimate.json',
+              size: previewPurged ? 0 : 18944,
+              truncated: false, offset: 0,
+              content: JSON.stringify(previewPurged
+                ? { buckets: {}, observed_sec: 0 }
+                : { buckets: { synthetic: 75497472 },
+                    observed_sec: 587520,
+                    observed_days: 6.8,
+                    avg_bytes_per_day: 75497472,
+                    note: 'Synthetic aggregate estimate; ' +
+                      'no filenames.' }, null, 2) + '\n' },
+            retained: (function () {
+              var stats = previewRetainedStats(Date.now());
+              var lines = ['Extended history manifest',
+                'Path: ' + stats.path, ''];
+              var total = 0;
+              for (var si = 0; si < stats.segments; si++) {
+                var segTime = new Date(Date.now() -
+                  (stats.segments - si) * 3600000);
+                var stamp = segTime.toISOString()
+                  .replace(/[-:]/g, '').replace(/\.\d{3}Z$/, '.000');
+                var segSize = Math.round(
+                  stats.bytes / stats.segments);
+                total += segSize;
+                lines.push('segment-' + stamp + '.jsonl\t' +
+                  segSize + ' bytes\t' + segTime.toISOString());
+              }
+              lines.push('', stats.segments + ' segments, ' +
+                total + ' bytes total');
+              return { path: stats.path, size: total,
+                truncated: false, offset: 0,
+                content: lines.join('\n') + '\n' };
+            })(),
             log: { path: '/var/log/io-lensd.log', size: 3145728,
               truncated: true, offset: 1048576,
               content: 'io-lensd: synthetic log tail\n' +
@@ -485,7 +996,9 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     return realFetch(url, opts);
   };
 })();
-window.IOLENS_CONFIG = { version: '2026.12.23s', stateUrl: 'state.php', configUrl: 'config.php',
+/* Deliberately not a release number: screenshots must not
+   claim a stale (or unreleased) plugin version. */
+window.IOLENS_CONFIG = { version: 'preview', stateUrl: 'state.php', configUrl: 'config.php',
                          fullPageUrl: '#full-page' };
 </script>
 <script src="../source/usr/local/emhttp/plugins/io.lens/io-lens.js"></script>

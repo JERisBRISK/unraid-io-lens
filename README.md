@@ -11,10 +11,16 @@ or Mover).
 TEST-NET client address, and media/sync/backups shares — not a real
 server.*
 
-> Status: public releases are published on GitHub and the
+> Status: public releases are published on GitHub (latest public
+> release on `main`: 2026.12.24e) and the
 > [Unraid forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/)
-> is live; not yet listed in Community Applications. Manual install
-> below works today.
+> is live. Community Applications submission was submitted on
+> 2026-12-23 and is awaiting manual review; I/O Lens is not yet
+> listed in Community Applications, so manual install below is the
+> install route today. This README is on the unreleased
+> `feature/extended-history` branch: extended history, filename-detail
+> policy, section pop-outs, and diagnostics graphs described below
+> are not in the public 2026.12.24e release yet.
 
 ## Action shots
 
@@ -31,6 +37,27 @@ SMB open files from `smbstatus`, the reliable client attribution when
 async writes produce no accessor event:
 
 ![I/O Lens SMB open files with synthetic data](docs/screenshots/smb-open-files.png)
+
+Diagnostics, with last-60-minutes sparklines for fanotify counters,
+events by mount, and metadata counts by type:
+
+![I/O Lens diagnostics with synthetic data](docs/screenshots/diagnostics.png)
+
+Extended history explorer (opt-in, off by default) — query a time
+range across reads, writes, metadata, processes, SMB, overflow, and
+disks, with per-disk activity graphed for the selected range:
+
+![I/O Lens extended history explorer with synthetic data](docs/screenshots/extended-history.png)
+
+Extended history settings — pool, depth, filename-detail choice,
+per-day size caps, and Pressure Point:
+
+![I/O Lens extended history settings with synthetic data](docs/screenshots/extended-history-settings.png)
+
+The guided extended-history setup wizard, including the
+filename-detail choice:
+
+![I/O Lens extended history setup wizard with synthetic data](docs/screenshots/extended-history-wizard.png)
 
 *All screenshots use synthetic sample data, not a real server.*
 
@@ -71,7 +98,20 @@ async writes produce no accessor event:
     copy cannot be named, the UI says so instead of guessing.
   - A **Diagnostics** section: fanotify counters, events by mount,
     metadata counts, non-array device rates, and the attribution notes
-    behind the numbers above.
+    behind the numbers above. The fanotify, events-by-mount, and
+    metadata boxes carry last-60-minutes sparklines (fanotify
+    overflows/dropped/system noise, events per mount, metadata counts
+    by type) that respect the shared graph type, with peak legends
+    and hover inspection; a graph with nothing to draw yet hides
+    instead of reserving blank space.
+  - **Section pop-outs**: an external-link button at the right of
+    every section title except Support opens that section alone in a
+    new minimal-chrome window (`?popout=<section>`, e.g.
+    `?popout=history` for extended history) for passive monitoring on
+    a second monitor or in tiled windows. The pop-out keeps live
+    polling and the shared Pause state, stays expanded, drops the
+    Unraid banner/nav/footer, and carries an OPEN FULL PAGE link back;
+    sections inside a pop-out have no pop-out buttons of their own.
   - **Extended history explorer** (below Diagnostics, above
     Support) for opt-in extended history (below):
     time presets or a custom range, a checkbox disk filter
@@ -80,7 +120,17 @@ async writes produce no accessor event:
     with sortable columns (sorted across the full matching range,
     remembered per table), Page X / Y with type-to-jump, a footer
     Rows-per-page control like every other table, copy view, and
-    bounded export-by-range in the current sort order. It auto-queries the
+    bounded export-by-range in the current sort order. Timestamps
+    are Time (Local) and Time (UTC) only (compact zone
+    abbreviation, e.g. `2026-12-24 02:14:07 PST`), Disk and
+    Sources are single unified columns, and there is no
+    Aggregate column: an all-aggregate result carries an
+    "Aggregate rows · filenames redacted" badge, a mixed
+    aggregate/full result gets one compact Detail column, and
+    all-empty or duplicate columns (unknown Share/Sources,
+    zero other-direction counts, Events duplicating Reads)
+    hide instead of taking width. Copy view and CSV export use
+    exactly the displayed columns. It auto-queries the
     default 24H range when first visible, and Disk activity in range
     graphs per-disk read/write averages for the selected range
     regardless of the table below. A multi-day audit is
@@ -177,8 +227,9 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   Pause detail. Failure leaves originals unchanged and blocks the
   switch. Switching back cannot recover filenames from existing
   aggregates; only new records carry full detail, and mixed
-  aggregate/full rows are labelled in the explorer, search, sort,
-  and export.
+  aggregate/full rows are labelled by the explorer's Detail
+  column (all-aggregate results carry a badge instead) in
+  search, sort, copy, and export.
 - **Settings data readout and file viewer**: exact paths and sizes for
   the plugin's own files (RAM state/log/pidfile, flash config and
   aggregate estimate, and retained-history segments when enabled), a
@@ -240,15 +291,19 @@ Privacy and safety properties, by design:
   aggregate size-estimate file beside them (hourly would-be retained
   bytes, no filenames, written at most hourly and on clean stop so
   size estimates work before you opt in), and any retained segments
-  you enabled. With Capture filenames off, the daemon scrubs paths
-  at its aggregation boundary: a path is handled only transiently
-  while an event is classified, and filename, directory, share,
-  username, client-IP, and pid detail never enters RAM history,
-  live metadata, SMB/process views, Mover naming, overflow groups,
-  retained records, or exports made from them; disk/process/source
-  aggregates and metadata/SMB counts remain. With capture on but
-  Retain filenames off, live views keep full detail and only the
-  retained records are aggregated that way. One browser exception:
+  you enabled. With Capture filenames off, the daemon redacts file
+  paths, filenames, and directories only, at its aggregation
+  boundary: a path is handled only transiently while an event is
+  classified, and no file path/name/directory detail enters RAM
+  history, live metadata, SMB/process views, Mover naming, overflow
+  groups, retained records, or exports made from them — file fields
+  show `[REDACTED]`. Share, client, user, source, access, and PID
+  identity deliberately remain in those views, records, and exports,
+  so aggregate mode still answers who/what is active, just not which
+  file; redact that identity yourself before posting copies
+  publicly. With capture on but Retain filenames off, live views
+  keep full detail and only the retained records are aggregated the
+  same way (paths/names/directories removed, identity kept). One browser exception:
   Pause stores the frozen snapshot (which, in a full-detail live
   mode, includes filenames and SMB user/client) in that browser's
   localStorage until you Resume, so every view shows the same
@@ -290,11 +345,13 @@ the host process name. Parity/scrub/metadata activity is rates-only.
 
 ## Installation
 
-### Community Applications (once approved)
+### Community Applications (submitted, awaiting review)
 
-I/O Lens is not yet listed in Community Applications. Once the
-submission is approved, installation will be: **Apps** tab → search
-**I/O Lens** → Install. Until then, use one of the routes below.
+The Community Applications submission was submitted on 2026-12-23
+and is awaiting manual review; I/O Lens is not yet listed there.
+Once it is approved and listed, installation will be: **Apps** tab →
+search **I/O Lens** → Install. Until then, manual install below
+works today and installs the public release from `main`.
 
 ### Manual install from the plugin URL
 

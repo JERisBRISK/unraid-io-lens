@@ -139,6 +139,27 @@
       parts.hour + ':' + parts.minute + ':' + parts.second +
       ' ' + zone;
   }
+  /* Compact date-time for the extended-history explorer
+   * (Jer): "2026-12-24 02:14:07 PST" — zone abbreviation (or
+   * GMT offset where the locale has no abbreviation), never
+   * the full IANA name repeated on every row. The UTC form
+   * ends in UTC. Copy/export use this same text, so a pasted
+   * row still names its zone unambiguously. */
+  function fmtDateTimeCompact(d, utc) {
+    if (!d || isNaN(d.getTime())) return '—';
+    var opts = { year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hourCycle: 'h23' };
+    if (utc) opts.timeZone = 'UTC';
+    else opts.timeZoneName = 'short';
+    var parts = {};
+    new Intl.DateTimeFormat('en-US', opts).formatToParts(d)
+      .forEach(function (part) { parts[part.type] = part.value; });
+    var zone = utc ? 'UTC' : (parts.timeZoneName || 'local');
+    return parts.year + '-' + parts.month + '-' + parts.day + ' ' +
+      parts.hour + ':' + parts.minute + ':' + parts.second +
+      ' ' + zone;
+  }
   function arr(v) { return Array.isArray(v) ? v : []; }
   var REDACTED = '[REDACTED]';
   var CAPTURE_REDACTED_TITLE =
@@ -3244,7 +3265,8 @@
       scannedRecords: 0, scannedBytes: 0, truncated: false,
       preset: '24h', presetSeconds: 86400, autoQueried: false,
       page: 1, totalRows: 0, totalPages: 1,
-      sort: { col: 'time', dir: 1 }, complete: true,
+      sort: { col: 'time_local', dir: 1 }, complete: true,
+      columnsTable: null, columnsKey: '', detailCounts: null,
       sortTruncated: false,
       hasData: false, graphSeries: [], graphMeta: null,
       graphLoading: false, graphError: '', graphSeq: 0,
@@ -3671,6 +3693,12 @@
     retainedNextBtn.type = 'button';
     retainedNextBtn.setAttribute('aria-label',
       'Next page of Extended history');
+    /* Detail badge: replaces a per-row Aggregate column when
+       every matching row is an aggregate (or flags a mixed
+       dataset, which also gets a compact Detail column). */
+    var retainedDetailBadge = el('span',
+      'iol-retained-detail-badge');
+    retainedDetailBadge.style.display = 'none';
     var retainedStatus = el('span', 'iol-retained-status',
       'Extended history queries automatically when visible.');
     retainedStatus.setAttribute('aria-live', 'polite');
@@ -3681,7 +3709,8 @@
     [retainedCopyBtn, retainedExportBtn, retainedCancelBtn,
      retainedSizeLabel, retainedRangeEl, retainedPrevBtn,
      retainedPageEl, retainedNextBtn,
-     retainedProgress, retainedStatus].forEach(function (n) {
+     retainedProgress, retainedDetailBadge,
+     retainedStatus].forEach(function (n) {
       retainedPager.appendChild(n);
     });
     retainedHolder.appendChild(retainedPager);
@@ -3794,42 +3823,284 @@
     function retainedSortId() {
       return 'retained-' + retainedTableSel.value;
     }
+    /* Saved sorts from before the schema normalization name
+     * columns that no longer exist (Time/Record Time/Time
+     * Unix, Disk, Source, Aggregate); map them onto the
+     * displayed column instead of losing the preference.
+     * config.php migrates the persisted form the same way. */
+    var RETAINED_SORT_ALIASES = {
+      time: 'time_local', record_time: 'time_local',
+      time_unix: 'time_local', timestamp: 'time_local',
+      ts: 'time_local', event_time: 'event_time_local',
+      disk: 'disks', device: 'disks', logical: 'disks',
+      pool: 'disks', source: 'sources', aggregate: 'detail'
+    };
+    function retainedSortColumn(col) {
+      return RETAINED_SORT_ALIASES[col] || col || 'time_local';
+    }
     function syncRetainedSort() {
       var saved = tableSortState[retainedSortId()];
       retainedExplorer.sort = saved
-        ? { col: saved.col, dir: saved.dir }
-        : { col: 'time', dir: 1 };
+        ? { col: retainedSortColumn(saved.col), dir: saved.dir }
+        : { col: 'time_local', dir: 1 };
     }
+    /* Explorer column schema (Jer): one normalized set per
+     * table, derived from the rows actually present.
+     *  - Timestamps are Time (Local) + Time (UTC) only; the
+     *    record instant arrives once as row.time and the old
+     *    Record Time / Time Unix duplicates never render.
+     *    Metadata event times get their own Local/UTC pair
+     *    only when an event time actually differs.
+     *  - No Aggregate column: all-aggregate datasets carry a
+     *    status badge instead, mixed datasets get one compact
+     *    Detail column, all-full datasets get neither.
+     *  - Disk/Disks and Source/Sources are single unified
+     *    columns (config.php normalizes the row schema; the
+     *    merges here also cover legacy-shaped rows).
+     *  - All-empty columns hide (unknown Share/Sources on
+     *    legacy aggregates, zero other-direction counts,
+     *    all-false flags, count/files stuck at 1), as do
+     *    duplicates (Events == Reads, Direction implied by
+     *    the Reads/Writes table, all-[REDACTED] file columns)
+     *    and internal keys (members, pids, truncation counts).
+     * Copy view and CSV export use this same column set, so
+     * what is copied is what is shown. */
+    var RETAINED_INTERNAL_KEYS = {
+      time: 1, record_time: 1, time_unix: 1, timestamp: 1,
+      ts: 1, event_time: 1, aggregate: 1, detail: 1,
+      disk: 1, device: 1,
+      logical: 1, pool: 1, source: 1, members: 1, pids: 1,
+      aggregate_only: 1, v: 1, system_noise: 1, overflows: 1,
+      sampled_dropped: 1
+    };
+    var RETAINED_TABLE_ORDER = {
+      reads: ['time_local', 'time_utc', 'window_sec', 'detail',
+        'disks', 'share', 'sources', 'rel', 'dir', 'files',
+        'reads', 'writes', 'events', 'last_seen'],
+      writes: ['time_local', 'time_utc', 'window_sec', 'detail',
+        'disks', 'share', 'sources', 'rel', 'dir', 'files',
+        'writes', 'reads', 'events', 'last_seen'],
+      metadata: ['time_local', 'time_utc', 'event_time_local',
+        'event_time_utc', 'window_sec', 'detail', 'type',
+        'old', 'new', 'path', 'disks', 'share', 'sources',
+        'pid', 'dir', 'count'],
+      processes: ['time_local', 'time_utc', 'window_sec',
+        'detail', 'comm', 'pid', 'read_mbs', 'write_mbs',
+        'block_read_mbs', 'block_write_mbs', 'count'],
+      smb: ['time_local', 'time_utc', 'window_sec', 'detail',
+        'client', 'user', 'share', 'rel', 'access', 'count',
+        'pid', 'deleted'],
+      overflow: ['time_local', 'time_utc', 'window_sec',
+        'detail', 'disks', 'process', 'pid', 'dir', 'reads',
+        'writes', 'opens', 'events', 'distinct_refused',
+        'distinct_lower_bound'],
+      disks: ['time_local', 'time_utc', 'window_sec', 'detail',
+        'disks', 'read_mbs', 'write_mbs', 'read_iops',
+        'write_iops', 'util_pct']
+    };
     var RETAINED_KEY_PRIORITY = [
-      'time', 'timestamp', 'ts', 'record_time', 'window_sec',
-      'aggregate', 'disk', 'disks', 'device', 'logical', 'pool',
-      'files', 'events', 'count',
-      'file', 'rel', 'path', 'old', 'new', 'dir', 'directory',
-      'type', 'process', 'comm', 'pid', 'source', 'sources',
-      'client', 'user', 'share', 'access',
+      'time_local', 'time_utc', 'event_time_local',
+      'event_time_utc', 'window_sec', 'detail', 'disks',
+      'client', 'user', 'share', 'sources', 'process', 'comm',
+      'type', 'access', 'pid', 'old', 'new', 'path', 'rel',
+      'file', 'dir', 'directory', 'direction', 'files',
       'reads', 'writes', 'opens', 'events', 'count',
-      'distinct_refused', 'read_mbs', 'write_mbs',
-      'block_read_mbs', 'block_write_mbs', 'read_iops',
-      'write_iops', 'iops', 'util', 'rate_mbs'
+      'distinct_refused', 'distinct_lower_bound', 'read_mbs',
+      'write_mbs', 'block_read_mbs', 'block_write_mbs',
+      'read_iops', 'write_iops', 'iops', 'util_pct', 'util',
+      'rate_mbs', 'last_seen', 'deleted'
     ];
-    function retainedColumns(rows) {
-      var seen = {}, keys = [];
+    function retainedRowDisks(row) {
+      var out = [], seen = {};
+      [row && row.disks, row && row.disk, row && row.device,
+       row && row.logical, row && row.pool].forEach(function (v) {
+        arr(Array.isArray(v) ? v : (v ? [v] : []))
+          .forEach(function (name) {
+            if (typeof name === 'string' && name &&
+                name !== REDACTED && !seen[name]) {
+              seen[name] = true; out.push(name);
+            }
+          });
+      });
+      return out;
+    }
+    function retainedRowSources(row) {
+      var out = [], seen = {};
+      [row && row.sources, row && row.source].forEach(function (v) {
+        arr(Array.isArray(v) ? v : (v ? [v] : []))
+          .forEach(function (name) {
+            if (typeof name === 'string' && name &&
+                name !== REDACTED && !seen[name]) {
+              seen[name] = true; out.push(name);
+            }
+          });
+      });
+      return out;
+    }
+    function retainedValuePresent(row, key) {
+      if (!row || typeof row !== 'object') return false;
+      if (key === 'disks') return retainedRowDisks(row).length > 0;
+      if (key === 'sources')
+        return retainedRowSources(row).length > 0;
+      var v = row[key];
+      if (v === null || v === undefined || v === '' ||
+          v === false || v === REDACTED) return false;
+      if (Array.isArray(v)) return v.length > 0;
+      return true;
+    }
+    /* Detail mix: server counts across the full matching
+     * range when available (paged query), else the rows at
+     * hand (export walk). */
+    function retainedDetailState(rows, detailCounts) {
+      var agg = 0, full = 0;
+      if (detailCounts &&
+          (detailCounts.aggregate || detailCounts.full)) {
+        agg = +detailCounts.aggregate || 0;
+        full = +detailCounts.full || 0;
+      } else {
+        (rows || []).forEach(function (row) {
+          if (row && row.aggregate === true) agg++;
+          else if (row) full++;
+        });
+      }
+      if (agg && full) return 'mixed';
+      if (agg) return 'aggregate';
+      if (full) return 'full';
+      return 'none';
+    }
+    function retainedColumns(rows, table, detailCounts) {
+      rows = (rows || []).filter(function (row) {
+        return row && typeof row === 'object';
+      });
+      if (!rows.length) return [];
+      var candidates = {};
       rows.forEach(function (row) {
-        if (!row || typeof row !== 'object') return;
         Object.keys(row).forEach(function (k) {
-          if (!seen[k]) { seen[k] = true; keys.push(k); }
+          if (RETAINED_INTERNAL_KEYS[k] || k.charAt(0) === '_' ||
+              /_truncated$/.test(k)) return;
+          candidates[k] = true;
         });
       });
-      keys.sort(function (a, b) {
-        var ai = RETAINED_KEY_PRIORITY.indexOf(a);
-        var bi = RETAINED_KEY_PRIORITY.indexOf(b);
-        if (ai < 0) ai = 999;
-        if (bi < 0) bi = 999;
+      if (rows.some(function (row) { return row.time; })) {
+        candidates.time_local = true;
+        candidates.time_utc = true;
+      }
+      /* Event-time pair only when it says something the
+       * record time does not. */
+      var eventDiffers = rows.some(function (row) {
+        if (!row.event_time) return false;
+        var eventMs = Date.parse(row.event_time);
+        var recordMs = Date.parse(row.time || '');
+        return isFinite(eventMs) &&
+          (!isFinite(recordMs) || eventMs !== recordMs);
+      });
+      if (eventDiffers) {
+        candidates.event_time_local = true;
+        candidates.event_time_utc = true;
+      }
+      if (rows.some(function (row) {
+        return retainedRowDisks(row).length;
+      })) candidates.disks = true;
+      if (rows.some(function (row) {
+        return retainedRowSources(row).length;
+      })) candidates.sources = true;
+      if (retainedDetailState(rows, detailCounts) === 'mixed') {
+        candidates.detail = true;
+      }
+      var keys = Object.keys(candidates).filter(function (key) {
+        if (key === 'time_local' || key === 'time_utc' ||
+            key === 'event_time_local' ||
+            key === 'event_time_utc' || key === 'detail') {
+          return true;
+        }
+        /* Direction is implied by the Reads/Writes table
+         * itself; a constant column earns no width. It stays
+         * available (compact) for any mixed-direction shape. */
+        if (key === 'direction' &&
+            (table === 'reads' || table === 'writes')) {
+          return false;
+        }
+        /* Last Seen duplicates the record instant on retained
+           file rows; Time (Local)/(UTC) already carry it. */
+        if (key === 'last_seen' && rows.every(function (row) {
+              return !row.last_seen || !row.time ||
+                Date.parse(row.last_seen) === Date.parse(row.time);
+            })) {
+          return false;
+        }
+        /* Events duplicates the table-direction count. */
+        if (key === 'events' &&
+            (table === 'reads' || table === 'writes') &&
+            rows.every(function (row) {
+              return (+row.events || 0) === (+row[table] || 0);
+            })) {
+          return false;
+        }
+        /* Count/files stuck at 1 on every row is noise;
+         * grouped counts above 1 are the information. */
+        if ((key === 'count' || key === 'files') &&
+            rows.every(function (row) {
+              return (+row[key] || 0) <= 1;
+            })) {
+          return false;
+        }
+        /* Zero other-direction / opens / refused counts and
+         * zero pids hide; primary rate columns stay even at
+         * zero (idle is the measurement there). */
+        if (/^(reads|writes|opens|distinct_refused|pid)$/
+            .test(key) &&
+            rows.every(function (row) {
+              return !(+row[key] > 0);
+            })) {
+          return false;
+        }
+        /* All-empty / all-redacted / all-false columns hide:
+         * unknown Share/Sources identity, redacted file
+         * columns on aggregate rows, directory/deleted flags
+         * that never fire. The aggregate badge carries the
+         * redaction cue the File column used to repeat. */
+        return rows.some(function (row) {
+          return retainedValuePresent(row, key);
+        });
+      });
+      return retainedOrderColumns(keys, table).slice(0, 18);
+    }
+    function retainedOrderColumns(keys, table) {
+      var order = RETAINED_TABLE_ORDER[table] || [];
+      return keys.slice().sort(function (a, b) {
+        var ai = order.indexOf(a), bi = order.indexOf(b);
+        if (ai < 0) ai = 100 + RETAINED_KEY_PRIORITY.indexOf(a);
+        if (bi < 0) bi = 100 + RETAINED_KEY_PRIORITY.indexOf(b);
+        if (ai < 100 && bi >= 100) return -1;
+        if (bi < 100 && ai >= 100) return 1;
         return ai - bi || naturalCmp(a, b);
       });
-      return keys.slice(0, 18);
+    }
+    function retainedInstant(row, key) {
+      var raw = key.indexOf('event_time') === 0
+        ? (row && (row.event_time || row.time))
+        : (row && row.time);
+      if (!raw) return null;
+      var d = typeof raw === 'number'
+        ? new Date(raw > 100000000000 ? raw : raw * 1000)
+        : new Date(raw);
+      return isNaN(d.getTime()) ? null : d;
     }
     function retainedRawValue(row, key) {
+      if (key === 'time_local' || key === 'event_time_local') {
+        var local = retainedInstant(row, key);
+        return local ? fmtDateTimeCompact(local, false) : '';
+      }
+      if (key === 'time_utc' || key === 'event_time_utc') {
+        var utc = retainedInstant(row, key);
+        return utc ? fmtDateTimeCompact(utc, true) : '';
+      }
+      if (key === 'detail')
+        return row && row.aggregate === true
+          ? 'aggregate' : 'full';
+      if (key === 'disks') return retainedRowDisks(row).join(', ');
+      if (key === 'sources')
+        return retainedRowSources(row).join(', ');
       var v = row ? row[key] : '';
       if (v === null || v === undefined) return '';
       if (Array.isArray(v)) return v.join(', ');
@@ -3837,17 +4108,28 @@
       return String(v);
     }
     function retainedDisplayValue(row, key) {
+      if (key === 'detail')
+        return row && row.aggregate === true
+          ? 'Aggregate' : 'Full';
+      if (key === 'direction') {
+        var dir = retainedRawValue(row, key);
+        return dir
+          ? dir.charAt(0).toUpperCase() + dir.slice(1) : '—';
+      }
+      if (key === 'dir' && typeof (row && row.dir) === 'boolean')
+        return row.dir ? 'Yes' : '—';
+      if ((key === 'deleted' ||
+           key === 'distinct_lower_bound') &&
+          typeof (row && row[key]) === 'boolean')
+        return row[key] ? 'Yes' : '—';
       var v = row ? row[key] : '';
-      if (key === 'aggregate')
-        return v === true ? 'aggregate' : '—';
-      if (/(_unix|_epoch)$/.test(key) && typeof v === 'number')
-        return String(Math.round(v));
-      if (/^(time|timestamp|ts|record_time|first_seen|last_seen)$/
-          .test(key) && v !== '') {
-        var d = typeof v === 'number'
-          ? new Date(v > 100000000000 ? v : v * 1000)
-          : new Date(v);
-        if (!isNaN(d.getTime())) return fmtDateTime(d, false);
+      if (key === 'last_seen' && v) {
+        var seen = new Date(v);
+        if (!isNaN(seen.getTime()) &&
+            seen.getFullYear() > 2000) {
+          return fmtDateTimeCompact(seen, false);
+        }
+        return '—';
       }
       if (typeof v === 'number' && /(_mbs|rate|util)$/.test(key))
         return fmtMBs(v);
@@ -3856,96 +4138,134 @@
       return retainedRawValue(row, key) || '—';
     }
     function retainedLabel(key) {
+      var labels = {
+        time_local: 'Time (Local)', time_utc: 'Time (UTC)',
+        event_time_local: 'Event Time (Local)',
+        event_time_utc: 'Event Time (UTC)',
+        window_sec: 'Window (s)', detail: 'Detail',
+        disks: 'Disk', sources: 'Sources', share: 'Share',
+        rel: 'File', comm: 'Process', pid: 'PID',
+        dir: 'Directory',
+        direction: 'Direction', util_pct: 'Util %',
+        distinct_refused: 'Distinct Refused',
+        distinct_lower_bound: 'Distinct Is Lower Bound'
+      };
+      if (labels[key]) return labels[key];
       return key.replace(/_/g, ' ').replace(/\b\w/g, function (c) {
         return c.toUpperCase();
-      }).replace('Mbs', 'MB/s').replace('Iops', 'IOPS')
-        .replace('Rel', 'File').replace('Comm', 'Process');
+      }).replace('Mbs', 'MB/s').replace('Iops', 'IOPS');
     }
     /* Extended-history columns get the same fixed-layout
-       treatment as live tables: known compact keys keep one
-       best-fit width across sorts/pages, file/path keys flex
-       into the remaining width, unknown keys get a stable
-       default instead of sizing to the current page. */
+     * treatment as live tables: known compact keys keep one
+     * best-fit width across sorts/pages, file/path keys flex
+     * into the remaining width, unknown keys get a stable
+     * default instead of sizing to the current page. Counts
+     * and Direction are tight (Jer): headers fit, values are
+     * short, and the freed width goes to File/Sources. */
     function retainedColumnLayout(key, table) {
-      if (/^(time|timestamp|ts|record_time|first_seen|last_seen)$/
+      if (/^(time_local|time_utc|event_time_local|event_time_utc|last_seen)$/
           .test(key))
-        return { id: key, width: '32rem',
+        return { id: key, width: '18.5rem',
           cls: 'iol-meta-time iol-col-compact' };
-      if (/(_unix|_epoch)$/.test(key))
-        return { id: key, width: '14rem', cls: 'iol-num' };
-      /* File/path/process are highly variable (Jer): keep
-         them flexible with generous floors; the table's total
-         width scrolls horizontally instead of compressing
-         them into their neighbours. Dir is overloaded: in
-         reads/writes/metadata it is a boolean directory flag
-         (true/false, often omitted when false), while in
-         overflow it is a parent-directory path. Only the
-         path form stays flexible. */
       if (/^(file|rel|path|old|new)$/.test(key))
-        return { id: key, minWidth: '34rem', cls: 'iol-path' };
-      if (key === 'dir' &&
-          /^(reads|writes|metadata)$/.test(table || ''))
-        return { id: key, width: '7rem',
+        return { id: key, minWidth: '26rem', cls: 'iol-path' };
+      if (key === 'dir' && table !== 'overflow')
+        return { id: key, width: '9rem',
           cls: 'iol-col-compact' };
       if (/^(dir|directory)$/.test(key))
-        return { id: key, minWidth: '18rem', cls: 'iol-path' };
+        return { id: key, minWidth: '16rem', cls: 'iol-path' };
       if (/^(process|comm)$/.test(key))
-        return { id: key, minWidth: '20rem', cls: 'iol-col-wrap' };
+        return { id: key, minWidth: '16rem', cls: 'iol-col-wrap' };
       if (key === 'disks')
-        return { id: key, width: '18rem', cls: 'iol-col-wrap' };
+        return { id: key, width: '9rem', cls: 'iol-col-wrap' };
       /* Source values are usually short ("shfs (share)", a
          process name, or one SMB client); keep the column
          compact and let long client lists wrap, with the full
-         value in the cell tooltip. Freed width goes to the
-         flexible File/path columns. */
-      if (key === 'sources')
-        return { id: key, width: '17rem', cls: 'iol-col-wrap' };
-      if (/^(disk|device|logical|pool|share)$/.test(key))
-        return { id: key, width: '14rem', cls: 'iol-col-wrap' };
+         value in the cell tooltip. */
+      if (key === 'sources' || key === 'client')
+        return { id: key, width: '15rem', cls: 'iol-col-wrap' };
+      if (key === 'share' || key === 'user')
+        return { id: key, width: '10rem', cls: 'iol-col-wrap' };
       if (key === 'type')
-        return { id: key, width: '9.5rem',
+        return { id: key, width: '9rem',
           cls: 'iol-meta-type iol-col-compact' };
-      if (key === 'access')
-        return { id: key, width: '11rem', cls: 'iol-col-compact' };
-      if (key === 'aggregate')
-        return { id: key, width: '12rem', cls: 'iol-col-compact' };
-      if (key === 'files')
-        return { id: key, width: '9rem', cls: 'iol-num' };
-      if (/^(source|client)$/.test(key))
-        return { id: key, width: '17rem', cls: 'iol-col-wrap' };
-      if (key === 'user')
-        return { id: key, width: '14rem', cls: 'iol-col-wrap' };
+      if (key === 'access' || key === 'direction' ||
+          key === 'detail' || key === 'deleted')
+        return { id: key, width: '9.5rem',
+          cls: 'iol-col-compact' };
+      if (key === 'window_sec')
+        return { id: key, width: '9.5rem', cls: 'iol-num' };
       if (key === 'pid')
-        return { id: key, width: '8rem', cls: 'iol-num' };
-      if (/(_mbs|_iops|rate_mbs)$/.test(key))
-        return { id: key, width: '13rem', cls: 'iol-num' };
-      if (/^(distinct_refused|distinct_lower_bound)$/.test(key))
-        return { id: key, width: '16rem', cls: 'iol-num' };
-      if (/^(window_sec|reads|writes|opens|events|count|util)$/
-          .test(key))
+        return { id: key, width: '7.5rem', cls: 'iol-num' };
+      if (/(_mbs|rate_mbs)$/.test(key))
+        return { id: key, width: '11.5rem', cls: 'iol-num' };
+      if (/_iops$/.test(key))
         return { id: key, width: '11rem', cls: 'iol-num' };
+      if (key === 'distinct_lower_bound')
+        return { id: key, width: '15rem', cls: 'iol-col-compact' };
+      if (key === 'distinct_refused')
+        return { id: key, width: '13rem', cls: 'iol-num' };
+      if (/^(files|reads|writes|opens|events|count|util|util_pct)$/
+          .test(key))
+        return { id: key, width: '7.5rem', cls: 'iol-num' };
       /* Unknown keys are variable too: flexible floor, wrap,
          full value in the title tooltip. */
-      return { id: key, minWidth: '16rem', cls: 'iol-col-wrap' };
+      return { id: key, minWidth: '14rem', cls: 'iol-col-wrap' };
+    }
+    function paintRetainedDetailBadge() {
+      var x = retainedExplorer;
+      var state = x.rows.length
+        ? retainedDetailState(x.rows, x.detailCounts) : 'none';
+      if (state === 'aggregate') {
+        retainedDetailBadge.textContent =
+          'Aggregate rows · filenames redacted';
+        retainedDetailBadge.title = RETAIN_REDACTED_TITLE;
+        retainedDetailBadge.style.display = '';
+      } else if (state === 'mixed') {
+        retainedDetailBadge.textContent =
+          'Mixed aggregate/full rows';
+        retainedDetailBadge.title =
+          'The Detail column marks each row.';
+        retainedDetailBadge.style.display = '';
+      } else {
+        retainedDetailBadge.textContent = '';
+        retainedDetailBadge.style.display = 'none';
+      }
     }
     function renderRetainedRows() {
       var x = retainedExplorer;
-      /* Union the column set per table across sorts/pages: a
-         page whose rows happen to omit an optional key must not
-         drop its column and shift every column after it. The
-         set resets only when the table itself changes. */
-      var fresh = retainedColumns(x.rows);
-      if (x.columnsTable === retainedTableSel.value &&
-          x.columns.length) {
+      /* Union the column set across sorts/pages of one query:
+         a page whose rows happen to omit an optional value
+         (unknown share, zero writes) must not drop its column
+         and shift every column after it. The set resets when
+         the query itself changes (table/range/disks/search),
+         so stale all-empty columns from a previous dataset
+         never linger. Detail is dataset-wide via the server
+         detail counts, so it cannot flicker per page. */
+      var fresh = retainedColumns(x.rows,
+        retainedTableSel.value, x.detailCounts);
+      var queryKey = [retainedTableSel.value, retainedFrom.value,
+        retainedTo.value, retainedDiskSelection.join(','),
+        retainedSearch.value.trim()].join('|');
+      if (x.columnsKey === queryKey && x.columns.length) {
         var union = {};
         x.columns.concat(fresh).forEach(function (k) {
           union[k] = true;
         });
-        x.columns = retainedColumns([union]);
+        /* Detail is dataset-wide: if a re-query of the same
+         * range is no longer mixed, the badge replaces it. */
+        if (retainedDetailState(x.rows, x.detailCounts) !==
+            'mixed') {
+          delete union.detail;
+        }
+        x.columns = retainedOrderColumns(Object.keys(union),
+          retainedTableSel.value).slice(0, 18);
       } else {
         x.columns = fresh;
+        x.columnsKey = queryKey;
         x.columnsTable = retainedTableSel.value;
       }
+      paintRetainedDetailBadge();
       retainedTableEl.textContent = '';
       applyTableLayout(retainedTableEl,
         x.columns.map(function (key) {
@@ -4013,7 +4333,13 @@
               (/^(file|rel|path|old|new|directory)$/.test(key) ||
                retainedRawValue(row, key) === REDACTED)
             ? RETAIN_REDACTED_TITLE
-            : (retainedRawValue(row, key) || retainedLabel(key));
+            : (/^(time_local|time_utc|event_time_local|event_time_utc)$/
+                .test(key)
+              ? String(key.indexOf('event_time') === 0
+                  ? (row.event_time || row.time || '')
+                  : (row.time || ''))
+              : (retainedRawValue(row, key) ||
+                 retainedLabel(key)));
           makeCopyable(td, 'Copy ' + retainedLabel(key));
           tr.appendChild(td);
         });
@@ -4846,7 +5172,7 @@
       } else {
         /* First click: strings A→Z; numbers/dates largest or
            newest first, matching live tables. */
-        var numeric = /^(time|record_time|event_time|window_sec|pid|reads|writes|opens|events|count|files|other|distinct_refused|read_mbs|write_mbs|block_read_mbs|block_write_mbs|read_iops|write_iops|iops|util|util_pct|total_mbs|rate_mbs)$/
+        var numeric = /^(time_local|time_utc|event_time_local|event_time_utc|window_sec|pid|reads|writes|opens|events|count|files|distinct_refused|read_mbs|write_mbs|block_read_mbs|block_write_mbs|read_iops|write_iops|iops|util|util_pct|total_mbs|rate_mbs|last_seen)$/
           .test(key);
         x.sort = { col: key, dir: numeric ? -1 : 1 };
       }
@@ -4888,12 +5214,7 @@
           }
           x.page = Math.min(page, x.totalPages);
           x.rows = res.rows;
-          var hasAggregate = x.rows.some(function (r) {
-            return r && r.aggregate === true;
-          });
-          var hasFull = x.rows.some(function (r) {
-            return r && r.aggregate === false;
-          });
+          x.detailCounts = res.detail || null;
           var sortText = 'sorted by ' + retainedLabel(x.sort.col) +
             ' ' + (x.sort.dir > 0 ? '↑' : '↓') +
             ' across the full matching range';
@@ -4906,9 +5227,6 @@
               ' · ' + sortText + ' · scanned ' +
               x.scannedRecords + ' records (' +
               fmtBytes(x.scannedBytes) + ')' +
-              (hasAggregate && hasFull
-                ? ' · mixed aggregate/full rows'
-                : hasAggregate ? ' · aggregate rows' : '') +
               (x.complete ? ''
                 : ' · ⚠️ partial scan; totals cover the scanned ' +
                   'prefix only');
@@ -4916,7 +5234,7 @@
         })
         .catch(function (err) {
           if (seq !== x.seq) return;
-          x.rows = [];
+          x.rows = []; x.detailCounts = null;
           retainedStatus.textContent = 'Extended history query failed: ' +
             (err && err.message ? err.message : err);
           renderRetainedRows();
@@ -4982,10 +5300,17 @@
         retainedTableSel.value + ' — ' +
         new Date(retainedFrom.value).toISOString() + ' to ' +
         new Date(retainedTo.value).toISOString() +
-        ' — sorted by ' + x.sort.col + ' ' +
+        ' — sorted by ' + retainedLabel(x.sort.col) + ' ' +
         (x.sort.dir > 0 ? 'asc' : 'desc') +
         ' across the full matching range — page ' + x.page +
-        ' / ' + x.totalPages + ' of ' + x.totalRows + ' rows'];
+        ' / ' + x.totalPages + ' of ' + x.totalRows + ' rows' +
+        (retainedDetailState(x.rows, x.detailCounts) ===
+            'aggregate'
+          ? ' — aggregate rows, filenames redacted'
+          : retainedDetailState(x.rows, x.detailCounts) ===
+              'mixed'
+            ? ' — mixed aggregate/full rows (Detail column)'
+            : '')];
       retainedMatrix(retainedExplorer.rows, retainedExplorer.columns)
         .forEach(function (row) { lines.push(row.join('\t')); });
       copyText(root, lines.join('\n'));
@@ -5006,7 +5331,11 @@
       retainedProgress.value = 0;
       paintRetainedPager();
       var rows = [], cursor = '', pages = 0, approxBytes = 0;
-      var sortedExport = !(x.sort.col === 'time' && x.sort.dir > 0);
+      /* Time (Local)/(UTC) ascending is the chronological
+         cursor walk; every other sort exports through one
+         bounded server-side sorted query. */
+      var sortedExport = !((x.sort.col === 'time_local' ||
+          x.sort.col === 'time_utc') && x.sort.dir > 0);
       var truncated = false, boundHit = false, cancelled = false;
       function finish(err) {
         if (exportSeq !== x.exportSeq) return; // purged mid-export
@@ -5027,7 +5356,8 @@
           retainedStatus.textContent = 'Export cancelled; no file downloaded.';
           return;
         }
-        var columns = retainedColumns(rows);
+        var columns = retainedColumns(rows,
+          retainedTableSel.value);
         var range = retainedRange();
         var name = 'io-lens-extended-history-' + retainedTableSel.value + '-' +
           stampName(new Date(range.from * 1000)) + '-' +
@@ -5038,9 +5368,14 @@
           { type: 'text/csv;charset=utf-8' }), name);
         retainedStatus.textContent = 'Exported ' + rows.length +
           ' rows' + (sortedExport
-            ? ' sorted by ' + x.sort.col + ' ' +
+            ? ' sorted by ' + retainedLabel(x.sort.col) + ' ' +
               (x.sort.dir > 0 ? 'asc' : 'desc')
             : ' in ' + pages + ' pages') +
+          (retainedDetailState(rows) === 'aggregate'
+            ? ' · aggregate rows, filenames redacted'
+            : retainedDetailState(rows) === 'mixed'
+              ? ' · mixed aggregate/full rows (Detail column)'
+              : '') +
           (truncated ? ' · ⚠️ scan truncated; file is partial' : '') +
           (boundHit ? ' · ⚠️ export bound reached; file is partial' : '') +
           (cancelled ? ' · partial after cancel' : '');
@@ -5138,6 +5473,7 @@
       x.seq++; x.graphSeq++; x.exportSeq++;
       x.loading = false; x.exporting = false; x.exportCancel = true;
       x.rows = []; x.columns = []; x.columnsTable = null;
+      x.columnsKey = ''; x.detailCounts = null;
       x.stack = []; x.page = 1; x.totalRows = 0; x.totalPages = 1;
       x.scannedRecords = 0; x.scannedBytes = 0; x.truncated = false;
       x.complete = true; x.sortTruncated = false;

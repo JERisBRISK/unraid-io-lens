@@ -268,17 +268,25 @@ const IOLENS_TABLE_SORT_COLUMNS = [
                'block_read', 'block_write'],
     'smb'  => ['client', 'user', 'share', 'file', 'access',
                'pid'],
-    'retained' => ['time', 'record_time', 'event_time',
-               'window_sec', 'disk', 'disks', 'device', 'logical',
-               'pool', 'file', 'rel', 'path', 'old', 'new', 'dir',
-               'directory', 'type', 'process', 'comm', 'pid',
-               'source', 'sources', 'client', 'user', 'share',
-               'access', 'reads', 'writes', 'opens', 'events',
-               'count', 'files', 'other', 'distinct_refused',
-               'read_mbs', 'write_mbs', 'block_read_mbs',
-               'block_write_mbs', 'read_iops', 'write_iops',
-               'iops', 'util', 'util_pct', 'aggregate', 'deleted',
-               'total_mbs', 'rate_mbs'],
+    /* Retained explorer columns are the normalized schema
+     * (time_local/time_utc, detail, unified disks/sources);
+     * legacy ids stay whitelisted here only so saved sorts
+     * migrate in iolens_validate_table_sorts below instead of
+     * being dropped as invalid. */
+    'retained' => ['time_local', 'time_utc', 'event_time_local',
+               'event_time_utc', 'window_sec', 'detail', 'disks',
+               'share', 'sources', 'client', 'user', 'process',
+               'comm', 'type', 'access', 'pid', 'file', 'rel',
+               'path', 'old', 'new', 'dir', 'directory',
+               'direction', 'files', 'reads', 'writes', 'opens',
+               'events', 'count', 'distinct_refused',
+               'distinct_lower_bound', 'read_mbs', 'write_mbs',
+               'block_read_mbs', 'block_write_mbs', 'read_iops',
+               'write_iops', 'iops', 'util', 'util_pct',
+               'last_seen', 'deleted', 'total_mbs', 'rate_mbs',
+               'time', 'record_time', 'time_unix', 'event_time',
+               'disk', 'device', 'logical', 'pool', 'source',
+               'aggregate', 'other'],
 ];
 const IOLENS_MAX_TABLE_SORTS = 64;
 function iolens_table_sort_kind($table) {
@@ -316,6 +324,27 @@ function iolens_validate_table_sorts($v) {
         // meta=file sort to file_new (the displayed name).
         $col = ($m[1] === 'meta' && $m[2] === 'file')
             ? 'file_new' : $m[2];
+        /* Retained explorer schema normalization: the old
+         * Time/Record Time/Time Unix trio is now the
+         * Time (Local)/(UTC) pair, Disk/Disks and Source/Sources
+         * are unified, and Aggregate is the mixed-only Detail
+         * column. Migrate saved sorts to the displayed column
+         * instead of dropping the user's preference. */
+        if (strpos($m[1], 'retained-') === 0) {
+            $legacySortCols = [
+                'time' => 'time_local',
+                'record_time' => 'time_local',
+                'time_unix' => 'time_local',
+                'event_time' => 'event_time_local',
+                'disk' => 'disks', 'device' => 'disks',
+                'logical' => 'disks', 'pool' => 'disks',
+                'source' => 'sources',
+                'aggregate' => 'detail',
+            ];
+            if (isset($legacySortCols[$col])) {
+                $col = $legacySortCols[$col];
+            }
+        }
         if ($kind === null
             || !in_array($col,
                 IOLENS_TABLE_SORT_COLUMNS[$kind], true)) {
@@ -490,10 +519,16 @@ function iolens_normalize_interval($v) {
  *   malformed_records, retained:{available,path,pool,segments,
  *   bytes,segment_bytes,oldest,newest,span_sec}}
  * Rows are chronological (segment, record, row order as stored),
- * flattened with time/time_unix/window_sec added. Metadata rows
- * keep their event time as event_time; duplicates are returned
- * exactly as stored. Filenames-off aggregates map onto the same
- * tables with aggregate=true. Scanning is streamed line by line
+ * flattened with the record instant as time (one ISO instant;
+ * the explorer renders it as Time (Local) + Time (UTC), never
+ * Record Time/Time Unix duplicates) and window_sec added.
+ * Metadata rows keep their event time as event_time. Every row
+ * is normalized to one schema per table (see
+ * iolens_retained_normalize_row): aggregate/detail, unified
+ * disks[] and sources[], share identity, and direction, for
+ * full, aggregate, and legacy stored shapes alike.
+ * Filenames-off aggregates map onto the same tables with
+ * aggregate=true. Scanning is streamed line by line
  * and strictly capped per request; truncated_scan=true with a
  * next_cursor means "call again to continue", never silent loss.
  * The retained directory is taken only from state.json
@@ -571,6 +606,209 @@ function iolens_retained_aggregate_only() {
         || $cfg['retained_filenames'] === 'no');
     return $cached;
 }
+/* Normalized retained-row schema (explorer columns).
+ *
+ * Stored shapes differ by era and filename policy: full joined
+ * rows carry disks[]/sources[]/share, file aggregates carry a
+ * singular disk + source string, metadata carries disk/source,
+ * SMB aggregates may be legacy access-count maps with no
+ * identity at all, and aggregate joined rows overload dir as
+ * the direction string while full rows use it as the boolean
+ * directory flag. The explorer must not union those spellings
+ * into duplicate Disk+Disks / Source+Sources / Dir+Direction
+ * columns, so every row leaving iolens_retained_rows is
+ * rewritten to one schema:
+ *   aggregate  bool, plus detail 'aggregate'|'full' (the
+ *              explorer shows Detail only for mixed datasets)
+ *   disks      string[] unified from disks/disk/device/logical
+ *   share      string ('' when unknown or redacted; derived
+ *              from a legacy share/... path when the stored
+ *              row predates the share field)
+ *   sources    string[] unified from sources/source (reads,
+ *              writes, metadata; SMB client/user and overflow
+ *              process keep their own identity columns)
+ *   direction  'read'|'write' on reads/writes rows; dir is
+ *              then only the boolean directory flag (overflow
+ *              keeps dir as its parent-directory path)
+ * Internal/record-level keys (members, pids, truncation
+ * counters) never reach the explorer. Unknown identity stays
+ * empty: normalization never invents a share or source. */
+function iolens_retained_string_list($values) {
+    $out = [];
+    $seen = [];
+    foreach ($values as $v) {
+        if (is_array($v)) {
+            foreach (iolens_retained_string_list($v) as $item) {
+                if (!isset($seen[$item])) {
+                    $seen[$item] = true;
+                    $out[] = $item;
+                }
+            }
+            continue;
+        }
+        if (!is_string($v)) continue;
+        $v = trim($v);
+        if ($v === '' || $v === '[REDACTED]') continue;
+        if (!isset($seen[$v])) {
+            $seen[$v] = true;
+            $out[] = $v;
+        }
+    }
+    return $out;
+}
+function iolens_retained_normalize_row($row, $table) {
+    if (!is_array($row)) return $row;
+    $aggregate = !empty($row['aggregate']);
+    $row['aggregate'] = $aggregate;
+    $row['detail'] = $aggregate ? 'aggregate' : 'full';
+    foreach (['members', 'pids', 'aggregate_only', 'v',
+              'system_noise', 'overflows', 'sampled_dropped',
+              'reads_truncated', 'writes_truncated',
+              'processes_truncated', 'smb_truncated',
+              'metadata_truncated', 'metadata_seq_from',
+              'metadata_seq_to'] as $internal) {
+        unset($row[$internal]);
+    }
+    foreach (array_keys($row) as $key) {
+        if (is_string($key) && $key !== ''
+            && $key[0] === '_') {
+            unset($row[$key]);
+        }
+    }
+    /* One disk identity: disks[] (DiskRate device, metadata /
+     * overflow / aggregate disk, legacy logical/pool). */
+    $row['disks'] = iolens_retained_string_list([
+        $row['disks'] ?? null, $row['disk'] ?? null,
+        $row['device'] ?? null, $row['logical'] ?? null,
+        $row['pool'] ?? null,
+    ]);
+    unset($row['disk'], $row['logical'], $row['pool']);
+    if ($table !== 'disks') unset($row['device']);
+    /* Share identity, with legacy derivation from the stored
+     * share/... path form (reads/writes rel, metadata
+     * path/old/new). SMB rel is share-relative, so it is never
+     * used to derive a share. */
+    $share = $row['share'] ?? null;
+    if (!is_string($share) || $share === '[REDACTED]') {
+        $share = '';
+    }
+    if ($share === ''
+        && in_array($table, ['reads', 'writes', 'metadata'],
+                    true)) {
+        foreach (['rel', 'path', 'new', 'old'] as $pathKey) {
+            $path = $row[$pathKey] ?? null;
+            if (!is_string($path) || $path === '[REDACTED]') {
+                continue;
+            }
+            $slash = strpos($path, '/');
+            if ($slash !== false && $slash > 0) {
+                $share = substr($path, 0, $slash);
+                break;
+            }
+        }
+    }
+    if (in_array($table,
+                 ['reads', 'writes', 'metadata', 'smb'], true)) {
+        $row['share'] = $share;
+    } else {
+        unset($row['share']);
+    }
+    /* One source identity where the table has one. */
+    if (in_array($table, ['reads', 'writes', 'metadata'],
+                 true)) {
+        $row['sources'] = iolens_retained_string_list([
+            $row['sources'] ?? null, $row['source'] ?? null,
+        ]);
+    } else {
+        unset($row['sources']);
+    }
+    unset($row['source']);
+    /* Direction vs directory flag: aggregate joined rows and
+     * file aggregates spell direction as dir='read'|'write';
+     * full rows use dir as a boolean. Overflow dir is a path
+     * and is left alone. */
+    if ($table === 'reads' || $table === 'writes') {
+        $direction = $table === 'reads' ? 'read' : 'write';
+        $storedDir = $row['direction'] ?? null;
+        if ($storedDir === 'read' || $storedDir === 'write') {
+            $direction = $storedDir;
+        } elseif (isset($row['dir'])
+                  && ($row['dir'] === 'read'
+                      || $row['dir'] === 'write')) {
+            $direction = $row['dir'];
+        }
+        $row['direction'] = $direction;
+        $row['dir'] = isset($row['dir'])
+            && is_bool($row['dir']) && $row['dir'];
+        $row['reads'] = intval($row['reads'] ?? 0);
+        $row['writes'] = intval($row['writes'] ?? 0);
+        $row['events'] = intval($row['events'] ?? 0);
+        if ($row['events'] <= 0) {
+            $row['events'] = $table === 'reads'
+                ? $row['reads'] : $row['writes'];
+        }
+        $files = intval($row['files'] ?? 0);
+        $row['files'] = $files > 0 ? $files : 1;
+        if (isset($row['last_seen'])
+            && (!is_string($row['last_seen'])
+                || $row['last_seen'] === ''
+                || strpos($row['last_seen'], '0001-') === 0)) {
+            unset($row['last_seen']);
+        }
+    } elseif ($table === 'metadata') {
+        $row['dir'] = !empty($row['dir']);
+        $count = intval($row['count'] ?? 0);
+        $row['count'] = $count > 0 ? $count : 1;
+        unset($row['direction']);
+    } elseif ($table === 'smb') {
+        foreach (['client', 'user', 'access'] as $key) {
+            $v = $row[$key] ?? null;
+            $row[$key] = is_string($v) && $v !== '[REDACTED]'
+                ? $v : '';
+        }
+        $row['deleted'] = !empty($row['deleted']);
+        $count = intval($row['count'] ?? 0);
+        $row['count'] = $count > 0 ? $count : 1;
+        unset($row['direction']);
+    } elseif ($table === 'processes') {
+        if (!is_string($row['comm'] ?? null)
+            || $row['comm'] === '') {
+            $row['comm'] = is_string($row['process'] ?? null)
+                ? $row['process'] : '';
+        }
+        unset($row['process']);
+        $count = intval($row['count'] ?? 0);
+        $row['count'] = $count > 0 ? $count : 1;
+        unset($row['direction'], $row['disks']);
+    } elseif ($table === 'overflow') {
+        if (!is_string($row['process'] ?? null)
+            || $row['process'] === '') {
+            $row['process'] = is_string($row['comm'] ?? null)
+                ? $row['comm'] : '';
+        }
+        unset($row['comm']);
+        foreach (['reads', 'writes', 'opens', 'events',
+                  'distinct_refused'] as $key) {
+            $row[$key] = intval($row[$key] ?? 0);
+        }
+        $row['distinct_lower_bound'] =
+            !empty($row['distinct_lower_bound']);
+        unset($row['direction']);
+    } elseif ($table === 'disks') {
+        unset($row['direction']);
+    }
+    if (isset($row['pid'])) {
+        $row['pid'] = intval($row['pid']);
+    }
+    return $row;
+}
+function iolens_retained_normalize_rows($rows, $table) {
+    $out = [];
+    foreach ($rows as $row) {
+        $out[] = iolens_retained_normalize_row($row, $table);
+    }
+    return $out;
+}
 /* Rows for one table from one record. Mixed aggregate/full
  * datasets (privacy switch in either direction) return both
  * kinds, each labelled aggregate=true/false, so columns union
@@ -613,50 +851,74 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
             $agg[$key]['events'] += intval($events);
             $agg[$key][$table] += intval($events);
         };
+        $hasFileAgg = false;
         foreach ($list('file_agg') as $a) {
-            if (!is_array($a) || ($a['dir'] ?? '') !== $dir) continue;
+            if (!is_array($a)) continue;
+            $aggDir = $a['dir'] ?? null;
+            if ($aggDir !== 'read' && $aggDir !== 'write') {
+                $aggDir = $a['direction'] ?? null;
+            }
+            if ($aggDir !== $dir) continue;
+            $hasFileAgg = true;
+            $aggSources = iolens_retained_string_list([
+                $a['sources'] ?? null, $a['source'] ?? null]);
             $addAgg($str($a, 'disk'), $str($a, 'share'),
-                $str($a, 'source'), $a['files'] ?? 0,
+                implode(', ', $aggSources), $a['files'] ?? 0,
                 $a['events'] ?? 0);
         }
         $out = [];
         foreach ($list($table) as $row) {
             if (!is_array($row)) continue;
+            $rowAggregate = !empty($row['aggregate'])
+                || $str($row, 'rel') === '[REDACTED]';
+            /* Legacy records can carry both file_agg and the
+             * aggregate joined rows it was derived from; the
+             * aggregate list is authoritative, so emitting both
+             * would double-count the same activity. */
+            if ($hasFileAgg && $rowAggregate) continue;
             if (!$forceAggregate) {
-                $row['aggregate'] = false;
+                $row['aggregate'] = $rowAggregate;
                 $out[] = $row;
                 continue;
             }
             $events = intval($row[$table] ?? 0);
-            $files = (!empty($row['aggregate'])
+            $files = ($rowAggregate
                 && intval($row['files'] ?? 0) > 0)
                 ? intval($row['files']) : 1;
-            $sources = isset($row['sources'])
-                && is_array($row['sources'])
-                ? array_values(array_filter($row['sources'],
-                    'is_string')) : [];
-            $disks = isset($row['disks']) && is_array($row['disks'])
-                && $row['disks'] ? $row['disks'] : [''];
+            $sources = iolens_retained_string_list([
+                $row['sources'] ?? null, $row['source'] ?? null]);
+            $share = $str($row, 'share');
+            if ($share === '') {
+                $normalized = iolens_retained_normalize_row(
+                    $row, $table);
+                $share = $normalized['share'];
+            }
+            $disks = iolens_retained_string_list([
+                $row['disks'] ?? null, $row['disk'] ?? null,
+                $row['device'] ?? null]);
+            if (!$disks) $disks = [''];
             foreach ($disks as $disk) {
-                if (!is_string($disk)) continue;
-                $addAgg($disk, $str($row, 'share'),
+                $addAgg($disk, $share,
                     implode(', ', $sources), $files, $events);
             }
         }
         foreach ($agg as $a) $out[] = $a;
-        return $out;
+        return iolens_retained_normalize_rows($out, $table);
     }
     if ($table === 'metadata') {
         $agg = [];
-        $addAgg = function ($disk, $type, $source, $pid, $isDir, $count)
-            use (&$agg) {
+        $addAgg = function ($disk, $type, $share, $source, $pid,
+                            $isDir, $count) use (&$agg) {
+            if ($share === '[REDACTED]') $share = '';
             $pid = intval($pid);
             $isDir = !empty($isDir);
-            $key = $disk . "\0" . $type . "\0" . $source . "\0"
-                . $pid . "\0" . ($isDir ? 'dir' : 'file');
+            $key = $disk . "\0" . $type . "\0" . $share . "\0"
+                . $source . "\0" . $pid . "\0"
+                . ($isDir ? 'dir' : 'file');
             if (!isset($agg[$key])) {
                 $row = ['aggregate' => true, 'disk' => $disk,
-                    'type' => $type, 'source' => $source,
+                    'type' => $type, 'share' => $share,
+                    'source' => $source,
                     'pid' => $pid, 'dir' => $isDir, 'count' => 0];
                 if ($type === 'rename') {
                     $row['old'] = '[REDACTED]';
@@ -669,26 +931,55 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
             $count = intval($count);
             $agg[$key]['count'] += $count > 0 ? $count : 1;
         };
+        $hasMetaAgg = false;
         foreach ($list('meta_agg') as $a) {
             if (!is_array($a)) continue;
-            $addAgg($str($a, 'disk'), $str($a, 'type'),
-                $str($a, 'source'), $a['pid'] ?? 0,
+            $hasMetaAgg = true;
+            $aggSources = iolens_retained_string_list([
+                $a['sources'] ?? null, $a['source'] ?? null]);
+            $aggDisks = iolens_retained_string_list([
+                $a['disks'] ?? null, $a['disk'] ?? null]);
+            $aggShare = $str($a, 'share');
+            if ($aggShare === '') {
+                $normalized = iolens_retained_normalize_row(
+                    $a, $table);
+                $aggShare = $normalized['share'];
+            }
+            $addAgg($aggDisks ? $aggDisks[0] : '',
+                $str($a, 'type'), $aggShare,
+                implode(', ', $aggSources), $a['pid'] ?? 0,
                 $a['dir'] ?? false, $a['count'] ?? 0);
         }
         $out = [];
         foreach ($list('metadata') as $row) {
             if (!is_array($row)) continue;
+            $rowAggregate = !empty($row['aggregate'])
+                || $str($row, 'path') === '[REDACTED]'
+                || $str($row, 'old') === '[REDACTED]'
+                || $str($row, 'new') === '[REDACTED]';
+            if ($hasMetaAgg && $rowAggregate) continue;
             if (!$forceAggregate) {
-                $row['aggregate'] = false;
+                $row['aggregate'] = $rowAggregate;
                 $out[] = $row;
                 continue;
             }
-            $addAgg($str($row, 'disk'), $str($row, 'type'),
-                $str($row, 'source'), $row['pid'] ?? 0,
+            $sources = iolens_retained_string_list([
+                $row['sources'] ?? null, $row['source'] ?? null]);
+            $disks = iolens_retained_string_list([
+                $row['disks'] ?? null, $row['disk'] ?? null]);
+            $share = $str($row, 'share');
+            if ($share === '') {
+                $normalized = iolens_retained_normalize_row(
+                    $row, $table);
+                $share = $normalized['share'];
+            }
+            $addAgg($disks ? $disks[0] : '',
+                $str($row, 'type'), $share,
+                implode(', ', $sources), $row['pid'] ?? 0,
                 $row['dir'] ?? false, $row['count'] ?? 0);
         }
         foreach ($agg as $a) $out[] = $a;
-        return $out;
+        return iolens_retained_normalize_rows($out, $table);
     }
     if ($table === 'smb') {
         $agg = [];
@@ -727,15 +1018,19 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
                 $addAgg('', '', '', 0, (string) $k, false, $v);
             }
         }
+        $hasSMBAgg = !empty($stored);
         $out = [];
         foreach ($list('smb_open') as $row) {
             if (!is_array($row)) continue;
+            $rowAggregate = !empty($row['aggregate'])
+                || $str($row, 'rel') === '[REDACTED]';
+            if ($hasSMBAgg && $rowAggregate) continue;
             if (!$forceAggregate) {
-                $row['aggregate'] = false;
+                $row['aggregate'] = $rowAggregate;
                 $out[] = $row;
                 continue;
             }
-            $count = (!empty($row['aggregate'])
+            $count = ($rowAggregate
                 && intval($row['count'] ?? 0) > 0)
                 ? intval($row['count']) : 1;
             $addAgg($str($row, 'client'), $str($row, 'user'),
@@ -744,17 +1039,18 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
                 $count);
         }
         foreach ($agg as $a) $out[] = $a;
-        return $out;
+        return iolens_retained_normalize_rows($out, $table);
     }
     if ($table === 'processes') {
         if (!$forceAggregate) {
             $out = [];
             foreach ($list('processes') as $row) {
                 if (!is_array($row)) continue;
-                $row['aggregate'] = $recordAggregate;
+                $row['aggregate'] = $recordAggregate
+                    || !empty($row['aggregate']);
                 $out[] = $row;
             }
-            return $out;
+            return iolens_retained_normalize_rows($out, $table);
         }
         $byProc = [];
         foreach ($list('processes') as $row) {
@@ -777,18 +1073,22 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
                 $byProc[$key][$k] += floatval($row[$k] ?? 0);
             }
         }
-        return array_values($byProc);
+        return iolens_retained_normalize_rows(
+            array_values($byProc), $table);
     }
     if ($table === 'overflow') {
         if (!$forceAggregate) {
             $out = [];
             foreach ($list('overflow') as $row) {
                 if (!is_array($row)) continue;
-                $row['aggregate'] = $recordAggregate;
-                if ($recordAggregate) $row['dir'] = '[REDACTED]';
+                $row['aggregate'] = $recordAggregate
+                    || !empty($row['aggregate']);
+                if ($row['aggregate']) {
+                    $row['dir'] = '[REDACTED]';
+                }
                 $out[] = $row;
             }
-            return $out;
+            return iolens_retained_normalize_rows($out, $table);
         }
         $merged = [];
         foreach ($list('overflow') as $row) {
@@ -816,15 +1116,18 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
                 $merged[$key]['distinct_lower_bound'] = true;
             }
         }
-        return array_values($merged);
+        return iolens_retained_normalize_rows(
+            array_values($merged), $table);
     }
     $out = [];
     foreach ($list('disks') as $row) {
         if (!is_array($row)) continue;
+        /* Disk rates carry no filename detail, so they are
+         * never aggregate rows even in aggregate records. */
         $row['aggregate'] = false;
         $out[] = $row;
     }
-    return $out;
+    return iolens_retained_normalize_rows($out, $table);
 }
 
 function iolens_retained_disk_match($row, $disks) {
@@ -1325,8 +1628,6 @@ function iolens_retained_query() {
                     $row['event_time'] = $row['time'];
                 }
                 $row['time'] = $rec['time'];
-                $row['record_time'] = $rec['time'];
-                $row['time_unix'] = $recTime;
                 $row['window_sec'] = $window;
                 if ($q !== '') {
                     $hay = json_encode($row,
@@ -1378,8 +1679,13 @@ function iolens_retained_query() {
  * key), dir (asc|desc), count=1, limit (10|25|50|100|500, or
  * 50000 for a one-shot sorted export), plus the same table/from/
  * to/disks/disk/q params as the cursor query. Response adds page,
- * total_rows, total_pages, sort, dir, complete, sort_truncated
- * to the cursor-query shape (next_cursor is always null).
+ * total_rows, total_pages, sort, dir, complete, sort_truncated,
+ * and detail {aggregate, full} counts across the matching range
+ * to the cursor-query shape (next_cursor is always null). Sort
+ * keys are the normalized explorer column ids (time_local,
+ * time_utc, disks, sources, detail, ...); legacy spellings
+ * (time, record_time, time_unix, disk, source, aggregate) sort
+ * by the same normalized values.
  *
  * Semantics: one streamed scan of the matching range under the
  * series caps (400,000 records / 1 GiB / 12s). Chronological
@@ -1395,28 +1701,48 @@ function iolens_retained_query() {
  * prefix. A scan-cap hit returns complete=false and totals for
  * the scanned prefix only, labelled as such by the UI. */
 function iolens_retained_sort_value($row, $key, $recTime, $window) {
-    if ($key === 'time' || $key === 'record_time'
-        || $key === 'time_unix') {
+    /* Display-column ids and their legacy spellings sort by the
+     * same normalized value: Time (Local)/(UTC) by the record
+     * instant, Disk by the unified disks list, Sources by the
+     * unified sources list, Detail by aggregate-ness. */
+    if (in_array($key, ['time', 'time_local', 'time_utc',
+                        'record_time', 'time_unix'], true)) {
         return $recTime;
     }
     if ($key === 'window_sec') return $window;
-    if (!is_array($row) || !array_key_exists($key, $row)) {
-        return null;
+    if (!is_array($row)) return null;
+    if (in_array($key, ['event_time', 'event_time_local',
+                        'event_time_utc'], true)) {
+        $eventTime = $row['event_time'] ?? ($row['time'] ?? null);
+        if (!is_string($eventTime)) return null;
+        $t = strtotime($eventTime);
+        return $t === false ? null : $t;
     }
+    if (in_array($key, ['disk', 'device', 'logical', 'pool'],
+                 true)) {
+        $key = 'disks';
+    } elseif ($key === 'source') {
+        $key = 'sources';
+    } elseif ($key === 'aggregate' || $key === 'detail') {
+        return !empty($row['aggregate']) ? 1 : 0;
+    }
+    if (!array_key_exists($key, $row)) return null;
     $v = $row[$key];
     if (is_array($v)) {
         $parts = [];
         foreach ($v as $item) {
             if (is_scalar($item)) $parts[] = (string) $item;
         }
-        return implode(', ', $parts);
+        $joined = implode(', ', $parts);
+        return $joined === '' ? null : $joined;
     }
     if (is_bool($v)) return $v ? 1 : 0;
     if (is_int($v) || is_float($v)) {
         return is_finite((float) $v) ? $v : null;
     }
     if (is_string($v)) {
-        if ($key === 'event_time') {
+        if ($v === '') return null; // unknown identity last
+        if ($key === 'last_seen') {
             $t = strtotime($v);
             return $t === false ? $v : $t;
         }
@@ -1487,8 +1813,11 @@ function iolens_retained_query_paged() {
         iolens_retained_context();
 
     $offset = ($page - 1) * $limit;
-    $chronAsc = $sort === 'time' && $dir === 'asc';
-    $chronDesc = $sort === 'time' && $dir === 'desc';
+    $chronSort = in_array($sort,
+        ['time', 'time_local', 'time_utc', 'record_time',
+         'time_unix'], true);
+    $chronAsc = $chronSort && $dir === 'asc';
+    $chronDesc = $chronSort && $dir === 'desc';
     // Chronological-desc keeps a ring of the last offset+limit
     // locators; cap it like the sorted locator collection.
     $ringCap = $offset + $limit;
@@ -1498,6 +1827,8 @@ function iolens_retained_query_paged() {
         $sortTruncated = true;
     }
     $total = 0;
+    $detailAggregate = 0;
+    $detailFull = 0;
     $seq = 0;
     $scannedRecords = 0;
     $scannedBytes = 0;
@@ -1616,8 +1947,6 @@ function iolens_retained_query_paged() {
                             $probe['event_time'] = $probe['time'];
                         }
                         $probe['time'] = $rec['time'];
-                        $probe['record_time'] = $rec['time'];
-                        $probe['time_unix'] = $recTime;
                         $probe['window_sec'] = $window;
                         $hay = json_encode($probe,
                             JSON_INVALID_UTF8_SUBSTITUTE);
@@ -1628,6 +1957,11 @@ function iolens_retained_query_paged() {
                     }
                     $matchIdx = $total;
                     $total++;
+                    if (!empty($row['aggregate'])) {
+                        $detailAggregate++;
+                    } else {
+                        $detailFull++;
+                    }
                     $seq++;
                     if ($chronAsc) {
                         if ($matchIdx >= $offset
@@ -1724,8 +2058,6 @@ function iolens_retained_query_paged() {
             $row['event_time'] = $row['time'];
         }
         $row['time'] = $cacheRec['time'];
-        $row['record_time'] = $cacheRec['time'];
-        $row['time_unix'] = $loc[5];
         $row['window_sec'] = $loc[6];
         $rows[] = $row;
     }
@@ -1738,6 +2070,14 @@ function iolens_retained_query_paged() {
         'sort' => $sort, 'dir' => $dir,
         'complete' => !$truncated && !$ioError,
         'sort_truncated' => $sortTruncated,
+        /* Detail mix across the full matching range (not just
+         * this page): the explorer shows a Detail column only
+         * when both kinds are present, and an aggregate badge
+         * instead of a column when every matching row is an
+         * aggregate. Counts cover the scanned prefix when
+         * complete=false, like total_rows. */
+        'detail' => ['aggregate' => $detailAggregate,
+                     'full' => $detailFull],
         'from' => $range['from'], 'to' => $range['to'],
         'disk' => $disk, 'disks' => $diskList,
         'q' => $q, 'rows' => $rows,

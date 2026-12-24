@@ -1,8 +1,47 @@
 # I/O Lens for Unraid — design note (2026-12-22)
 
+> **Current status (2026-12-24, `feature/extended-history`) — read
+> this first.** Most of this document is the historical record:
+> the 2026-12-22 design, Erebor probes, and open questions are
+> preserved as written, with later implementation notes appended
+> below them. Where an early plan and a later note conflict, the
+> later note — and the implemented summary at the end — wins.
+> In particular, these early plans are superseded or unresolved:
+>
+> - **Extended history is implemented on this branch** (opt-in
+>   retained history, explorer, wizard, contextual filename
+>   policy), built locally and installed/live-tested iteratively
+>   on Erebor by Jer. It is **unmerged and unreleased**; nothing
+>   below should be read as claiming it shipped publicly.
+> - **Docker/VM/NFS source enrichment was not built** beyond
+>   process names (SMB client/user/share via `smbstatus` *is*
+>   built). No container-name, VM-name, or NFS-client attribution
+>   exists in the shipped code.
+> - **RAM-only / no-write and web-read-only no longer hold** as
+>   absolutes: config and the aggregate estimate persist on
+>   flash, opt-in retained segments write to the selected cache
+>   pool, and the web endpoint has CSRF-gated config, daemon
+>   start/stop/restart, purge, and aggregate actions. The core
+>   guarantee is unchanged — the daemon never opens/stats/lists
+>   user files and never writes to shares or array disks (see
+>   `docs/AUDIT.md`).
+> - **Not shipped:** the live recent-events/first-touch list,
+>   live filter box, exclusions, and the original
+>   10 s/60 s/5 min/60 min window selector. (Metadata events,
+>   table pagination/sort, graph span, collection interval, and
+>   view refresh are separate, shipped controls.)
+> - **Icon placeholder is resolved:** the final microscope-lens
+>   mark (SVG + PNG) is in use everywhere; see the icon notes
+>   below.
+> - **Plugin id `io.lens` was chosen** and the plugin is public;
+>   a Community Applications submission has been made. The
+>   plugin-id name-collision check is still open.
+
 Name approved by Jer 2026-12-22: **I/O Lens — why are my disks active?**
 Plugin id / repo name TBD after a name-collision check (avoid "File Activity"
-and "Disk Activity", both taken). General-purpose plugin; Erebor is the
+and "Disk Activity", both taken). *(Superseded: id `io.lens`
+chosen, CA submission made; the collision check itself is still
+open — see banner.)* General-purpose plugin; Erebor is the
 first test box, nothing may be hardcoded to it.
 
 Target first: Jer's Erebor — UGREEN DXP6800 Pro, Unraid 7.2.9, parity + 5×18 TB
@@ -72,6 +111,10 @@ file and source, with history, in the three places Jer asked for.
    directory on every disk (the all-disks-spin mechanism); small
    periodic parity+data writes with no file events are filesystem
    metadata — label unattributed disk activity honestly.
+   *(Annotation, 2026-12-24: the Docker container-name, VM-name,
+   and NFS-client enrichment sketched above was not built.
+   Sources are process names, plus SMB client/user/share from
+   `smbstatus` and the shfs/Mover labels described below.)*
 
 Later, only if v1 attribution proves too fuzzy on Erebor: byte-exact
 syscall tracing. Unraid kernels ship without BTF (CONFIG_DEBUG_INFO_NONE),
@@ -87,7 +130,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 - History is a RAM ring buffer (default 60 min, 1 s buckets per disk,
   top-N files/processes per bucket). Nothing written to flash or array
   except config on change. No telemetry, no network calls.
+  *(Superseded in part: the flash aggregate estimate and opt-in
+  cache-pool retained segments were added later; still nothing
+  written to shares/array disks, no telemetry, no network calls.)*
 - Web API is read-only, served through emhttp auth; no kill/stop actions.
+  *(Superseded: CSRF-gated config writes and own-daemon
+  start/stop/restart, purge, and aggregate actions exist; see
+  `docs/AUDIT.md` for the complete whitelist. Still no action
+  against any other process or user file.)*
 - Paths and client IPs are sensitive: local-only, and copy actions copy
   exactly what is on screen (freeze first, then copy).
 
@@ -110,10 +160,12 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
      (2026.12.24), since this section is the Main READS/WRITES
      links' jump target and a missing disk reads as a broken link.
    - Recent events: last accesses incl. first-touch-after-idle
-     ("what woke disk3 at 02:14?").
+     ("what woke disk3 at 02:14?"). *(Not shipped.)*
    - Controls: window (10 s / 60 s / 5 min / 60 min), freeze/resume
      (also auto-freeze on text selection), filter box, exclusions
-     (appdata/system by default, configurable).
+     (appdata/system by default, configurable). *(Window selector,
+     filter box, and exclusions not shipped; pause/resume shipped,
+     without auto-freeze on selection.)*
    - Copy: click any cell copies it; row button copies TSV/JSON record;
      table-corner button copies the whole table as Markdown + TSV.
      Frozen state is what gets copied, with timestamp + window header.
@@ -145,7 +197,8 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   host (raw.githubusercontent.com), forum support thread, then
   ca.unraid.net/submit → Validate → Scan → manual review (plugins are
   always manually reviewed). Root daemon + Main tab injection must be
-  disclosed plainly in the submission.
+  disclosed plainly in the submission. *(Update: submission made;
+  manual review/collision check still open — see banner.)*
 - Versioning: Unraid date versions (YYYY.MM.DD[.letter]). Letters must sort after
   earlier same-day builds, so when they exhaust (z, then aa
   sorts before z lexically) the date rolls to the next day:
@@ -181,6 +234,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
    to submit; iterate on reviewer feedback.
 
 ## Open questions for Jer
+
+*(Historical, 2026-12-22. Name resolved as I/O Lens / `io.lens`;
+60 min RAM default kept with opt-in extended history on this
+branch; exclusions/filter not shipped; SMB identification built,
+NFS/Plex/Jellyfin client enrichment not built.)*
 
 - Name: I/O Lens? "Why Is It Spinning?"? Something Erebor-flavoured for
   the repo but generic for CA?
@@ -283,6 +341,8 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 - Not yet: recent-events/first-touch list, window selector, filter
   box, exclusions, Docker/VM source enrichment, NFS attribution.
   Icon is a generated placeholder pending Jer's pick.
+  *(Still not shipped as of 2026-12-24, except the icon: the
+  placeholder was replaced by the final mark below.)*
 - Dashboard tile = concept **A2a** (Jer, 2026-12-22): per-disk LED
   cells (parity/data/cache/flash as reported), read/write LEDs, %
   of current total I/O, ↑/↓ MB/s (disk-centric arrows:
@@ -814,6 +874,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   stable axis/ceiling.
 
 - Planned: opt-in extended history retention (2026-12-23, Jer).
+  *(Implemented on `feature/extended-history` and live-tested
+  iteratively on Erebor; unmerged/unreleased — see banner and
+  the implemented summary at the end. Planning details below
+  that conflict with the later per-day-cap / Pressure Point /
+  contextual-filename decisions are superseded by those.)*
   Default remains 60 minutes in RAM only. Extended retention is
   available only when Unraid reports a cache pool; the plugin
   writes to that pool as Unraid virtualizes it (one device, a
@@ -1301,6 +1366,47 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   fingerprint is unchanged so pre-multi-disk cursors stay
   valid. Controls share the 34px peer height.
 
+  Explorer column schema (Jer, 2026-12-24): config.php
+  normalizes every retained row to one schema per table before
+  it reaches the browser — `aggregate` plus `detail`
+  (`aggregate`|`full`), unified `disks[]` (from
+  disks/disk/device/logical/pool) and `sources[]` (from
+  sources/source), `share` identity (derived from a legacy
+  `share/...` path when the stored row predates the share
+  field; never invented when unknown), and `direction`
+  separated from the boolean directory flag `dir` that
+  aggregate joined rows used to overload. Legacy records
+  carrying both an aggregate list (`file_agg`/`meta_agg`/
+  `smb_agg`) and the aggregate rows it was derived from emit
+  only the list, so activity is never double-counted. Rows
+  carry one record instant (`time`) plus `window_sec`; the
+  explorer renders Time (Local) and Time (UTC) only, compact
+  (`2026-12-24 02:14:07 PST`, zone abbreviation or GMT offset,
+  never the IANA name per row), with an Event Time (Local)/(UTC)
+  pair on metadata only when an event time actually differs.
+  There is no Aggregate column: the paged query returns
+  dataset-wide `detail {aggregate, full}` counts, an
+  all-aggregate result shows an "Aggregate rows · filenames
+  redacted" badge, a mixed result gets one compact Detail
+  column, and all-full shows neither. All-empty columns
+  (unknown Share/Sources, all-redacted File, all-false flags,
+  count/files stuck at 1, zero other-direction counts),
+  duplicates (Events == Reads/Writes, Direction implied by
+  the table), and internal keys hide; Reads/Writes/Direction/
+  Detail/count columns are compact best-fit widths. The column
+  set unions across pages/sorts of one query and resets when
+  table/range/disks/search changes. Sort ids are the displayed
+  columns (`time_local`, `time_utc`, `disks`, `sources`,
+  `detail`, ...); legacy saved sorts (`time`, `record_time`,
+  `time_unix`, `disk`, `source`, `aggregate`) migrate in both
+  config.php and the UI, and the server sorts legacy spellings
+  by the same normalized values with unknown identity last.
+  Copy view and CSV export use exactly the displayed columns,
+  with the aggregate/mixed state in the copy provenance line
+  and export status. The synthetic explorer screenshot must be
+  regenerated against this schema (Time (Local)/(UTC), unified
+  Disk/Sources, badge/Detail) whenever it is refreshed.
+
   Explorer auto-query and disk graph (Jer, 2026-12-23): the
   Extended history explorer auto-runs its default 24H query once
   when the section first becomes visible (IntersectionObserver,
@@ -1346,22 +1452,45 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   empty, off) the graph block collapses to title, selector, and
   status; canvas height is only reserved when data draws.
 
-  Implemented on feature branch (2026-12-23): the planned retained
-  history, pagination, copy/export, overflow aggregates, metadata
-  deltas, per-day caps, Pressure Point, pool picker/missing-pool
-  warning/wizard, extended-history explorer paged sort/count query
-  (sortable columns across the full matching range, Page X / Y
-  type-to-jump, footer Rows per page persisted like live tables;
-  250,000-locator sort cap with exact totals and sort-truncated
-  labelling, chronological page window locator-bounded at any
-  depth), cursor export-by-range, and
-  described above are built locally and staged for Jer's Erebor test.
+  Implemented on feature branch (2026-12-23/24): the planned
+  retained history, pagination, copy/export, overflow aggregates,
+  metadata deltas, per-day caps, Pressure Point, pool
+  picker/missing-pool warning/wizard, extended-history explorer
+  paged sort/count query (sortable columns across the full
+  matching range, Page X / Y type-to-jump, footer Rows per page
+  persisted like live tables; 250,000-locator sort cap with exact
+  totals and sort-truncated labelling, chronological page window
+  locator-bounded at any depth), and cursor export-by-range
+  described above are built on `feature/extended-history` and
+  have been installed and live-tested iteratively on Erebor by
+  Jer (including the wizard aggregate/download path and
+  capture-off SMB rows). The branch remains unmerged and
+  unreleased pending Jer's merge decision; that live testing is
+  not a claim that every merge gate (clean server, array stop,
+  no-pool system, and the like) has been run — see the
+  verification section of `docs/AUDIT.md`.
+  Filename redaction is identity-preserving: aggregate modes
+  remove only file paths, filenames, and directories, showing
+  `[REDACTED]` in the preserved table/tile/graph shapes and
+  collapsing rows by disk/direction/share/source (SMB by
+  client/user/share/PID/access, metadata by
+  disk/type/source/PID); share, client, user, source, and PID
+  identity, timestamps, counts, and rates survive, in live views,
+  retained records, the in-place aggregate transform, and
+  exports alike. Section pop-outs are browser-only: every
+  full-page section except Support opens the same page as
+  `?popout=<section>` in a new window showing only that section
+  (always expanded, no nested pop-out button) plus the
+  pause/status bar with an OPEN FULL PAGE link; no server state
+  is created by popping out. Diagnostics is its own section:
+  fanotify counters, events-by-mount, and metadata counts with
+  last-60m sparklines, mounts watched/degraded under the Plugin
+  box, plain-English help tooltips, floating inspection tooltips
+  that never shift layout, and graph blocks that hide entirely
+  until they have something to draw.
   Earlier whole-set cap, 500 MB ceiling, greater-of-reserve, and
-  open page-size wording in the planning notes is superseded by the
-  per-day/Pressure Point/flash page-size decisions recorded at the end
-  of this section; the binary retained-filenames wording is likewise
-  superseded by the contextual filename policy above (three Step 3
-  cards, Step 3.b on any reduction in detail). Merge gates remain
-  live Erebor verification (including all three filename-detail
-  states and the capture-off RAM/Pause scrub), PHP
-  runtime execution, and Jer approval; no public version is claimed.
+  open page-size wording in the planning notes is superseded by
+  the per-day/Pressure Point/flash page-size decisions recorded
+  above; the binary retained-filenames wording is likewise
+  superseded by the contextual filename policy (three Step 3
+  cards, Step 3.b on any reduction in detail).

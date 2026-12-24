@@ -65,8 +65,9 @@
   failure leaves originals unchanged and blocks the switch.
   Increasing detail cannot recover existing aggregates;
   only new records carry full detail, and mixed
-  aggregate/full rows are labelled in explorer, search,
-  sort, and export.
+  aggregate/full rows are labelled by the explorer Detail
+  column (all-aggregate results carry a badge instead) in
+  search, sort, copy, and export.
 - Support copy spells out Functional Neurological Disorder
   (FND), links Elly's GoFundMe directly, and says bug reports
   and kind words are always appreciated.
@@ -214,7 +215,20 @@
   footer links follow the same order.
 - Extended history explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time
-  range. Columns are sortable across the full matching range
+  range. Explorer columns use one normalized schema:
+  Time (Local) and Time (UTC) only (compact zone abbreviation,
+  no Record Time/Time Unix duplicates; metadata Event Time pair
+  only when it differs), unified Disk and Sources columns with
+  Share identity populated from stored aggregates (or hidden
+  when every row's identity is unknown), no Aggregate column
+  (all-aggregate badge, mixed-only compact Detail column),
+  all-empty/duplicate/internal columns hidden, and compact
+  Reads/Writes/Direction/Detail/count widths. config.php
+  normalizes full, aggregate, and legacy row shapes
+  (share/sources/disks/detail/direction) and returns
+  dataset-wide detail counts; legacy saved sorts migrate to
+  the displayed columns. Copy view and CSV export match the
+  displayed columns exactly. Columns are sortable across the full matching range
   (click to sort, click again to invert, aria-sort, remembered
   per table); sorting more than 250,000 matching rows reports
   sort-truncated with exact totals instead of silently sorting a

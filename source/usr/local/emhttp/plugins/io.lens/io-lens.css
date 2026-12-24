@@ -901,7 +901,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-slider-row{display:grid;grid-template-columns:10rem minmax(6rem,1fr) minmax(8rem,auto);align-items:center;gap:.6rem;min-width:0;max-width:100%}
 .iolens .iol-retained-slider-label,.iolens .iol-retained-slider-value{min-width:0;overflow-wrap:anywhere}
 .iolens .iol-retained-slider{width:100%}
-.iolens .iol-retained-pool-row{grid-template-columns:10rem minmax(12rem,320px) minmax(8rem,1fr)}
+.iolens .iol-retained-pool-row{grid-template-columns:9rem minmax(12rem,18rem) minmax(12rem,1fr)}
 .iolens .iol-retained-pool{width:100%;max-width:320px;min-width:0;justify-self:start}
 .iolens .iol-retained-note{opacity:.8}
 .iolens .iol-retained-meter{position:relative;height:.8rem;border:1px solid var(--iol-border,#888);border-radius:.4rem;overflow:hidden;margin:.35rem 0}
@@ -1005,6 +1005,22 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-graph-tip-dot { display: inline-block; width: 8px;
   height: 8px; border-radius: 50%; flex: none; }
 .iolens .iol-retained-table td { overflow-wrap: anywhere; }
+/* Explorer cells sit tighter than live tables: compact count /
+   Direction / Detail columns (Jer) should not carry live-table
+   padding on top of their best-fit widths. */
+.iolens table.iol-retained-table th,
+.iolens table.iol-retained-table td { padding: 4px 5px; }
+.iolens table.iol-retained-table th.iol-col-corner,
+.iolens table.iol-retained-table td.iol-col-corner {
+  padding-right: 2px; padding-left: 2px; }
+/* Aggregate/mixed detail badge beside the explorer status:
+   replaces a per-row Aggregate column when every matching
+   row is an aggregate. */
+.iolens .iol-retained-detail-badge { display: inline-flex;
+  align-items: center; border: 1px solid var(--iol-border);
+  border-radius: 999px; padding: 2px 9px; font-size: 11px;
+  font-weight: 700; white-space: nowrap;
+  background: color-mix(in srgb, currentColor 6%, transparent); }
 .iolens .iol-retained-status { opacity: .85; font-size: 12px; overflow-wrap: anywhere; }
 .iolens .iol-retained-progress { width: 140px; max-width: 40vw; }
 @media (max-width: 700px) {
