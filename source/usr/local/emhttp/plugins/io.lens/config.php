@@ -2153,7 +2153,7 @@ if (isset($_POST['action'])) {
             // Fixed command, verified numeric pid only.
             $out = []; $rc = 1;
             exec('/bin/kill -' . ($aggregate ? 'WINCH'
-                 : $extendedOnly ? 'USR2' : 'USR1')
+                 : ($extendedOnly ? 'USR2' : 'USR1'))
                  . ' ' . $pid . ' 2>&1', $out, $rc);
             $sent = ($rc === 0);
         }
