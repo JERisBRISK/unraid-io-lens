@@ -72,7 +72,7 @@ async writes produce no accessor event:
   - A **Diagnostics** section: fanotify counters, events by mount,
     metadata counts, non-array device rates, and the attribution notes
     behind the numbers above.
-  - **Extended history explorer** (the final full-page section, after
+  - **Extended history explorer** (below Diagnostics, above
     Support) for opt-in extended history (below):
     time presets or a custom range, server-side pagination over
     reads, writes, metadata deltas, processes, SMB, overflow, and disks

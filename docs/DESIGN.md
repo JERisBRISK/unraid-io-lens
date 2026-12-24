@@ -1067,15 +1067,16 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   iol-settings-extended/iol-settings-data in section_states,
   default open; collapsing one only hides its body.
 
-  Section placement (Jer, 2026-12-23): Extended history is
-  the final full-page section, after Support. The
+  Section placement (Jer, 2026-12-23): Extended history
+  sits below Diagnostics and above Support. The
   always-available recent-data sections (Disks, Heaviest
   reads/writes, By disk, Metadata, Processes, SMB,
   Diagnostics) come first; the optional explorer, which can
-  view historical versions of the others, sits at the very
-  bottom. The #iol-retained anchor, ?popout=retained slug,
-  and collapse persistence are unchanged; the dashboard-tile
-  footer links follow the same order, Extended history last.
+  view historical versions of the others, sits just above
+  Support, which stays last. The #iol-retained anchor,
+  ?popout=retained slug, and collapse persistence are
+  unchanged; the dashboard-tile footer links follow the
+  same order.
 
   Explorer auto-query and disk graph (Jer, 2026-12-23): the
   Extended history explorer auto-runs its default 24H query once

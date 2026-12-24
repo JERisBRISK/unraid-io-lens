@@ -2734,6 +2734,17 @@
       'Measured — daemon counters for this window, grouped so the ' +
       'numbers can be read (and copied) without word salad.',
       'iol-diagnostics', ICONS.diagnostics);
+    /* Extended history sits below Diagnostics and above
+       Support (Jer): the always-available recent-data sections
+       come first, then this optional explorer, which can view
+       historical versions of the others; Support stays last.
+       Anchor and popout slug are unchanged. */
+    var retainedHolder = section('Extended history',
+      'Opt-in cache-pool history, queried server-side by cursor so ' +
+      'multi-day ranges are never loaded into the browser at once. ' +
+      'Rows are extended-history samples; provenance follows the selected ' +
+      'table (disk/process/SMB measured, file rows attributed).',
+      'iol-retained', ICONS.retained);
     var supportIcon =
       '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" ' +
       'stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" ' +
@@ -2765,18 +2776,6 @@
       'great ways to help. Bug reports and kind words ' +
       'count too.'));
     supportHolder.appendChild(supportP);
-    /* Extended history is the final full-page section (Jer):
-       the always-available recent-data sections come first,
-       then Support, then this optional explorer, which can
-       view historical versions of the others. Anchor and
-       popout slug are unchanged. */
-    var retainedHolder = section('Extended history',
-      'Opt-in cache-pool history, queried server-side by cursor so ' +
-      'multi-day ranges are never loaded into the browser at once. ' +
-      'Rows are extended-history samples; provenance follows the selected ' +
-      'table (disk/process/SMB measured, file rows attributed).',
-      'iol-retained', ICONS.retained);
-
     var readsTable = makeTable('Heaviest reads', fileColumns('read'), 'reads');
     var writesTable = makeTable('Heaviest writes', fileColumns('write'), 'writes');
     var metaTable = makeTable('Metadata events', metaColumns(false), 'meta');
@@ -8372,8 +8371,8 @@
      ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
      ['Processes', '#iol-processes'], ['SMB', '#iol-smb'],
      ['Diagnostics', '#iol-diagnostics'],
-     ['Support', '#iol-support'],
-     ['Extended history', '#iol-retained']
+     ['Extended history', '#iol-retained'],
+     ['Support', '#iol-support']
     ].forEach(function (pair, i) {
       if (i) nav.appendChild(document.createTextNode(' · '));
       var a = el('a', '', pair[0]);
