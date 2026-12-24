@@ -19,12 +19,17 @@
   cache pool requests for remaining space.
 - Retention size estimate persists while disabled: a tiny
   aggregate estimate.json on flash beside the config (hourly
-  would-be retained bytes, first/last seen, no filenames),
+  would-be retained bytes, observed window seconds, first/last
+  seen, no filenames),
   written atomically at most hourly and on clean daemon stop,
   loaded at startup with or without a cache pool. It is the
   second persistent file, shown in Accumulated data; purge
   deletes it. Legacy pool estimate files merge without
   double-counting (newer/larger copy wins, buckets never sum).
+  The average uses actual observed tick-window time, and
+  estimated days stay suppressed until 24 hours of usage has
+  been observed; labels show a collecting note with the
+  observed duration instead of a partial-day extrapolation.
 - Retained records carry full process and SMB open-file lists
   (live view still caps at 200 rows each), bounded at 5,000
   rows each per tick with explicit truncated counts in the

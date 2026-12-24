@@ -45,8 +45,12 @@ func TestEstimatePersistsAcrossRestartWhileDisabled(t *testing.T) {
 	if estimateTotal(m2.estimate) <= before {
 		t.Error("loaded estimate did not keep observing")
 	}
-	if st.Estimate.ObservedDays < 2.0/24 {
-		t.Errorf("observed span lost across restart: %+v", st.Estimate)
+	// Observed time is summed tick windows (2s + 2s), not the
+	// 2h wall-clock gap across the restart.
+	if st.Estimate.ObservedDays < 3.9/86400 ||
+		st.Estimate.ObservedDays > 4.1/86400 {
+		t.Errorf("observed window time wrong across restart: %+v",
+			st.Estimate)
 	}
 }
 

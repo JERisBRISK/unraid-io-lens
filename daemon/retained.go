@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -204,28 +205,107 @@ type Estimate struct {
 }
 
 type estimateState struct {
-	Buckets   map[int64]int64 `json:"buckets"` // unix hour -> bytes
-	FirstSeen time.Time       `json:"first_seen,omitempty"`
-	LastSeen  time.Time       `json:"last_seen,omitempty"`
+	Buckets map[int64]int64 `json:"buckets"` // unix hour -> bytes
+	// BucketSeconds is the actual observed tick-window time
+	// behind each hourly byte bucket, so pruning a bucket also
+	// prunes its denominator. ObservedSec is their sum, kept
+	// explicitly for readability and legacy migration.
+	BucketSeconds map[int64]float64 `json:"bucket_seconds,omitempty"`
+	ObservedSec   float64           `json:"observed_sec,omitempty"`
+	FirstSeen     time.Time         `json:"first_seen,omitempty"`
+	LastSeen      time.Time         `json:"last_seen,omitempty"`
 }
 
-func (e *estimateState) observe(now time.Time, n int) {
+const estimateWindowSec = 7 * 24 * 3600
+
+// estimateMinObservedSec gates the estimated-days figures: a
+// partial day extrapolates badly (overnight idle vs daytime
+// transfers), so min/max days stay suppressed until a full
+// 24 hours of usage has actually been observed.
+const estimateMinObservedSec = 24 * 3600
+
+// observedSeconds returns the actual summed tick-window time
+// behind the retained buckets. Legacy files without it derive
+// the span from first/last seen.
+func (e *estimateState) observedSeconds() float64 {
+	if e.ObservedSec > 0 {
+		return math.Min(e.ObservedSec, estimateWindowSec)
+	}
+	var sum float64
+	for _, sec := range e.BucketSeconds {
+		sum += sec
+	}
+	if sum > 0 {
+		return math.Min(sum, estimateWindowSec)
+	}
+	if !e.FirstSeen.IsZero() && e.LastSeen.After(e.FirstSeen) {
+		return math.Min(e.LastSeen.Sub(e.FirstSeen).Seconds(),
+			estimateWindowSec)
+	}
+	return 0
+}
+
+// normalizeEstimateState migrates a legacy estimate (hourly byte
+// buckets + first/last seen only) to explicit observed seconds.
+// The derived span is spread across the surviving buckets so
+// later pruning subtracts a share of the denominator too.
+func normalizeEstimateState(st estimateState) estimateState {
+	if len(st.BucketSeconds) > 0 {
+		var sum float64
+		for _, sec := range st.BucketSeconds {
+			sum += sec
+		}
+		st.ObservedSec = math.Min(sum, estimateWindowSec)
+		return st
+	}
+	st.ObservedSec = st.observedSeconds()
+	if st.ObservedSec > 0 && len(st.Buckets) > 0 {
+		st.BucketSeconds = make(map[int64]float64, len(st.Buckets))
+		share := st.ObservedSec / float64(len(st.Buckets))
+		for h := range st.Buckets {
+			st.BucketSeconds[h] = share
+		}
+	}
+	return st
+}
+
+func (e *estimateState) observe(now time.Time, n int, windowSec float64) {
 	if e.Buckets == nil {
 		e.Buckets = make(map[int64]int64)
 	}
+	if e.BucketSeconds == nil {
+		*e = normalizeEstimateState(*e)
+		if e.BucketSeconds == nil {
+			e.BucketSeconds = make(map[int64]float64)
+		}
+	}
+	if math.IsNaN(windowSec) || math.IsInf(windowSec, 0) || windowSec < 0 {
+		windowSec = 0
+	}
+	windowSec = math.Min(windowSec, estimateWindowSec)
+	// Prune expired buckets and their observed seconds first, so
+	// a return after downtime does not keep a stale denominator.
+	cutoff := now.Add(-7*24*time.Hour).Unix() / 3600
+	for h := range e.Buckets {
+		if h < cutoff {
+			delete(e.Buckets, h)
+			e.ObservedSec -= e.BucketSeconds[h]
+			delete(e.BucketSeconds, h)
+		}
+	}
+	if e.ObservedSec < 0 {
+		e.ObservedSec = 0
+	}
 	hour := now.Unix() / 3600
 	e.Buckets[hour] += int64(n)
+	e.BucketSeconds[hour] += windowSec
+	e.ObservedSec = math.Min(e.ObservedSec+windowSec,
+		estimateWindowSec)
 	if e.FirstSeen.IsZero() || now.Before(e.FirstSeen) {
 		e.FirstSeen = now
 	}
 	if now.After(e.LastSeen) {
 		e.LastSeen = now
-	}
-	cutoff := now.Add(-7*24*time.Hour).Unix() / 3600
-	for h := range e.Buckets {
-		if h < cutoff {
-			delete(e.Buckets, h)
-		}
 	}
 	if e.FirstSeen.Before(now.Add(-7 * 24 * time.Hour)) {
 		e.FirstSeen = now.Add(-7 * 24 * time.Hour)
@@ -237,20 +317,18 @@ func (e *estimateState) estimate(now time.Time, minCap, maxCap int64) Estimate {
 	for _, n := range e.Buckets {
 		total += n
 	}
-	if total == 0 || e.FirstSeen.IsZero() {
+	observedSec := e.observedSeconds()
+	if total == 0 || observedSec <= 0 {
 		return Estimate{}
 	}
-	observed := now.Sub(e.FirstSeen)
-	if observed > 7*24*time.Hour {
-		observed = 7 * 24 * time.Hour
-	}
-	if observed < time.Hour {
-		observed = time.Hour // avoid absurd extrapolation minute one
-	}
-	days := observed.Hours() / 24
+	// Denominator is actual observed tick-window time, never a
+	// floored wall-clock span: with a constant record size the
+	// average (and days estimate) is stable from the first
+	// minutes instead of counting down through the first hour.
+	days := observedSec / 86400
 	avg := float64(total) / days
 	est := Estimate{ObservedDays: days, AvgBytesPerDay: avg}
-	if avg > 0 {
+	if avg > 0 && observedSec >= estimateMinObservedSec {
 		est.MinDays = float64(minCap) / avg
 		est.MaxDays = float64(maxCap) / avg
 	}
@@ -812,7 +890,19 @@ func readEstimateFile(path string, now time.Time) (estimateState, bool) {
 			return estimateState{}, false
 		}
 	}
-	return st, true
+	if len(st.BucketSeconds) > 169 || math.IsNaN(st.ObservedSec) ||
+		math.IsInf(st.ObservedSec, 0) || st.ObservedSec < 0 ||
+		st.ObservedSec > estimateWindowSec+3600 {
+		return estimateState{}, false
+	}
+	for h, sec := range st.BucketSeconds {
+		if h < cutoff || h > latest || math.IsNaN(sec) ||
+			math.IsInf(sec, 0) || sec < 0 ||
+			sec > estimateWindowSec {
+			return estimateState{}, false
+		}
+	}
+	return normalizeEstimateState(st), true
 }
 
 func estimateTotal(st estimateState) int64 {
@@ -828,6 +918,8 @@ func estimateTotal(st estimateState) int64 {
 // flash and legacy pool copies, so summing would double-count).
 // Newer LastSeen wins; ties go to the larger observed total.
 func mergeEstimate(a, b estimateState) estimateState {
+	a = normalizeEstimateState(a)
+	b = normalizeEstimateState(b)
 	if len(a.Buckets) == 0 {
 		return b
 	}
@@ -1044,7 +1136,7 @@ func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedSt
 		line = nil
 	}
 	// Estimate first: tracked regardless of toggle/pressure/pool.
-	m.estimate.observe(now, len(line)+1)
+	m.estimate.observe(now, len(line)+1, snap.WindowSec)
 	m.estimateDirty = true
 	m.maybeSaveEstimate(now)
 	if m.cfg.Enabled && line != nil {

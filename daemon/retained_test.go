@@ -305,7 +305,7 @@ func TestEstimateRollingWeek(t *testing.T) {
 	var e estimateState
 	t0 := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
 	for d := 0; d < 7; d++ {
-		e.observe(t0.Add(time.Duration(d)*24*time.Hour), 1000)
+		e.observe(t0.Add(time.Duration(d)*24*time.Hour), 1000, 86400)
 	}
 	est := e.estimate(t0.Add(7*24*time.Hour), 7000, 14000)
 	if est.AvgBytesPerDay < 900 || est.AvgBytesPerDay > 1100 {
@@ -315,7 +315,7 @@ func TestEstimateRollingWeek(t *testing.T) {
 		t.Errorf("max days = %v", est.MaxDays)
 	}
 	// Older than a week falls out.
-	e.observe(t0.Add(14*24*time.Hour), 500)
+	e.observe(t0.Add(14*24*time.Hour), 500, 86400)
 	if len(e.Buckets) != 1 {
 		t.Errorf("stale buckets remain: %v", e.Buckets)
 	}

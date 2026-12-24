@@ -891,16 +891,25 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   retained-history toggle, as tiny aggregate statistics with
   no filenames. Persisted on flash at
   /boot/config/plugins/io.lens/estimate.json (second
-  persistent file; hourly buckets + first/last seen, bounded
+  persistent file; hourly buckets + observed window seconds
+  per bucket + first/last seen, bounded
   and validated on load, atomic write at most hourly and on
   clean shutdown, loaded at startup enabled or not, pool or
   not). Legacy pool estimate.json merges by choosing the
   newer copy (ties: larger total), never summing buckets, so
   the same observations cannot double-count. Purge deletes
-  flash and pool copies. Once enough observed data exists, each
-  slider label also shows roughly how many days of retention
-  that size represents based on the last N observed days,
-  with N and average bytes/day visible. Estimates update as
+  flash and pool copies. The denominator is actual summed
+  tick-window time, never a floored wall-clock span, so the
+  average does not drift through the first hour. Estimated
+  days are suppressed until a full 24 hours of usage has been
+  observed (a partial day extrapolates badly); slider and
+  wizard labels instead say the estimate is available once
+  more usage has been observed (collecting), with the observed
+  duration shown in seconds/minutes/hours/days as appropriate.
+  After 24 hours each slider label shows roughly how many days
+  of retention that size represents based on the observed
+  window, with duration and average bytes/day visible.
+  Estimates update as
   the rolling average changes and must be labelled estimates,
   not guarantees. Depth is a stepped slider: 1, 2, 4, 8,
   12, and 24 hours, then 3 and 7 days (Jer, 2026-12-23).

@@ -142,6 +142,32 @@
     return (v / (1024 * 1024)).toFixed(2).replace(/0$/, '')
       .replace(/\.$/, '') + ' MB';
   }
+  /* Observed-usage duration for the retention estimate:
+     seconds/minutes/hours early on, days once it is meaningful.
+     Estimated days are suppressed until 24h observed (daemon
+     min_days/max_days agree); labels say collecting instead. */
+  function fmtObservedDuration(observedDays) {
+    var sec = Math.max(0, (+observedDays || 0) * 86400);
+    // Truncate, never round up: 23.99h must not read "24 hours"
+    // while the estimate is still collecting.
+    function num(v) {
+      return (Math.floor(v * 10) / 10).toFixed(1).replace(/\.0$/, '');
+    }
+    if (sec < 60) {
+      var s = Math.floor(sec);
+      return s + (s === 1 ? ' second' : ' seconds');
+    }
+    if (sec < 3600) {
+      var m = num(sec / 60);
+      return m + (m === '1' ? ' minute' : ' minutes');
+    }
+    if (sec < 86400) {
+      var h = num(sec / 3600);
+      return h + (h === '1' ? ' hour' : ' hours');
+    }
+    var d = num(sec / 86400);
+    return d + (d === '1' ? ' day' : ' days');
+  }
   function fmtSpan(sec) {
     sec = Math.max(0, Math.round(+sec || 0));
     if (sec < 60) return sec + 's';
@@ -3550,11 +3576,16 @@
       var totalCap = perDay * depthDays;
       if (isMax && total) totalCap = Math.max(totalCap, 50 * 1024 * 1024);
       var est = retainedSnap && retainedSnap.estimate;
-      var days = est && est.avg_bytes_per_day > 0 && totalCap
-        ? ', roughly ' + (totalCap / est.avg_bytes_per_day).toFixed(1) +
-          ' days based on last ' +
-          Math.max(0, est.observed_days || 0).toFixed(1) + ' observed days'
-        : '';
+      var days = '';
+      if (est && est.avg_bytes_per_day > 0 && totalCap) {
+        days = (est.observed_days || 0) >= 1
+          ? ', roughly ' + (totalCap / est.avg_bytes_per_day).toFixed(1) +
+            ' days based on last ' +
+            fmtObservedDuration(est.observed_days) + ' observed'
+          : ', estimate available once more usage has been ' +
+            'observed (collecting\u2026; ' +
+            fmtObservedDuration(est.observed_days) + ' observed)';
+      }
       if (!total) return pct + '%/day' + days;
       return pct + '%/day (about ' + fmtBytes(perDay) + '/day, ' +
         fmtBytes(totalCap) + ' total for ' +
@@ -3975,14 +4006,23 @@
                 state.depth / 24, 50 * 1024 * 1024)
             : 0;
           var est = retainedSnap && retainedSnap.estimate;
-          var estText = est && est.avg_bytes_per_day > 0 && maxCap
-            ? ' At recent activity (about ' +
+          var estText;
+          if (est && est.avg_bytes_per_day > 0 && maxCap &&
+              (est.observed_days || 0) >= 1) {
+            estText = ' At recent activity (about ' +
               fmtBytes(est.avg_bytes_per_day) + '/day over last ' +
-              Math.max(0, est.observed_days || 0).toFixed(1) +
-              ' observed days), the maximum cap represents roughly ' +
-              (maxCap / est.avg_bytes_per_day).toFixed(1) + ' days.'
-            : ' Retention estimate will appear after I/O Lens ' +
-              'observes would-be retained bytes.';
+              fmtObservedDuration(est.observed_days) +
+              ' observed), the maximum cap represents roughly ' +
+              (maxCap / est.avg_bytes_per_day).toFixed(1) + ' days.';
+          } else if (est && (est.observed_days || 0) > 0) {
+            estText = ' Estimate available once more usage has ' +
+              'been observed (collecting\u2026; ' +
+              fmtObservedDuration(est.observed_days) +
+              ' observed so far; a full 24 hours is needed).';
+          } else {
+            estText = ' Estimate available once more usage has ' +
+              'been observed (collecting\u2026).';
+          }
           p = el('p', '', 'Pool: ' + state.pool + '. Depth: ' +
             depthLabel(state.depth) + '. Filenames: ' +
             (state.filenames ? 'retained' : 'aggregates only') +
