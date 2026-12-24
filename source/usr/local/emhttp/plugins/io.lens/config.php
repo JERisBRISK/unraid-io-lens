@@ -2166,9 +2166,9 @@ if (isset($_POST['action'])) {
         echo json_encode(['ok' => true,
                           'detail' => $aggregate
                               ? 'extended history aggregate signalled'
-                              : $extendedOnly
-                              ? 'extended history purge signalled'
-                              : 'purge signalled']);
+                              : ($extendedOnly
+                                  ? 'extended history purge signalled'
+                                  : 'purge signalled')]);
         exit;
     }
     // Whitelist: action -> fixed rc argument. No user input reaches
