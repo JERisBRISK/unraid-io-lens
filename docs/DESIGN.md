@@ -1,8 +1,51 @@
 # I/O Lens for Unraid — design note (2026-12-22)
 
+> **Current status (2026-12-24, `feature/extended-history`) — read
+> this first.** Most of this document is the historical record:
+> the 2026-12-22 design, Erebor probes, and open questions are
+> preserved as written, with later implementation notes appended
+> below them. Where an early plan and a later note conflict, the
+> later note — and the implemented summary at the end — wins.
+> In particular, these early plans are superseded or unresolved:
+>
+> - **Extended history is implemented on this branch** (opt-in
+>   retained history, History explorer, Snapshots timeline,
+>   correlation/time and element filter pivots with AND/OR chips,
+>   wizard, contextual filename policy), built locally and
+>   installed/live-tested iteratively
+>   on Erebor by Jer. It is **unmerged and unreleased**; nothing
+>   below should be read as claiming it shipped publicly.
+> - **Docker/VM/NFS source enrichment was not built** beyond
+>   process names (SMB client/user/share via `smbstatus` *is*
+>   built). No container-name, VM-name, or NFS-client attribution
+>   exists in the shipped code.
+> - **RAM-only / no-write and web-read-only no longer hold** as
+>   absolutes: config and the aggregate estimate persist on
+>   flash, opt-in retained segments write to the selected cache
+>   pool, and the web endpoint has CSRF-gated config, daemon
+>   start/stop/restart, purge, and aggregate actions. The core
+>   guarantee is unchanged — the daemon never opens/stats/lists
+>   user files and never writes to shares or array disks (see
+>   `docs/AUDIT.md`).
+> - **Not shipped:** the live recent-events/first-touch list,
+>   exclusions, and the original
+>   10 s/60 s/5 min/60 min window selector. (Metadata events,
+>   table pagination/sort, graph span, collection interval, and
+>   view refresh are separate, shipped controls.)
+> - **Icon placeholder is resolved:** the final microscope-lens
+>   mark (SVG + PNG) is in use everywhere; see the icon notes
+>   below.
+> - **Plugin id `io.lens` was chosen** and the plugin is public;
+>   Community Applications approved the submission on 2026-12-24
+>   at 1:06 PM PST; it was not yet visible in the Apps store as
+>   of 1:32 PM PST. The
+>   plugin-id name-collision check is still open.
+
 Name approved by Jer 2026-12-22: **I/O Lens — why are my disks active?**
 Plugin id / repo name TBD after a name-collision check (avoid "File Activity"
-and "Disk Activity", both taken). General-purpose plugin; Erebor is the
+and "Disk Activity", both taken). *(Superseded: id `io.lens`
+chosen, CA submission approved 2026-12-24; the collision check itself is still
+open — see banner.)* General-purpose plugin; Erebor is the
 first test box, nothing may be hardcoded to it.
 
 Target first: Jer's Erebor — UGREEN DXP6800 Pro, Unraid 7.2.9, parity + 5×18 TB
@@ -31,7 +74,7 @@ Estimated instead of pretending to precision it does not have.
 I/O Lens differentiator: live per-disk load + heaviest readers/writers by
 file and source, with history, in the three places Jer asked for.
 
-## Data sources (daemon, static Go binary, root, read-only)
+## Data sources (daemon, static Go binary, root, read-only toward user files)
 
 1. **fanotify** (not inotify): one mark per mount — /mnt/diskN, cache/pool,
    unassigned — plus /mnt/user. Events FAN_ACCESS/FAN_MODIFY/FAN_OPEN/
@@ -72,6 +115,10 @@ file and source, with history, in the three places Jer asked for.
    directory on every disk (the all-disks-spin mechanism); small
    periodic parity+data writes with no file events are filesystem
    metadata — label unattributed disk activity honestly.
+   *(Annotation, 2026-12-24: the Docker container-name, VM-name,
+   and NFS-client enrichment sketched above was not built.
+   Sources are process names, plus SMB client/user/share from
+   `smbstatus` and the shfs/Mover labels described below.)*
 
 Later, only if v1 attribution proves too fuzzy on Erebor: byte-exact
 syscall tracing. Unraid kernels ship without BTF (CONFIG_DEBUG_INFO_NONE),
@@ -87,7 +134,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 - History is a RAM ring buffer (default 60 min, 1 s buckets per disk,
   top-N files/processes per bucket). Nothing written to flash or array
   except config on change. No telemetry, no network calls.
+  *(Superseded in part: the flash aggregate estimate and opt-in
+  cache-pool retained segments were added later; still nothing
+  written to shares/array disks, no telemetry, no network calls.)*
 - Web API is read-only, served through emhttp auth; no kill/stop actions.
+  *(Superseded: CSRF-gated config writes and own-daemon
+  start/stop/restart, purge, and aggregate actions exist; see
+  `docs/AUDIT.md` for the complete whitelist. Still no action
+  against any other process or user file.)*
 - Paths and client IPs are sensitive: local-only, and copy actions copy
   exactly what is on screen (freeze first, then copy).
 
@@ -110,10 +164,12 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
      (2026.12.24), since this section is the Main READS/WRITES
      links' jump target and a missing disk reads as a broken link.
    - Recent events: last accesses incl. first-touch-after-idle
-     ("what woke disk3 at 02:14?").
+     ("what woke disk3 at 02:14?"). *(Not shipped.)*
    - Controls: window (10 s / 60 s / 5 min / 60 min), freeze/resume
      (also auto-freeze on text selection), filter box, exclusions
-     (appdata/system by default, configurable).
+     (appdata/system by default, configurable). *(Window selector,
+     filter box, and exclusions not shipped; pause/resume shipped,
+     without auto-freeze on selection.)*
    - Copy: click any cell copies it; row button copies TSV/JSON record;
      table-corner button copies the whole table as Markdown + TSV.
      Frozen state is what gets copied, with timestamp + window header.
@@ -145,7 +201,8 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   host (raw.githubusercontent.com), forum support thread, then
   ca.unraid.net/submit → Validate → Scan → manual review (plugins are
   always manually reviewed). Root daemon + Main tab injection must be
-  disclosed plainly in the submission.
+  disclosed plainly in the submission. *(Update: submission made;
+  manual review/collision check still open — see banner.)*
 - Versioning: Unraid date versions (YYYY.MM.DD[.letter]). Letters must sort after
   earlier same-day builds, so when they exhaust (z, then aa
   sorts before z lexically) the date rolls to the next day:
@@ -182,6 +239,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 
 ## Open questions for Jer
 
+*(Historical, 2026-12-22. Name resolved as I/O Lens / `io.lens`;
+60 min RAM default kept with opt-in extended history on this
+branch; exclusions/filter not shipped; SMB identification built,
+NFS/Plex/Jellyfin client enrichment not built.)*
+
 - Name: I/O Lens? "Why Is It Spinning?"? Something Erebor-flavoured for
   the repo but generic for CA?
 - History depth default (60 min RAM ring is cheap; 24 h top-N is too).
@@ -201,6 +263,69 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   paused-at + seconds behind. Copy: cell / row TSV / whole-table TSV
   with provenance header. Poll 2 s, keyed in-place row updates,
   expanded state and scroll preserved, pauses when tab hidden.
+- Diagnostics graphs (Jer, 2026-12-23): the section icon is a
+  graph, so FANOTIFY, EVENTS BY MOUNT, and METADATA boxes carry
+  last-60m sparklines from the daemon history ring. History
+  points gained an additive `diag` field (overflows,
+  dropped_pid0, system_noise, bounded events-by-mount and
+  metadata-by-type counts; tail folds into "other"); older
+  points/daemons read as zeroes. Graphs respect the shared
+  graph type, legend shows per-series peak, tooltip/keyboard
+  inspection shows only non-zero series. Plain-English help
+  tooltips (title + aria-describedby) explain the Fanotify
+  section, each counter, events by mount, metadata counts, and
+  mounts watched/degraded (filesystem vs mount marks, metadata
+  marks, degraded fallback, share-layer metadata=n/a).
+  Each diagnostics box is a full-height flex column: text
+  rows/chips stay justified to the top and the graph block
+  settles at the bottom (`margin-top: auto`), so negative
+  space collects between text and graph instead of below it.
+  The Plugin box also carries the Mounts (watched / degraded)
+  list as a subsection under the version row (Jer,
+  2026-12-23), with its help tooltip preserved, instead of a
+  separate grid box. A diagnostics graph with nothing to draw
+  yet (collecting history, or no series) hides its whole
+  block — no orphan title/legend (Jer, 2026-12-23); the
+  Extended-history graph compact state likewise hides title,
+  type selector, and legend, leaving only its status line.
+  Diagnostics inspection is a floating tooltip overlay
+  (absolute inside a relative graph box, crosshair at the
+  inspected point, legend stable above the graph with two
+  reserved lines), never an in-flow readout below the graph:
+  the bottom-settled block must not grow on hover or as
+  values tick beneath a stationary pointer, or the graph
+  pops vertically (Jer, 2026-12-23). Inspection state
+  survives the per-tick diagnostics rebuild when the pointer
+  is still over the graph or keyboard focus was lost to the
+  rebuild; keyboard tooltips anchor deterministically at the
+  inspected point. Extended-history and per-disk graphs
+  already use absolute tooltips in relative boxes, so they
+  have no equivalent layout shift.
+- Section pop-outs (Jer, 2026-12-23): every full-page section
+  title except Support (the page footer, no pop-out) carries
+  an external-link button at its right edge
+  (sibling of the collapse toggle, never nested) opening the
+  same page as `?popout=<section>` in a new window with
+  minimal browser chrome (`popup=yes,toolbar=no,menubar=no,
+  location=no,status=no,scrollbars=yes,resizable=yes`, sized
+  per section; browsers may retain an address bar for
+  security). Popout mode shows only that section, always
+  expanded, plus the pause/status bar; polling and the shared
+  view pause behave as on the full page. Popout windows also
+  lose the Dynamix chrome (Jer, 2026-12-23): initFull adds an
+  `iol-popout-page` body class only in popout mode and the CSS
+  hides the known Dynamix 7.2 chrome ids (#header banner,
+  #nav-block/#menu nav, #title/div.title strip, #footer) plus
+  consolidated-header variants, resetting header/sidebar
+  offsets so the page scrolls normally; selectors fail open
+  if Dynamix renames its chrome. No section inside a popout
+  carries a pop-out button (a popped-out section cannot be
+  popped out again); the pause bar carries an OPEN FULL PAGE
+  link back to the full page at that section, and the version
+  rides there instead of the hidden title strip. `disk`/`dir` ride
+  along for disks/reads/writes/by-disk. Unknown popout values
+  fall back to the full page; ?popout=support falls back to
+  the full page anchored at Support.
 - Dashboard tile uses the 7.2+ `tile-header` structure; plugin
   declares `min="7.2.0"` (no pre-7.2 fallback).
 - Main links: `Menu="Main:9"` summary tab always; READS/WRITES cell
@@ -220,6 +345,8 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 - Not yet: recent-events/first-touch list, window selector, filter
   box, exclusions, Docker/VM source enrichment, NFS attribution.
   Icon is a generated placeholder pending Jer's pick.
+  *(Still not shipped as of 2026-12-24, except the icon: the
+  placeholder was replaced by the final mark below.)*
 - Dashboard tile = concept **A2a** (Jer, 2026-12-22): per-disk LED
   cells (parity/data/cache/flash as reported), read/write LEDs, %
   of current total I/O, ↑/↓ MB/s (disk-centric arrows:
@@ -238,7 +365,16 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
 - Read/write colors configurable (Jer, 2026-12-22): presets
   Classic `#4caf7d`/`#e8a33d` (default), Colorblind-safe
   `#56b4e9`/`#e69f00`, Unraid `#1abc9c`/`#f15a29`, Purple/teal
-  `#2dd4bf`/`#a78bfa`, Monochrome `#e8e8e8`/`#8a8a8a`, plus Custom
+  `#2dd4bf`/`#a78bfa`, Monochrome `#e8e8e8`/`#8a8a8a`, Christmas
+  green `#159947`/red `#d62828` and reversed, University of
+  Washington purple `#4b2e83`/gold `#b7a57a` and reversed, all six
+  ordered Seattle Seahawks pairs from Action Green `#69be28`,
+  College Navy `#002244`, and Wolf Gray `#a5acaf`, eight Western
+  Washington University pairs from Viking Blue `#00285e`, Viking
+  Light Blue `#5387bd`, Viking Gray `#c2c4c6`, and White
+  (light/blue, gray/blue, white/blue, and light/gray, each in both
+  directions), and Evergreen State College green `#006838`/White
+  and reversed, plus Custom
   via color picker + hex field (kept in sync; picking switches
   preset to Custom). Config keys `color_preset`/`color_read`/
   `color_write`; `config.php` whitelists the preset enum and
@@ -562,18 +698,24 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   interval), history points/span/approx bytes (marshaled ring
   length), metadata retained count, fid cache count — additive
   snapshot `data` stats from the serve loop. Exact paths are
-  click-to-copy (state/log/pidfile RAM; config on flash is the
-  only persistent file on the server; history/metadata are
-  daemon RAM + state.json, nothing on array/cache/flash
-  besides config, clearing on reboot/restart/purge. Pause is
+  click-to-copy (state/log/pidfile RAM; at that build config on
+  flash was the only persistent file and history/metadata were
+  daemon RAM + state.json. Superseded by opt-in retained history
+  and flash estimate below. Pause is
   the browser exception: the frozen snapshot lives in
   localStorage until Resume). Purge button + confirm
   dialog POSTs `action=purge_data` (dual CSRF, fail-closed);
   config.php verifies pidfile pid numeric + argv[0] exactly the
-  daemon binary, then SIGUSR1; the daemon main loop clears
-  history ring, retained metadata, and fid caches (mutex-guarded
-  for watcher goroutines) without restarting, and the UI zeroes
-  readout/graph immediately. Mover banner is its own strip with
+  daemon binary, then SIGUSR1; the daemon main loop clears all
+  accumulated data (RAM history ring, live metadata, fid caches,
+  extended-history segments/batch, and aggregate estimate)
+  without restarting, and the UI zeroes readout/graph
+  immediately. The separate PURGE EXTENDED HISTORY control and
+  disable-and-clear choice POST `action=purge_extended_history`,
+  which sends SIGUSR2 after the same identity/update-lock checks
+  and deletes only extended-history segments, its RAM batch, and
+  queued retained metadata deltas; RAM history, live metadata,
+  fid caches, and the estimate remain. Mover banner is its own strip with
   a MOVER heading label; stale snapshot / unreachable daemon
   retains the last-seen text marked stale with last-seen time,
   never presented as live. Update lock: .plg pre-install block creates
@@ -646,13 +788,25 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   remembered (2026.12.23o, Jer): every full-page table header
   is a sort button (click sorts, click again inverts, arrow
   + aria-sort show direction, keyboard accessible); default
-  is each table's leftmost column ascending except Metadata
-  events, whose leftmost time column stays newest-first.
-  Chosen column+direction per table persist in flash config
-  `table_sorts` (semicolon entries table=column:asc|desc,
-  table/column/dir whitelist-validated in config.php, max
-  32), saved on header click, restored on load; copy-table
-  follows the displayed order. Metadata renames split into
+  sort is the Time column newest-first. Default column order
+  runs general to specific: Correlation, Time, disk/share/
+  source/process identity, file detail, counts/rates, Last
+  Seen. Chosen column+direction per table persist in flash
+  config `table_sorts` (semicolon entries
+  table=column:asc|desc, table/column/dir whitelist-validated
+  in config.php), saved on header click, restored on load;
+  copy-table follows the displayed order. Column order and
+  widths are likewise remembered: drag a header to reorder
+  (6px threshold, so a plain click still sorts and the click
+  after a drag is suppressed), drag its right-edge handle to
+  resize, Alt+Left/Right moves the focused column, and
+  Alt+Shift+Left/Right resizes it. Layout persists in flash
+  `table_columns` (`table=col@widthPx,...`, strict table/
+  column whitelist, widths 48..1600px; By-disk tables share
+  one layout, Extended History subtypes keep separate
+  layouts, popouts share the full-page layout). Dynamic
+  columns slot in at their default neighbour position, and
+  RESET COLUMNS in each table footer restores defaults. Metadata renames split into
   separate File (old name) / File (new name) columns
   (2026.12.23q, Jer) so each sorts/copies independently; the
   old-name column is omitted when no rename is retained and
@@ -745,6 +899,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   stable axis/ceiling.
 
 - Planned: opt-in extended history retention (2026-12-23, Jer).
+  *(Implemented on `feature/extended-history` and live-tested
+  iteratively on Erebor; unmerged/unreleased — see banner and
+  the implemented summary at the end. Planning details below
+  that conflict with the later per-day-cap / Pressure Point /
+  contextual-filename decisions are superseded by those.)*
   Default remains 60 minutes in RAM only. Extended retention is
   available only when Unraid reports a cache pool; the plugin
   writes to that pool as Unraid virtualizes it (one device, a
@@ -784,10 +943,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   current segment, with bounded write/fsync frequency. The
   daemon must exclude its own history writes from attribution
   so retention does not create a feedback loop on the cache.
-  Privacy fidelity is a simple filenames on/off choice for the
-  retained history: on keeps full-fidelity file attribution;
-  off keeps disk/process/source aggregates without filenames.
-  No obfuscation mode in the first version. Retained tables
+  Privacy fidelity was originally planned as a simple filenames
+  on/off choice for the retained history; that binary model is
+  superseded by the contextual filename policy recorded with the
+  wizard design below (Aggregates everywhere / Full detail live,
+  aggregates in extended history / Full detail everywhere, driven
+  by `capture_filenames` for live history and
+  `retained_filenames` for extended history). No obfuscation mode
+  in the first version. Retained tables
   need pagination before this ships, especially metadata and
   SMB events, which can be noisy during client housekeeping.
   Cache-pressure policy is two sliders, not a checkbox
@@ -841,9 +1004,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   cooldown, inhibit during parity check/rebuild, and log the
   decision. Mover Tuning already provides threshold/watchdog
   behavior for users who want that policy today.
-  Purge must clear RAM and retained history together, and the
-  Accumulated-data readout must show retained size, span, cap,
-  and pool location.
+  Purge accumulated data clears RAM and extended history
+  together; Purge extended history clears only extended-history
+  segments/buffer. The Accumulated-data readout shows extended
+  size, span, cap, and pool location.
 
 - Planned: pagination for every full-page data table
   (2026-12-23, Jer). No table may grow unboundedly in the
@@ -865,8 +1029,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   measured-versus-attributed provenance. Generate the zip in
   the browser so export writes nothing on the server; escape
   CSV/TSV correctly, guard spreadsheet formula injection,
-  and warn that exports can contain filenames, share names,
-  usernames, and client IPs. Export snapshot opens a dialog
+  and warn that full-detail exports can contain filenames, share
+  names, usernames, and client IPs. Aggregate-policy exports
+  redact file paths/names only and keep share/client/user/
+  source/PID identity; see the contextual filename policy
+  below. Export snapshot opens a dialog
   offering .zip or .tar.gz and an optional password checkbox
   with password entry. Password is used only in the browser,
   never sent to or stored on the server. ZIP encryption must
@@ -889,10 +1056,27 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Retention estimate: track would-be retained bytes per
   rolling 24-hour period for seven days, regardless of the
   retained-history toggle, as tiny aggregate statistics with
-  no filenames. Once enough observed data exists, each
-  slider label also shows roughly how many days of retention
-  that size represents based on the last N observed days,
-  with N and average bytes/day visible. Estimates update as
+  no filenames. Persisted on flash at
+  /boot/config/plugins/io.lens/estimate.json (second
+  persistent file; hourly buckets + observed window seconds
+  per bucket + first/last seen, bounded
+  and validated on load, atomic write at most hourly and on
+  clean shutdown, loaded at startup enabled or not, pool or
+  not). Legacy pool estimate.json merges by choosing the
+  newer copy (ties: larger total), never summing buckets, so
+  the same observations cannot double-count. Purge deletes
+  flash and pool copies. The denominator is actual summed
+  tick-window time, never a floored wall-clock span, so the
+  average does not drift through the first hour. Estimated
+  days are suppressed until a full 24 hours of usage has been
+  observed (a partial day extrapolates badly); slider and
+  wizard labels instead say the estimate is available once
+  more usage has been observed, with the observed
+  duration shown in seconds/minutes/hours/days as appropriate.
+  After 24 hours each slider label shows roughly how many days
+  of retention that size represents based on the observed
+  window, with duration and average bytes/day visible.
+  Estimates update as
   the rolling average changes and must be labelled estimates,
   not guarantees. Depth is a stepped slider: 1, 2, 4, 8,
   12, and 24 hours, then 3 and 7 days (Jer, 2026-12-23).
@@ -904,12 +1088,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   pressure state beside the existing RAM/flash/log files.
   Clicking it opens a bounded segment listing/manifest in
   the viewer rather than dumping raw segment contents.
-  Purge retained history button in that callout, one click
-  plus confirmation naming size and retained span. Retained
+  Purge extended history button in that callout, one click
+  plus confirmation naming size and segment count. Extended
   history survives restart unlike the RAM ring. Confirmation
-  states settings remain; purge removes retained segments,
-  RAM history, metadata/fid caches, and rolling estimate
-  statistics, then collection restarts cleanly if enabled.
+  states that only extended-history segments and buffered
+  records are deleted; RAM history, live metadata, fid caches,
+  rolling estimate statistics, and settings remain. Purge
+  accumulated data is the broader control that clears all of
+  those accumulated stores.
   Mover exclusion: retained history lives directly on the
   pool under a top-level hidden directory, for example
   `/mnt/cache/.io-lens/history/`, never inside a user share.
@@ -925,3 +1111,575 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   labels for actual/minimum/maximum, retained span, and
   pressure state, so low/high watermarks are visible at a
   glance.
+
+  Flush flow (Jer, 2026-12-23): RAM aggregation window ->
+  bounded RAM batch -> append-only JSONL segment on cache
+  pool. Flush every 15 seconds or 256 KiB, whichever first.
+  fsync every 60 seconds and on segment rotation, purge, and
+  clean daemon stop. Crash/power-loss bound is roughly the
+  last minute of retained samples. Document this flow in
+  release notes when the feature merges.
+
+  Per-day caps (Jer, 2026-12-23): guaranteed/opportunistic
+  sliders are percent of pool per day of depth, stops 0,
+  0.0025, 0.005, 0.01, 0.025, 0.05, 0.1%/day, defaults
+  0.005/0.01%/day. Total cap = pct/day * depth days
+  (depth hours/24). No byte ceiling; max total floored at
+  50 MiB. Legacy whole-set 0.25/0.5 values migrate to
+  0.1%/day.
+  Pressure Point (Jer, 2026-12-23): user slider, percent of
+  pool total free space, stops 0, 0.5, 1, 2, 5, 10%, default
+  2%. Reserve bytes = pressure percent * pool total, no GiB
+  floor; 0 disables pressure yielding (caps still apply).
+  Help text: "When free space on the cache pool is less than this, I/O Lens will pause increases and instead begin culling its oldest entries to make room for new ones. This reduces the chance that I/O Lens data storage will compete with other cache pool requests for remaining space."
+  This supersedes the earlier greater-of-5%-or-10-GiB reserve.
+  This supersedes earlier whole-set percentage/500 MB text.
+
+  Retained process/SMB lists and pool picker (2026-12-23):
+  live snapshot Processes/SMB rows remain capped at 200;
+  retained records carry the full lists bounded at 5,000 each
+  per tick, excess counted as processes_truncated /
+  smb_truncated in the record. Aggregate retained records
+  (`retained_filenames=no`, which includes every
+  `capture_filenames=no` configuration) are built from the full
+  retained lists before scrubbing, so counts stay complete even
+  though names do not survive. Pool selection is
+  retained_pool=auto (default, prefer cache) or a logical
+  pool name ([A-Za-z0-9_-]{1,64}, matching logical name or
+  mount path base); a missing selected pool is unavailable
+  with no silent fallback. Snapshot retained stats expose
+  selected_pool and pools[] (logical/path/total/free/selected)
+  for the Settings picker.
+
+  Missing-pool warning and setup wizard (Jer, 2026-12-23):
+  if the selected pool disappears or extended history is
+  enabled but unavailable, Settings and Retained explorer
+  show a visible warning naming the selected pool, explaining
+  historical capture is disabled with no silent fallback, and
+  call out "Select a new pool to resume capturing historical
+  data" when prior capture existed (enabled or retained
+  bytes/segments present), or "begin" only for first-time
+  setup. Buttons focus the pool picker or open a guided
+  "Set up extended history" wizard: pool, depth, filename-detail
+  policy, guaranteed/opportunistic per-day caps, Pressure
+  Point, summary (step 6 of 7) with total cap/estimate, then
+  apply/restart/verify (step 7 of 7).
+  Contextual filename policy (feature branch, unreleased;
+  supersedes the earlier binary retained-filenames model):
+  filename detail is a three-state choice, not two independent
+  toggles. `capture_filenames` governs live history and
+  `retained_filenames` governs extended history, giving exactly
+  Aggregates everywhere (capture off, retain off), Full detail
+  live with aggregates in extended history (capture on, retain
+  off), and Full detail everywhere (capture on, retain on).
+  Capture off with retain on is invalid: extended history cannot
+  retain detail live capture never collects, so that combination
+  is normalized to retain off rather than silently turning live
+  capture on. Migration: a config with no `capture_filenames`
+  key defaults capture to yes and preserves the existing
+  `retained_filenames` value, so an upgrade changes neither live
+  nor extended behavior. Settings shows Capture filenames in
+  live history as the primary control, always available — with
+  no pool and with extended history off, the live choice still
+  works on its own. Retain filenames lives in the Extended
+  history settings, grouped under Keep extended history, and is
+  enabled only when extended history is enabled with a pool
+  available; when live capture is off it is disabled with an
+  explanation saying so. Asking to retain filenames while
+  capture is off (choosing Full detail everywhere in the wizard)
+  confirms first that live capture will also turn on; it never
+  creates the invalid combination silently.
+  Daemon boundary: with `capture_filenames=no` the daemon
+  scrubs at the aggregation boundary. Paths from fanotify event
+  fds, metadata parent resolution, `smbstatus`, and Mover fd
+  pairing exist only transiently while an event is classified
+  by disk/share/source; file path, filename, and directory
+  detail is removed before anything reaches RAM history/state,
+  the live metadata list, SMB/process views, Mover naming,
+  overflow groups (disk/process/PID, directory redacted), the
+  retained batch/segments, or copy/export made from any of
+  those. Share/client/user/source/access/PID identity and
+  disk/process/source aggregates remain. Presentation keeps
+  the existing table/tile/graph shapes and Heaviest
+  Reads/Writes headings: file fields show `[REDACTED]`,
+  indistinguishable redacted rows collapse by
+  disk+direction+share+source (SMB by
+  client/user/share/PID/access, metadata by
+  disk/type/source/PID) with counts summed, and
+  tooltips read "To see file names, enable Capture filenames in
+  Settings" live or point to Retain filenames for extended
+  aggregate rows. Capture sits above Show summary on Main tab
+  and Main READS/WRITES links. With capture on and retain
+  off, the same scrub applies only at the retained-history
+  boundary, so live views keep full detail and extended records
+  are aggregates. With both on, both keep full detail subject
+  to the existing caps and truncation counters.
+  Wizard Step 3 shows three cards, one per state, with synthetic
+  record excerpts from the same window (aggregates everywhere;
+  full live excerpt beside an aggregate extended excerpt; full
+  detail everywhere) so the privacy tradeoff is concrete. Each
+  card is clickable and keyboard selectable, staying in sync
+  with its radio button and highlight; dragging to select
+  excerpt text does not change the choice. Any Step 3 choice
+  that reduces detail relative to the current state — Full
+  detail everywhere to either lower state, or Full detail live
+  to Aggregates everywhere — inserts Step 3.b, which states
+  what will be aggregated or scrubbed before anything is
+  applied. When existing extended records carry stored detail,
+  Step 3.b offers DOWNLOAD EXISTING HISTORY, CONTINUE WITHOUT
+  DOWNLOAD, and Back; download opens the usual export dialog
+  (.zip / .tar.gz, optional ZIP AES-256 password, browser
+  compression) over the exact raw segments plus manifest,
+  fetched from config.php and repackaged in the browser with no
+  row/page bounds, and closing the dialog returns to Step 3.b.
+  After a successful download, Step 3.b notes that existing
+  history was downloaded and the forward button reads CONTINUE;
+  cancelling or failing the export keeps CONTINUE WITHOUT
+  DOWNLOAD. The direct Settings controls get the same modal,
+  dialog, and label change. Reducing detail then aggregates
+  existing extended history in place (file paths, filenames,
+  and directories removed; timestamps, disks, shares, sources,
+  process/PID identity, metadata counts, and SMB
+  client/user/share/PID/access counts preserved) —
+  including stored segments left behind while extended history
+  is currently off, which remain reachable for aggregate or
+  purge instead of being stranded with detail the new policy
+  forbids. Turning Capture filenames off while Retain filenames
+  is on runs that same download/aggregate path, then turns
+  both off and scrubs filename detail from daemon RAM (history,
+  live metadata, fid cache, retained batch) and from the
+  browser Pause snapshot in localStorage, so no frozen
+  full-detail copy survives the switch. Apply signals the
+  daemon (SIGWINCH) to rewrite segments + RAM batch: all
+  transformed temp segments are fsynced before any rename, so
+  parse/write failure leaves originals untouched, removes
+  temps, records aggregate_error, and blocks finalizing the
+  switch with export/purge guidance. Renames are same-directory
+  with directory fsync and preserved segment mtimes; a crash
+  mid-rename leaves a mixed set that startup under an
+  aggregate policy finishes idempotently before the first tick.
+  Query/export enforce aggregates whenever the applicable
+  policy says aggregate (capture off, or retain off for
+  extended records), so a pending/failed transform cannot leak
+  through the explorer. Increasing detail warns existing
+  aggregates cannot recover filenames; only new records are
+  full detail. Mixed datasets label every row aggregate
+  true/false (aggregate_only record marker covers
+  process/overflow rows), columns union across pages, and
+  search/sort/export/graph handle both kinds. Applying the wizard saves all retained settings
+  through the existing path, enables the toggle, advances to
+  step 7, restarts the daemon through the existing
+  restart_daemon backend, and polls state until retained
+  history reports enabled/available with the chosen settings
+  (30-second timeout). Success shows pool/depth/caps and
+  Close only, with no Back button; failure shows the error
+  with Back to the summary, Retry restart (or Retry apply if
+  saving failed), and Close. Direct sliders remain.
+  Each direct Extended history sub-setting (enable, setup
+  wizard, pool, depth, guaranteed minimum, opportunistic
+  maximum, Pressure Point, Retain filenames) and the primary
+  Capture filenames in live history control have their own detailed
+  plain-English title tooltip plus an aria-describedby help
+  text; the settings row itself carries no shared title, so
+  hovering a control explains that control. Extended history
+  and Accumulated data labels are top-justified against their
+  multi-line controls, while single-line settings stay centered.
+  The Retain filenames checkbox is grouped directly under
+  Keep extended history, enabled only when extended history is
+  enabled with a pool available and live capture is on, and
+  disabled with an explanation when capture is off (see the
+  contextual filename policy above). Unchecking Keep while
+  retained bytes, segments, or buffered records exist opens a modal with Keep
+  history, Clear history, and Cancel (Cancel focused/default);
+  Cancel reverts the checkbox and saves nothing, Keep saves
+  disabled capture and preserves segments, Clear saves disabled
+  capture then uses the extended-only purge backend
+  (`action=purge_extended_history`, SIGUSR2). With no
+  retained data, unchecking saves directly without a prompt.
+  Accumulated data merges the segment manifest and usage
+  meter into one Extended history block (manifest path/copy,
+  meter, summary, PURGE EXTENDED HISTORY); the file-viewer
+  tab and manifest heading also say Extended history. The
+  collapsed Extended history settings header carries an
+  ON/OFF badge from the enabled setting/state, and its
+  collapse/expand aria-label refreshes immediately when the
+  state changes. Purge accumulated data copy states that it
+  clears RAM history/metadata/fid cache, Extended history
+  segments, and the flash estimate, with settings remaining;
+  PURGE EXTENDED HISTORY copy states the narrower scope.
+  All three purge paths clear the explorer in the browser the
+  moment the purge is signalled (rows, graph/series, status,
+  cursors, meter), because the signal is asynchronous and the
+  daemon deletes segments after config.php returns; auto-query
+  stays gated until a snapshot confirms no segments remain, so
+  neither a stale view nor a pre-purge snapshot poll resurrects
+  purged history. Manual QUERY reads post-purge server truth.
+  Wide Settings layout is a two-column grid: general settings
+  (with View refresh directly after Daemon collection interval)
+  and Accumulated data left, Extended history top-right, file
+  viewer below it on the Accumulated-data grid row (tops
+  aligned, viewer sticky). Narrow widths stack in DOM order:
+  general, Extended history, Accumulated data, viewer. The
+  Extended history ON/OFF badge uses the neutral theme/header
+  foreground (white in dark mode, black in light mode), never
+  the user's read/write colors. Extended history and
+  Accumulated data headers are whole-header collapse toggles
+  with chevrons and aria-expanded/controls, persisted as
+  iol-settings-extended/iol-settings-data in section_states,
+  default open; collapsing one only hides its body.
+
+  Section placement (Jer, 2026-12-23): Extended history
+  sits below Diagnostics and above Support. The
+  always-available recent-data sections (Disks, Heaviest
+  reads/writes, By disk, Metadata, Processes, SMB,
+  Diagnostics) come first; the optional explorer, which can
+  view historical versions of the others, sits just above
+  Support, which stays last, set off as the page footer by a
+  subtle theme-aware horizontal rule above it (full page only;
+  popout windows start clean). Support carries no pop-out
+  button. Extended history's anchor is #iol-history, its
+  pop-out slug is ?popout=history, and its collapse state
+  persists under iol-history; the dashboard-tile footer
+  links follow the same order.
+
+  Deep-link anchors (#iol-settings, #iol-disks, #iol-reads,
+  #iol-writes, #iol-by-disk, #iol-metadata, #iol-processes,
+  #iol-smb, #iol-diagnostics, #iol-history, #iol-support,
+  plus the Settings subsections) auto-open their target
+  (and the Settings parent for subsections) without
+  rewriting saved collapse preferences, and land below
+  Dynamix's sticky tab bar via a 76px scroll offset. The
+  sections are JS-built after the browser's native hash
+  jump, and config arrival (collapse states, viewer prefs),
+  the first snapshot (tables/graphs filling in), and the
+  Extended-history auto-query triggered by landing near it
+  all change heights above the target, so one scroll on
+  first render lands at an offset the layout outgrows
+  (Jer: #iol-support did not scroll). A bounded settle
+  watcher re-checks and corrects the target position for a
+  few seconds, re-armed when config and the first snapshot
+  land and on hashchange/same-page anchor clicks; wheel,
+  touch, pointer, navigation keys, or a scroll position
+  away from the target cancel it, and a cancelled anchor is
+  not re-armed by late arrivals. An explicit hash wins over
+  the ?disk= group scroll; ?disk= alone still scrolls to
+  its By-disk group.
+
+  The explorer disk filter is a checkbox-list popover (All
+  disks plus each known disk from the snapshot and retained
+  pools), not a datalist text input: the datalist popup would
+  not stay open reliably and clicking its text was unreliable
+  (Jer, 2026-12-23), and one disk at a time cannot answer
+  "these three disks". The button summarizes the committed
+  selection (all disks / names / N disks); the popover edits
+  a pending copy, APPLY commits and re-queries table and
+  graph from page 1, and Cancel, Escape, or an outside click
+  closes and reverts. Checking every known disk normalizes
+  to all disks, so historical disks missing from the
+  snapshot are not silently excluded. The checkbox list
+  rebuilds only when the known-disk set changes, selected
+  disks that disappear stay listed (they may still exist in
+  the retained range), and a pending edit is never clobbered
+  by a poll, so the selection survives polling. Backend:
+  retained_query (cursor, paged, and therefore export) and
+  retained_disk_series accept a `disks` comma list of at
+  most 64 shape-validated, deduplicated names; a row matches
+  when any of its disks is selected. The legacy single
+  `disk` param is still accepted and unioned when both are
+  sent, responses echo `disks` plus legacy `disk` (the name
+  only for a single selection), and a single-disk cursor
+  fingerprint is unchanged so pre-multi-disk cursors stay
+  valid. Controls share the 34px peer height.
+
+  Explorer column schema (Jer, 2026-12-24): config.php
+  normalizes every retained row to one schema per table before
+  it reaches the browser — `aggregate` plus `detail`
+  (`aggregate`|`full`), unified `disks[]` (from
+  disks/disk/device/logical/pool) and `sources[]` (from
+  sources/source), `share` identity (derived from a legacy
+  `share/...` path when the stored row predates the share
+  field; never invented when unknown), and `direction`
+  separated from the boolean directory flag `dir` that
+  aggregate joined rows used to overload. Legacy records
+  carrying both an aggregate list (`file_agg`/`meta_agg`/
+  `smb_agg`) and the aggregate rows it was derived from emit
+  only the list, so activity is never double-counted. Rows
+  carry one stored UTC instant plus `window_sec`; the
+  explorer renders Correlation then the one Time column in
+  the selected display zone, compact (`2026-12-24 02:14:07
+  PST`, zone abbreviation or GMT offset, never the IANA name
+  per row). Duplicate `time_utc`/`capture_time` display
+  columns never render: metadata event provenance and the
+  capture window live in the Time tooltip and export fields.
+  There is no Aggregate column: the paged query returns
+  dataset-wide `detail {aggregate, full}` counts, an
+  all-aggregate result shows an "Aggregate rows · filenames
+  redacted" badge, a mixed result gets one compact Detail
+  column, and all-full shows neither. All-empty columns
+  (unknown Share/Sources, all-redacted File, all-false flags,
+  count/files stuck at 1, zero other-direction counts),
+  duplicates (Events == Reads/Writes, Direction implied by
+  the table), and internal keys hide; Reads/Writes/Direction/
+  Detail/count columns are compact best-fit widths. The column
+  set unions across pages/sorts of one query and resets when
+  table/range/disks/search changes. Sort ids are the displayed
+  columns (`correlation_id`, `time`, `disks`, `sources`,
+  `detail`, ...); legacy saved sorts (`time_local`,
+  `time_utc`, `capture_time`, `record_time`, `time_unix`,
+  `disk`, `source`, `aggregate`) migrate to the one Time /
+  unified columns in both
+  config.php and the UI, and the server sorts legacy spellings
+  by the same normalized values with unknown identity last.
+  Copy view and CSV export use exactly the displayed columns,
+  with the aggregate/mixed state in the copy provenance line
+  and export status. The synthetic explorer screenshot must be
+  regenerated against this schema (Correlation, one Time,
+  unified Disk/Sources, badge/Detail) whenever it is refreshed.
+
+  History presets/layout/counts (Jer, 2026-12-24): the
+  explorer section is **History** (Settings/Accumulated keep
+  Extended History storage terminology). Default 1H queries
+  the always-available RAM ring and auto-runs once when first
+  visible; 24H/3D/7D are dimmed with a reason tooltip until
+  Extended History storage is enabled on an available pool
+  and the actual persisted span exceeds 1H/24H/3D
+  respectively, and a selected preset that becomes
+  unavailable falls back to 1H. CUSTOM represents a manual
+  range or Snapshots selection (RAM inside the last hour,
+  Extended beyond it; exact Correlation focus keeps the
+  source store the clicked row came from and clears leftover
+  search/disk filters so the scoped record shows). The
+  generic Disk activity graph sits above the
+  time/filter/search controls row, table below. The table
+  dropdown carries per-table counts in the current range
+  from the same bounded paged scan (range/disk/search/
+  correlation/source respected, metadata by event time with
+  lookahead; partial scans show ≥ lower bounds). The
+  History section header sums all table_counts rather than
+  showing only the selected table, with ≥ when either the
+  table-count scan or the paged scan is partial. Snapshots
+  hover is a compact ≤3-line translucent tooltip (time/source,
+  R/W, short correlation) with full UTC/window/bucket detail
+  in the status line below; dragging shows the range summary
+  only. A high-contrast vertical line marks an exact capture;
+  range selections use only the selection overlay and its
+  edges, with no midpoint line. The filter flyover
+  sits at top:52px (6px in pop-outs) with theme-foreground
+  funnel/X and a compact pill X with an expanded hit area.
+  Element filter expression (Jer, 2026-12-24):
+  Ctrl/Cmd+Click pivots (replaces element filters; e.g.
+  File -> Correlation pivots from the file to its exact
+  capture), Shift+Ctrl/Cmd+Click ANDs a dimension,
+  Alt+Ctrl/Cmd+Click ORs across dimensions, and multiple
+  values in one dimension always OR (Share media/nfk via
+  either modifier). Terms carry an explicit op and evaluate
+  strictly left-to-right in backend, History counts, and
+  live/Snapshots aggregation alike; flyover chips render
+  the parenthesized expression, e.g.
+  `(((Share: media OR nfk) AND (Client: 192.0.2.25)) OR
+  (Access: RW))`, each chip dismissible, × clears to Live.
+  Time is a separate term, never an implicit side effect
+  of a non-time pivot (Jer): Ctrl+Click File/Share/etc.
+  adds only the element filter, internally querying the
+  full available span of the clicked row's store with no
+  range chip, overlay, or readout range. An explicit
+  Snapshots drag range keeps its own Range chip ANDed with
+  the element expression; an exact Time/Correlation
+  capture is inherently a time term with a Capture chip
+  (Shift/Alt adds an element to it, while a plain Ctrl
+  pivot from the capture to a non-time element replaces
+  the capture rather than keeping its window). Dismissing
+  an element chip leaves an explicit range/capture
+  standing; dismissing the Range/Capture chip leaves the
+  element expression re-scoped to the full available
+  store; the flyover × clears all terms to Live. Dragging
+  a Snapshots range while element filters are active adds
+  the time term without discarding the elements.
+  Element-only filters live-update: each unpaused View
+  refresh poll whose available domain (RAM ring or Extended
+  History newest/oldest) has advanced re-queries the
+  selection tables and History over the sliding scope, one
+  refresh in flight at a time, preserving History
+  page/search/disk choices and an all-filtered-disks
+  selection as new disks match. Explicit Range/Capture
+  terms are fixed absolute time and never re-query; Pause
+  freezes element-only filters like the live views, and
+  Resume catches up on the next poll.
+  Plain click copies; Ctrl/Cmd+Enter (+Shift/Alt) is the
+  keyboard form; cell tooltips spell the modifiers out.
+  Handled Shift+Click controls (disk cards, filter cells,
+  graph selection) preventDefault at mousedown/pointerdown
+  and clear accidental ranges; ordinary text selection
+  elsewhere is untouched.
+  Pivots never scroll to Snapshots: the clicked section is
+  anchored through the filtered re-render (user scroll
+  during the query wins) and the flyover shows the filter.
+  Under a selection the Disks graph domain equals the
+  selection (exact capture or range), not the live span
+  preference: clock axis labels, bins sized to the domain
+  (<=~140, never finer than capture spacing), span selector
+  disabled, single captures drawn as visible bars/lines,
+  and legend files only from filtered rows in the domain.
+  Dots are inspection-only (hover/tap/keyboard, nonzero
+  series only) and hide on leave/blur; no persistent point
+  markers.
+  Time cells carry their row Correlation ID so Time pivots
+  to the exact capture. Section headers for Disks, Reads,
+  Writes, By disk, Metadata, Processes, SMB, and History
+  show `(x in range)` (≥ on partial History scans), update
+  on live polls/selection queries, include the count in the
+  toggle aria-label, and dim title/icon at zero while
+  keeping count readable and section expandable.
+  Diagnostics deliberately has no count and never dims:
+  it also carries plugin/mount state unrelated to the
+  filtered events.
+  Disks under a selection/filter: filtered rows define the
+  disk set first, selected disks intersect that set (busiest
+  filtered disk if none survive, pre-filter selection restored
+  on CLEAR/LIVE), graph points/legend files come from the
+  filtered captures, and rates are measured disk totals over
+  the range labelled not element-attributed bytes. Clicking
+  the only selected disk card again (or ctrl/cmd-toggling it
+  off) expands selection to every disk in the current set —
+  all live disks unfiltered, only filtered disks under a
+  filter — rather than leaving an empty graph. Disks with
+  attributed rows but no measured rows say attributed only. Disk activity in range is independent of
+  the selected table: POST action=retained_disk_series streams
+  the segments under the same dual-CSRF and validated-directory
+  rules as retained_query and returns bounded time buckets
+  (60/120/240/360, UI uses 240; range capped at 31 days) of
+  window-weighted per-disk read/write average MB/s plus peaks
+  and totals. Scan caps (400,000 records, 1 GiB, 12s, 64 disks)
+  are sized for a full 7-day depth at a 2s interval; hitting a
+  cap returns complete=false with scanned_through, and the
+  status labels the graph a partial scan rather than presenting
+  a prefix as the whole range. Colors are the per-disk graph's
+  diskColor variants over the user's read/write colors, so the
+  legend chips, lines/fills, crosshair dots, and tooltip dots
+  all carry the exact drawn color and opacity; read is solid,
+  write dashed in line modes. The graph type selector shares
+  the persisted graph_type preference with the per-disk graph
+  (Lines jagged/smoothed monotone-cubic, Stacked bars with
+  side-by-side read/write stacks, Stacked area per direction;
+  stacked y-max is the combined bucket total). Sparse buckets
+  stay missing (line gaps) rather than fabricated zeroes.
+  Hover/tap and keyboard inspection
+  (arrows/Home/End/Escape on the focusable canvas) snap to a
+  bucket with crosshair, dots, and a tooltip giving the bucket
+  time range plus only the non-zero per-disk read/write average
+  MB/s directions; an idle bucket reads No activity. The
+  per-disk graph tooltip likewise omits zero directions.
+  Click-drag time slicing (Jer, 2026-12-23): dragging
+  horizontally on the graph overlays the selected slice with a
+  range label; release snaps outward to whole buckets, writes
+  the slice into Custom From/To, and re-queries table and
+  graph for it. A sub-threshold click keeps bucket tooltip
+  inspection, Escape cancels a drag without querying, pointer
+  capture tracks mouse/touch drags (touch-action pan-y lets
+  vertical scroll win and cancels via pointercancel), text
+  selection is suppressed, and Shift+arrows/Home/End extends a
+  keyboard selection that Enter applies. X-domain is
+  the selected range. With no series data (loading, error,
+  empty, off) the graph block collapses to title, selector, and
+  status; canvas height is only reserved when data draws.
+
+  Implemented on feature branch (2026-12-23/24): the planned
+  retained history, pagination, copy/export, overflow aggregates,
+  metadata deltas, per-day caps, Pressure Point, pool
+  picker/missing-pool warning/wizard, extended-history explorer
+  paged sort/count query (sortable columns across the full
+  matching range, Page X / Y type-to-jump, footer Rows per page
+  persisted like live tables; 250,000-locator sort cap with exact
+  totals and sort-truncated labelling, chronological page window
+  locator-bounded at any depth), and cursor export-by-range
+  described above are built on `feature/extended-history` and
+  have been installed and live-tested iteratively on Erebor by
+  Jer (including the wizard aggregate/download path and
+  capture-off SMB rows). The branch remains unmerged and
+  unreleased pending Jer's merge decision; that live testing is
+  not a claim that every merge gate (clean server, array stop,
+  no-pool system, and the like) has been run — see the
+  verification section of `docs/AUDIT.md`.
+  Filename redaction is identity-preserving: aggregate modes
+  remove only file paths, filenames, and directories, showing
+  `[REDACTED]` in the preserved table/tile/graph shapes and
+  collapsing rows by disk/direction/share/source (SMB by
+  client/user/share/PID/access, metadata by
+  disk/type/source/PID); share, client, user, source, and PID
+  identity, timestamps, counts, and rates survive, in live views,
+  retained records, the in-place aggregate transform, and
+  exports alike. Section pop-outs are browser-only: every
+  full-page section except Support opens the same page as
+  `?popout=<section>` in a new window showing only that section
+  (always expanded, no nested pop-out button) plus the
+  pause/status bar with an OPEN FULL PAGE link; no server state
+  is created by popping out. Diagnostics is its own section:
+  fanotify counters, events-by-mount, and metadata counts with
+  last-60m sparklines, mounts watched/degraded under the Plugin
+  box, plain-English help tooltips, floating inspection tooltips
+  that never shift layout, and graph blocks that hide entirely
+  until they have something to draw.
+  Earlier whole-set cap, 500 MB ceiling, greater-of-reserve, and
+  open page-size wording in the planning notes is superseded by
+  the per-day/Pressure Point/flash page-size decisions recorded
+  above; the binary retained-filenames wording is likewise
+  superseded by the contextual filename policy (three Step 3
+  cards, Step 3.b on any reduction in detail).
+
+
+## Timestamps, correlation, and Snapshots selection
+
+Stored instants are UTC RFC3339Nano everywhere (snapshot,
+RAM history point, extended record, metadata event receipt).
+Display is a transform: Settings `display_time_zone`
+(default UTC; `local` or an IANA zone) persists on flash and
+only changes presentation, graph axes, and From/To wall-time
+interpretation. Sorting, ranges, copy, and export use the
+stored instant; export carries `time_utc`, `time_kind`
+(`event` for metadata receipt, `capture_window` for coalesced
+records), window bounds, and correlation fields.
+
+Each capture window gets a Correlation ID
+`<boot-epoch-UTC>-<random-suffix>-<sequence>`, sortable by
+boot then window and unique across restarts. Rows inherit it
+from their snapshot/record rather than repeating it per row
+in segments; metadata events additionally store a monotonic
+event sequence and the capture correlation that drained
+them. Legacy records derive a labelled legacy fallback from
+segment/time/offset on read.
+
+The Snapshots section (after Settings, above Disks) graphs
+overall capture activity from RAM history plus Extended
+History when enabled. It always draws stacked bars (read up,
+write down), ignoring the shared graph_type preference, over
+the actual collected oldest-to-newest domain with no empty
+depth space. Historical Extended bars are greytones, current
+RAM bars use the read/write colors, and a dashed boundary
+marker plus legend/tooltip source label where RAM begins.
+Selecting an absolute range restricts every view to it,
+aggregated across the selected windows (sums for
+events/counts, window-weighted averages for rates), while
+Heaviest reads/writes and By-disk file rows expose that
+aggregation explicitly: a Windows column counts distinct
+capture windows folded into each file/share/disk/source row
+(live view: 1), event counts are range totals, and section
+text plus Windows/event tooltips contrast them with History
+Reads/Writes raw per-capture rows. History section text
+states the same distinction from the raw-record side, while
+capture continues live; the fixed selection slides
+right-to-left inside the advancing actual domain.
+Ctrl/Cmd+Click a Correlation cell in any table (or
+Ctrl/Cmd+Enter when focused; plain click/Enter still copies)
+focuses every view on that exact Correlation ID as a
+single-capture Snapshots selection, including the Extended
+explorer correlation filter and graph, without scrolling
+away from the clicked section. A compact fixed
+flyover centered below the Unraid menu strip (top of the
+window in popouts), marked with a filter icon, shows the
+active range times and capture
+count, or the exact focused capture; its accessible × and
+CLEAR / LIVE exit to live. Recent ranges query a bounded
+tmpfs RAM record ring (last hour, same record format and
+capture policy as extended history, purged with accumulated
+data); older ranges query Extended History through the same
+validated endpoint (`source=ram|extended`).

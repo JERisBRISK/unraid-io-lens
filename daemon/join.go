@@ -20,6 +20,14 @@ type JoinedRow struct {
 	Writes   int       `json:"writes"`
 	Dir      bool      `json:"dir"`
 	LastSeen time.Time `json:"last_seen"`
+	// Aggregate marks a filename-redacted activity group by
+	// disk + direction + share + source. Rel is "[REDACTED]";
+	// Share/Sources identity survives, Dir is false, Files is
+	// the distinct-file count for the group/direction, and
+	// Direction is "read"|"write". Full rows leave these unset.
+	Aggregate bool   `json:"aggregate,omitempty"`
+	Files     int    `json:"files,omitempty"`
+	Direction string `json:"direction,omitempty"`
 	// PIDs are the accessor pids seen for this row (internal only):
 	// smbstatus enrichment resolves them to SMB clients even when
 	// the file itself is not in open_files.
@@ -123,8 +131,10 @@ func appendUnique(s []string, v string) []string {
 	return append(s, v)
 }
 
-// topRows ranks joined rows by a score, most recent first on ties.
-func topRows(rows []*JoinedRow, n int, score func(*JoinedRow) int) []*JoinedRow {
+// rankedRows returns every joined row with score > 0, ranked by
+// score, most recent first on ties. Retained history uses this
+// full ranking; the live snapshot slices it to topN.
+func rankedRows(rows []*JoinedRow, score func(*JoinedRow) int) []*JoinedRow {
 	var out []*JoinedRow
 	for _, r := range rows {
 		if score(r) > 0 {
@@ -138,8 +148,30 @@ func topRows(rows []*JoinedRow, n int, score func(*JoinedRow) int) []*JoinedRow 
 		if !out[i].LastSeen.Equal(out[j].LastSeen) {
 			return out[i].LastSeen.After(out[j].LastSeen)
 		}
-		return out[i].Rel < out[j].Rel
+		if out[i].Rel != out[j].Rel {
+			return out[i].Rel < out[j].Rel
+		}
+		// Aggregate groups share Rel="[REDACTED]": deterministic
+		// share/disk/source/direction order prevents swapping.
+		if out[i].Share != out[j].Share {
+			return naturalLess(out[i].Share, out[j].Share)
+		}
+		di, dj := strings.Join(out[i].Disks, ","), strings.Join(out[j].Disks, ",")
+		if di != dj {
+			return naturalLess(di, dj)
+		}
+		si, sj := strings.Join(out[i].Sources, ","), strings.Join(out[j].Sources, ",")
+		if si != sj {
+			return si < sj
+		}
+		return out[i].Direction < out[j].Direction
 	})
+	return out
+}
+
+// topRows is rankedRows sliced to the live snapshot's topN.
+func topRows(rows []*JoinedRow, n int, score func(*JoinedRow) int) []*JoinedRow {
+	out := rankedRows(rows, score)
 	if len(out) > n {
 		out = out[:n]
 	}

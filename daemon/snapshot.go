@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,24 +17,45 @@ import (
 // rates are measured, file rows are attributed by fanotify/smbstatus
 // join, event counts are coalesced activity ranking, not operations.
 type Snapshot struct {
-	Time       time.Time     `json:"time"`
-	WindowSec  float64       `json:"window_sec"`
-	Disks      []DiskRate    `json:"disks"`                 // disks.ini-named only (tile/strip)
-	OtherDisks []DiskRate    `json:"other_disks,omitempty"` // diagnostics only
-	Processes  []ProcRate    `json:"processes"`
-	Reads      []*JoinedRow  `json:"reads"`
-	Writes     []*JoinedRow  `json:"writes"`
-	SMBOpen    []SMBOpenFile `json:"smb_open,omitempty"`
+	// Time is the capture-window end, UTC RFC3339Nano.
+	// WindowStart/WindowEnd bound the coalesced window;
+	// BootEpoch+Sequence form the sortable CorrelationID
+	// shared by this snapshot, its RAM history point, and
+	// the extended-history record for the same tick.
+	Time          time.Time `json:"time"`
+	WindowSec     float64   `json:"window_sec"`
+	WindowStart   time.Time `json:"window_start"`
+	WindowEnd     time.Time `json:"window_end"`
+	BootEpoch     time.Time `json:"boot_epoch"`
+	Sequence      uint64    `json:"sequence"`
+	CorrelationID string    `json:"correlation_id"`
+	// Filename policy in force for this snapshot. Both are
+	// always present (false is meaningful): capture governs
+	// live detail, retained governs extended history. The
+	// invalid capture-off/retain-on combination is normalized
+	// to retain off before a snapshot is built.
+	CaptureFilenames  bool          `json:"capture_filenames"`
+	RetainedFilenames bool          `json:"retained_filenames"`
+	Disks             []DiskRate    `json:"disks"`                 // disks.ini-named only (tile/strip)
+	OtherDisks        []DiskRate    `json:"other_disks,omitempty"` // diagnostics only
+	Processes         []ProcRate    `json:"processes"`
+	Reads             []*JoinedRow  `json:"reads"`
+	Writes            []*JoinedRow  `json:"writes"`
+	SMBOpen           []SMBOpenFile `json:"smb_open,omitempty"`
 	// Metadata is the retained recent rename/create/delete list
 	// (newest first, capped); counts are this window's totals.
 	Metadata       []MetadataEvent `json:"metadata,omitempty"`
 	MetadataCounts map[string]int  `json:"metadata_counts,omitempty"`
-	MetadataMounts []string        `json:"metadata_mounts,omitempty"`
+	// MetadataDropped is new metadata events refused at the
+	// retained delta-queue cap this tick (diagnostics).
+	MetadataDropped int      `json:"metadata_dropped,omitempty"`
+	MetadataMounts  []string `json:"metadata_mounts,omitempty"`
 	// Mover is present only while Unraid Mover runs: files named
 	// from shfs open fds, or a gap rate when unnamed (mover.go).
 	Mover              *MoverState    `json:"mover,omitempty"`
 	Mounts             []MountStatus  `json:"mounts,omitempty"`
 	SampledDropped     int            `json:"sampled_dropped,omitempty"`
+	Overflow           []OverflowAgg  `json:"overflow,omitempty"`
 	ProcessesTruncated int            `json:"processes_truncated,omitempty"`
 	SMBTruncated       int            `json:"smb_truncated,omitempty"`
 	Noise              int            `json:"system_noise"`
@@ -44,6 +66,43 @@ type Snapshot struct {
 	// Data is the accumulated-data readout for Settings
 	// (2026.12.22u): sizes/counts of what the daemon retains.
 	Data *DataStats `json:"data,omitempty"`
+	// Retained is the opt-in cache-pool history readout
+	// (feature/extended-history); present even when disabled so
+	// the UI can show pool availability and the size estimate.
+	Retained *RetainedStats `json:"retained,omitempty"`
+	// RAMHistory is the tmpfs last-hour record ring behind
+	// the Snapshots selection (ramhistory.go).
+	RAMHistory *RAMHistoryStats `json:"ram_history,omitempty"`
+	// Full ranked joined rows for retained history (not in state
+	// JSON): Reads/Writes above are the live topN slice, retained
+	// records carry every attributed row. Bounded by the
+	// aggregator cap via retainedRowCap; truncation counts ride
+	// in the retained record.
+	allReads        []*JoinedRow
+	allWrites       []*JoinedRow
+	readsTruncated  int
+	writesTruncated int
+	// Full process/SMB lists for retained history (not in state
+	// JSON): Processes/SMBOpen above remain live-capped at 200,
+	// retained records carry up to retainedListCap each with
+	// explicit truncation counts in the record.
+	allProcesses       []ProcRate
+	allSMBOpen         []SMBOpenFile
+	processesTruncated int
+	smbTruncated       int
+	// Capture-off retained file aggregate computed from hashed
+	// joined identities (not in state JSON), so retained
+	// records need no redacted pseudo-path rows.
+	fileAgg []retainedFileAgg
+	// Next process baseline for the following window.
+	nextBaseline *procBaseline
+	captureSet   bool
+	// Retained-only metadata deltas since previous serve tick.
+	retainedMetadata  []MetadataEvent
+	metadataDrained   bool
+	metadataTruncated int
+	metadataSeqFrom   uint64
+	metadataSeqTo     uint64
 }
 
 // MountStatus is Diagnostics' watched/failed/degraded roster.
@@ -60,7 +119,7 @@ type MountStatus struct {
 
 // DataStats describes accumulated daemon data. All of it lives in
 // daemon RAM plus the RAM state.json rewritten each interval;
-// nothing is written to array/cache/flash besides config. It
+// retained history (opt-in) is reported separately in Retained. It
 // clears on reboot, daemon restart, or Settings purge (SIGUSR1).
 // StateBytes is the previous snapshot's marshaled size (the
 // current one cannot know its own length before marshaling), so
@@ -92,8 +151,8 @@ func computeDataStats(history []HistoryPoint, meta *metadataStore,
 		ds.MetadataCount = len(meta.events)
 	}
 	if len(history) > 0 {
-		ds.HistoryOldest = history[0].Time
-		ds.HistoryNewest = history[len(history)-1].Time
+		ds.HistoryOldest = utcTime(history[0].Time)
+		ds.HistoryNewest = utcTime(history[len(history)-1].Time)
 		ds.HistorySpanSec = ds.HistoryNewest.Sub(ds.HistoryOldest).Seconds()
 		if ds.HistorySpanSec < 0 {
 			ds.HistorySpanSec = 0
@@ -127,9 +186,15 @@ func purgeAccumulated(history *[]HistoryPoint, meta *metadataStore,
 // the expanded disk graph. IOPS is additive (2026.12.22r): older UIs
 // ignore it, newer UIs tolerate its absence from an older daemon.
 type HistoryPoint struct {
-	Time  time.Time             `json:"time"`
-	Disks map[string][2]float64 `json:"disks"`          // name -> [read MB/s, write MB/s]
-	IOPS  map[string][2]float64 `json:"iops,omitempty"` // name -> [read IOPS, write IOPS]
+	Time          time.Time             `json:"time"`
+	WindowStart   time.Time             `json:"window_start,omitempty"`
+	WindowEnd     time.Time             `json:"window_end,omitempty"`
+	WindowSec     float64               `json:"window_sec,omitempty"`
+	BootEpoch     time.Time             `json:"boot_epoch,omitempty"`
+	Sequence      uint64                `json:"sequence,omitempty"`
+	CorrelationID string                `json:"correlation_id,omitempty"`
+	Disks         map[string][2]float64 `json:"disks"`          // name -> [read MB/s, write MB/s]
+	IOPS          map[string][2]float64 `json:"iops,omitempty"` // name -> [read IOPS, write IOPS]
 	// Files is the bounded top-files-per-disk at this point (top 2
 	// reads + top 2 writes per disk with attributed rows, plus any
 	// named Mover copy) for the graph hover legend (2026.12.22t).
@@ -137,6 +202,68 @@ type HistoryPoint struct {
 	// point (2 disks x 4 files) adds ~0.8 KB, ~1.4 MB worst-typical
 	// over the full ring; paths capped at 200 runes in history only.
 	Files map[string][]HistoryFile `json:"files,omitempty"`
+	// Diag is this window's diagnostics counters for the
+	// Diagnostics sparklines (last 60m). Additive: older UIs
+	// ignore it, newer UIs tolerate its absence (older daemon
+	// or pre-upgrade points) as zeroes.
+	Diag *HistoryDiag `json:"diag,omitempty"`
+}
+
+// HistoryDiag carries per-window diagnostics counts. Events is
+// events_by_mount (bounded to historyDiagMaxMounts keys, largest
+// first; the tail folds into "other"), Metadata is
+// metadata_counts by type (bounded likewise). Counts are
+// coalesced fanotify events per window, not operations.
+type HistoryDiag struct {
+	Overflows int            `json:"overflows,omitempty"`
+	Dropped   int            `json:"dropped_pid0,omitempty"`
+	Noise     int            `json:"system_noise,omitempty"`
+	Events    map[string]int `json:"events,omitempty"`
+	Metadata  map[string]int `json:"metadata,omitempty"`
+}
+
+const (
+	historyDiagMaxMounts = 32
+	historyDiagMaxTypes  = 16
+)
+
+// boundedCounts copies a count map, keeping the largest maxKeys
+// entries and folding the rest into "other" so a pathological
+// mount/type count cannot bloat every history point.
+func boundedCounts(in map[string]int, maxKeys int) map[string]int {
+	if len(in) == 0 {
+		return nil
+	}
+	if len(in) <= maxKeys {
+		out := make(map[string]int, len(in))
+		for k, v := range in {
+			out[k] = v
+		}
+		return out
+	}
+	keys := make([]string, 0, len(in))
+	for k := range in {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if in[keys[i]] != in[keys[j]] {
+			return in[keys[i]] > in[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
+	out := make(map[string]int, maxKeys)
+	other := 0
+	for i, k := range keys {
+		if i < maxKeys-1 {
+			out[k] = in[k]
+		} else {
+			other += in[k]
+		}
+	}
+	if other > 0 {
+		out["other"] += other
+	}
+	return out
 }
 
 // HistoryFile is one attributed file at a history point.
@@ -146,19 +273,69 @@ type HistoryFile struct {
 	Dir     string  `json:"dir"` // "read" | "write"
 	Evs     float64 `json:"evs,omitempty"`
 	RateMBs float64 `json:"rate_mbs,omitempty"` // Mover process-level only
+	Share   string  `json:"share,omitempty"`
+	// Aggregate marks a filename-redacted history label: Rel
+	// is "[REDACTED]", Share/Source identity survives, Files
+	// is the group's distinct-file count when known.
+	Aggregate bool `json:"aggregate,omitempty"`
+	Files     int  `json:"files,omitempty"`
 }
 
 func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
 	prevProc map[int32]ProcIO, elapsed float64, topN, overflows int,
 	deviceName map[string]string) Snapshot {
+	baseline := newProcBaseline(aggregatorSeed(agg))
+	baseline.byPID = prevProc
+	return buildSnapshotWithBaseline(agg, meta, prevStats, baseline,
+		elapsed, topN, overflows, deviceName, nil)
+}
 
+func aggregatorSeed(agg *aggregator) (seed maphash.Seed) {
+	if agg != nil {
+		return agg.seed
+	}
+	return seed
+}
+
+// buildSnapshotWithBaseline is buildSnapshot with an explicit
+// process baseline and scanner (scanner is a test hook; nil
+// uses /proc). Capture-off snapshots carry filename-redacted
+// aggregate rows in the same table shapes: JoinedRows grouped
+// by disk+direction+share+source, metadata by
+// disk/type/source/pid, SMB by client/user/share/pid/access,
+// processes per pid, Mover by share/from/to, overflow by
+// disk/process/pid with Dir "[REDACTED]". No actual file path,
+// filename, or directory is stored in the snapshot or its
+// retained-history internals.
+func buildSnapshotWithBaseline(agg *aggregator, meta *metadataStore,
+	prevStats map[string]DiskStat, baseline *procBaseline,
+	elapsed float64, topN, overflows int,
+	deviceName map[string]string, scanner procScanner) Snapshot {
+
+	capture := agg == nil || agg.captureFilenames
+	identity := nextCaptureIdentity()
+	now := time.Now().UTC()
+	windowStart, windowEnd := windowBounds(now, elapsed)
 	snap := Snapshot{
-		Time: time.Now(), WindowSec: elapsed, Overflows: overflows,
+		Time: now, WindowSec: elapsed, Overflows: overflows,
+		WindowStart: windowStart, WindowEnd: windowEnd,
+		BootEpoch: identity.BootEpoch, Sequence: identity.Sequence,
+		CorrelationID:    identity.CorrelationID,
+		CaptureFilenames: capture, captureSet: true,
 		DroppedPID0: agg.droppedPID0, Events: agg.eventsByMount,
 		SampledDropped: agg.droppedSampled,
+		Overflow:       agg.overflowSnapshot(),
 	}
 	if meta != nil {
+		// Drain first: drained deltas and the live events they
+		// came from are stamped with this window's correlation
+		// ID, and the live copies below must carry it.
+		snap.retainedMetadata, snap.metadataTruncated,
+			snap.metadataSeqFrom, snap.metadataSeqTo =
+			meta.drainPending(snap.CorrelationID)
 		snap.Metadata = meta.snapshotEvents()
+		snap.metadataDrained = true
+		snap.MetadataDropped = snap.metadataTruncated
 		if len(meta.windowCounts) > 0 {
 			snap.MetadataCounts = meta.windowCounts
 		}
@@ -172,37 +349,119 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 		snap.Disks, snap.OtherDisks = splitNamedRates(
 			diskRates(prevStats, cur, elapsed), deviceName)
 	}
-	for pid := range agg.pids {
-		cur, err := readProcIO(pid)
-		if err != nil {
-			continue
+	if capture {
+		var prevProc map[int32]ProcIO
+		if baseline != nil {
+			prevProc = baseline.byPID
 		}
-		if prev, ok := prevProc[pid]; ok {
-			snap.Processes = append(snap.Processes, procRate(prev, cur, elapsed))
+		for pid := range agg.pids {
+			cur, err := readProcIO(pid)
+			if err != nil {
+				continue
+			}
+			if prev, ok := prevProc[pid]; ok {
+				snap.Processes = append(snap.Processes, procRate(prev, cur, elapsed))
+			}
+		}
+	} else if scanner != nil {
+		current := scanner(agg.processComms)
+		snap.Processes = aggregateProcRates(baseline, current, elapsed)
+		next := newProcBaseline(baselineSeed(baseline, agg))
+		for _, obs := range current {
+			io := obs.io
+			io.PID = obs.pid
+			io.Comm = obs.comm
+			next.byPID[obs.pid] = io
+		}
+		snap.nextBaseline = next
+	} else {
+		var prevProc map[int32]ProcIO
+		if baseline != nil {
+			prevProc = baseline.byPID
+		}
+		for pid := range agg.pids {
+			cur, err := readProcIO(pid)
+			if err != nil {
+				continue
+			}
+			if prev, ok := prevProc[pid]; ok {
+				rate := procRate(prev, cur, elapsed)
+				rate.Aggregate = true
+				rate.Count = 1
+				snap.Processes = append(snap.Processes, rate)
+			}
 		}
 	}
 	sortProcRates(snap.Processes)
-	if len(snap.Processes) > 200 {
-		snap.ProcessesTruncated = len(snap.Processes) - 200
-		snap.Processes = snap.Processes[:200]
+	snap.allProcesses, snap.processesTruncated =
+		capRetainedList(snap.Processes)
+	if len(snap.Processes) > liveListCap {
+		snap.ProcessesTruncated = len(snap.Processes) - liveListCap
+		snap.Processes = snap.Processes[:liveListCap]
 	}
-	rows, noise := joinFiles(agg, cachedSourceLabel)
-	snap.Noise = noise
-	if st, ok := smbCached.get(); ok {
-		snap.SMBOpen = st.Open
-		if len(snap.SMBOpen) > 200 {
-			snap.SMBTruncated = len(snap.SMBOpen) - 200
-			snap.SMBOpen = snap.SMBOpen[:200]
+	var rankedReads, rankedWrites []*JoinedRow
+	if capture {
+		rows, noise := joinFiles(agg, cachedSourceLabel)
+		snap.Noise = noise
+		if st, ok := smbCached.get(); ok {
+			snap.SMBOpen = st.Open
+			snap.allSMBOpen, snap.smbTruncated =
+				capRetainedList(snap.SMBOpen)
+			if len(snap.SMBOpen) > liveListCap {
+				snap.SMBTruncated = len(snap.SMBOpen) - liveListCap
+				snap.SMBOpen = snap.SMBOpen[:liveListCap]
+			}
+			enrichWithSMB(rows, st)
 		}
-		enrichWithSMB(rows, st)
+		rankedReads = rankedRows(rows, func(r *JoinedRow) int { return r.Reads })
+		rankedWrites = rankedRows(rows, func(r *JoinedRow) int { return r.Writes })
+	} else {
+		snap.Noise = agg.noise
+		var smbStatus SMBStatus
+		if open, st, ok := smbCached.getAggregate(); ok {
+			smbStatus = st
+			snap.SMBOpen = open
+			snap.allSMBOpen, snap.smbTruncated =
+				capRetainedList(snap.SMBOpen)
+			if len(snap.SMBOpen) > liveListCap {
+				snap.SMBTruncated = len(snap.SMBOpen) - liveListCap
+				snap.SMBOpen = snap.SMBOpen[:liveListCap]
+			}
+		}
+		rankedReads, rankedWrites = agg.aggregateRowsWithSMB(smbStatus)
+		snap.fileAgg = agg.aggregateFileAggWithSMB(smbStatus)
 	}
-	if mover := detectMover(); mover != nil {
-		applyMoverRate(mover, shfsBlockWrite(snap.Processes))
+	if mover := detectMoverCapture(capture); mover != nil {
+		applyMoverRate(mover, shfsBlockWrite(snap.allProcesses))
 		snap.Mover = mover
 	}
-	snap.Reads = topRows(rows, topN, func(r *JoinedRow) int { return r.Reads })
-	snap.Writes = topRows(rows, topN, func(r *JoinedRow) int { return r.Writes })
+	snap.allReads, snap.readsTruncated = capRetainedRows(rankedReads)
+	snap.allWrites, snap.writesTruncated = capRetainedRows(rankedWrites)
+	if len(rankedReads) > topN {
+		snap.Reads = rankedReads[:topN]
+	} else {
+		snap.Reads = rankedReads
+	}
+	if len(rankedWrites) > topN {
+		snap.Writes = rankedWrites[:topN]
+	} else {
+		snap.Writes = rankedWrites
+	}
+	for _, rows := range [][]*JoinedRow{snap.allReads, snap.allWrites} {
+		for _, r := range rows {
+			if r != nil {
+				r.LastSeen = utcTime(r.LastSeen)
+			}
+		}
+	}
 	return snap
+}
+
+func baselineSeed(baseline *procBaseline, agg *aggregator) maphash.Seed {
+	if baseline != nil {
+		return baseline.seed
+	}
+	return aggregatorSeed(agg)
 }
 
 // validateStatePath confines serve-mode state writes to RAM
@@ -255,14 +514,27 @@ func writeSnapshotAtomic(path string, snap Snapshot) (int, error) {
 }
 
 func historyPoint(snap Snapshot) HistoryPoint {
-	hp := HistoryPoint{Time: snap.Time,
-		Disks: make(map[string][2]float64),
-		IOPS:  make(map[string][2]float64)}
+	hp := HistoryPoint{Time: utcTime(snap.Time),
+		WindowStart:   utcTime(snap.WindowStart),
+		WindowEnd:     utcTime(snap.WindowEnd),
+		WindowSec:     snap.WindowSec,
+		BootEpoch:     utcTime(snap.BootEpoch),
+		Sequence:      snap.Sequence,
+		CorrelationID: snap.CorrelationID,
+		Disks:         make(map[string][2]float64),
+		IOPS:          make(map[string][2]float64)}
 	for _, d := range snap.Disks {
 		hp.Disks[d.Device] = [2]float64{d.ReadMBs, d.WriteMBs}
 		hp.IOPS[d.Device] = [2]float64{d.ReadIOPS, d.WriteIOPS}
 	}
 	hp.Files = historyFiles(snap)
+	hp.Diag = &HistoryDiag{
+		Overflows: snap.Overflows,
+		Dropped:   snap.DroppedPID0,
+		Noise:     snap.Noise,
+		Events:    boundedCounts(snap.Events, historyDiagMaxMounts),
+		Metadata:  boundedCounts(snap.MetadataCounts, historyDiagMaxTypes),
+	}
 	return hp
 }
 
@@ -295,11 +567,17 @@ func historyFiles(snap Snapshot) map[string][]HistoryFile {
 					continue
 				}
 				counts[key]++
-				out[disk] = append(out[disk], HistoryFile{
-					Rel: capRel(r.Rel), Dir: dir,
+				hf := HistoryFile{
+					Rel: capRel(r.Rel), Dir: dir, Share: r.Share,
 					Source: strings.Join(r.Sources, ", "),
 					Evs:    float64(events) / win,
-				})
+				}
+				if r.Aggregate {
+					hf.Rel = "[REDACTED]"
+					hf.Aggregate = true
+					hf.Files = r.Files
+				}
+				out[disk] = append(out[disk], hf)
 			}
 		}
 	}
@@ -321,8 +599,12 @@ func historyFiles(snap Snapshot) map[string][]HistoryFile {
 			}
 		}
 		for _, f := range snap.Mover.Files {
-			hf := HistoryFile{Rel: capRel(f.Rel),
-				Source: "Mover (shfs copy)", RateMBs: f.RateMBs}
+			hf := HistoryFile{Rel: capRel(f.Rel), Share: f.Share,
+				Source: "Mover (shfs copy)", RateMBs: f.RateMBs,
+				Aggregate: f.Aggregate, Files: f.Count}
+			if f.Aggregate {
+				hf.Rel = "[REDACTED]"
+			}
 			if f.From != "" {
 				r := hf
 				r.Dir = "read"
@@ -393,6 +675,9 @@ func trimHistory(h []HistoryPoint, interval int) []HistoryPoint {
 		est := 0
 		for _, p := range h {
 			est += 120 + len(p.Disks)*90
+			if p.Diag != nil {
+				est += 60 + (len(p.Diag.Events)+len(p.Diag.Metadata))*40
+			}
 			for _, fs := range p.Files {
 				est += len(fs) * 220
 			}

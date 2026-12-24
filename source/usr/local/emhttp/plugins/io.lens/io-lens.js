@@ -89,12 +89,73 @@
   function clearFrozen() {
     try { localStorage.removeItem(FROZEN_KEY); } catch (e) {}
   }
+  function scrubFrozenForCaptureOff() {
+    var f = loadFrozen();
+    if (f && f.snap && f.snap.capture_filenames !== false) {
+      clearFrozen();
+    }
+  }
+
+  /* Successful purges reload the page (Jer): in-memory tables,
+     Snapshots selection, explorer rows/cursors and other view
+     state cannot be trusted to reset piecemeal. location.reload
+     preserves the exact query string and hash. Two one-shot
+     sessionStorage values cross that reload: a flash message so
+     the success toast is not lost, and a short-lived gate that
+     keeps Extended-history auto-query from racing the daemon's
+     asynchronous segment deletion and resurrecting purged rows.
+     The gate clears when a snapshot confirms no segments remain
+     (or on a manual QUERY, which reads server truth). */
+  var PURGE_FLASH_KEY = 'iolens.purgeFlash';
+  var PURGE_GATE_KEY = 'iolens.purgeAwaitingEmpty';
+  function markPurgeReload(message) {
+    try {
+      sessionStorage.setItem(PURGE_FLASH_KEY, message);
+      sessionStorage.setItem(PURGE_GATE_KEY,
+        String(Date.now()));
+    } catch (e) { /* reload still resets in-memory state */ }
+  }
+  function consumePurgeFlash() {
+    try {
+      var message = sessionStorage.getItem(PURGE_FLASH_KEY);
+      sessionStorage.removeItem(PURGE_FLASH_KEY);
+      return message || '';
+    } catch (e) { return ''; }
+  }
+  function purgeGateActive() {
+    try {
+      var at = parseInt(sessionStorage.getItem(PURGE_GATE_KEY), 10);
+      if (!at || Date.now() - at > 5 * 60 * 1000) {
+        sessionStorage.removeItem(PURGE_GATE_KEY);
+        return false;
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  function clearPurgeGate() {
+    try { sessionStorage.removeItem(PURGE_GATE_KEY); }
+    catch (e) {}
+  }
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
     if (text !== undefined && text !== null) n.textContent = String(text);
     return n;
+  }
+  /* Shift+Click is a handled gesture on disk cards, table
+     filter cells, and graph selection, but browsers treat it
+     as "extend the text selection" starting at mousedown —
+     before the click handler runs. Guard only those handled
+     combinations: preventDefault at mousedown/pointerdown
+     and clear any accidental range. Ordinary text selection
+     everywhere else is untouched. */
+  function preventAccidentalTextSelection(ev) {
+    if (ev) ev.preventDefault();
+    try {
+      var sel = window.getSelection && window.getSelection();
+      if (sel) sel.removeAllRanges();
+    } catch (e) { /* selection API is best-effort */ }
   }
   function fmtMBs(v) {
     v = +v || 0;
@@ -109,31 +170,459 @@
     if (v > 0) return v.toFixed(1);
     return '0';
   }
-  function fmtTime(d) {
-    function p(n) { return (n < 10 ? '0' : '') + n; }
-    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  /* ---------- timestamps & correlation ----------
+   * Stored instants are always UTC RFC3339Nano strings. The
+   * display time zone (Settings, default UTC) only transforms
+   * presentation; sorting, ranges, copy and export use the
+   * stored instant. Fractional digits beyond milliseconds
+   * are preserved as text so nanoseconds survive JS. */
+  var displayTimeZone = 'UTC';
+  function browserTimeZoneName() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone ||
+        'local';
+    } catch (e) { return 'local'; }
   }
-  /* Full date-time with seconds for Metadata events. Daemon emits
-     RFC3339/ISO instants; render the same instant in the browser's
-     local zone (with its label) and in UTC. */
-  function fmtDateTime(d, utc) {
-    if (!d || isNaN(d.getTime())) return '—';
-    var opts = { year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-      hourCycle: 'h23' };
-    if (utc) opts.timeZone = 'UTC';
-    else opts.timeZoneName = 'shortOffset';
+  function validDisplayTimeZone(v) {
+    if (v === 'local' || v === 'UTC') return v;
+    if (typeof v !== 'string' || !v) return 'UTC';
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: v });
+      return v;
+    } catch (e) { return 'UTC'; }
+  }
+  function effectiveTimeZone() {
+    return displayTimeZone === 'local'
+      ? undefined : displayTimeZone;
+  }
+  function displayZoneName() {
+    return displayTimeZone === 'local'
+      ? browserTimeZoneName() : displayTimeZone;
+  }
+  var INSTANT_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:?\d{2})?$/;
+  function parseInstant(v) {
+    if (v instanceof Date) {
+      if (isNaN(v.getTime())) return null;
+      v = v.toISOString();
+    }
+    if (typeof v === 'number' && isFinite(v)) {
+      v = new Date(v).toISOString();
+    }
+    if (typeof v !== 'string') return null;
+    var m = INSTANT_RE.exec(v.trim());
+    if (!m) {
+      var parsed = Date.parse(v);
+      if (isNaN(parsed)) return null;
+      return parseInstant(new Date(parsed).toISOString());
+    }
+    var frac = (m[7] || '') + '000000000';
+    var nanos = frac.slice(0, 9);
+    var msPart = parseInt(nanos.slice(0, 3), 10);
+    var offsetMin = 0;
+    if (m[8] && m[8] !== 'Z') {
+      var sign = m[8][0] === '-' ? -1 : 1;
+      var digits = m[8].slice(1).replace(':', '');
+      offsetMin = sign * (parseInt(digits.slice(0, 2), 10) * 60 +
+        parseInt(digits.slice(2, 4), 10));
+    }
+    var epochMs = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4],
+      +m[5], +m[6], msPart) - offsetMin * 60000;
+    var d = new Date(epochMs);
+    if (isNaN(d.getTime())) return null;
+    var utcFrac = nanos.replace(/0+$/, '');
+    var utc = d.toISOString().replace(/\.\d{3}Z$/,
+      (utcFrac ? '.' + utcFrac : '') + 'Z');
+    return { ms: epochMs, nanos: nanos, utc: utc,
+      sort: d.toISOString().replace(/\.\d{3}Z$/,
+        '.' + nanos + 'Z'),
+      sec: Math.floor(epochMs / 1000), date: d };
+  }
+  function normalizeInstantUTC(v) {
+    var p = parseInstant(v);
+    return p ? p.utc : null;
+  }
+  function instantSortKey(v) {
+    var p = parseInstant(v);
+    return p ? p.sort : null;
+  }
+  function zoneParts(date, zone) {
+    var opts = { year: 'numeric', month: '2-digit',
+      day: '2-digit', hour: '2-digit', minute: '2-digit',
+      second: '2-digit', hourCycle: 'h23',
+      timeZoneName: 'short' };
+    if (zone) opts.timeZone = zone;
     var parts = {};
-    new Intl.DateTimeFormat('en-CA', opts).formatToParts(d)
-      .forEach(function (part) { parts[part.type] = part.value; });
-    var zone = utc ? 'UTC' : ((Intl.DateTimeFormat()
-      .resolvedOptions().timeZone || 'local') +
-      (parts.timeZoneName ? ' ' + parts.timeZoneName : ''));
-    return parts.year + '-' + parts.month + '-' + parts.day + ' ' +
-      parts.hour + ':' + parts.minute + ':' + parts.second +
-      ' ' + zone;
+    try {
+      new Intl.DateTimeFormat('en-US', opts)
+        .formatToParts(date).forEach(function (part) {
+          parts[part.type] = part.value;
+        });
+    } catch (e) {
+      opts.timeZone = 'UTC';
+      new Intl.DateTimeFormat('en-US', opts)
+        .formatToParts(date).forEach(function (part) {
+          parts[part.type] = part.value;
+        });
+    }
+    return parts;
+  }
+  function zoneOffsetLabel(date, zone) {
+    if (!zone || zone === 'UTC') return 'UTC+00:00';
+    var opts = { timeZone: zone, timeZoneName: 'longOffset',
+      hour: '2-digit', hourCycle: 'h23' };
+    var name = '';
+    try {
+      new Intl.DateTimeFormat('en-US', opts)
+        .formatToParts(date).forEach(function (part) {
+          if (part.type === 'timeZoneName') name = part.value;
+        });
+    } catch (e) { /* fall through */ }
+    var m = /GMT([+-])(\d{2}):(\d{2})/.exec(name || '');
+    if (m) return 'UTC' + m[1] + m[2] + ':' + m[3];
+    if (/GMT/.test(name || '')) return 'UTC+00:00';
+    return '';
+  }
+  function zoneAbbreviation(date, zone) {
+    if (displayTimeZone === 'UTC' && !zone) return 'UTC';
+    var parts = zoneParts(date || new Date(),
+      zone || effectiveTimeZone());
+    var abbr = parts.timeZoneName || '';
+    if (!abbr || /^GMT/.test(abbr)) {
+      abbr = zoneOffsetLabel(date || new Date(),
+        zone || effectiveTimeZone() || browserTimeZoneName())
+        .replace('UTC', 'GMT');
+    }
+    return abbr;
+  }
+  function timeHeaderLabel(instant, prefix) {
+    var p = parseInstant(instant) ||
+      parseInstant(new Date().toISOString());
+    return (prefix || 'Time') + ' (' +
+      zoneAbbreviation(p.date) + ')';
+  }
+  /* "2026-12-24 02:14:07 PST · UTC-08:00" in the selected
+   * display zone. */
+  function fmtInstant(v) {
+    var p = parseInstant(v);
+    if (!p) return '—';
+    if (displayTimeZone === 'UTC') {
+      return p.utc.replace('T', ' ')
+        .replace(/(\.\d+)?Z$/, '') + ' UTC';
+    }
+    var zone = effectiveTimeZone();
+    var parts = zoneParts(p.date, zone);
+    var abbr = zoneAbbreviation(p.date, zone);
+    var offset = zoneOffsetLabel(p.date,
+      zone || browserTimeZoneName());
+    return parts.year + '-' + parts.month + '-' + parts.day +
+      ' ' + parts.hour + ':' + parts.minute + ':' +
+      parts.second + ' ' + abbr +
+      (offset ? ' · ' + offset : '');
+  }
+  function fmtInstantUTC(v) {
+    var p = parseInstant(v);
+    return p ? p.utc : '—';
+  }
+  function fmtTime(d) {
+    var p = parseInstant(d instanceof Date ? d.toISOString() : d);
+    if (!p) return '—';
+    if (displayTimeZone === 'UTC') {
+      return p.utc.slice(11, 19) + ' UTC';
+    }
+    var parts = zoneParts(p.date, effectiveTimeZone());
+    return parts.hour + ':' + parts.minute + ':' + parts.second +
+      ' ' + zoneAbbreviation(p.date);
+  }
+  function fmtClockAxis(d) {
+    var p = parseInstant(d instanceof Date ? d.toISOString() : d);
+    if (!p) return '—';
+    if (displayTimeZone === 'UTC') return p.utc.slice(11, 19);
+    var parts = zoneParts(p.date, effectiveTimeZone());
+    return parts.hour + ':' + parts.minute + ':' + parts.second;
+  }
+  function fmtDateTime(d, utc) {
+    return utc ? fmtInstantUTC(d) : fmtInstant(d);
+  }
+  function fmtDateTimeCompact(d, utc) {
+    return utc ? fmtInstantUTC(d) : fmtInstant(d);
+  }
+  /* Wall-clock input value in the selected display zone. */
+  function inputValueInZone(epochSec) {
+    var d = new Date(epochSec * 1000);
+    if (displayTimeZone === 'UTC') {
+      return d.toISOString().slice(0, 19);
+    }
+    var parts = zoneParts(d, effectiveTimeZone());
+    return parts.year + '-' + parts.month + '-' + parts.day +
+      'T' + parts.hour + ':' + parts.minute + ':' + parts.second;
+  }
+  function zoneOffsetMinutesAt(epochMs, zone) {
+    var parts = zoneParts(new Date(epochMs), zone);
+    var asUTC = Date.UTC(+parts.year, +parts.month - 1,
+      +parts.day, +parts.hour, +parts.minute, +parts.second);
+    return Math.round((asUTC - epochMs) / 60000);
+  }
+  /* Interpret a datetime-local value as wall time in the
+   * selected display zone; returns epoch seconds or null.
+   * Iterating the offset handles DST transitions. */
+  function epochFromInputInZone(value) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/
+      .exec(String(value || '').trim());
+    if (!m) return null;
+    var wallUTC = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4],
+      +m[5], +(m[6] || 0));
+    if (displayTimeZone === 'UTC') return wallUTC / 1000;
+    var zone = effectiveTimeZone() || browserTimeZoneName();
+    var guess = wallUTC;
+    for (var i = 0; i < 3; i++) {
+      guess = wallUTC - zoneOffsetMinutesAt(guess, zone) * 60000;
+    }
+    return Math.round(guess / 1000);
+  }
+  function compactCorrelation(id, legacy) {
+    if (!id) return '—';
+    if (legacy) return 'legacy';
+    var m = /-([0-9a-f]{4})-0*(\d+)$/.exec(id);
+    if (m) return '…' + m[1] + '-' + m[2];
+    return id.length > 18 ? '…' + id.slice(-16) : id;
+  }
+  function legacyCorrelationFor(instant) {
+    var p = parseInstant(instant);
+    return 'legacy:' + (p ? p.utc : 'unknown');
+  }
+  function snapshotFacts(snap) {
+    if (!snap) return {};
+    var capture = normalizeInstantUTC(snap.time);
+    var windowSec = typeof snap.window_sec === 'number'
+      ? snap.window_sec : null;
+    var end = normalizeInstantUTC(snap.window_end) || capture;
+    var start = normalizeInstantUTC(snap.window_start);
+    if (!start && end && windowSec !== null) {
+      var p = parseInstant(end);
+      start = new Date(p.ms - windowSec * 1000).toISOString();
+    }
+    var legacy = !snap.correlation_id;
+    return {
+      capture_time_utc: capture, window_start_utc: start,
+      window_end_utc: end, window_sec: windowSec,
+      correlation_id: snap.correlation_id ||
+        legacyCorrelationFor(capture),
+      correlation_legacy: legacy,
+      boot_epoch: normalizeInstantUTC(snap.boot_epoch),
+      sequence: typeof snap.sequence === 'number'
+        ? snap.sequence : null
+    };
+  }
+  function stampLiveRows(snap) {
+    var facts = snapshotFacts(snap);
+    function stamp(rows, kind) {
+      arr(rows).forEach(function (row) {
+        if (!row || typeof row !== 'object') return;
+        row._window_start_utc = facts.window_start_utc;
+        row._window_end_utc = facts.window_end_utc;
+        row._window_sec = facts.window_sec;
+        row._correlation_id = facts.correlation_id;
+        row._correlation_legacy = facts.correlation_legacy;
+        row._boot_epoch = facts.boot_epoch;
+        row._sequence = facts.sequence;
+        row._capture_time_utc = facts.capture_time_utc;
+        if (kind === 'event') {
+          row._time_utc = normalizeInstantUTC(row.time) ||
+            facts.capture_time_utc;
+          row._time_kind = 'event';
+          row._event_sequence =
+            typeof row.event_sequence === 'number'
+              ? row.event_sequence : null;
+          row._event_sequence_last =
+            typeof row.event_sequence_last === 'number'
+              ? row.event_sequence_last : null;
+          row._capture_correlation_id =
+            row.capture_correlation_id || facts.correlation_id;
+        } else {
+          row._time_utc = facts.capture_time_utc;
+          row._time_kind = 'capture_window';
+        }
+      });
+    }
+    stamp(snap.reads); stamp(snap.writes);
+    stamp(snap.processes); stamp(snap.smb_open);
+    stamp(snap.disks); stamp(snap.other_disks);
+    stamp(snap.metadata, 'event');
+    stamp(snap.overflow);
+    if (snap.mover) stamp(snap.mover.files);
+    return facts;
+  }
+  function timeTooltip(row) {
+    var lines = [];
+    var kind = row._time_kind || row.time_kind;
+    var primary = row._time_utc || row.time_utc || row.time;
+    if (kind === 'event') {
+      lines.push('Event time (receipt)');
+      lines.push('UTC: ' + fmtInstantUTC(primary));
+      var first = row.event_time_first;
+      if (first && normalizeInstantUTC(first) !==
+          normalizeInstantUTC(primary)) {
+        lines.push('First event UTC: ' + fmtInstantUTC(first));
+      }
+    } else {
+      lines.push('Capture window (coalesced)');
+      lines.push('Window end UTC: ' + fmtInstantUTC(primary));
+    }
+    var start = row._window_start_utc || row.window_start_utc;
+    var end = row._window_end_utc || row.window_end_utc;
+    var windowSec = row._window_sec !== undefined
+      ? row._window_sec : row.window_sec;
+    if (start || end) {
+      lines.push('Capture window: ' + fmtInstantUTC(start) +
+        ' → ' + fmtInstantUTC(end) +
+        (windowSec !== null && windowSec !== undefined
+          ? ' (' + windowSec + 's)' : ''));
+    }
+    var corr = row._correlation_id || row.correlation_id;
+    if (corr) {
+      lines.push('Correlation ID: ' + corr +
+        ((row._correlation_legacy || row.correlation_legacy)
+          ? ' (legacy fallback)' : ''));
+    }
+    return lines.join('\n');
+  }
+  function timeColumn() {
+    return {
+      id: 'time',
+      label: function () { return timeHeaderLabel(); },
+      cls: 'iol-col-time iol-col-compact', width: '24rem',
+      sortType: 'date',
+      value: function (r) {
+        return fmtInstant(r._time_utc || r.time_utc || r.time);
+      },
+      sub: function (r) {
+        var kind = r._time_kind || r.time_kind;
+        if (kind === 'event') return 'event time';
+        var w = r._window_sec !== undefined
+          ? r._window_sec : r.window_sec;
+        return 'capture window' +
+          (w !== null && w !== undefined ? ' · ' + w + 's' : '');
+      },
+      copy: function (r) {
+        return normalizeInstantUTC(r._time_utc || r.time_utc ||
+          r.time) || '';
+      },
+      title: function (r) { return timeTooltip(r); },
+      sortValue: function (r) {
+        return instantSortKey(r._time_utc || r.time_utc || r.time);
+      }
+    };
+  }
+  function correlationColumn() {
+    return {
+      id: 'correlation_id', label: 'Correlation',
+      cls: 'iol-col-correlation iol-col-compact', width: '15rem',
+      value: function (r) {
+        return compactCorrelation(
+          r._correlation_id || r.correlation_id,
+          r._correlation_legacy || r.correlation_legacy);
+      },
+      sub: function (r) {
+        return (r._correlation_legacy || r.correlation_legacy)
+          ? 'legacy fallback' : '';
+      },
+      copy: function (r) {
+        return r._correlation_id || r.correlation_id || '';
+      },
+      title: function (r) {
+        var id = r._correlation_id || r.correlation_id || '';
+        return 'Correlation ID: ' + id +
+          ((r._correlation_legacy || r.correlation_legacy)
+            ? '\nLegacy fallback derived from segment/time; ' +
+              'not stored with the record.' : '') +
+          '\nClick to copy.' +
+          '\nCtrl/Cmd+Click to focus all views on this capture.' +
+          '\nKeyboard: Ctrl/Cmd+Enter pivots; ' +
+                  'Shift+Ctrl/Cmd+Enter adds.';
+      },
+      sortValue: function (r) {
+        return r._correlation_id || r.correlation_id || null;
+      }
+    };
+  }
+  /* Machine-readable export schema: the displayed Time column
+   * expands to stored-UTC fields; Correlation stays whole. */
+  function exportColumns(columns) {
+    var out = [];
+    (columns || []).forEach(function (c) {
+      if (c.id === 'time') {
+        ['time_utc', 'time_kind', 'window_start_utc',
+         'window_end_utc', 'window_sec'].forEach(function (id) {
+          out.push({ id: id, label: id });
+        });
+      } else {
+        out.push({ id: c.id,
+          label: (typeof c.label === 'function' ||
+            c.id === 'correlation_id' ||
+            c.id === 'event_sequence')
+            ? c.id : c.label, column: c });
+      }
+    });
+    return out;
+  }
+  function exportValue(row, exp) {
+    switch (exp.id) {
+      case 'time_utc':
+        return normalizeInstantUTC(row._time_utc ||
+          row.time_utc || row.time) || '';
+      case 'time_kind':
+        return row._time_kind || row.time_kind || '';
+      case 'window_start_utc':
+        return row._window_start_utc || row.window_start_utc || '';
+      case 'window_end_utc':
+        return row._window_end_utc || row.window_end_utc || '';
+      case 'window_sec': {
+        var w = row._window_sec !== undefined
+          ? row._window_sec : row.window_sec;
+        return w === null || w === undefined ? '' : w;
+      }
+      case 'capture_time_utc':
+        return row._capture_time_utc || row.capture_time_utc ||
+          row.capture_time || '';
+      case 'correlation_id':
+        return row._correlation_id || row.correlation_id || '';
+      case 'correlation_legacy':
+        return (row._correlation_legacy ||
+          row.correlation_legacy) ? 'true' : 'false';
+      case 'event_sequence':
+        return row._event_sequence !== undefined &&
+          row._event_sequence !== null
+          ? row._event_sequence
+          : (row.event_sequence === null ||
+             row.event_sequence === undefined
+             ? '' : row.event_sequence);
+      default:
+        if (exp.column) {
+          return exp.column.copy
+            ? exp.column.copy(row) : exp.column.value(row);
+        }
+        return row[exp.id] === null || row[exp.id] === undefined
+          ? '' : row[exp.id];
+    }
   }
   function arr(v) { return Array.isArray(v) ? v : []; }
+  var REDACTED = '[REDACTED]';
+  var CAPTURE_REDACTED_TITLE =
+    'To see file names, enable Capture filenames in Settings.';
+  var RETAIN_REDACTED_TITLE =
+    'To see file names in extended history, enable Retain ' +
+    'filenames in Settings. Existing aggregate rows cannot ' +
+    'recover filenames.';
+  function isRedacted(v) { return v === REDACTED; }
+  function redactedTitle(v, fallback) {
+    return isRedacted(v) ? CAPTURE_REDACTED_TITLE : (fallback || v || '');
+  }
+  function fileRowKey(r, dir) {
+    return [r.rel || '', r.share || '', arr(r.disks).join(','),
+      dir || r.direction || '', arr(r.sources).join(','),
+      r.aggregate ? 'aggregate' : 'full',
+      r.mover ? 'mover' : ''].join('|');
+  }
   function fmtBytes(v) {
     v = +v || 0;
     if (v <= 0) return '0 B';
@@ -141,6 +630,46 @@
     if (v < 1024 * 1024) return (v / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
     return (v / (1024 * 1024)).toFixed(2).replace(/0$/, '')
       .replace(/\.$/, '') + ' MB';
+  }
+  /* Human-facing retained-history numbers: at most two decimal
+     places, trailing zeros trimmed (0.08333... -> 0.08, 5.20 -> 5.2).
+     Exact values remain in copy/export paths. */
+  function fmtNumMax2(v) {
+    return (+v || 0).toFixed(2).replace(/\.?0+$/, '');
+  }
+  /* Depth duration: hours below a day rather than a fraction of
+     a day (2 hours, not 0.08333333333333333 days). */
+  function fmtDepthDuration(hours) {
+    var h = +hours || 24;
+    if (h < 24) return fmtNumMax2(h) + (h === 1 ? ' hour' : ' hours');
+    var d = h / 24;
+    return fmtNumMax2(d) + (d === 1 ? ' day' : ' days');
+  }
+  /* Observed-usage duration for the retention estimate:
+     seconds/minutes/hours early on, days once it is meaningful.
+     Estimated days are suppressed until 24h observed (daemon
+     min_days/max_days agree); labels show observed time instead. */
+  function fmtObservedDuration(observedDays) {
+    var sec = Math.max(0, (+observedDays || 0) * 86400);
+    // Truncate, never round up: 23.99h must not read "24 hours"
+    // while the estimate is still below the 24-hour gate.
+    function num(v) {
+      return (Math.floor(v * 10) / 10).toFixed(1).replace(/\.0$/, '');
+    }
+    if (sec < 60) {
+      var s = Math.floor(sec);
+      return s + (s === 1 ? ' second' : ' seconds');
+    }
+    if (sec < 3600) {
+      var m = num(sec / 60);
+      return m + (m === '1' ? ' minute' : ' minutes');
+    }
+    if (sec < 86400) {
+      var h = num(sec / 3600);
+      return h + (h === '1' ? ' hour' : ' hours');
+    }
+    var d = num(sec / 86400);
+    return d + (d === '1' ? ' day' : ' days');
   }
   function fmtSpan(sec) {
     sec = Math.max(0, Math.round(+sec || 0));
@@ -157,6 +686,26 @@
     unraid:     { label: 'Unraid (teal / orange)',    read: '#1abc9c', write: '#f15a29' },
     purpleteal: { label: 'Purple / teal',             read: '#2dd4bf', write: '#a78bfa' },
     mono:       { label: 'Monochrome (light / gray)', read: '#e8e8e8', write: '#8a8a8a' },
+    christmas:  { label: 'Christmas (green / red)', read: '#159947', write: '#d62828' },
+    'christmas-reversed': { label: 'Christmas reversed (red / green)', read: '#d62828', write: '#159947' },
+    uw:         { label: 'University of Washington (purple / gold)', read: '#4b2e83', write: '#b7a57a' },
+    'uw-reversed': { label: 'University of Washington reversed (gold / purple)', read: '#b7a57a', write: '#4b2e83' },
+    'seahawks-action-navy': { label: 'Seattle Seahawks (Action Green / College Navy)', read: '#69be28', write: '#002244' },
+    'seahawks-navy-action': { label: 'Seattle Seahawks (College Navy / Action Green)', read: '#002244', write: '#69be28' },
+    'seahawks-action-gray': { label: 'Seattle Seahawks (Action Green / Wolf Gray)', read: '#69be28', write: '#a5acaf' },
+    'seahawks-gray-action': { label: 'Seattle Seahawks (Wolf Gray / Action Green)', read: '#a5acaf', write: '#69be28' },
+    'seahawks-navy-gray': { label: 'Seattle Seahawks (College Navy / Wolf Gray)', read: '#002244', write: '#a5acaf' },
+    'seahawks-gray-navy': { label: 'Seattle Seahawks (Wolf Gray / College Navy)', read: '#a5acaf', write: '#002244' },
+    'wwu-light-blue': { label: 'Western Washington University (Viking Light Blue / Viking Blue)', read: '#5387bd', write: '#00285e' },
+    'wwu-blue-light': { label: 'Western Washington University (Viking Blue / Viking Light Blue)', read: '#00285e', write: '#5387bd' },
+    'wwu-gray-blue': { label: 'Western Washington University (Viking Gray / Viking Blue)', read: '#c2c4c6', write: '#00285e' },
+    'wwu-blue-gray': { label: 'Western Washington University (Viking Blue / Viking Gray)', read: '#00285e', write: '#c2c4c6' },
+    'wwu-white-blue': { label: 'Western Washington University (White / Viking Blue)', read: '#ffffff', write: '#00285e' },
+    'wwu-blue-white': { label: 'Western Washington University (Viking Blue / White)', read: '#00285e', write: '#ffffff' },
+    'wwu-light-gray': { label: 'Western Washington University (Viking Light Blue / Viking Gray)', read: '#5387bd', write: '#c2c4c6' },
+    'wwu-gray-light': { label: 'Western Washington University (Viking Gray / Viking Light Blue)', read: '#c2c4c6', write: '#5387bd' },
+    evergreen:  { label: 'Evergreen State College (green / white)', read: '#006838', write: '#ffffff' },
+    'evergreen-reversed': { label: 'Evergreen State College reversed (white / green)', read: '#ffffff', write: '#006838' },
     custom:     { label: 'Custom',                    read: null,      write: null }
   };
   var colors = { read: PRESETS.classic.read, write: PRESETS.classic.write,
@@ -265,6 +814,11 @@
       .then(function (r) { return r.json(); })
       .then(function (cfg) {
         cfg = cfg || {};
+        displayTimeZone = validDisplayTimeZone(
+          cfg.display_time_zone);
+        if (cfg.capture_filenames === 'no') {
+          scrubFrozenForCaptureOff();
+        }
         var preset = (PRESETS[cfg.color_preset]
           || /^saved:[A-Za-z0-9_-]+$/.test(cfg.color_preset || ''))
           ? cfg.color_preset : 'classic';
@@ -365,8 +919,141 @@
   // Event delegation: cell click copies the cell, row button copies the
   // record as TSV, table-corner button copies the whole table as TSV
   // with a provenance/timestamp header.
-  function wireCopy(root, getSnapshot) {
+  /* Element filters: Ctrl/Cmd+Click a data cell pivots all
+     views to that element (replacing other element filters);
+     Shift+Ctrl/Cmd+Click adds it as another dimension
+     (replacing only the same dimension). Plain click copies.
+     Keyboard: Ctrl/Cmd+Enter pivots, Shift+Ctrl/Cmd+Enter adds. */
+  var FILTER_FIELD_BY_COLUMN = {
+    correlation_id: 'correlation_id', time: 'time',
+    last_seen: 'time', disks: 'disk', disk: 'disk',
+    device: 'disk', share: 'share', source: 'source',
+    sources: 'source', file: 'file', rel: 'file', path: 'file',
+    file_old: 'file', file_new: 'file', process: 'process',
+    comm: 'process', pid: 'pid', client: 'client',
+    user: 'user', access: 'access', type: 'type',
+    detail: 'detail', direction: 'direction', dir: 'dir',
+    deleted: 'deleted', event_sequence: 'event_sequence',
+    count: 'count', events: 'events', reads: 'reads',
+    writes: 'writes', files: 'files', read_mbs: 'read_mbs',
+    write_mbs: 'write_mbs', block_read: 'block_read_mbs',
+    block_write: 'block_write_mbs',
+    block_read_mbs: 'block_read_mbs',
+    block_write_mbs: 'block_write_mbs',
+    read_iops: 'read_iops', write_iops: 'write_iops',
+    util_pct: 'util_pct', opens: 'opens',
+    distinct_refused: 'distinct_refused'
+  };
+  var FILTER_LABELS = {
+    correlation_id: 'Correlation', time: 'Time', disk: 'Disk',
+    share: 'Share', source: 'Source', file: 'File',
+    process: 'Process', pid: 'PID', client: 'Client',
+    user: 'User', access: 'Access', type: 'Type',
+    detail: 'Detail', direction: 'Direction', dir: 'Directory',
+    deleted: 'Deleted', event_sequence: 'Event seq',
+    count: 'Count', events: 'Events', reads: 'Reads',
+    writes: 'Writes', files: 'Files'
+  };
+  function filterValueClean(value) {
+    var v = String(value === null || value === undefined
+      ? '' : value).trim()
+      .replace(/^📁\s*/, '').replace(/^#/, '');
+    if (!v || v === '—' || v === '[REDACTED]') return '';
+    return v;
+  }
+  function markFilterCell(td, columnId, value, row) {
+    var field = FILTER_FIELD_BY_COLUMN[columnId];
+    var v = filterValueClean(value);
+    if (!field || !v) {
+      td.removeAttribute('data-filter-field');
+      return;
+    }
+    td.setAttribute('data-filter-field', field);
+    td.setAttribute('data-filter-value', v);
+    td.setAttribute('data-filter-label',
+      FILTER_LABELS[field] || columnId);
+    if (row) {
+      td.setAttribute('data-window-start',
+        row._window_start_utc || row.window_start_utc || '');
+      td.setAttribute('data-window-end',
+        row._window_end_utc || row.window_end_utc || '');
+      td.setAttribute('data-capture-time',
+        row._capture_time_utc || row.capture_time_utc ||
+        row.capture_time || row.time_utc || row.time || '');
+      if (row._history_source) {
+        td.setAttribute('data-history-source',
+          row._history_source);
+      }
+      /* Time pivots to its exact capture, so the cell must
+         carry the row Correlation ID too — without it the
+         focus handler had a window but no capture to query
+         and silently did nothing (Jer). */
+      var corrId = row._correlation_id || row.correlation_id;
+      if (corrId && (field === 'time' ||
+          field === 'correlation_id')) {
+        td.setAttribute('data-correlation-id', corrId);
+        td.setAttribute('data-correlation-legacy',
+          (row._correlation_legacy || row.correlation_legacy)
+            ? 'true' : 'false');
+      }
+    }
+    var hint = '\nCtrl/Cmd+Click: pivot filter to this ' +
+      (FILTER_LABELS[field] || field) +
+      '. Shift+Ctrl/Cmd+Click: AND a dimension. ' +
+      'Alt+Ctrl/Cmd+Click: OR (same dimension values ' +
+      'always OR; expression is left-to-right). ' +
+      'Plain click copies.';
+    if (td.title && td.title.indexOf('pivot filter') < 0) {
+      td.title += hint;
+    }
+  }
+  function wireCopy(root, getSnapshot, onCorrelationFocus,
+                    onElementFilter) {
+    root.addEventListener('mousedown', function (ev) {
+      if (!ev.shiftKey || !(ev.ctrlKey || ev.metaKey) ||
+          !ev.target.closest) return;
+      var cell = ev.target.closest('[data-filter-field]') ||
+        ev.target.closest('[data-correlation-id]');
+      if (cell && (onElementFilter || onCorrelationFocus))
+        preventAccidentalTextSelection(ev);
+    });
     root.addEventListener('click', function (ev) {
+      if ((ev.ctrlKey || ev.metaKey) && ev.target.closest) {
+        var ftd = ev.target.closest('[data-filter-field]');
+        var corr0 = ev.target.closest('[data-correlation-id]');
+        var cell = ftd || corr0;
+        if (cell && (onElementFilter || onCorrelationFocus)) {
+          ev.preventDefault(); ev.stopPropagation();
+          if (ev.shiftKey) preventAccidentalTextSelection(null);
+          var sectionEl = cell.closest('[data-iol-section]');
+          var facts = {
+            field: cell.getAttribute('data-filter-field') ||
+              'correlation_id',
+            value: cell.getAttribute('data-filter-value') || '',
+            label: cell.getAttribute('data-filter-label') || '',
+            correlationId:
+              cell.getAttribute('data-correlation-id') || '',
+            windowStart: cell.getAttribute('data-window-start'),
+            windowEnd: cell.getAttribute('data-window-end'),
+            captureTime: cell.getAttribute('data-capture-time'),
+            legacy:
+              cell.getAttribute('data-correlation-legacy') ===
+                'true',
+            source: cell.getAttribute('data-history-source') || '',
+            add: !!ev.shiftKey,
+            or: !!ev.altKey,
+            anchorSectionId: sectionEl
+              ? sectionEl.getAttribute('data-iol-section') : ''
+          };
+          if ((facts.field === 'correlation_id' ||
+               facts.field === 'time') && onCorrelationFocus) {
+            onCorrelationFocus(facts);
+          } else if (onElementFilter) {
+            onElementFilter(facts);
+          }
+          return;
+        }
+      }
       var btn = ev.target.closest ? ev.target.closest('[data-iol-copy]') : null;
       if (btn) {
         ev.preventDefault(); ev.stopPropagation();
@@ -387,6 +1074,41 @@
     });
     root.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) &&
+          ev.target.closest) {
+        var cell = ev.target.closest('[data-filter-field]') ||
+          ev.target.closest('[data-correlation-id]');
+        if (cell && (onElementFilter || onCorrelationFocus)) {
+          ev.preventDefault(); ev.stopPropagation();
+          var sectionEl = cell.closest('[data-iol-section]');
+          var facts = {
+            field: cell.getAttribute('data-filter-field') ||
+              'correlation_id',
+            value: cell.getAttribute('data-filter-value') || '',
+            label: cell.getAttribute('data-filter-label') || '',
+            correlationId:
+              cell.getAttribute('data-correlation-id') || '',
+            windowStart: cell.getAttribute('data-window-start'),
+            windowEnd: cell.getAttribute('data-window-end'),
+            captureTime: cell.getAttribute('data-capture-time'),
+            legacy:
+              cell.getAttribute('data-correlation-legacy') ===
+                'true',
+            source: cell.getAttribute('data-history-source') || '',
+            add: !!ev.shiftKey,
+            or: !!ev.altKey,
+            anchorSectionId: sectionEl
+              ? sectionEl.getAttribute('data-iol-section') : ''
+          };
+          if ((facts.field === 'correlation_id' ||
+               facts.field === 'time') && onCorrelationFocus) {
+            onCorrelationFocus(facts);
+          } else if (onElementFilter) {
+            onElementFilter(facts);
+          }
+          return;
+        }
+      }
       var td = ev.target.closest ? ev.target.closest('[data-copy]') : null;
       if (!td || ev.target.closest('button, a, input, select, textarea'))
         return;
@@ -400,6 +1122,34 @@
     node.setAttribute('aria-label', label || 'Copy value');
     node.title = node.title || 'Click or press Enter to copy';
   }
+  function markCorrelationCell(td, row) {
+    var id = row._correlation_id || row.correlation_id || '';
+    if (!id) {
+      td.removeAttribute('data-correlation-id');
+      return;
+    }
+    td.setAttribute('data-correlation-id', id);
+    td.setAttribute('data-window-start',
+      row._window_start_utc || row.window_start_utc || '');
+    td.setAttribute('data-window-end',
+      row._window_end_utc || row.window_end_utc || '');
+    td.setAttribute('data-capture-time',
+      row._capture_time_utc || row.capture_time_utc ||
+      row.capture_time || row.time_utc || row.time || '');
+    td.setAttribute('data-correlation-legacy',
+      (row._correlation_legacy || row.correlation_legacy)
+        ? 'true' : 'false');
+    /* Which store this row came from (ram|extended): exact
+       focus must query that same store, not guess by age —
+       a recent Extended row may no longer be in the RAM ring
+       after a restart, and vice versa. */
+    if (row._history_source) {
+      td.setAttribute('data-history-source',
+        row._history_source);
+    } else {
+      td.removeAttribute('data-history-source');
+    }
+  }
   function rowCells(tr) {
     var out = [];
     tr.querySelectorAll('td').forEach(function (td) {
@@ -409,27 +1159,1164 @@
     });
     return out;
   }
-  function rowTSV(tr) { return rowCells(tr).join('\t'); }
+  function rowTSV(tr) {
+    if (tr._iolRow && tr._iolColumns) {
+      return exportColumns(tr._iolColumns).map(function (c) {
+        return exportValue(tr._iolRow, c);
+      }).join('\t');
+    }
+    return rowCells(tr).join('\t');
+  }
   function tableTSV(table, snap) {
     var lines = [];
     var title = table.getAttribute('data-iol-title') || 'I/O Lens';
     var when = snap && snap.time ? new Date(snap.time) : new Date();
-    lines.push('# I/O Lens — ' + title + ' — snapshot ' + when.toISOString() +
-      (snap ? ' — window ' + (+snap.window_sec || 0).toFixed(1) + 's' : ''));
-    var head = [];
-    table.querySelectorAll('thead th').forEach(function (th) {
-      if (!th.hasAttribute('data-nocopy')) {
-        /* Label only: the sort arrow is decoration, not data. */
-        head.push(th.getAttribute('data-iol-label') ||
-          th.textContent.trim());
-      }
-    });
+    var facts = snap ? snapshotFacts(snap) : {};
+    lines.push('# I/O Lens — ' + title + ' — snapshot ' +
+      (normalizeInstantUTC(when.toISOString()) ||
+        when.toISOString()) +
+      (snap ? ' — window ' + (+snap.window_sec || 0).toFixed(1) +
+        's' : '') +
+      ' — display_time_zone=' + displayZoneName() +
+      (facts.correlation_id
+        ? ' — correlation_id=' + facts.correlation_id : ''));
+    lines.push('# Times are stored UTC (time_utc); ' +
+      'time_kind is event or capture_window.');
+    var head = exportColumns(table._iolColumns || [])
+      .map(function (c) { return c.label; });
     lines.push(head.join('\t'));
     table.querySelectorAll('tbody tr').forEach(function (tr) {
       if (tr.hasAttribute('data-iol-empty')) return;
       lines.push(rowTSV(tr));
     });
     return lines.join('\n');
+  }
+
+
+  /* ---------- pagination, copy/export, snapshot archive ----------
+     Every full-page table shares this path. Sorting always runs on
+     the complete dataset first; renderRows then slices one page.
+     Page sizes persist in flash config `page_sizes`, keyed by
+     table kind (all By-disk tables share one size, separate page
+     numbers); localStorage is a fallback/migration source.
+     Exports are generated entirely in the browser: nothing is
+     written on the server and an export password never leaves it. */
+  var PAGE_SIZES = [10, 25, 50, 100];
+  var PAGE_SIZE_KINDS = ['reads', 'writes', 'bydisk', 'meta',
+    'proc', 'smb', 'retained'];
+  var pageSizeState = {}; // kind -> size, from flash config
+  var pageSizeDirty = {}; // changed before config load finished
+  var pageSizesLoaded = false;
+  function tableKind(tableId) {
+    return tableId.indexOf('bydisk-') === 0 ? 'bydisk' : tableId;
+  }
+  function localPageSize(kind) {
+    try {
+      var v = parseInt(localStorage.getItem(
+        'iolens.pageSize.' + kind), 10);
+      return PAGE_SIZES.indexOf(v) >= 0 ? v : null;
+    } catch (e) { return null; }
+  }
+  function storedPageSize(kind) {
+    return pageSizeState[kind] || localPageSize(kind) || 25;
+  }
+  function serializePageSizes() {
+    return Object.keys(pageSizeState).sort().map(function (kind) {
+      return kind + '=' + pageSizeState[kind];
+    }).join(';');
+  }
+  var pageSizeSaveChain = Promise.resolve();
+  function savePageSizes(table) {
+    var value = serializePageSizes();
+    pageSizeSaveChain = pageSizeSaveChain.then(function () {
+      return postConfig({ page_sizes: value }).then(function (out) {
+        if (!(out.res && out.res.ok)) {
+          var root = table && table.closest
+            ? table.closest('.iolens') || table : table;
+          if (root) toast(root, 'Page-size save failed: ' +
+            ((out.res && out.res.error) || ('HTTP ' + out.status)) +
+            ' (kept in this browser)', 4000);
+        }
+      }).catch(function () {
+        /* offline preview; localStorage fallback already stored */
+      });
+    });
+  }
+  function storePageSize(kind, size, table) {
+    pageSizeState[kind] = size;
+    pageSizeDirty[kind] = true;
+    try {
+      localStorage.setItem('iolens.pageSize.' + kind, String(size));
+    } catch (e) { /* storage unavailable; size still applies */ }
+    if (pageSizesLoaded) savePageSizes(table);
+  }
+  /* Restore flash page sizes; migrate any localStorage-only sizes
+     (from the first pagination build, or kinds flash lacks) into
+     flash. Kinds changed this session before load keep the newer
+     choice. */
+  function applyPersistedPageSizes(raw, root) {
+    var flash = {};
+    if (typeof raw === 'string') {
+      raw.split(';').forEach(function (entry) {
+        var m = /^([a-z]+)=([0-9]+)$/.exec(entry.trim());
+        if (m && PAGE_SIZE_KINDS.indexOf(m[1]) >= 0 &&
+            PAGE_SIZES.indexOf(parseInt(m[2], 10)) >= 0)
+          flash[m[1]] = parseInt(m[2], 10);
+      });
+    }
+    var migrated = false;
+    PAGE_SIZE_KINDS.forEach(function (kind) {
+      if (pageSizeDirty[kind]) {
+        if (flash[kind] !== pageSizeState[kind]) migrated = true;
+        return;
+      }
+      if (flash[kind]) {
+        pageSizeState[kind] = flash[kind];
+        try {
+          localStorage.setItem('iolens.pageSize.' + kind,
+            String(flash[kind]));
+        } catch (e) { /* fallback copy only */ }
+      } else {
+        var local = localPageSize(kind);
+        if (local) {
+          pageSizeState[kind] = local;
+          migrated = true;
+        }
+      }
+    });
+    pageSizesLoaded = true;
+    allSortTables.forEach(function (t) {
+      var size = storedPageSize(tableKind(t._iolTableId));
+      if (t._iolPageSize !== size) {
+        t._iolPageSize = size;
+        if (t.isConnected) rerenderTable(t);
+        else paintPagination(t);
+      }
+    });
+    if (migrated) savePageSizes(root);
+  }
+  function rerenderTable(table) {
+    var last = table._iolLast;
+    if (last) renderRows(table, last.rows, last.keyOf, last.emptyText);
+    else paintPagination(table);
+  }
+  function paintPagination(table) {
+    var pager = table._iolPager;
+    if (!pager) return;
+    var total = table._iolTotal || 0;
+    var size = table._iolPageSize || 25;
+    var pages = Math.max(1, Math.ceil(total / size));
+    if (table._iolPage > pages) table._iolPage = pages;
+    if (table._iolPage < 1) table._iolPage = 1;
+    var start = total ? (table._iolPage - 1) * size + 1 : 0;
+    var end = Math.min(total, table._iolPage * size);
+    pager.range.textContent = start + '–' + end + ' of ' + total +
+      ' rows';
+    if (document.activeElement !== pager.pageInput) {
+      pager.pageInput.value = String(table._iolPage);
+    }
+    pager.pageTotal.textContent = String(pages);
+    pager.prev.disabled = table._iolPage <= 1;
+    pager.next.disabled = table._iolPage >= pages;
+    pager.select.value = String(size);
+  }
+  function buildPagination(table) {
+    var title = table.getAttribute('data-iol-title') || 'table';
+    var bar = el('div', 'iol-pager');
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', title + ' pagination and export');
+    var copyBtn = el('button', 'iol-pager-btn', 'COPY VIEW');
+    copyBtn.type = 'button';
+    copyBtn.title = 'Copy the current page of ' + title + ' as TSV';
+    copyBtn.setAttribute('aria-label',
+      'Copy current page of ' + title + ' as TSV');
+    copyBtn.addEventListener('click', function () {
+      var root = table.closest('.iolens') || table;
+      copyText(root, tableTSV(table, null));
+    });
+    var resetColsBtn = el('button', 'iol-pager-btn',
+      'RESET COLUMNS');
+    resetColsBtn.type = 'button';
+    resetColsBtn.title = 'Reset ' + title +
+      ' column order and widths to defaults';
+    resetColsBtn.setAttribute('aria-label',
+      'Reset ' + title + ' column order and widths');
+    resetColsBtn.addEventListener('click', function () {
+      resetTableColumns(table);
+    });
+    var exportBtn = el('button', 'iol-pager-btn', 'EXPORT TABLE');
+    exportBtn.type = 'button';
+    exportBtn.title = 'Download all rows of ' + title +
+      ' in the current sort order as CSV';
+    exportBtn.setAttribute('aria-label',
+      'Export all rows of ' + title + ' as CSV');
+    exportBtn.addEventListener('click', function () {
+      downloadBytes(new Blob([utf8Bytes(
+        csvText(tableMatrix(table, table._iolSortedRows || [])))],
+        { type: 'text/csv;charset=utf-8' }),
+        exportSlug(table._iolTableId) + '.csv');
+      var root = table.closest('.iolens') || table;
+      toast(root, 'Exported ' + title);
+    });
+    var sizeLabel = el('label', 'iol-pager-size');
+    sizeLabel.appendChild(document.createTextNode('Rows per page '));
+    var select = document.createElement('select');
+    select.setAttribute('aria-label',
+      'Rows per page for ' + title);
+    PAGE_SIZES.forEach(function (n) {
+      var opt = el('option', '', String(n));
+      opt.value = String(n);
+      select.appendChild(opt);
+    });
+    select.value = String(table._iolPageSize);
+    select.addEventListener('change', function () {
+      var size = parseInt(select.value, 10);
+      if (PAGE_SIZES.indexOf(size) < 0) size = 25;
+      var kind = tableKind(table._iolTableId);
+      storePageSize(kind, size, table);
+      /* By-disk tables share the size; each keeps its own page
+         number (clamped by renderRows if the size grew). */
+      allSortTables.forEach(function (t) {
+        if (tableKind(t._iolTableId) !== kind) return;
+        t._iolPageSize = size;
+        if (t._iolPager) t._iolPager.select.value = String(size);
+        if (t !== table && t.isConnected) rerenderTable(t);
+      });
+      rerenderTable(table);
+    });
+    sizeLabel.appendChild(select);
+    var range = el('span', 'iol-pager-range', '0–0 of 0 rows');
+    range.setAttribute('aria-live', 'polite');
+    var prev = el('button', 'iol-pager-btn', '‹ PREV');
+    prev.type = 'button';
+    prev.setAttribute('aria-label', 'Previous page of ' + title);
+    prev.addEventListener('click', function () {
+      if (table._iolPage > 1) { table._iolPage--; rerenderTable(table); }
+    });
+    var page = el('span', 'iol-pager-page');
+    page.appendChild(document.createTextNode('Page '));
+    var pageInput = document.createElement('input');
+    pageInput.type = 'text';
+    pageInput.inputMode = 'numeric';
+    pageInput.className = 'iol-pager-page-input';
+    pageInput.value = '1';
+    pageInput.setAttribute('aria-label',
+      'Page number for ' + title + '; Enter jumps');
+    pageInput.title = 'Type a page number and press Enter to jump';
+    var pageTotal = el('span', 'iol-pager-page-total', '1');
+    page.appendChild(pageInput);
+    page.appendChild(document.createTextNode(' / '));
+    page.appendChild(pageTotal);
+    function restorePageInput() {
+      pageInput.value = String(table._iolPage);
+    }
+    pageInput.addEventListener('focus', function () {
+      pageInput.select();
+    });
+    pageInput.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        restorePageInput(); pageInput.blur(); return;
+      }
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      var pages = Math.max(1, Math.ceil(
+        (table._iolTotal || 0) / table._iolPageSize));
+      var raw = pageInput.value.trim();
+      var target = /^[0-9]+$/.test(raw) ? parseInt(raw, 10) : NaN;
+      if (!isFinite(target) || target < 1 || target > pages) {
+        restorePageInput(); // invalid/out-of-range cancels
+        return;
+      }
+      table._iolPage = target;
+      rerenderTable(table);
+      pageInput.blur();
+    });
+    pageInput.addEventListener('blur', restorePageInput);
+    var next = el('button', 'iol-pager-btn', 'NEXT ›');
+    next.type = 'button';
+    next.setAttribute('aria-label', 'Next page of ' + title);
+    next.addEventListener('click', function () {
+      var pages = Math.max(1, Math.ceil(
+        (table._iolTotal || 0) / table._iolPageSize));
+      if (table._iolPage < pages) {
+        table._iolPage++; rerenderTable(table);
+      }
+    });
+    bar.appendChild(copyBtn);
+    bar.appendChild(exportBtn);
+    bar.appendChild(resetColsBtn);
+    bar.appendChild(sizeLabel);
+    bar.appendChild(range);
+    bar.appendChild(prev);
+    bar.appendChild(page);
+    bar.appendChild(next);
+    table._iolPager = { bar: bar, select: select, range: range,
+      prev: prev, page: page, pageInput: pageInput,
+      pageTotal: pageTotal, next: next,
+      resetCols: resetColsBtn };
+    paintPagination(table);
+    return bar;
+  }
+  function exportSlug(v) {
+    return String(v || 'table').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'table';
+  }
+  /* Spreadsheet formula injection guard: a filename or username
+     beginning with =, +, -, @ (or tab/CR then one of those) must
+     open as text, never as a formula. */
+  function safeCell(v) {
+    var s = v === null || v === undefined ? '' : String(v);
+    if (/^[\t\r ]*[=+\-@]/.test(s)) s = "'" + s;
+    return s;
+  }
+  function csvText(matrix) {
+    return matrix.map(function (row) {
+      return row.map(function (cell) {
+        var s = safeCell(cell);
+        return /[",\r\n]/.test(s)
+          ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }).join(',');
+    }).join('\r\n') + '\r\n';
+  }
+  function tableMatrix(table, rows) {
+    var cols = exportColumns(table._iolColumns);
+    var matrix = [cols.map(function (c) { return c.label; })];
+    (rows || []).forEach(function (row) {
+      matrix.push(cols.map(function (c) {
+        return exportValue(row, c);
+      }));
+    });
+    return matrix;
+  }
+  function utf8Bytes(str) {
+    if (window.TextEncoder) return new TextEncoder().encode(str);
+    var bin = unescape(encodeURIComponent(str));
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function downloadBytes(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+  function stampName(d) {
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) +
+      '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+
+  /* --- archive writers (ZIP deflate/AES, ustar+gzip) --- */
+  /* CompressionStream is available in current Chrome/Edge,
+     Firefox and Safari; older browsers fall back to stored
+     entries, disclosed in the dialog and manifest. */
+  function compressionAvailable(format) {
+    try {
+      return typeof CompressionStream !== 'undefined' &&
+        typeof Blob !== 'undefined' &&
+        typeof Response !== 'undefined' &&
+        !!new CompressionStream(format);
+    } catch (e) { return false; }
+  }
+  function compressBytes(data, format) {
+    if (!compressionAvailable(format))
+      return Promise.resolve({ data: data, compressed: false });
+    try {
+      var stream = new Blob([data]).stream()
+        .pipeThrough(new CompressionStream(format));
+      return new Response(stream).arrayBuffer().then(function (buf) {
+        return { data: new Uint8Array(buf), compressed: true };
+      }).catch(function () {
+        return { data: data, compressed: false };
+      });
+    } catch (e) {
+      return Promise.resolve({ data: data, compressed: false });
+    }
+  }
+  var CRC_TABLE = null;
+  function crc32(bytes) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = [];
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++)
+          c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        CRC_TABLE[n] = c >>> 0;
+      }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++)
+      crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function ByteSink() { this.parts = []; this.length = 0; }
+  ByteSink.prototype.add = function (bytes) {
+    this.parts.push(bytes); this.length += bytes.length;
+  };
+  ByteSink.prototype.u16 = function (v) {
+    this.add(new Uint8Array([v & 255, (v >>> 8) & 255]));
+  };
+  ByteSink.prototype.u32 = function (v) {
+    this.add(new Uint8Array([v & 255, (v >>> 8) & 255,
+      (v >>> 16) & 255, (v >>> 24) & 255]));
+  };
+  ByteSink.prototype.bytes = function () {
+    var out = new Uint8Array(this.length), off = 0;
+    this.parts.forEach(function (part) {
+      out.set(part, off); off += part.length;
+    });
+    return out;
+  };
+  function dosDateTime(d) {
+    var year = Math.max(1980, d.getFullYear());
+    return {
+      time: (d.getHours() << 11) | (d.getMinutes() << 5) |
+        Math.floor(d.getSeconds() / 2),
+      date: ((year - 1980) << 9) | ((d.getMonth() + 1) << 5) |
+        d.getDate()
+    };
+  }
+  /* WinZip AES (AE-2, AES-256) needs PBKDF2-HMAC-SHA1, AES-CTR
+     with a little-endian counter starting at 1, and an
+     HMAC-SHA1 authentication code. WebCrypto is unavailable on
+     plain-HTTP Unraid pages, so the primitives are implemented
+     here in plain JS; the password is used only in this tab. */
+  function sha1(bytes) {
+    var ml = bytes.length;
+    var total = ((ml + 9 + 63) >> 6) << 6;
+    var msg = new Uint8Array(total);
+    msg.set(bytes); msg[ml] = 0x80;
+    var dv = new DataView(msg.buffer);
+    dv.setUint32(total - 4, (ml * 8) >>> 0);
+    dv.setUint32(total - 8, Math.floor(ml / 0x20000000));
+    var h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476,
+      0xC3D2E1F0];
+    var w = new Array(80);
+    function rol(v, n) { return (v << n) | (v >>> (32 - n)); }
+    for (var off = 0; off < total; off += 64) {
+      var i, t;
+      for (i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+      for (i = 16; i < 80; i++)
+        w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+      var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+      for (i = 0; i < 80; i++) {
+        var f, k;
+        if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+        else if (i < 60) {
+          f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC;
+        } else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+        t = (rol(a, 5) + f + e + k + w[i]) | 0;
+        e = d; d = c; c = rol(b, 30); b = a; a = t;
+      }
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0;
+      h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+      h[4] = (h[4] + e) | 0;
+    }
+    var out = new Uint8Array(20), odv = new DataView(out.buffer);
+    h.forEach(function (v, i) { odv.setUint32(i * 4, v >>> 0); });
+    return out;
+  }
+  function hmacSha1(key, data) {
+    var k = key.length > 64 ? sha1(key) : key;
+    var inner = new Uint8Array(64 + data.length);
+    var outer = new Uint8Array(64 + 20);
+    for (var i = 0; i < 64; i++) {
+      var kb = i < k.length ? k[i] : 0;
+      inner[i] = kb ^ 0x36; outer[i] = kb ^ 0x5C;
+    }
+    inner.set(data, 64);
+    outer.set(sha1(inner), 64);
+    return sha1(outer);
+  }
+  function pbkdf2Sha1(password, salt, iterations, dkLen) {
+    var out = new Uint8Array(dkLen), done = 0, block = 1;
+    while (done < dkLen) {
+      var first = new Uint8Array(salt.length + 4);
+      first.set(salt);
+      new DataView(first.buffer).setUint32(salt.length, block);
+      var u = hmacSha1(password, first), t = new Uint8Array(u);
+      for (var i = 1; i < iterations; i++) {
+        u = hmacSha1(password, u);
+        for (var j = 0; j < 20; j++) t[j] ^= u[j];
+      }
+      var take = Math.min(20, dkLen - done);
+      out.set(t.subarray(0, take), done);
+      done += take; block++;
+    }
+    return out;
+  }
+  var AES_SBOX = null;
+  function aesSbox() {
+    if (AES_SBOX) return AES_SBOX;
+    /* Generate the S-box (GF(2^8) inverse + affine transform)
+       instead of embedding a 256-entry table that could carry
+       a transcription error. */
+    var exp = new Uint8Array(512), log = new Uint8Array(256);
+    var x = 1;
+    for (var i = 0; i < 255; i++) {
+      exp[i] = x; log[x] = i;
+      var doubled = ((x << 1) ^ ((x & 0x80) ? 0x11B : 0)) & 0xFF;
+      x = doubled ^ x; // multiply by generator 3
+    }
+    for (i = 255; i < 512; i++) exp[i] = exp[i - 255];
+    AES_SBOX = new Uint8Array(256);
+    for (i = 0; i < 256; i++) {
+      var inv = i === 0 ? 0 : exp[255 - log[i]];
+      var s = inv;
+      s ^= ((inv << 1) | (inv >>> 7)) & 0xFF;
+      s ^= ((inv << 2) | (inv >>> 6)) & 0xFF;
+      s ^= ((inv << 3) | (inv >>> 5)) & 0xFF;
+      s ^= ((inv << 4) | (inv >>> 4)) & 0xFF;
+      AES_SBOX[i] = (s ^ 0x63) & 0xFF;
+    }
+    return AES_SBOX;
+  }
+  function aes256ExpandKey(key) {
+    var sbox = aesSbox(), w = new Uint8Array(240);
+    w.set(key);
+    var rcon = 1;
+    function xtime(v) {
+      return ((v << 1) ^ ((v & 0x80) ? 0x11B : 0)) & 0xFF;
+    }
+    for (var i = 8; i < 60; i++) {
+      var t = [w[(i - 1) * 4], w[(i - 1) * 4 + 1],
+        w[(i - 1) * 4 + 2], w[(i - 1) * 4 + 3]];
+      if (i % 8 === 0) {
+        t = [sbox[t[1]] ^ rcon, sbox[t[2]], sbox[t[3]], sbox[t[0]]];
+        rcon = xtime(rcon);
+      } else if (i % 8 === 4) {
+        t = [sbox[t[0]], sbox[t[1]], sbox[t[2]], sbox[t[3]]];
+      }
+      for (var j = 0; j < 4; j++)
+        w[i * 4 + j] = w[(i - 8) * 4 + j] ^ t[j];
+    }
+    return w;
+  }
+  function aesEncryptBlock(roundKeys, input) {
+    var sbox = aesSbox(), state = new Uint8Array(16);
+    function xtime(v) {
+      return ((v << 1) ^ ((v & 0x80) ? 0x11B : 0)) & 0xFF;
+    }
+    function addRound(round) {
+      for (var i = 0; i < 16; i++)
+        state[i] ^= roundKeys[round * 16 + i];
+    }
+    state.set(input);
+    addRound(0);
+    for (var round = 1; round <= 14; round++) {
+      var i, r, c, tmp = new Uint8Array(16);
+      for (i = 0; i < 16; i++) state[i] = sbox[state[i]];
+      for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++)
+          tmp[c * 4 + r] = state[((c + r) % 4) * 4 + r];
+      state.set(tmp);
+      if (round < 14) {
+        for (c = 0; c < 4; c++) {
+          var a0 = state[c * 4], a1 = state[c * 4 + 1],
+            a2 = state[c * 4 + 2], a3 = state[c * 4 + 3];
+          state[c * 4] = xtime(a0) ^ (xtime(a1) ^ a1) ^ a2 ^ a3;
+          state[c * 4 + 1] = a0 ^ xtime(a1) ^ (xtime(a2) ^ a2) ^ a3;
+          state[c * 4 + 2] = a0 ^ a1 ^ xtime(a2) ^ (xtime(a3) ^ a3);
+          state[c * 4 + 3] = (xtime(a0) ^ a0) ^ a1 ^ a2 ^ xtime(a3);
+        }
+      }
+      addRound(round);
+    }
+    return state;
+  }
+  function winZipAesEncrypt(data, passwordBytes) {
+    if (!window.crypto || !crypto.getRandomValues)
+      throw new Error('Secure random numbers are unavailable ' +
+        'in this browser, so password protection cannot be used.');
+    var salt = new Uint8Array(16);
+    crypto.getRandomValues(salt);
+    var derived = pbkdf2Sha1(passwordBytes, salt, 1000, 66);
+    var encKey = derived.subarray(0, 32);
+    var macKey = derived.subarray(32, 64);
+    var pwVerify = derived.subarray(64, 66);
+    var roundKeys = aes256ExpandKey(encKey);
+    var cipher = new Uint8Array(data.length);
+    var counter = new Uint8Array(16);
+    for (var off = 0; off < data.length; off += 16) {
+      /* Little-endian 128-bit counter, starting at 1. */
+      for (var i = 0; i < 16; i++) {
+        counter[i] = (counter[i] + 1) & 0xFF;
+        if (counter[i] !== 0) break;
+      }
+      var stream = aesEncryptBlock(roundKeys, counter);
+      var take = Math.min(16, data.length - off);
+      for (i = 0; i < take; i++)
+        cipher[off + i] = data[off + i] ^ stream[i];
+    }
+    var auth = hmacSha1(macKey, cipher).subarray(0, 10);
+    var out = new Uint8Array(16 + 2 + cipher.length + 10);
+    out.set(salt, 0); out.set(pwVerify, 16);
+    out.set(cipher, 18); out.set(auth, 18 + cipher.length);
+    return out;
+  }
+  /* files: [{name, data, payload?, method?}] where payload is
+     the deflated bytes and method 8, or absent for stored (0).
+     With a password the payload is compressed first, then
+     AES-encrypted, as WinZip AES requires; the extra field
+     records the actual compression method. */
+  function zipArchive(files, password) {
+    var sink = new ByteSink(), central = [];
+    var dt = dosDateTime(new Date());
+    var passwordBytes = password ? utf8Bytes(password) : null;
+    files.forEach(function (file) {
+      var name = utf8Bytes(file.name);
+      var data = file.data;
+      var method = file.method === 8 && file.payload ? 8 : 0;
+      var body = method === 8 ? file.payload : data;
+      var crc = crc32(data);
+      var payload = passwordBytes
+        ? winZipAesEncrypt(body, passwordBytes) : body;
+      var offset = sink.length;
+      var extra = new Uint8Array(0);
+      if (passwordBytes) {
+        /* AES extra field 0x9901: AE-2, vendor AE, strength 3
+           (AES-256), actual method (0 store / 8 deflate). */
+        extra = new Uint8Array([0x01, 0x99, 7, 0, 2, 0,
+          0x41, 0x45, 3, method, 0]);
+      }
+      sink.u32(0x04034B50);
+      sink.u16(passwordBytes ? 51 : 20);
+      sink.u16(0x0800 | (passwordBytes ? 1 : 0)); // UTF-8, encrypted
+      sink.u16(passwordBytes ? 99 : method);
+      sink.u16(dt.time); sink.u16(dt.date);
+      sink.u32(passwordBytes ? 0 : crc); // AE-2 stores CRC 0
+      sink.u32(payload.length);
+      sink.u32(data.length);
+      sink.u16(name.length); sink.u16(extra.length);
+      sink.add(name); sink.add(extra); sink.add(payload);
+      central.push({ name: name, extra: extra, crc: crc,
+        method: method,
+        payload: payload.length, size: data.length, offset: offset });
+    });
+    var centralStart = sink.length;
+    central.forEach(function (entry) {
+      sink.u32(0x02014B50);
+      sink.u16(51); // version made by
+      sink.u16(passwordBytes ? 51 : 20);
+      sink.u16(0x0800 | (passwordBytes ? 1 : 0));
+      sink.u16(passwordBytes ? 99 : entry.method);
+      sink.u16(dt.time); sink.u16(dt.date);
+      sink.u32(passwordBytes ? 0 : entry.crc);
+      sink.u32(entry.payload);
+      sink.u32(entry.size);
+      sink.u16(entry.name.length); sink.u16(entry.extra.length);
+      sink.u16(0); sink.u16(0); sink.u16(0);
+      sink.u32(0); sink.u32(entry.offset);
+      sink.add(entry.name); sink.add(entry.extra);
+    });
+    var centralSize = sink.length - centralStart;
+    sink.u32(0x06054B50);
+    sink.u16(0); sink.u16(0);
+    sink.u16(central.length); sink.u16(central.length);
+    sink.u32(centralSize);
+    sink.u32(centralStart);
+    sink.u16(0);
+    return sink.bytes();
+  }
+  function tarArchive(files) {
+    var sink = new ByteSink();
+    var mtime = Math.floor(Date.now() / 1000);
+    function field(header, off, len, text) {
+      var bytes = utf8Bytes(text);
+      header.set(bytes.subarray(0, len), off);
+    }
+    function octal(header, off, len, value) {
+      var text = value.toString(8);
+      while (text.length < len - 1) text = '0' + text;
+      field(header, off, len - 1, text);
+    }
+    files.forEach(function (file) {
+      var header = new Uint8Array(512);
+      field(header, 0, 100, file.name);
+      octal(header, 100, 8, 0o644);
+      octal(header, 108, 8, 0);
+      octal(header, 116, 8, 0);
+      octal(header, 124, 12, file.data.length);
+      octal(header, 136, 12, mtime);
+      for (var i = 148; i < 156; i++) header[i] = 0x20;
+      header[156] = 0x30; // regular file
+      field(header, 257, 6, 'ustar');
+      field(header, 263, 2, '00');
+      var sum = 0;
+      for (i = 0; i < 512; i++) sum += header[i];
+      var chk = sum.toString(8);
+      while (chk.length < 6) chk = '0' + chk;
+      field(header, 148, 6, chk);
+      header[154] = 0; header[155] = 0x20;
+      sink.add(header);
+      sink.add(file.data);
+      var pad = (512 - (file.data.length % 512)) % 512;
+      if (pad) sink.add(new Uint8Array(pad));
+    });
+    sink.add(new Uint8Array(1024));
+    return sink.bytes();
+  }
+  function gzipStored(data) {
+    /* Fallback only, when CompressionStream gzip is unavailable:
+       valid gzip using stored DEFLATE blocks. */
+    var sink = new ByteSink();
+    sink.add(new Uint8Array([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255]));
+    for (var off = 0; off < data.length || off === 0; off += 65535) {
+      var take = Math.min(65535, data.length - off);
+      var last = off + take >= data.length;
+      sink.add(new Uint8Array([last ? 1 : 0,
+        take & 255, (take >>> 8) & 255,
+        (~take) & 255, ((~take) >>> 8) & 255]));
+      sink.add(data.subarray(off, off + take));
+      if (last) break;
+    }
+    sink.u32(crc32(data));
+    sink.u32(data.length >>> 0);
+    return sink.bytes();
+  }
+  function snapshotFiles(snap, format, encrypted, compression) {
+    var tables = allSortTables.filter(function (t) {
+      return t.isConnected && t._iolLast;
+    });
+    var seen = {}, files = [], manifestTables = [];
+    tables.forEach(function (table) {
+      var base = exportSlug(table._iolTableId);
+      var name = base + '.csv', n = 2;
+      while (seen[name]) name = base + '-' + (n++) + '.csv';
+      seen[name] = true;
+      var rows = table._iolSortedRows || [];
+      files.push({ name: name, data: utf8Bytes(
+        csvText(tableMatrix(table, rows))) });
+      manifestTables.push({
+        file: name,
+        table: table._iolTableId,
+        title: table.getAttribute('data-iol-title') || '',
+        rows: rows.length,
+        sort: table._iolSort ? {
+          column: table._iolSort.col,
+          direction: table._iolSort.dir > 0 ? 'asc' : 'desc'
+        } : null,
+        page: table._iolPage || 1,
+        page_size: table._iolPageSize || 25
+      });
+    });
+    var facts = snap ? snapshotFacts(snap) : {};
+    var manifest = {
+      generated_at: new Date().toISOString(),
+      snapshot_time_utc: normalizeInstantUTC(
+        snap && snap.time),
+      window_start_utc: facts.window_start_utc || null,
+      window_end_utc: facts.window_end_utc || null,
+      window_sec: snap ? (+snap.window_sec || null) : null,
+      boot_epoch: facts.boot_epoch || null,
+      sequence: facts.sequence,
+      correlation_id: facts.correlation_id || null,
+      correlation_legacy: !!facts.correlation_legacy,
+      display_time_zone: displayZoneName(),
+      time_provenance: 'time_utc is the stored UTC instant; ' +
+        'time_kind is event (metadata receipt) or ' +
+        'capture_window (coalesced snapshot/extended record).',
+      plugin_version: pluginVersion() || null,
+      format: format,
+      encrypted: !!encrypted,
+      compression: compression || 'stored',
+      provenance: 'Disk/process byte rates are measured; file ' +
+        'rows are attributed by fanotify/smbstatus join and ' +
+        'ranked by coalesced event counts, not byte counts.',
+      privacy: 'This export can contain filenames, share names, ' +
+        'usernames, and client IP addresses. Handle accordingly.',
+      tables: manifestTables
+    };
+    files.push({ name: 'manifest.json', data: utf8Bytes(
+      JSON.stringify(manifest, null, 2) + '\n') });
+    return files;
+  }
+  /* Build the archive bytes. ZIP entries deflate via
+     CompressionStream when available (stored per-entry when
+     deflate is unavailable or would grow the entry); tar.gz
+     gzips the whole tar, falling back to stored gzip blocks.
+     The manifest records which path was taken. */
+  /* makeFiles(encrypted, compressionLabel) returns archive
+     entries with manifest.json last; it is called again with
+     the actual compression label so the manifest discloses
+     the path taken. Entry data must be identical across calls
+     (only the manifest may change). */
+  function prepareArchive(makeFiles, format, password) {
+    if (format === 'tar.gz') {
+      var label = compressionAvailable('gzip')
+        ? 'gzip (CompressionStream)'
+        : 'stored (CompressionStream unavailable)';
+      var tar = tarArchive(makeFiles(false, label));
+      return compressBytes(tar, 'gzip').then(function (out) {
+        if (out.compressed) return out.data;
+        if (label.indexOf('stored') === 0) return gzipStored(tar);
+        /* Compression failed mid-stream: rebuild so the manifest
+           discloses the stored fallback. */
+        return gzipStored(tarArchive(makeFiles(
+          false, 'stored (CompressionStream failed)')));
+      });
+    }
+    var probe = compressionAvailable('deflate-raw');
+    var first = makeFiles(!!password,
+      probe ? 'deflate (CompressionStream)'
+            : 'stored (CompressionStream unavailable)');
+    return Promise.all(first.map(function (file) {
+      return compressBytes(file.data, 'deflate-raw');
+    })).then(function (outs) {
+      var anyDeflated = false, anyStored = false;
+      outs.forEach(function (out, i) {
+        if (out.compressed && out.data.length < first[i].data.length) {
+          anyDeflated = true;
+        } else anyStored = true;
+      });
+      var label = !probe
+        ? 'stored (CompressionStream unavailable)'
+        : anyDeflated && anyStored
+          ? 'deflate (CompressionStream), stored where smaller'
+          : anyDeflated ? 'deflate (CompressionStream)'
+          : 'stored (deflate would not shrink entries)';
+      var files = makeFiles(!!password, label);
+      /* Reuse first-pass results for table CSVs (identical bytes);
+         compress only the regenerated manifest. */
+      return compressBytes(files[files.length - 1].data,
+        'deflate-raw').then(function (manifestOut) {
+        files.forEach(function (file, i) {
+          var out = i < outs.length - 1 ? outs[i] : manifestOut;
+          if (out.compressed && out.data.length < file.data.length) {
+            file.payload = out.data;
+            file.method = 8;
+          }
+        });
+        return zipArchive(files, password);
+      });
+    });
+  }
+  function prepareSnapshotArchive(snap, format, password) {
+    return prepareArchive(function (encrypted, compression) {
+      return snapshotFiles(snap, format, encrypted, compression);
+    }, format, password);
+  }
+  /* Parse the ustar stream config.php returns for
+     retained_download so the browser can repackage the exact
+     raw segments through the usual export dialog (zip /
+     tar.gz / ZIP AES password) instead of forcing a bare
+     .tar download (Jer). Validates bounds and names; the
+     manifest is regenerated by the caller with the chosen
+     format/encryption/compression. */
+  function parseTarArchive(bytes) {
+    function text(off, len) {
+      var end = off;
+      while (end < off + len && bytes[end] !== 0) end++;
+      var slice = bytes.subarray(off, end);
+      return window.TextDecoder
+        ? new TextDecoder().decode(slice)
+        : String.fromCharCode.apply(null, slice);
+    }
+    var files = [], off = 0;
+    while (off + 512 <= bytes.length) {
+      var empty = true;
+      for (var i = 0; i < 512; i++) {
+        if (bytes[off + i] !== 0) { empty = false; break; }
+      }
+      if (empty) break;
+      var name = text(off, 100);
+      var prefix = text(off + 345, 155);
+      if (prefix) name = prefix + '/' + name;
+      var sizeText = text(off + 124, 12).trim();
+      var size = sizeText ? parseInt(sizeText, 8) : 0;
+      var type = String.fromCharCode(bytes[off + 156] || 48);
+      if (!name || name.charAt(0) === '/' ||
+          name.split('/').indexOf('..') >= 0 ||
+          !isFinite(size) || size < 0 ||
+          off + 512 + size > bytes.length ||
+          (type !== '0' && type !== '\0')) {
+        throw new Error('existing-history download was not a ' +
+          'valid segment archive');
+      }
+      files.push({ name: name,
+        data: bytes.slice(off + 512, off + 512 + size) });
+      off += 512 + Math.ceil(size / 512) * 512;
+    }
+    if (!files.length) {
+      throw new Error('existing-history download was empty');
+    }
+    return files;
+  }
+  /* Fetch manifest + raw segments from config.php (dual CSRF,
+     validated server-side) and build archive entries with a
+     regenerated manifest last, ready for prepareArchive. */
+  function fetchExistingHistoryArchive(format, password) {
+    var body = new URLSearchParams();
+    body.set('action', 'retained_download');
+    if (CFG.csrf) {
+      body.set('csrf_token', CFG.csrf);
+      body.set('iolens_csrf', CFG.csrf);
+    }
+    return fetch(CONFIG_URL, { method: 'POST', body: body })
+      .then(function (r) {
+        if (!r.ok) {
+          return r.text().then(function (text) {
+            var reason = text;
+            try {
+              var parsed = JSON.parse(text);
+              if (parsed && parsed.error) reason = parsed.error;
+            } catch (e) { /* keep raw text */ }
+            throw new Error('existing-history download failed: ' +
+              (reason || ('HTTP ' + r.status)));
+          });
+        }
+        return r.arrayBuffer();
+      })
+      .then(function (buf) {
+        var entries = parseTarArchive(new Uint8Array(buf));
+        var manifest = null, segments = [];
+        entries.forEach(function (entry) {
+          if (entry.name === 'manifest.json') {
+            try {
+              manifest = JSON.parse(window.TextDecoder
+                ? new TextDecoder().decode(entry.data)
+                : String.fromCharCode.apply(null, entry.data));
+            } catch (e) { manifest = null; }
+          } else if (/^history\/[^/]+\.jsonl$/.test(entry.name)) {
+            segments.push(entry);
+          }
+        });
+        if (!segments.length) {
+          throw new Error('existing-history download contained ' +
+            'no segments');
+        }
+        manifest = manifest || {};
+        return prepareArchive(function (encrypted, compression) {
+          var out = segments.map(function (entry) {
+            return { name: entry.name, data: entry.data };
+          });
+          var m = {};
+          Object.keys(manifest).forEach(function (k) {
+            m[k] = manifest[k];
+          });
+          m.format = format;
+          m.encrypted = !!encrypted;
+          m.compression = compression || 'stored';
+          m.plugin_version = pluginVersion() || null;
+          m.privacy = 'Raw extended-history segments. Filename ' +
+            'records can contain filenames, share names, ' +
+            'usernames, and client IP addresses. Handle ' +
+            'accordingly.';
+          out.push({ name: 'manifest.json', data: utf8Bytes(
+            JSON.stringify(m, null, 2) + '\n') });
+          return out;
+        }, format, password);
+      });
+  }
+  var exportDialogSeq = 0;
+  /* The usual export dialog: .zip / .tar.gz choice, optional
+     ZIP AES-256 password, browser compression. opts.prepare
+     (format, password) resolves archive bytes; stacking above
+     a wizard/confirm modal is supported (later overlay, higher
+     z-index, parent key handlers stand down while it is open,
+     close returns focus to the opener). */
+  function openExportDialog(root, opts) {
+    var overlay = el('div', 'iol-dialog-overlay');
+    overlay.style.zIndex = String(10000 +
+      root.querySelectorAll('.iol-dialog-overlay').length + 1);
+    var box = el('div', 'iol-dialog iol-export-dialog');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    var titleId = 'iol-export-title-' + (++exportDialogSeq);
+    box.setAttribute('aria-labelledby', titleId);
+    var title = el('div', 'iol-dialog-title', opts.title);
+    title.id = titleId;
+    box.appendChild(title);
+    var warn = el('p', 'iol-dialog-body', opts.warn);
+    box.appendChild(warn);
+    var formatRow = el('div', 'iol-export-row');
+    formatRow.setAttribute('role', 'radiogroup');
+    formatRow.setAttribute('aria-label', 'Archive format');
+    function formatOption(value, label, checked) {
+      var lab = el('label', 'iol-export-choice');
+      var input = document.createElement('input');
+      input.type = 'radio'; input.name = 'iol-export-format';
+      input.value = value; input.checked = !!checked;
+      lab.appendChild(input);
+      lab.appendChild(document.createTextNode(' ' + label));
+      formatRow.appendChild(lab);
+      return input;
+    }
+    var zipRadio = formatOption('zip', '.zip', true);
+    var tarRadio = formatOption('tar.gz', '.tar.gz', false);
+    box.appendChild(formatRow);
+    var pwLabel = el('label', 'iol-export-choice');
+    var pwBox = document.createElement('input');
+    pwBox.type = 'checkbox';
+    pwLabel.appendChild(pwBox);
+    pwLabel.appendChild(document.createTextNode(
+      ' Password-protect (ZIP AES-256 only)'));
+    box.appendChild(pwLabel);
+    var pwRow = el('div', 'iol-export-pw');
+    var pwInput = document.createElement('input');
+    pwInput.type = 'password';
+    pwInput.placeholder = 'Password';
+    pwInput.setAttribute('aria-label', 'Export password');
+    pwInput.autocomplete = 'new-password';
+    var pwConfirm = document.createElement('input');
+    pwConfirm.type = 'password';
+    pwConfirm.placeholder = 'Confirm password';
+    pwConfirm.setAttribute('aria-label', 'Confirm export password');
+    pwConfirm.autocomplete = 'new-password';
+    pwRow.appendChild(pwInput);
+    pwRow.appendChild(pwConfirm);
+    pwRow.style.display = 'none';
+    box.appendChild(pwRow);
+    var canDeflate = compressionAvailable('deflate-raw');
+    var canGzip = compressionAvailable('gzip');
+    var note = el('p', 'iol-export-note',
+      'The password is used only in this browser tab and is ' +
+      'never sent to or stored on the server. ZIP filenames ' +
+      'remain visible; file contents are encrypted. ' +
+      ((canDeflate && canGzip)
+        ? 'Archives are compressed in your browser.'
+        : 'This browser lacks CompressionStream, so archives ' +
+          'will be stored uncompressed (still valid .zip/.tar.gz).'));
+    box.appendChild(note);
+    var error = el('p', 'iol-export-error');
+    error.setAttribute('role', 'alert');
+    box.appendChild(error);
+    var row = el('div', 'iol-dialog-row');
+    var cancelBtn = el('button', 'iol-dialog-cancel', 'Cancel');
+    cancelBtn.type = 'button';
+    var downloadBtn = el('button', 'iol-export-download', 'Download');
+    downloadBtn.type = 'button';
+    row.appendChild(cancelBtn);
+    row.appendChild(downloadBtn);
+    box.appendChild(row);
+    overlay.appendChild(box);
+    var opener = document.activeElement;
+    var closed = false;
+    function syncFormat() {
+      var tar = tarRadio.checked;
+      pwBox.disabled = tar;
+      if (tar) pwBox.checked = false;
+      pwRow.style.display = pwBox.checked && !tar ? '' : 'none';
+      error.textContent = '';
+    }
+    zipRadio.addEventListener('change', syncFormat);
+    tarRadio.addEventListener('change', syncFormat);
+    pwBox.addEventListener('change', syncFormat);
+    function close() {
+      closed = true;
+      document.removeEventListener('keydown', onKey, true);
+      pwInput.value = ''; pwConfirm.value = '';
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      if (opener && opener.focus) opener.focus();
+    }
+    function focusables() {
+      return Array.prototype.slice.call(box.querySelectorAll(
+        'input:not([disabled]), button:not([disabled])'))
+        .filter(function (n) { return n.offsetParent !== null; });
+    }
+    function onKey(ev) {
+      if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+      if (ev.key === 'Tab') {
+        var items = focusables();
+        if (!items.length) return;
+        var first = items[0], last = items[items.length - 1];
+        if (ev.shiftKey && document.activeElement === first) {
+          ev.preventDefault(); last.focus();
+        } else if (!ev.shiftKey &&
+            document.activeElement === last) {
+          ev.preventDefault(); first.focus();
+        }
+      }
+      if (ev.key === 'Enter' &&
+          document.activeElement !== cancelBtn) {
+        ev.preventDefault(); downloadBtn.click();
+      }
+    }
+    cancelBtn.addEventListener('click', close);
+    overlay.addEventListener('click', function (ev) {
+      if (ev.target === overlay) close();
+    });
+    downloadBtn.addEventListener('click', function () {
+      var format = tarRadio.checked ? 'tar.gz' : 'zip';
+      var password = '';
+      if (pwBox.checked) {
+        if (!pwInput.value) {
+          error.textContent = 'Enter a password, or uncheck ' +
+            'password protection.';
+          pwInput.focus(); return;
+        }
+        if (pwInput.value !== pwConfirm.value) {
+          error.textContent = 'Passwords do not match.';
+          pwConfirm.focus(); return;
+        }
+        password = pwInput.value;
+      }
+      downloadBtn.disabled = true;
+      downloadBtn.textContent = 'Preparing…';
+      error.textContent = '';
+      opts.prepare(format, password)
+        .then(function (bytes) {
+          if (closed) return; // cancelled while preparing
+          downloadBytes(new Blob([bytes], { type: format === 'zip'
+            ? 'application/zip' : 'application/gzip' }),
+            opts.filenameBase + '-' + stampName(new Date()) +
+              '.' + format);
+          close();
+          toast(root, opts.successToast);
+          if (opts.onSuccess) opts.onSuccess();
+        }).catch(function (e) {
+          if (closed) return;
+          downloadBtn.disabled = false;
+          downloadBtn.textContent = 'Download';
+          error.textContent = 'Export failed: ' +
+            (e && e.message ? e.message : e);
+        });
+    });
+    document.addEventListener('keydown', onKey, true);
+    root.appendChild(overlay);
+    syncFormat();
+    zipRadio.focus();
+  }
+
+  function openSnapshotExport(root, getSnapshot) {
+    openExportDialog(root, {
+      title: 'Export snapshot',
+      warn: 'One CSV per table plus a manifest, generated in ' +
+        'your browser. Exports can contain filenames, share ' +
+        'names, usernames, and client IP addresses.',
+      filenameBase: 'io-lens-snapshot',
+      successToast: 'Snapshot exported',
+      prepare: function (format, password) {
+        return prepareSnapshotArchive(getSnapshot(), format,
+          password);
+      }
+    });
+  }
+  /* Step 3.b / direct-toggle download: same dialog, exact raw
+     segments + manifest, so the pre-aggregate copy is complete
+     (no row/page bounds) in the format Jer chose. */
+  function openExistingHistoryExport(root, retainedSnap, onSuccess) {
+    var size = retainedSnap && retainedSnap.bytes
+      ? ' (' + fmtBytes(retainedSnap.bytes) + ' of segments, ' +
+        'loaded into this browser tab to repackage)'
+      : '';
+    openExportDialog(root, {
+      title: 'Export existing extended history',
+      warn: 'Raw segment files plus a manifest' + size +
+        ', generated in your browser. This is the complete ' +
+        'existing history before aggregation removes ' +
+        'filenames, share names, usernames, and client IP ' +
+        'addresses from the copy on the pool.',
+      filenameBase: 'io-lens-extended-history',
+      successToast: 'Existing extended history exported',
+      onSuccess: onSuccess,
+      prepare: fetchExistingHistoryArchive
+    });
   }
 
   /* ---------- table rendering with keyed row reuse ---------- */
@@ -457,8 +2344,383 @@
   var tableSortState = {}; // tableId -> {col, dir: 1 asc | -1 desc}
   var tableSortDirty = {}; // clicked before config load finished
   var allSortTables = [];
+  var tableColumnState = {}; // layoutKey -> {order:[], widths:{}}
+  var tableColumnDirty = {};
+  var tableColumnsLoaded = false;
+  var TABLE_LAYOUT_KEYS = ['reads', 'writes', 'bydisk', 'meta',
+    'proc', 'smb', 'retained-reads', 'retained-writes',
+    'retained-metadata', 'retained-processes', 'retained-smb',
+    'retained-overflow', 'retained-disks'];
+  function tableLayoutKey(tableId) {
+    tableId = String(tableId || '');
+    return tableId.indexOf('bydisk-') === 0 ? 'bydisk' : tableId;
+  }
+  function validColumnWidth(v) {
+    v = Math.round(+v || 0);
+    return v >= 48 && v <= 1600 ? v : null;
+  }
+  function parseTableColumns(raw) {
+    var out = {};
+    if (typeof raw !== 'string') return out;
+    raw.split(';').forEach(function (entry) {
+      var eq = entry.indexOf('=');
+      if (eq < 1) return;
+      var key = entry.slice(0, eq).trim();
+      if (TABLE_LAYOUT_KEYS.indexOf(key) < 0) return;
+      var order = [], widths = {}, seen = {};
+      entry.slice(eq + 1).split(',').forEach(function (part) {
+        var m = /^([a-z][a-z0-9_]*)(?:@([0-9]+))?$/
+          .exec(part.trim());
+        if (!m || seen[m[1]] || order.length >= 24) return;
+        seen[m[1]] = true;
+        order.push(m[1]);
+        var w = m[2] ? validColumnWidth(m[2]) : null;
+        if (w) widths[m[1]] = w;
+      });
+      if (order.length) out[key] = { order: order, widths: widths };
+    });
+    return out;
+  }
+  function serializeTableColumns() {
+    return Object.keys(tableColumnState).sort().map(function (key) {
+      var st = tableColumnState[key];
+      var cols = (st.order || []).map(function (id) {
+        return id + (st.widths && st.widths[id]
+          ? '@' + st.widths[id] : '');
+      });
+      return cols.length ? key + '=' + cols.join(',') : '';
+    }).filter(Boolean).join(';');
+  }
+  var columnSaveChain = Promise.resolve();
+  function saveTableColumns(table) {
+    if (!tableColumnsLoaded) return;
+    var value = serializeTableColumns();
+    columnSaveChain = columnSaveChain.then(function () {
+      return postConfig({ table_columns: value })
+        .then(function (out) {
+          if (!(out.res && out.res.ok)) {
+            var root = table && table.closest
+              ? table.closest('.iolens') || table : table;
+            if (root) toast(root, 'Column layout save failed: ' +
+              ((out.res && out.res.error) ||
+               ('HTTP ' + out.status)), 4000);
+          }
+        }).catch(function () {
+          /* offline preview; layout still applies this session */
+        });
+    });
+  }
+  function arrangeColumnIds(layoutKey, defaultIds) {
+    var st = tableColumnState[layoutKey];
+    if (!st || !st.order || !st.order.length)
+      return defaultIds.slice();
+    var present = {};
+    defaultIds.forEach(function (id) { present[id] = true; });
+    var out = st.order.filter(function (id) {
+      return present[id];
+    });
+    defaultIds.forEach(function (id, idx) {
+      if (out.indexOf(id) >= 0) return;
+      /* Dynamic columns (Metadata old name, mixed Detail)
+         slot in before their next default neighbour, so a
+         saved layout survives columns appearing/disappearing. */
+      var at = out.length;
+      for (var i = idx + 1; i < defaultIds.length; i++) {
+        var pos = out.indexOf(defaultIds[i]);
+        if (pos >= 0) { at = pos; break; }
+      }
+      out.splice(at, 0, id);
+    });
+    return out;
+  }
+  function arrangeColumns(layoutKey, columns) {
+    var byId = {};
+    (columns || []).forEach(function (c) {
+      byId[c.id] = Object.assign({}, c);
+    });
+    return arrangeColumnIds(layoutKey,
+      (columns || []).map(function (c) { return c.id; }))
+      .map(function (id) { return byId[id]; });
+  }
+  function columnWidthPx(layoutKey, c) {
+    var st = tableColumnState[layoutKey];
+    if (st && st.widths && st.widths[c.id])
+      return st.widths[c.id];
+    return null;
+  }
+  function defaultColumnWidthPx(c) {
+    var rem = parseFloat(c.width || c.minWidth || '16rem');
+    return Math.round((isFinite(rem) ? rem : 16) * 16);
+  }
+  function refreshTableColumns(table, focusId) {
+    if (!table) return;
+    if (table._iolRefreshColumns) {
+      table._iolRefreshColumns(focusId);
+      return;
+    }
+    if (table._iolDefaultColumns) {
+      table._iolColumns = arrangeColumns(
+        tableLayoutKey(table._iolTableId),
+        table._iolDefaultColumns);
+      applyTableLayout(table, table._iolColumns);
+      var oldHead = table.querySelector('thead');
+      if (oldHead) table.replaceChild(buildTableHead(table),
+        oldHead);
+      paintSortHeaders(table);
+      rerenderTable(table);
+    }
+    if (focusId) {
+      var btn = table.querySelector(
+        'th[data-iol-col="' + focusId + '"] .iol-sortbtn');
+      if (btn) btn.focus();
+    }
+  }
+  function applyPersistedTableColumns(raw) {
+    var parsed = parseTableColumns(raw);
+    TABLE_LAYOUT_KEYS.forEach(function (key) {
+      if (tableColumnDirty[key]) return;
+      if (parsed[key]) tableColumnState[key] = parsed[key];
+      else delete tableColumnState[key];
+    });
+    tableColumnsLoaded = true;
+    allSortTables.forEach(function (table) {
+      refreshTableColumns(table);
+    });
+    document.querySelectorAll('.iol-retained-table')
+      .forEach(function (table) {
+        if (table._iolRefreshColumns)
+          table._iolRefreshColumns();
+      });
+    if (Object.keys(tableColumnDirty).length)
+      saveTableColumns(document.querySelector('.iolens'));
+  }
+  function setTableColumnOrder(table, displayedIds) {
+    var key = tableLayoutKey(table._iolTableId);
+    var old = tableColumnState[key] || { order: [], widths: {} };
+    var order = displayedIds.slice();
+    (old.order || []).forEach(function (id) {
+      if (order.indexOf(id) < 0) order.push(id);
+    });
+    tableColumnState[key] = { order: order,
+      widths: old.widths || {} };
+    tableColumnDirty[key] = true;
+    saveTableColumns(table);
+  }
+  function moveTableColumn(table, colId, targetIndex, focus) {
+    var ids = Array.from(
+      table.querySelectorAll('thead th[data-iol-col]'))
+      .map(function (th) {
+        return th.getAttribute('data-iol-col');
+      });
+    var from = ids.indexOf(colId);
+    if (from < 0) return false;
+    targetIndex = Math.max(0,
+      Math.min(ids.length - 1, targetIndex));
+    if (from === targetIndex) return false;
+    ids.splice(from, 1);
+    ids.splice(targetIndex, 0, colId);
+    setTableColumnOrder(table, ids);
+    refreshTableColumns(table, focus ? colId : null);
+    return true;
+  }
+  function setTableColumnWidth(table, colId, width, save) {
+    var key = tableLayoutKey(table._iolTableId);
+    var st = tableColumnState[key] ||
+      { order: [], widths: {} };
+    if (!st.order.length) {
+      st.order = Array.from(
+        table.querySelectorAll('thead th[data-iol-col]'))
+        .map(function (th) {
+          return th.getAttribute('data-iol-col');
+        });
+    }
+    st.widths = st.widths || {};
+    var w = validColumnWidth(width);
+    if (w) st.widths[colId] = w;
+    else delete st.widths[colId];
+    tableColumnState[key] = st;
+    tableColumnDirty[key] = true;
+    if (save) saveTableColumns(table);
+  }
+  function resetTableColumns(table) {
+    var key = tableLayoutKey(table._iolTableId);
+    delete tableColumnState[key];
+    tableColumnDirty[key] = true;
+    saveTableColumns(table);
+    /* By-disk layout is shared: refresh every live table with
+       the same layout key, plus the retained explorer. */
+    allSortTables.forEach(function (t) {
+      if (tableLayoutKey(t._iolTableId) === key)
+        refreshTableColumns(t);
+    });
+    if (table._iolRefreshColumns)
+      table._iolRefreshColumns();
+    var root = table.closest && table.closest('.iolens');
+    if (root) toast(root, 'Column order and widths reset');
+  }
+  /* Header drag/resize. A plain click still sorts: reorder
+     starts only after a 6px pointer move, and the click that
+     follows a drag/resize is suppressed. Keyboard: Alt+←/→
+     moves the focused column, Alt+Shift+←/→ resizes it. */
+  function enhanceColumnHeader(table, th, btn, colId, label) {
+    btn.title += ' Drag header to reorder; Alt+Left/Right ' +
+      'moves it. Drag the right edge to resize; ' +
+      'Alt+Shift+Left/Right resizes.';
+    btn.setAttribute('aria-keyshortcuts',
+      'Alt+ArrowLeft Alt+ArrowRight');
+    var handle = el('span', 'iol-col-resize');
+    handle.tabIndex = 0;
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-orientation', 'vertical');
+    handle.setAttribute('aria-label', 'Resize ' + label +
+      ' column');
+    handle.title = 'Drag to resize ' + label +
+      ' column. Arrow keys resize; Delete resets width.';
+    th.appendChild(handle);
+
+    btn.addEventListener('keydown', function (ev) {
+      if (!ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight')
+        return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var ids = Array.from(
+        table.querySelectorAll('thead th[data-iol-col]'))
+        .map(function (n) {
+          return n.getAttribute('data-iol-col');
+        });
+      var idx = ids.indexOf(colId);
+      var delta = ev.key === 'ArrowLeft' ? -1 : 1;
+      if (ev.shiftKey) {
+        var c = (table._iolColumns || []).filter(function (x) {
+          return x.id === colId;
+        })[0] || {};
+        var cur = columnWidthPx(
+          tableLayoutKey(table._iolTableId), c) ||
+          Math.round(th.getBoundingClientRect().width) ||
+          defaultColumnWidthPx(c);
+        setTableColumnWidth(table, colId,
+          cur + delta * 16, true);
+        refreshTableColumns(table, colId);
+      } else {
+        moveTableColumn(table, colId, idx + delta, true);
+      }
+    });
+    handle.addEventListener('keydown', function (ev) {
+      var c = (table._iolColumns || []).filter(function (x) {
+        return x.id === colId;
+      })[0] || {};
+      var cur = columnWidthPx(
+        tableLayoutKey(table._iolTableId), c) ||
+        Math.round(th.getBoundingClientRect().width) ||
+        defaultColumnWidthPx(c);
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        setTableColumnWidth(table, colId,
+          cur + (ev.key === 'ArrowLeft' ? -16 : 16), true);
+        refreshTableColumns(table);
+        var h = table.querySelector(
+          'th[data-iol-col="' + colId + '"] .iol-col-resize');
+        if (h) h.focus();
+      } else if (ev.key === 'Delete' ||
+                 ev.key === 'Backspace') {
+        ev.preventDefault();
+        setTableColumnWidth(table, colId, null, true);
+        refreshTableColumns(table);
+      }
+    });
+
+    btn.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0 || ev.ctrlKey || ev.metaKey ||
+          ev.altKey) return;
+      var startX = ev.clientX, startY = ev.clientY;
+      var dragging = false, targetIndex = null;
+      var heads = Array.from(
+        table.querySelectorAll('thead th[data-iol-col]'));
+      var fromIndex = heads.indexOf(th);
+      function clearMarks() {
+        heads.forEach(function (n) {
+          n.classList.remove('iol-col-drop-before');
+          n.classList.remove('iol-col-drop-after');
+        });
+        th.classList.remove('iol-col-dragging');
+      }
+      function onMove(moveEv) {
+        if (!dragging &&
+            Math.hypot(moveEv.clientX - startX,
+              moveEv.clientY - startY) < 6) return;
+        dragging = true;
+        th.classList.add('iol-col-dragging');
+        targetIndex = heads.length - 1;
+        for (var i = 0; i < heads.length; i++) {
+          var r = heads[i].getBoundingClientRect();
+          if (moveEv.clientX < r.left + r.width / 2) {
+            targetIndex = i;
+            break;
+          }
+        }
+        clearMarks();
+        th.classList.add('iol-col-dragging');
+        var target = heads[targetIndex];
+        if (target && target !== th) {
+          target.classList.add(targetIndex < fromIndex
+            ? 'iol-col-drop-before' : 'iol-col-drop-after');
+        }
+      }
+      function onUp() {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        clearMarks();
+        if (!dragging) return;
+        btn._iolSuppressClickUntil = Date.now() + 500;
+        if (targetIndex !== null)
+          moveTableColumn(table, colId, targetIndex, false);
+      }
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+    });
+
+    handle.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var c = (table._iolColumns || []).filter(function (x) {
+        return x.id === colId;
+      })[0] || {};
+      var startX = ev.clientX;
+      var startWidth = columnWidthPx(
+        tableLayoutKey(table._iolTableId), c) ||
+        Math.round(th.getBoundingClientRect().width) ||
+        defaultColumnWidthPx(c);
+      var moved = false;
+      function onMove(moveEv) {
+        var w = validColumnWidth(
+          startWidth + moveEv.clientX - startX);
+        if (!w) return;
+        moved = true;
+        setTableColumnWidth(table, colId, w, false);
+        applyTableLayout(table, table._iolColumns || []);
+      }
+      function onUp() {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        if (moved) {
+          saveTableColumns(table);
+          refreshTableColumns(table);
+        }
+      }
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+    });
+    handle.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
+  }
   function defaultTableSort(columns) {
-    var c = columns[0];
+    var c = columns.filter(function (x) {
+      return x.id === 'time';
+    })[0] || columns[0];
     return { col: c.id, dir: c.sortType === 'date' ? -1 : 1 };
   }
   function serializeTableSorts() {
@@ -494,6 +2756,10 @@
          meant the displayed name, so migrate it to file_new. */
       var col = (m[1] === 'meta' && m[2] === 'file')
         ? 'file_new' : m[2];
+      if (m[1] === 'meta' &&
+          (col === 'time_local' || col === 'time_utc')) {
+        col = 'time';
+      }
       tableSortState[m[1]] = { col: col,
         dir: m[3] === 'asc' ? 1 : -1 };
     });
@@ -513,13 +2779,18 @@
         return;
       }
       table._iolSort = s;
+      table._iolPage = 1;
       paintSortHeaders(table);
       var last = table._iolLast;
       if (last) renderRows(table, last.rows, last.keyOf,
         last.emptyText);
     });
   }
+  function colLabel(c) {
+    return typeof c.label === 'function' ? c.label() : c.label;
+  }
   function sortValue(c, row) {
+    if (c.sortValue) return c.sortValue(row);
     if (c.sort) return c.sort(row);
     var v = c.value(row);
     return c.num ? (parseFloat(v) || 0) : v;
@@ -546,6 +2817,19 @@
   }
   function paintSortHeaders(table) {
     var s = table._iolSort;
+    table.querySelectorAll('thead th[data-iol-col]')
+      .forEach(function (th) {
+        var col = null;
+        table._iolColumns.forEach(function (c) {
+          if (c.id === th.getAttribute('data-iol-col')) col = c;
+        });
+        if (col && typeof col.label === 'function') {
+          var label = colLabel(col);
+          th.setAttribute('data-iol-label', label);
+          var span = th.querySelector('.iol-sortbtn span');
+          if (span) span.textContent = label;
+        }
+      });
     table.querySelectorAll('thead th[data-iol-label]')
       .forEach(function (th) {
         var arrow = th.querySelector('.iol-sort-arrow');
@@ -561,41 +2845,89 @@
         }
       });
   }
+  /* Stable column widths: each column descriptor may carry a
+     fixed `width` (compact best-fit: time/type/source/disk/
+     numeric) or omit it to flex (file/path absorbs the table's
+     remaining width), with `minWidth` as its floor in the
+     table min-width sum. The colgroup is rebuilt only when the
+     column set changes, never on sort/page/render, so columns
+     cannot shift because a sort surfaced longer values. */
+  function tableColgroup(table, columns) {
+    var group = el('colgroup');
+    var corner = el('col');
+    corner.style.width = '4.8rem';
+    corner.setAttribute('data-iol-col', 'copy');
+    group.appendChild(corner);
+    var key = tableLayoutKey(table && table._iolTableId);
+    columns.forEach(function (c) {
+      var col = el('col');
+      var custom = columnWidthPx(key, c);
+      if (custom) col.style.width = custom + 'px';
+      else if (c.width) col.style.width = c.width;
+      else col.setAttribute('data-iol-flex', c.minWidth || '');
+      col.setAttribute('data-iol-col', c.id);
+      group.appendChild(col);
+    });
+    return group;
+  }
+  function applyTableLayout(table, columns) {
+    var old = table.querySelector('colgroup');
+    var group = tableColgroup(table, columns);
+    if (old) table.replaceChild(group, old);
+    else table.insertBefore(group, table.firstChild);
+    var key = tableLayoutKey(table._iolTableId);
+    var totalPx = 4.8 * 16;
+    columns.forEach(function (c) {
+      totalPx += columnWidthPx(key, c) ||
+        defaultColumnWidthPx(c);
+    });
+    /* Enforce summed widths as actual width: excess scrolls
+       inside .iol-table-scroll instead of compressing fixed
+       columns and painting over neighbours. Flexible columns
+       absorb spare width on wide screens unless the user has
+       explicitly resized them. */
+    table.style.width = 'max(100%, ' + totalPx + 'px)';
+    table.style.minWidth = totalPx + 'px';
+    table.setAttribute('data-iol-table-width-rem',
+      String(totalPx / 16));
+  }
   function buildTableHead(table) {
     var columns = table._iolColumns, tableId = table._iolTableId;
     var thead = el('thead'), htr = el('tr');
-    var corner = el('th'); corner.setAttribute('data-nocopy', '');
+    var corner = el('th', 'iol-col-corner');
+    corner.setAttribute('data-nocopy', '');
     var cb = el('button', 'iol-copybtn', '⧉');
-    cb.type = 'button'; cb.title = 'Copy whole table (TSV)';
-    cb.setAttribute('aria-label', 'Copy whole table as TSV');
+    cb.type = 'button'; cb.title = 'Copy view: current page (TSV)';
+    cb.setAttribute('aria-label', 'Copy current page as TSV');
     cb.setAttribute('data-iol-copy', 'table');
     corner.appendChild(cb); htr.appendChild(corner);
     columns.forEach(function (c) {
-      var th = el('th', c.num ? 'iol-num' : '');
+      var th = el('th', (c.num ? 'iol-num ' : '') + (c.cls || ''));
       th.scope = 'col';
-      th.setAttribute('data-iol-label', c.label);
+      th.setAttribute('data-iol-label', colLabel(c));
       th.setAttribute('data-iol-col', c.id);
       var btn = el('button', 'iol-sortbtn');
       btn.type = 'button';
-      btn.title = 'Sort by ' + c.label +
-        ' (click again to invert; remembered)';
-      btn.appendChild(el('span', '', c.label));
+      btn.title = 'Sort by ' + colLabel(c) +
+        ' (click again to invert; remembered).';
+      btn.appendChild(el('span', '', colLabel(c)));
       var arrow = el('span', 'iol-sort-arrow', '↕');
       arrow.setAttribute('aria-hidden', 'true');
       btn.appendChild(arrow);
       btn.addEventListener('click', function () {
+        if (btn._iolSuppressClickUntil &&
+            Date.now() < btn._iolSuppressClickUntil) return;
         var cur = table._iolSort;
         if (cur && cur.col === c.id) {
           cur.dir = -cur.dir;
           tableSortState[tableId] = cur;
         } else {
-          /* First click on a column: strings A→Z; numbers and
-             dates largest/newest first. */
           table._iolSort = { col: c.id,
             dir: (c.num || c.sortType === 'date') ? -1 : 1 };
           tableSortState[tableId] = table._iolSort;
         }
         tableSortDirty[tableId] = true;
+        table._iolPage = 1;
         paintSortHeaders(table);
         var last = table._iolLast;
         if (last) renderRows(table, last.rows, last.keyOf,
@@ -603,6 +2935,7 @@
         saveTableSorts(table);
       });
       th.appendChild(btn);
+      enhanceColumnHeader(table, th, btn, c.id, colLabel(c));
       htr.appendChild(th);
     });
     thead.appendChild(htr);
@@ -611,39 +2944,52 @@
   function makeTable(title, columns, tableId) {
     var table = el('table', 'iol-table');
     table.setAttribute('data-iol-title', title);
-    table._iolColumns = columns;
+    table._iolDefaultColumns = columns.map(function (c) {
+      return Object.assign({}, c);
+    });
     table._iolTableId = tableId;
+    table._iolColumns = arrangeColumns(
+      tableLayoutKey(tableId), table._iolDefaultColumns);
+    table._iolPage = 1;
+    table._iolPageSize = storedPageSize(tableKind(tableId));
+    table._iolTotal = 0;
+    table._iolSortedRows = [];
     if (!tableSortState[tableId]) {
       tableSortState[tableId] = defaultTableSort(columns);
     }
     table._iolSort = tableSortState[tableId];
     allSortTables.push(table);
+    applyTableLayout(table, table._iolColumns);
     table.appendChild(buildTableHead(table));
     table.appendChild(el('tbody'));
     paintSortHeaders(table);
-    /* Scoped horizontal scroll: a table whose min-content (nowrap
-       numeric headers, long sources) exceeds the page width must
-       scroll inside its own box, never widen the whole page
-       (tiny bottom scrollbar, Jer 2026-12-22). */
     var wrap = el('div', 'iol-table-wrap');
-    wrap.appendChild(table);
+    var scroll = el('div', 'iol-table-scroll');
+    scroll.appendChild(table);
+    wrap.appendChild(scroll);
+    wrap.appendChild(buildPagination(table));
     wrap._iolTable = table;
     return wrap;
   }
-  /* Swap a table's column set in place (Metadata File (old name)
-     appears only while a rename is retained). Header rebuilds,
-     body rows are dropped (cell counts change), and a sort on a
-     now-hidden column falls back to the default while its saved
-     choice is retained for when the column returns. */
+  /* Swap a table's default column set in place (Metadata File
+     (old name) appears only while a rename is retained), then
+     re-apply the user's saved order/widths. */
   function setTableColumns(wrap, columns) {
     var table = wrap._iolTable || wrap;
-    var same = table._iolColumns.length === columns.length &&
-      table._iolColumns.every(function (c, i) {
+    var same = table._iolDefaultColumns.length ===
+        columns.length &&
+      table._iolDefaultColumns.every(function (c, i) {
         return c.id === columns[i].id &&
-          c.label === columns[i].label;
+          colLabel(c) === colLabel(columns[i]);
       });
     if (same) return;
-    table._iolColumns = columns;
+    table._iolDefaultColumns = columns.map(function (c) {
+      return Object.assign({}, c);
+    });
+    table._iolColumns = arrangeColumns(
+      tableLayoutKey(table._iolTableId),
+      table._iolDefaultColumns);
+    applyTableLayout(table, table._iolColumns);
     var oldHead = table.querySelector('thead');
     table.replaceChild(buildTableHead(table), oldHead);
     table.querySelector('tbody').textContent = '';
@@ -662,6 +3008,16 @@
     table._iolLast = { rows: rows, keyOf: keyOf,
       emptyText: emptyText };
     rows = applyTableSort(table, rows);
+    table._iolSortedRows = rows;
+    table._iolTotal = rows.length;
+    var pageCount = Math.max(1, Math.ceil(
+      rows.length / table._iolPageSize));
+    if (table._iolPage > pageCount) table._iolPage = pageCount;
+    if (table._iolPage < 1) table._iolPage = 1;
+    rows = rows.slice((table._iolPage - 1) * table._iolPageSize,
+      table._iolPage * table._iolPageSize);
+    paintPagination(table);
+    paintSortHeaders(table);
     var tbody = table.querySelector('tbody');
     var columns = table._iolColumns;
     var existing = {};
@@ -685,7 +3041,8 @@
       var tr = existing[key];
       if (!tr) {
         tr = el('tr'); tr.setAttribute('data-iol-key', key);
-        var c0 = el('td'); c0.setAttribute('data-nocopy', '');
+        var c0 = el('td', 'iol-col-corner');
+        c0.setAttribute('data-nocopy', '');
         var b = el('button', 'iol-copybtn', '⧉');
         b.type = 'button'; b.title = 'Copy row (TSV)';
         b.setAttribute('aria-label', 'Copy row as TSV');
@@ -693,15 +3050,43 @@
         c0.appendChild(b); tr.appendChild(c0);
         columns.forEach(function () { tr.appendChild(el('td')); });
       }
+      tr._iolRow = row;
+      tr._iolColumns = columns;
       columns.forEach(function (c, i) {
         var td = tr.children[i + 1];
         var v = c.value(row);
-        if (td.textContent !== v) td.textContent = v;
+        var sub = c.sub ? c.sub(row) : '';
+        var main = td.querySelector('.iol-cell-main');
+        if (!main) {
+          td.textContent = '';
+          main = el('span', 'iol-cell-main');
+          td.appendChild(main);
+          td.appendChild(el('span', 'iol-cell-sub'));
+        }
+        if (main.textContent !== v) main.textContent = v;
+        var subEl = td.querySelector('.iol-cell-sub');
+        if (subEl.textContent !== sub) subEl.textContent = sub;
+        subEl.style.display = sub ? '' : 'none';
         td.className = (c.num ? 'iol-num ' : '') + (c.cls || '');
         td.setAttribute('data-copy', c.copy ? c.copy(row) : v);
-        makeCopyable(td, 'Copy ' + c.label + ': ' +
-          (c.copy ? c.copy(row) : v));
-        if (c.title) td.title = c.title(row);
+        /* Full value as tooltip: compact cells ellipsis-clip,
+           and reused rows must not keep a stale title. */
+        td.title = c.title ? c.title(row)
+          : (c.copy ? c.copy(row) : v);
+        if (c.id === 'correlation_id') {
+          markCorrelationCell(td, row);
+          makeCopyable(td, 'Copy Correlation ID: ' +
+            (c.copy ? c.copy(row) : v) +
+            '. Ctrl or Cmd plus Enter pivots all views ' +
+            'to this capture; Shift adds it as a dimension');
+        } else {
+          td.removeAttribute('data-correlation-id');
+          makeCopyable(td, 'Copy ' + colLabel(c) + ': ' +
+            (c.copy ? c.copy(row) : v) +
+            '. Ctrl or Cmd plus Enter pivots the filter ' +
+            'to this value; Shift adds another dimension');
+        }
+        markFilterCell(td, c.id, c.copy ? c.copy(row) : v, row);
       });
       var ref = tbody.children[idx];
       if (ref !== tr) tbody.insertBefore(tr, ref || null);
@@ -712,53 +3097,107 @@
   }
 
   /* ---------- shared column sets ---------- */
+  function captureWindowCount(r) {
+    var n = +((r && (r.capture_windows || r._windows)) || 0);
+    return n > 0 ? n : 1;
+  }
   function fileColumns(dir) {
     return [
-      { id: 'file', label: 'File', cls: 'iol-path',
-        value: function (r) { return (r.dir ? '📁 ' : '') + shortPath(r.rel); },
-        copy: function (r) { return r.rel; },
-        title: function (r) { return r.rel; },
-        sort: function (r) { return r.rel || ''; } },
-      { id: 'disks', label: 'Disk(s)',
+      correlationColumn(), timeColumn(),
+      { id: 'disks', label: 'Disk(s)', cls: 'iol-col-wrap', width: '18rem',
         value: function (r) { return arr(r.disks).join(', ') || '—'; },
         sort: function (r) { return arr(r.disks).join(', '); } },
-      { id: 'source', label: 'Source',
+      { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '14rem',
+        value: function (r) { return r.share || '—'; },
+        sort: function (r) { return r.share || ''; } },
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '17rem',
         value: function (r) { return arr(r.sources).join(', ') || '—'; },
         sort: function (r) { return arr(r.sources).join(', '); } },
-      { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true,
+      { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
+        value: function (r) { return (r.dir ? '📁 ' : '') + shortPath(r.rel); },
+        copy: function (r) { return r.rel; },
+        title: function (r) { return redactedTitle(r.rel); },
+        sort: function (r) { return r.rel || ''; } },
+      { id: 'windows', label: 'Windows', num: true, width: '10rem',
+        value: function (r) {
+          return String(captureWindowCount(r)); },
+        title: function (r) {
+          var n = captureWindowCount(r);
+          return n === 1
+            ? 'Aggregated from 1 capture window. History ' +
+              'shows the raw row for that capture.'
+            : 'Aggregated across ' + n + ' capture windows ' +
+              'in the selected range/filter. History shows ' +
+              'one raw row per capture window, so its event ' +
+              'counts are per capture, not this total.';
+        },
+        sort: function (r) { return captureWindowCount(r); } },
+      { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true, width: '11.5rem',
         value: function (r) { return r.mover ? '—'
           : String(dir === 'read' ? r.reads : r.writes); },
+        title: function (r) {
+          var n = captureWindowCount(r);
+          return (dir === 'read' ? 'Read' : 'Write') +
+            ' events summed across ' + n + ' capture ' +
+            (n === 1 ? 'window' : 'windows') +
+            '. History Reads/Writes rows are raw per-capture ' +
+            'rows, so one History row will normally be ' +
+            'smaller than this aggregate.';
+        },
         sort: function (r) {
           return (dir === 'read' ? r.reads : r.writes) || 0; } },
-      { id: 'other', label: 'Other dir', num: true,
+      { id: 'other', label: 'Other dir', num: true, width: '10.5rem',
         value: function (r) { return r.mover ? '—'
           : String(dir === 'read' ? r.writes : r.reads); },
+        title: function (r) {
+          var n = captureWindowCount(r);
+          return 'Other-direction events summed across ' + n +
+            ' capture ' + (n === 1 ? 'window' : 'windows') +
+            ' in the selected range/filter.';
+        },
         sort: function (r) {
           return (dir === 'read' ? r.writes : r.reads) || 0; } },
-      { id: 'last_seen', label: 'Last seen', num: true, sortType: 'date',
+      { id: 'last_seen', label: function () {
+          return timeHeaderLabel(null, 'Last seen'); },
+        cls: 'iol-col-time iol-col-compact', width: '24rem',
+        sortType: 'date',
         value: function (r) {
-          return r.last_seen ? fmtTime(new Date(r.last_seen)) : '—';
+          return r.last_seen ? fmtInstant(r.last_seen) : '—';
         },
-        sort: function (r) { return Date.parse(r.last_seen) || 0; } }
+        sub: function (r) {
+          return captureWindowCount(r) > 1
+            ? 'latest aggregated window'
+            : 'last event in window'; },
+        copy: function (r) {
+          return normalizeInstantUTC(r.last_seen) || ''; },
+        title: function (r) {
+          return 'Last seen UTC: ' + fmtInstantUTC(r.last_seen) +
+            ' (latest of ' + captureWindowCount(r) +
+            ' aggregated capture ' +
+            (captureWindowCount(r) === 1 ? 'window' : 'windows') +
+            ')'; },
+        sortValue: function (r) {
+          return instantSortKey(r.last_seen); } }
     ];
   }
   var procColumns = [
-    { id: 'process', label: 'Process',
+    correlationColumn(), timeColumn(),
+    { id: 'process', label: 'Process', cls: 'iol-col-wrap', minWidth: '20rem',
       value: function (p) { return p.comm || ('pid ' + p.pid); },
       sort: function (p) { return p.comm || ''; } },
-    { id: 'pid', label: 'PID', num: true,
-      value: function (p) { return String(p.pid); },
+    { id: 'pid', label: 'PID', num: true, width: '8rem',
+      value: function (p) { return p.pid ? String(p.pid) : '—'; },
       sort: function (p) { return p.pid || 0; } },
-    { id: 'read_mbs', label: 'Read MB/s', num: true,
+    { id: 'read_mbs', label: 'Read MB/s', num: true, width: '12rem',
       value: function (p) { return fmtMBs(p.read_mbs); },
       sort: function (p) { return p.read_mbs || 0; } },
-    { id: 'write_mbs', label: 'Write MB/s', num: true,
+    { id: 'write_mbs', label: 'Write MB/s', num: true, width: '12rem',
       value: function (p) { return fmtMBs(p.write_mbs); },
       sort: function (p) { return p.write_mbs || 0; } },
-    { id: 'block_read', label: 'Block R MB/s', num: true,
+    { id: 'block_read', label: 'Block R MB/s', num: true, width: '13.5rem',
       value: function (p) { return fmtMBs(p.block_read_mbs); },
       sort: function (p) { return p.block_read_mbs || 0; } },
-    { id: 'block_write', label: 'Block W MB/s', num: true,
+    { id: 'block_write', label: 'Block W MB/s', num: true, width: '13.5rem',
       value: function (p) { return fmtMBs(p.block_write_mbs); },
       sort: function (p) { return p.block_write_mbs || 0; } }
   ];
@@ -778,61 +3217,89 @@
   }
   function metaColumns(hasRename) {
     var cols = [
-      { id: 'time_local', label: 'Time (local)', cls: 'iol-meta-time', sortType: 'date',
+      correlationColumn(), timeColumn(),
+      { id: 'event_sequence', label: 'Event seq',
+        cls: 'iol-col-compact', width: '12rem', num: true,
         value: function (m) {
-          return m.time ? fmtDateTime(new Date(m.time), false) : '—';
+          var first = m._event_sequence !== undefined
+            ? m._event_sequence : m.event_sequence;
+          var last = m._event_sequence_last !== undefined
+            ? m._event_sequence_last : m.event_sequence_last;
+          if (first === null || first === undefined) return '—';
+          return last && last !== first
+            ? '#' + first + '–' + last : '#' + first;
         },
-        sort: function (m) { return Date.parse(m.time) || 0; } },
-      { id: 'time_utc', label: 'Time (UTC)', cls: 'iol-meta-time', sortType: 'date',
-        value: function (m) {
-          return m.time ? fmtDateTime(new Date(m.time), true) : '—';
+        copy: function (m) {
+          var first = m._event_sequence !== undefined
+            ? m._event_sequence : m.event_sequence;
+          return first === null || first === undefined
+            ? '' : String(first);
         },
-        sort: function (m) { return Date.parse(m.time) || 0; } },
-      { id: 'type', label: 'Type', cls: 'iol-meta-type',
+        title: function (m) {
+          return 'Metadata event sequence (daemon boot): ' +
+            (m.event_sequence || '—') +
+            (m.event_sequence_last &&
+             m.event_sequence_last !== m.event_sequence
+              ? '–' + m.event_sequence_last : '') +
+            '\nCapture correlation: ' +
+            (m._capture_correlation_id ||
+             m.capture_correlation_id || '—');
+        },
+        sortValue: function (m) {
+          return m.event_sequence || null; } },
+      { id: 'type', label: 'Type', cls: 'iol-meta-type iol-col-compact', width: '9.5rem',
         value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); },
-        sort: function (m) { return m.type || ''; } }
+        sort: function (m) { return m.type || ''; } },
+      { id: 'disk', label: 'Disk', cls: 'iol-col-compact', width: '11rem', value: function (m) { return m.disk || '—'; },
+        sort: function (m) { return m.disk || ''; } },
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '16rem', value: function (m) { return m.source || '—'; },
+        sort: function (m) { return m.source || ''; } },
+      { id: 'pid', label: 'PID', num: true, width: '8rem',
+        value: function (m) { return m.pid ? String(m.pid) : '—'; },
+        sort: function (m) { return m.pid || 0; } }
     ];
     if (hasRename) {
-      cols.push({ id: 'file_old', label: 'File (old name)', cls: 'iol-path',
+      cols.push({ id: 'file_old', label: 'File (old name)', cls: 'iol-path', minWidth: '28rem',
         value: function (m) {
           var p = metaOld(m); return p ? shortPath(p) : '';
         },
         copy: function (m) { return metaOld(m); },
-        title: function (m) { return metaOld(m); },
+        title: function (m) { return redactedTitle(metaOld(m)); },
         sort: function (m) { return metaOld(m); } });
     }
     cols.push(
-      { id: 'file_new', label: 'File (new name)', cls: 'iol-path',
+      { id: 'file_new', label: 'File (new name)', cls: 'iol-path', minWidth: '28rem',
         value: function (m) {
           var p = metaNew(m); return p ? shortPath(p) : '';
         },
         copy: function (m) { return metaNew(m); },
-        title: function (m) { return metaNew(m); },
+        title: function (m) { return redactedTitle(metaNew(m)); },
         sort: function (m) { return metaNew(m); } },
-      { id: 'disk', label: 'Disk', value: function (m) { return m.disk || '—'; },
-        sort: function (m) { return m.disk || ''; } },
-      { id: 'source', label: 'Source', value: function (m) { return m.source || '—'; },
-        sort: function (m) { return m.source || ''; } },
-      { id: 'count', label: 'Count', num: true,
+      { id: 'count', label: 'Count', num: true, width: '8.5rem',
         value: function (m) { return String(m.count || 1); },
         sort: function (m) { return m.count || 1; } });
     return cols;
   }
   var smbColumns = [
-    { id: 'client', label: 'Client', value: function (f) { return f.client || '—'; },
+    correlationColumn(), timeColumn(),
+    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '17rem', value: function (f) { return f.client || '—'; }, title: function (f) { return f.client || ''; },
       sort: function (f) { return f.client || ''; } },
-    { id: 'user', label: 'User', value: function (f) { return f.user || '—'; },
+    { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.user || '—'; }, title: function (f) { return f.user || ''; },
       sort: function (f) { return f.user || ''; } },
-    { id: 'share', label: 'Share', value: function (f) { return f.share || '—'; },
+    { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '16rem', value: function (f) { return f.share || '—'; }, title: function (f) { return f.share || ''; },
       sort: function (f) { return f.share || ''; } },
-    { id: 'file', label: 'File', cls: 'iol-path',
+    { id: 'access', label: 'Access', cls: 'iol-col-compact', width: '11rem', value: function (f) { return f.access || '—'; },
+      sort: function (f) { return f.access || ''; } },
+    { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
       value: function (f) { return shortPath(f.rel); },
       copy: function (f) { return f.rel; },
-      title: function (f) { return f.rel; },
+      title: function (f) { return redactedTitle(f.rel); },
       sort: function (f) { return f.rel || ''; } },
-    { id: 'access', label: 'Access', value: function (f) { return f.access || '—'; },
-      sort: function (f) { return f.access || ''; } },
-    { id: 'pid', label: 'PID', num: true, value: function (f) { return String(f.pid); },
+    { id: 'count', label: 'Count', num: true, width: '8.5rem',
+      value: function (f) { return String(f.count || 1); },
+      sort: function (f) { return f.count || 1; } },
+    { id: 'pid', label: 'PID', num: true, width: '8rem',
+      value: function (f) { return f.pid ? String(f.pid) : '—'; },
       sort: function (f) { return f.pid || 0; } }
   ];
 
@@ -849,7 +3316,18 @@
         sources: ['Mover (shfs copy)'], reads: 0, writes: 0,
         dir: false, mover: true, moverFrom: f.from || '',
         moverRate: f.rate_mbs || m.rate_mbs || 0,
-        last_seen: snap.time };
+        aggregate: !!f.aggregate, files: f.count || f.files || 1,
+        direction: 'write', last_seen: snap.time,
+        _time_utc: normalizeInstantUTC(snap.time),
+        _time_kind: 'capture_window',
+        _window_start_utc: normalizeInstantUTC(snap.window_start),
+        _window_end_utc: normalizeInstantUTC(snap.window_end) ||
+          normalizeInstantUTC(snap.time),
+        _window_sec: snap.window_sec,
+        _correlation_id: snap.correlation_id ||
+          legacyCorrelationFor(snap.time),
+        _correlation_legacy: !snap.correlation_id,
+        _capture_time_utc: normalizeInstantUTC(snap.time) };
     });
   }
   function moverText(snap) {
@@ -864,8 +3342,10 @@
         fmtMBs(m.rate_mbs || 0) + ' MB/s (process-level)';
     }
     if (m.gap_mbs > 0) {
-      return '~' + fmtMBs(m.gap_mbs) +
-        ' MB/s — file unnamed (no open-fd pair this window)';
+      return '~' + fmtMBs(m.gap_mbs) + ' MB/s — ' +
+        (snap.capture_filenames === false ? REDACTED +
+          ' (Capture filenames off)'
+          : 'file unnamed (no open-fd pair this window)');
     }
     return 'Running — no copy in flight this window';
   }
@@ -1030,6 +3510,10 @@
   function showVersionInBanner(root) {
     var v = pluginVersion();
     if (!v) return;
+    /* Popout windows hide the Dynamix title strip, so the
+       version rides in the popout pause bar instead. */
+    if (document.body &&
+        document.body.classList.contains('iol-popout-page')) return;
     try {
       var node = root, title = null;
       while (node && !title) {
@@ -1083,6 +3567,40 @@
     var params = new URLSearchParams(location.search);
     var wantDisk = params.get('disk') || '';
     var wantDir = params.get('dir') || '';
+    /* Section pop-out (Jer): ?popout=<section> shows only that
+       section plus the minimal pause/status bar, for passive
+       monitoring on a second monitor or in tiled windows.
+       Accepts the short slug (disks) or the full anchor id
+       (iol-disks); unknown values fall back to the full page.
+       Support has no pop-out (Jer): it is the page footer, so
+       ?popout=support falls back to the full page anchored at
+       Support instead of a dedicated window. */
+    var POPOUT_SECTIONS = {
+      settings: 'iol-settings', disks: 'iol-disks',
+      reads: 'iol-reads', writes: 'iol-writes',
+      'by-disk': 'iol-by-disk',
+      metadata: 'iol-metadata', processes: 'iol-processes',
+      smb: 'iol-smb', diagnostics: 'iol-diagnostics',
+      history: 'iol-history', snapshots: 'iol-snapshots'
+    };
+    var popoutSlug = (params.get('popout') || '')
+      .replace(/^iol-/, '');
+    var popoutId = POPOUT_SECTIONS[popoutSlug] || '';
+    var popoutFallbackAnchor =
+      popoutSlug === 'support' ? 'iol-support' : '';
+    if (popoutId) {
+      root.classList.add('iol-popout');
+      root.setAttribute('data-popout', popoutSlug);
+      /* Body class scopes the Dynamix-chrome hiding CSS
+         (UNRAID banner/nav/footer) to popout windows only;
+         the full page never carries it. Fail-open: if the
+         body is unreachable or Dynamix renames its chrome,
+         the popout simply keeps the stock frame. */
+      try {
+        document.body.classList.add('iol-popout-page');
+        document.documentElement.classList.add('iol-popout-page');
+      } catch (e) { /* chrome stays; popout still works */ }
+    }
     var lastSnap = null, scrolled = false;
     var expanded = {};
     if (wantDisk) expanded[wantDisk] = true;
@@ -1101,7 +3619,7 @@
     function isPaused() { return refreshSec === 0; }
 
     root.textContent = '';
-    var toolbar = el('div', 'iol-toolbar');
+    var toolbar = el('div', 'iol-toolbar iol-top-toolbar');
     var pauseBtn = el('button', 'iol-pause-btn');
     pauseBtn.type = 'button';
     var refreshLabel = el('label', 'iol-refresh');
@@ -1132,13 +3650,16 @@
       'to that disk. Off by default because it modifies Unraid\'s ' +
       'Main tab; fail-silent if that layout changes.';
     /* Pause + status sit just above Disks (near the data view);
-       View refresh slider is the last Settings row. Toolbar
+       View refresh slider sits beside Daemon collection
+       interval in Settings. Toolbar
        remains as the version-banner fallback anchor. */
     root.appendChild(toolbar);
     showVersionInBanner(root);
 
     var banner = el('div', 'iol-paused-banner');
     root.appendChild(banner);
+    var purgeFlash = consumePurgeFlash();
+    if (purgeFlash) toast(root, purgeFlash, 5000);
     /* Daemon-down banner: shown when the state endpoint errors
        (503 daemon_not_running, timeout, or network), cleared on the
        next good snapshot. Start button posts action=start_daemon. */
@@ -1194,7 +3715,9 @@
     var updateInProgress = false;
     var statusValue = null, statusStartBtn = null,
         statusStopBtn = null, statusRestartBtn = null;
-    var purgeBtn = null, updateNotice = null, dataSections = null,
+    var purgeBtn = null, retainedPurgeBtn = null,
+        retainedAggregateBtn = null,
+        updateNotice = null, dataSections = null,
         dataFileStats = null;
     function paintDaemonState() {
       var stopped = daemonState === 'stopped';
@@ -1226,6 +3749,16 @@
       startBtn.disabled = updateInProgress;
       if (purgeBtn) {
         purgeBtn.disabled = updateInProgress || stopped;
+      }
+      if (retainedPurgeBtn) {
+        retainedPurgeBtn.disabled = updateInProgress || stopped ||
+          !(typeof retainedSnap !== 'undefined' && retainedSnap &&
+            retainedSnap.bytes > 0);
+      }
+      if (retainedAggregateBtn) {
+        retainedAggregateBtn.disabled = updateInProgress ||
+          stopped || !(retainedSnap && retainedSnap.bytes > 0) ||
+          retainedSnap.filenames === false;
       }
       if (updateNotice) {
         updateNotice.style.display = updateInProgress ? '' : 'none';
@@ -1370,18 +3903,316 @@
     function paintSection(id) {
       var rec = sectionEls[id];
       if (!rec) return;
-      var closed = sectionStates[id] === 'closed';
-      rec.btn.setAttribute('aria-expanded', closed ? 'false' : 'true');
-      rec.btn.setAttribute('aria-label',
-        (closed ? 'Expand ' : 'Collapse ') + rec.title);
-      rec.chevron.textContent = closed ? '▸' : '▾';
-      rec.btn.title = (closed ? 'Expand ' : 'Collapse ') + rec.title;
-      if (rec.prov) rec.prov.style.display = closed ? 'none' : '';
-      rec.holder.style.display = closed ? 'none' : '';
+      /* Popout mode: only the target section shows, always
+         expanded; every other section's heading, provenance,
+         and body hide regardless of saved collapse state. */
+      var hiddenByPopout = !!popoutId && popoutId !== id;
+      var closed = !hiddenByPopout && popoutId !== id &&
+        rec.collapsible && sectionStates[id] === 'closed';
+      if (rec.btn) {
+        rec.btn.setAttribute('aria-expanded',
+          closed ? 'false' : 'true');
+        var stateSuffix = rec.stateText
+          ? ', currently ' + rec.stateText : '';
+        rec.btn.setAttribute('aria-label',
+          (closed ? 'Expand ' : 'Collapse ') + rec.title +
+          stateSuffix);
+        rec.btn.title = (closed ? 'Expand ' : 'Collapse ') +
+          rec.title + stateSuffix;
+      }
+      if (rec.chevron) {
+        rec.chevron.textContent = closed ? '▸' : '▾';
+      }
+      if (rec.h) {
+        rec.h.style.display = hiddenByPopout ? 'none' : '';
+      }
+      if (rec.prov) {
+        rec.prov.style.display =
+          (hiddenByPopout || closed) ? 'none' : '';
+      }
+      rec.holder.style.display =
+        (hiddenByPopout || closed) ? 'none' : '';
+    }
+    /* Section header counts (Jer): "(x in range)" beside
+       Disks/Reads/Writes/By disk/Metadata/Processes/SMB/
+       History so a collapsed section still says whether
+       anything inside is worth opening. Counts follow the
+       active selection/filter, or the live window.
+       Diagnostics is deliberately excluded: it always stays
+       lit because it also carries plugin/mount state that is
+       not an event count. */
+    var SECTION_COUNT_IDS = {
+      'iol-disks': true, 'iol-reads': true,
+      'iol-writes': true, 'iol-by-disk': true,
+      'iol-metadata': true, 'iol-processes': true,
+      'iol-smb': true,
+      'iol-history': true
+    };
+    function setSectionCount(id, count, complete) {
+      var rec = sectionEls[id];
+      if (!rec || !rec.countEl) return;
+      var n = Math.max(0, Math.floor(+count || 0));
+      var text = '(' + (complete === false ? '≥' : '') +
+        n + ' in range)';
+      rec.countEl.textContent = text;
+      rec.countEl.setAttribute('aria-label',
+        text.slice(1, -1));
+      rec.countEl.title = rec.title + ': ' + text.slice(1, -1) +
+        (complete === false
+          ? ' (partial scan: lower bound)' : '');
+      rec.stateText = text.slice(1, -1);
+      if (rec.h) {
+        rec.h.classList.toggle('iol-section-empty', n === 0);
+      }
+      paintSection(id);
+    }
+    function updateSectionCounts(counts) {
+      Object.keys(counts || {}).forEach(function (id) {
+        var v = counts[id];
+        if (v && typeof v === 'object') {
+          setSectionCount(id, v.count, v.complete);
+        } else {
+          setSectionCount(id, v, true);
+        }
+      });
+    }
+    /* Deep-link anchor scrolling (Jer: #iol-support landed
+       nowhere). The sections are built by JS after the browser
+       has already tried its native hash jump, and the page
+       keeps changing height above the target afterwards:
+       config arrives async and applies saved collapse states,
+       the first snapshot fills every table/graph, and landing
+       on Support makes History visible, whose
+       auto-query then expands above Support. A single
+       scrollIntoView 50ms after the first render therefore
+       lands at a scroll offset the layout immediately
+       outgrows. Instead, arm a bounded settle watcher that
+       re-checks the target's position for a few seconds and
+       corrects drift, re-armed when config and the first
+       snapshot land. Any sign the user is driving (wheel,
+       touch, navigation keys, pointer, or a scroll position
+       away from the target) cancels it, and a cancelled
+       anchor is not re-armed by late config/snapshot
+       arrivals — only a fresh hashchange or anchor click
+       forces it again. */
+    var anchorScrollId = '';
+    var anchorScrollCancelledId = '';
+    var anchorScrollToken = 0;
+    var anchorScrollTimers = [];
+    var anchorScrollAttemptAt = 0;
+    function hashAnchorId() {
+      if (popoutId) return '';
+      var raw = location.hash && location.hash.length > 1
+        ? location.hash.slice(1) : '';
+      if (!raw) return popoutFallbackAnchor;
+      try { return decodeURIComponent(raw); }
+      catch (e) { return raw; }
+    }
+    function anchorTarget(id) {
+      var rec = sectionEls[id];
+      if (rec) return rec.h || rec.btn;
+      return document.getElementById(id);
+    }
+    function openAnchorSection(id) {
+      /* Settings subsections live inside Settings: open the
+         parent too, or the target stays display:none. */
+      if (id.indexOf('iol-settings-') === 0 &&
+          sectionEls['iol-settings']) {
+        sectionStates['iol-settings'] = 'open';
+        paintSection('iol-settings');
+      }
+      if (sectionEls[id] && sectionEls[id].collapsible) {
+        sectionStates[id] = 'open';
+        paintSection(id);
+      }
+    }
+    function cancelAnchorScroll(byUser) {
+      if (byUser && anchorScrollId) {
+        anchorScrollCancelledId = anchorScrollId;
+      }
+      anchorScrollToken++;
+      anchorScrollTimers.forEach(clearTimeout);
+      anchorScrollTimers = [];
+      anchorScrollId = '';
+    }
+    function anchorDesiredY(target) {
+      var rect = target.getBoundingClientRect();
+      var y = window.scrollY ||
+        document.documentElement.scrollTop || 0;
+      var margin = 76;
+      try {
+        var parsed = parseFloat(
+          window.getComputedStyle(target).scrollMarginTop);
+        /* Floor at the sticky-bar clearance: before our CSS
+           applies, computed scroll-margin reads 0. */
+        if (isFinite(parsed)) margin = Math.max(margin, parsed);
+      } catch (e) { /* keep the CSS default */ }
+      var docHeight = Math.max(
+        document.documentElement.scrollHeight || 0,
+        document.body ? document.body.scrollHeight || 0 : 0);
+      var maxY = Math.max(0,
+        docHeight - (window.innerHeight || 0));
+      return Math.min(maxY, Math.max(0, rect.top + y - margin));
+    }
+    function attemptAnchorScroll(token, id) {
+      if (token !== anchorScrollToken ||
+          hashAnchorId() !== id) return;
+      openAnchorSection(id);
+      var target = anchorTarget(id);
+      if (!target) return;
+      var desired = anchorDesiredY(target);
+      var y = window.scrollY ||
+        document.documentElement.scrollTop || 0;
+      anchorScrollAttemptAt = Date.now();
+      if (Math.abs(y - desired) > 2) {
+        /* scrollTo with the computed sticky offset, rather
+           than scrollIntoView alone, so the heading clears
+           Dynamix's sticky tab bar even if the scroll-margin
+           CSS has not applied yet. */
+        window.scrollTo({ top: desired, left: 0,
+          behavior: 'auto' });
+      }
+    }
+    function scheduleAnchorScroll(force) {
+      if (popoutId) return;
+      var id = hashAnchorId();
+      if (!id || !sectionEls[id] || !anchorTarget(id)) {
+        cancelAnchorScroll(false);
+        return;
+      }
+      if (!force && id === anchorScrollCancelledId) return;
+      if (force) anchorScrollCancelledId = '';
+      cancelAnchorScroll(false);
+      anchorScrollId = id;
+      openAnchorSection(id);
+      var token = anchorScrollToken;
+      [0, 50, 150, 350, 700, 1200, 2000, 3200, 5000]
+        .forEach(function (delay, i, delays) {
+          anchorScrollTimers.push(setTimeout(function () {
+            attemptAnchorScroll(token, id);
+            if (i === delays.length - 1 &&
+                token === anchorScrollToken) {
+              anchorScrollId = '';
+              anchorScrollTimers = [];
+            }
+          }, delay));
+        });
+    }
+    ['wheel', 'touchmove', 'pointerdown'].forEach(
+      function (type) {
+        window.addEventListener(type, function () {
+          if (anchorScrollId) cancelAnchorScroll(true);
+        }, { passive: true });
+      });
+    window.addEventListener('keydown', function (ev) {
+      if (!anchorScrollId) return;
+      var t = ev.target;
+      var tag = t && t.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' ||
+          tag === 'TEXTAREA' || (t && t.isContentEditable)) {
+        return;
+      }
+      if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp',
+           'ArrowDown', ' '].indexOf(ev.key) !== -1) {
+        cancelAnchorScroll(true);
+      }
+    });
+    window.addEventListener('scroll', function () {
+      /* A scroll position away from the target shortly after
+         our own correction means the user grabbed the
+         scrollbar (no wheel/pointer event reaches us).
+         Layout shifts alone do not fire this with an
+         off-target position: scroll anchoring moves scrollY
+         and the desired position together. */
+      if (!anchorScrollId ||
+          Date.now() - anchorScrollAttemptAt < 150) return;
+      var target = anchorTarget(anchorScrollId);
+      if (!target) return;
+      var y = window.scrollY ||
+        document.documentElement.scrollTop || 0;
+      if (Math.abs(y - anchorDesiredY(target)) > 4) {
+        cancelAnchorScroll(true);
+      }
+    }, { passive: true });
+    window.addEventListener('resize', function () {
+      if (anchorScrollId) scheduleAnchorScroll(false);
+    });
+    window.addEventListener('load', function () {
+      if (anchorScrollId) scheduleAnchorScroll(false);
+    });
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        if (anchorScrollId) scheduleAnchorScroll(false);
+      }).catch(function () { /* fonts are best-effort */ });
+    }
+    /* Same-page anchor clicks (including re-clicking the
+       current hash, which fires no hashchange). The click
+       lands after the pointerdown cancel above, so force. */
+    root.addEventListener('click', function (ev) {
+      var a = ev.target && ev.target.closest
+        ? ev.target.closest('a[href^="#"]') : null;
+      if (!a) return;
+      var id = a.getAttribute('href').slice(1);
+      if (id && sectionEls[id] && anchorTarget(id)) {
+        setTimeout(function () {
+          scheduleAnchorScroll(true);
+        }, 0);
+      }
+    });
+    /* Pop-out URL/window: minimal browser chrome like the
+       built-in Terminal window. Browsers may retain an address
+       bar for security; popup=yes plus the toolbar/menubar/
+       location/status switches ask for the smallest chrome
+       allowed. disk/dir ride along only where they steer the
+       section (disks, reads, writes, by-disk). */
+    function popoutUrl(id) {
+      var slug = id.replace(/^iol-/, '');
+      var q = new URLSearchParams();
+      q.set('popout', slug);
+      if (wantDisk && (slug === 'disks' || slug === 'reads' ||
+          slug === 'writes' || slug === 'by-disk')) {
+        q.set('disk', wantDisk);
+        if (wantDir) q.set('dir', wantDir);
+      }
+      return FULL_URL + '?' + q.toString();
+    }
+    function fullPageUrl(id) {
+      var q = new URLSearchParams();
+      if (wantDisk) {
+        q.set('disk', wantDisk);
+        if (wantDir) q.set('dir', wantDir);
+      }
+      var qs = q.toString();
+      return FULL_URL + (qs ? '?' + qs : '') + '#' + id;
+    }
+    var POPOUT_SIZES = {
+      settings: [980, 920], disks: [1240, 880],
+      reads: [1120, 820], writes: [1120, 820],
+      'by-disk': [1120, 860], history: [1180, 880],
+      metadata: [1120, 820], processes: [1120, 820],
+      smb: [1120, 820], diagnostics: [1040, 860],
+      snapshots: [1180, 640]
+    };
+    function openPopout(id, title) {
+      var slug = id.replace(/^iol-/, '');
+      var size = POPOUT_SIZES[slug] || [1100, 820];
+      var availW = (window.screen && screen.availWidth) || size[0];
+      var availH = (window.screen && screen.availHeight) || size[1];
+      var w = Math.min(size[0], availW);
+      var hgt = Math.min(size[1], availH);
+      var features = 'popup=yes,toolbar=no,menubar=no,' +
+        'location=no,status=no,scrollbars=yes,resizable=yes' +
+        ',width=' + w + ',height=' + hgt;
+      var win = window.open(popoutUrl(id),
+        'iolens-popout-' + slug, features);
+      if (win) { win.focus(); return; }
+      toast(root, 'Pop-out blocked by the browser; allow ' +
+        'pop-ups for this site to open ' + title +
+        ' in a new window.', 5000);
     }
     function saveSectionStates() {
       var value = Object.keys(sectionStates).filter(function (k) {
-        return !!sectionEls[k];
+        return !!sectionEls[k] && sectionEls[k].collapsible;
       }).sort().map(function (k) {
         return k + ':' + sectionStates[k];
       }).join(';');
@@ -1394,22 +4225,31 @@
         var m = /^(iol-[a-z-]+):(open|closed)$/.exec(entry.trim());
         if (m) sectionStates[m[1]] = m[2];
       });
-      /* Anchor deep link auto-opens its target for this view. */
-      var hash = decodeURIComponent(location.hash.slice(1));
-      if (sectionEls[hash]) sectionStates[hash] = 'open';
+      /* Anchor deep link auto-opens its target for this view
+         (without rewriting the saved preference). */
+      var hash = hashAnchorId();
+      if (hash) openAnchorSection(hash);
       if (wantDisk) sectionStates['iol-by-disk'] = 'open';
+      if (popoutId) sectionStates[popoutId] = 'open';
       Object.keys(sectionEls).forEach(paintSection);
     }
     window.addEventListener('hashchange', function () {
-      var hash = decodeURIComponent(location.hash.slice(1));
-      if (sectionEls[hash]) {
-        sectionStates[hash] = 'open';
-        paintSection(hash);
+      if (popoutId) return;
+      var hash = hashAnchorId();
+      if (!hash) {
+        cancelAnchorScroll(false);
+        anchorScrollCancelledId = '';
+        return;
       }
+      openAnchorSection(hash);
+      scheduleAnchorScroll(true);
     });
-    function section(title, prov, id, iconSvg, collapsible) {
-      var h = el('h3', iconSvg ? 'iol-section-h' : '');
-      if (id) h.id = id;
+    function section(title, prov, id, iconSvg, collapsible, popout) {
+      var h = el('h3', 'iol-section-h iol-section-head');
+      if (id) {
+        h.id = id;
+        h.setAttribute('data-iol-section', id);
+      }
       var btn = null;
       var chevron = null;
       var head = h;
@@ -1428,26 +4268,82 @@
         head.appendChild(ic);
       }
       head.appendChild(el('span', 'iol-section-title', title));
+      var countEl = null;
+      if (id && SECTION_COUNT_IDS[id]) {
+        countEl = el('span', 'iol-section-count',
+          '(0 in range)');
+        countEl.setAttribute('aria-label', '0 in range');
+        head.appendChild(countEl);
+        h.classList.add('iol-section-empty');
+      }
       if (btn) {
         chevron = el('span', 'iol-section-chevron', '▾');
         chevron.setAttribute('aria-hidden', 'true');
         btn.appendChild(chevron);
       }
+      /* Pop-out button at the right of the title, a sibling of
+         the collapse toggle (never nested) so activating it
+         cannot toggle the section. Inside a popout window no
+         section carries one (Jer): a popped-out section cannot
+         be popped out again, and the way back is the OPEN
+         FULL PAGE link in the popout pause bar. */
+      var popBtn = null;
+      if (id && popoutId === id) {
+        document.title = 'I/O Lens — ' + title;
+      }
+      if (id && popout !== false && !popoutId) {
+        popBtn = el('button', 'iol-section-popout');
+        popBtn.type = 'button';
+        popBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" ' +
+          'stroke="currentColor" stroke-width="2" ' +
+          'stroke-linecap="round" stroke-linejoin="round" ' +
+          'aria-hidden="true">' +
+          '<path d="M14 4h6v6"/><path d="M20 4 11 13"/>' +
+          '<path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6' +
+          'a1 1 0 0 1 1-1h6"/></svg>';
+        var popLabel = 'Open ' + title + ' in new window';
+        popBtn.setAttribute('aria-label', popLabel);
+        popBtn.title = popLabel;
+        popBtn.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openPopout(id, title);
+        });
+        h.appendChild(popBtn);
+      }
       root.appendChild(h);
       var provEl = prov ? el('p', 'iol-prov', prov) : null;
-      if (provEl) root.appendChild(provEl);
+      if (provEl) {
+        if (id) provEl.setAttribute('data-iol-section', id);
+        root.appendChild(provEl);
+      }
       var holder = el('div');
-      if (id) holder.id = id + '-body';
+      if (id) {
+        holder.id = id + '-body';
+        holder.setAttribute('data-iol-section', id);
+      }
       root.appendChild(holder);
-      if (id && btn) {
-        sectionEls[id] = { btn: btn, chevron: chevron, prov: provEl,
-                           holder: holder, title: title };
-        btn.addEventListener('click', function () {
-          sectionStates[id] =
-            sectionStates[id] === 'closed' ? 'open' : 'closed';
-          paintSection(id);
-          saveSectionStates();
-        });
+      if (id) {
+        sectionEls[id] = {
+          btn: btn, chevron: chevron, prov: provEl, h: h,
+          holder: holder, title: title, popBtn: popBtn,
+          countEl: countEl, stateText: countEl
+            ? '0 in range' : '',
+          collapsible: collapsible !== false
+        };
+        if (btn) {
+          btn.addEventListener('click', function () {
+            /* The popout target stays expanded; collapsing it
+               would also poison the saved full-page state. */
+            if (popoutId === id) return;
+            if (anchorScrollId === id) cancelAnchorScroll(true);
+            sectionStates[id] =
+              sectionStates[id] === 'closed' ? 'open' : 'closed';
+            paintSection(id);
+            saveSectionStates();
+          });
+        }
         paintSection(id);
       }
       return holder;
@@ -1496,43 +4392,78 @@
         '<path d="M8 30 h48"/>'),
       diagnostics: sectionIcon(
         '<rect x="8" y="10" width="48" height="44" rx="6"/>' +
-        '<path d="M14 34 h10 l5-12 8 22 5-10 h8"/>')
+        '<path d="M14 34 h10 l5-12 8 22 5-10 h8"/>'),
+      retained: sectionIcon(
+        '<path d="M10 14 h44 v36 H10 Z"/>' +
+        '<path d="M10 24 h44 M20 14 v36 M20 34 h24 M20 43 h16"/>'),
+      filter: sectionIcon(
+        '<path d="M10 12 h44 L38 34 v16 l-12 6 V34 Z"/>')
     };
     var diskHolder = section('Disks',
-      'Measured — /proc/diskstats deltas. Click a card to graph it; ' +
-      'ctrl/cmd+click toggles disks, shift+click selects a range. ' +
+      'Measured — /proc/diskstats deltas. Time is the capture window. Click a card to graph it; ' +
+      'click the only selected card again to graph all disks in the current set. ' +
+      'Ctrl/cmd+click toggles disks, shift+click selects a range. ' +
       'Read / write over the daemon history ring (Settings colors, ' +
       'hue-shifted per additional disk so lines stay distinct).',
       'iol-disks', ICONS.disks);
     var readsHolder = section('Heaviest reads',
-      'Attributed — fanotify/smbstatus join; the heaviest files by ' +
-      'coalesced read events in the window (not bytes; see Processes ' +
-      'for measured rates). Click any table column header to sort ' +
-      'by it, again to invert; the choice is remembered.', 'iol-reads', ICONS.reads);
+      'Attributed — fanotify/smbstatus join. Each row aggregates ' +
+      'the same file/share/disk/source across the capture windows ' +
+      'in the selected range or filter (Windows shows how many; ' +
+      'live view is one window), so Read events is a range total. ' +
+      'History Reads instead shows one raw row per capture window. ' +
+      'Events are not bytes; see Processes for measured rates. ' +
+      'Click any table column header to sort by it, again to ' +
+      'invert; the choice is remembered.', 'iol-reads', ICONS.reads);
     var writesHolder = section('Heaviest writes',
-      'Attributed — fanotify/smbstatus join; the heaviest files by ' +
-      'coalesced write events in the window (not bytes; see Processes ' +
-      'for measured rates).', 'iol-writes', ICONS.writes);
+      'Attributed — fanotify/smbstatus join. Each row aggregates ' +
+      'the same file/share/disk/source across the capture windows ' +
+      'in the selected range or filter (Windows shows how many; ' +
+      'live view is one window), so Write events is a range total. ' +
+      'History Writes instead shows one raw row per capture window. ' +
+      'Events are not bytes; see Processes for measured rates.',
+      'iol-writes', ICONS.writes);
     var byDiskHolder = section('By disk',
-      'Attributed — same rows grouped by the disk(s) they touched. ' +
-      'A directory browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
+      'Attributed — same aggregated rows as Heaviest reads/writes, ' +
+      'grouped by the disk(s) they touched; Windows is the number ' +
+      'of capture windows summed into each row. History shows the ' +
+      'raw per-capture rows behind those totals. A directory ' +
+      'browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
     var metaHolder = section('Metadata events',
-      'Measured — fanotify directory-entry events at the disk layer: ' +
+      'Measured — Time is event receipt time. Fanotify directory-entry events at the disk layer: ' +
       'renames (old and new name in separate columns), ' +
       'creates, deletes, most recent first. ' +
       'Share operations report source “shfs (share)”. Metadata is ' +
       'not byte I/O, so these never enter the heaviest lists above.',
       'iol-metadata', ICONS.metadata);
     var procHolder = section('Processes',
-      'Measured — /proc/<pid>/io deltas for processes seen touching files. ' +
+      'Measured — Time is the capture window. /proc/<pid>/io deltas for processes seen touching files. ' +
       'Syscall bytes (Read/Write) vs block-device bytes (Block R/W).', 'iol-processes', ICONS.processes);
     var smbHolder = section('SMB open files',
-      'Measured — smbstatus --json. The reliable client attribution when ' +
+      'Measured — Time is the capture window. smbstatus --json. The reliable client attribution when ' +
       'async SMB writes produce no fanotify accessor event.', 'iol-smb', ICONS.smb);
     var diagHolder = section('Diagnostics',
       'Measured — daemon counters for this window, grouped so the ' +
       'numbers can be read (and copied) without word salad.',
       'iol-diagnostics', ICONS.diagnostics);
+    /* History sits below Diagnostics and above Support
+       (Jer): RAM last hour always, plus opt-in Extended
+       History storage when it has actually accumulated. */
+    var retainedHolder = section('History',
+      'RAM last hour always; longer ranges use opt-in Extended ' +
+      'History storage on a cache pool when enough has actually ' +
+      'been persisted. Queried server-side so multi-day ranges ' +
+      'are never loaded into the browser at once. Provenance ' +
+      'follows the selected ' +
+      'table (disk/process/SMB measured, file rows attributed). ' +
+      'Correlation comes first, then one Time column: event ' +
+      'receipt for Metadata, capture window for every other ' +
+      'table, with capture provenance in the Time tooltip. ' +
+      'History rows are raw per-capture records; Heaviest ' +
+      'reads/writes aggregate those rows across the selected ' +
+      'range/filter and show the summed capture-window count ' +
+      'in Windows.',
+      'iol-history', ICONS.retained);
     var supportIcon =
       '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" ' +
       'stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" ' +
@@ -1545,14 +4476,24 @@
       'C59 38 57 33 53 34 L40 38 L50 28 C52 25 48 22 45 24 ' +
       'L30 34 C24 31 18 32 14 36 L6 36 Z"/>' +
       '<path d="M6 36 V52 M14 36 V50"/></svg>';
+    /* Footer rule (Jer): Support reads as the page footer, set
+       off from the data sections above it by a subtle rule.
+       Full page only; popout windows start clean. */
+    if (!popoutId) {
+      var supportRule = el('hr', 'iol-support-rule');
+      supportRule.setAttribute('aria-hidden', 'true');
+      root.appendChild(supportRule);
+    }
     var supportHolder = section('Support',
       'I/O Lens is free and open source, entirely optional to ' +
-      'support, and nothing is gated.', 'iol-support', supportIcon, false);
+      'support, and nothing is gated.', 'iol-support', supportIcon,
+      false, false);
     var supportP = el('p', 'iol-support-body');
     supportP.appendChild(document.createTextNode(
       'If it helped you find what was grinding your disks, ' +
       'you can chip in toward development, or toward our ' +
-      'family as we care for our daughter through FND, at '));
+      'family as we care for our daughter through Functional ' +
+      'Neurological Disorder (FND), at '));
     var supportA = el('a', '', 'the support page');
     supportA.href = 'https://jerisbrisk.github.io/unraid-io-lens/support/';
     supportA.target = '_blank';
@@ -1560,11 +4501,17 @@
     supportP.appendChild(supportA);
     supportP.appendChild(document.createTextNode(
       '. If money is tight, sharing I/O Lens with another ' +
-      'Unraid user and sharing Elly\'s GoFundMe are both ' +
-      'great ways to help. Bug reports and kind words ' +
-      'count too.'));
+      'Unraid user and sharing '));
+    var gofundmeA = el('a', '', 'Elly\'s GoFundMe');
+    gofundmeA.href =
+      'https://www.gofundme.com/f/help-elly-fight-sudden-dystonia-and-fnd';
+    gofundmeA.target = '_blank';
+    gofundmeA.rel = 'noopener noreferrer';
+    supportP.appendChild(gofundmeA);
+    supportP.appendChild(document.createTextNode(
+      ' are both great ways to help. Bug reports and kind ' +
+      'words are always appreciated.'));
     supportHolder.appendChild(supportP);
-
     var readsTable = makeTable('Heaviest reads', fileColumns('read'), 'reads');
     var writesTable = makeTable('Heaviest writes', fileColumns('write'), 'writes');
     var metaTable = makeTable('Metadata events', metaColumns(false), 'meta');
@@ -1576,7 +4523,2819 @@
     procHolder.appendChild(procTable);
     smbHolder.appendChild(smbTable);
 
-    wireCopy(root, function () { return lastSnap; });
+    /* ---- extended history explorer ----
+       Server-side cursor query against config.php
+       action=retained_query. The browser only ever holds one
+       page for viewing; export walks cursor pages under explicit
+       row/byte/page bounds and warns on truncated scans. */
+    /* Graph type is shared by the per-disk graph and Extended
+       history (flash config graph_type): one preference, two
+       selectors kept in sync by setGraphType below. Declared
+       here because the History selector is built
+       before the per-disk graph panel. */
+    var GRAPH_TYPES = [
+      ['lines', 'Lines (jagged)'],
+      ['smooth', 'Lines (smoothed)'],
+      ['bars', 'Stacked bars'],
+      ['area', 'Stacked area']
+    ];
+    var graphType = 'lines';
+    var purgeGateAtLoad = purgeGateActive();
+    var retainedExplorer = {
+      rows: [], columns: [],
+      stack: [], loading: false, queried: false, canQuery: false,
+      seq: 0, exporting: false, exportCancel: false, exportSeq: 0,
+      purgedAwaitingEmpty: purgeGateAtLoad,
+      scannedRecords: 0, scannedBytes: 0, truncated: false,
+      preset: '1h', presetSeconds: 3600,
+      source: 'ram', presetAvailability: {},
+      extendedSpanSec: 0,
+      autoQueried: purgeGateAtLoad,
+      page: 1, totalRows: 0, totalPages: 1,
+      sort: { col: 'time', dir: 1 }, complete: true,
+      columnsTable: null, columnsKey: '', detailCounts: null,
+      tableCounts: null, tableCountsComplete: true,
+      sortTruncated: false,
+      hasData: false, graphSeries: [], graphMeta: null,
+      graphLoading: false, graphError: '', graphSeq: 0,
+      graphKey: '', graphHover: -1, graphGeom: null,
+      graphColorKey: '', graphFocused: false,
+      graphDrag: null, graphSelection: null
+    };
+    /* Auto-query once when the section first becomes visible
+       (Jer): default 1H is RAM and always available, so it
+       must not sit empty until another window is clicked.
+       IntersectionObserver is
+       the visibility signal; without it we fall back to querying
+       on the first snapshot that reports data. */
+    var retainedVisible =
+      typeof IntersectionObserver === 'undefined';
+    /* Active element filters (pivot/add): [{field,value,label}] */
+    var activeElementFilters = [];
+    var openRetainedWizard = null;
+    var focusRetainedPool = null;
+    function retainedWarningInfo(r) {
+      if (!r || r.available) return null;
+      var selected = r.selected_pool ||
+        (typeof retainedCfg !== 'undefined' && retainedCfg
+          ? retainedCfg.retained_pool : '');
+      var pools = r.pools || [];
+      var namedMissing = selected && selected !== 'auto' &&
+        !pools.some(function (pool) {
+          return pool.logical === selected;
+        });
+      if (!namedMissing && !r.enabled) return null;
+      var priorCapture = !!(r.enabled || r.bytes > 0 ||
+        r.segments > 0);
+      return {
+        selected: selected || 'auto',
+        verb: priorCapture ? 'resume' : 'begin',
+        namedMissing: !!namedMissing,
+        reason: namedMissing
+          ? 'Selected pool “' + selected + '” is unavailable, so ' +
+            'historical capture is disabled. I/O Lens will not ' +
+            'silently fall back to another pool.'
+          : 'Extended history is enabled, but no cache pool is ' +
+            'available, so historical capture is disabled.'
+      };
+    }
+    function makeRetainedWarning() {
+      var warn = el('div', 'iol-retained-warning');
+      warn.setAttribute('role', 'alert');
+      warn.style.display = 'none';
+      var text = el('div', 'iol-retained-warning-text');
+      var callout = el('div', 'iol-retained-warning-callout',
+        'Select a new pool to begin capturing historical data.');
+      var actions = el('div', 'iol-retained-warning-actions');
+      var selectBtn = el('button', 'iol-pager-btn',
+        'SELECT A NEW POOL');
+      selectBtn.type = 'button';
+      selectBtn.addEventListener('click', function () {
+        if (focusRetainedPool) focusRetainedPool();
+      });
+      var wizardBtn = el('button',
+        'iol-pager-btn iol-retained-setup',
+        'SET UP EXTENDED HISTORY');
+      wizardBtn.type = 'button';
+      wizardBtn.addEventListener('click', function () {
+        if (openRetainedWizard) openRetainedWizard();
+      });
+      actions.appendChild(selectBtn);
+      actions.appendChild(wizardBtn);
+      warn.appendChild(text);
+      warn.appendChild(callout);
+      warn.appendChild(actions);
+      warn._text = text;
+      warn._callout = callout;
+      return warn;
+    }
+    function paintRetainedWarning(warn, r) {
+      if (!warn) return;
+      var info = retainedWarningInfo(r);
+      warn.style.display = info ? '' : 'none';
+      if (info) {
+        warn._text.textContent = '⚠️ ' + info.reason;
+        warn._callout.textContent = 'Select a new pool to ' +
+          info.verb + ' capturing historical data.';
+      }
+    }
+    var retainedExplorerWarning = makeRetainedWarning();
+    retainedHolder.appendChild(retainedExplorerWarning);
+    var retainedStateEl = el('div', 'iol-retained-explorer-state',
+      'Waiting for daemon snapshot…');
+    retainedStateEl.setAttribute('aria-live', 'polite');
+    retainedHolder.appendChild(retainedStateEl);
+    /* Controls live below the graph (Jer): the graph is
+       generic disk activity for the range, then the
+       time/filter/search row, then the table it filters.
+       appended after retainedGraphWrap below. */
+    var retainedControls = el('div', 'iol-retained-controls');
+    function retainedControl(labelText, control) {
+      var label = el('label', 'iol-retained-control');
+      label.appendChild(el('span', '', labelText));
+      label.appendChild(control);
+      retainedControls.appendChild(label);
+      return control;
+    }
+    var retainedPresetWrap = el('div', 'iol-retained-presets');
+    retainedPresetWrap.setAttribute('role', 'group');
+    retainedPresetWrap.setAttribute('aria-label',
+      'History time range presets');
+    var retainedPresetBtns = {};
+    [['1h', 3600], ['24h', 86400], ['3d', 259200],
+     ['7d', 604800], ['custom', 0]].forEach(function (pair) {
+      var b = el('button', 'iol-pager-btn iol-retained-preset',
+        pair[0] === 'custom' ? 'CUSTOM' : pair[0]);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', pair[0] === '1h' ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        setRetainedPreset(pair[0], pair[1], pair[0] !== 'custom');
+      });
+      retainedPresetBtns[pair[0]] = b;
+      retainedPresetWrap.appendChild(b);
+    });
+    retainedControls.appendChild(retainedPresetWrap);
+    var retainedFrom = document.createElement('input');
+    retainedFrom.type = 'datetime-local';
+    retainedFrom.setAttribute('aria-label', 'History from');
+    retainedControl('From', retainedFrom);
+    var retainedTo = document.createElement('input');
+    retainedTo.type = 'datetime-local';
+    retainedTo.setAttribute('aria-label', 'History to');
+    retainedControl('To', retainedTo);
+    var retainedTableSel = document.createElement('select');
+    retainedTableSel.setAttribute('aria-label', 'History table');
+    var retainedTableLabels = {
+      reads: 'Reads', writes: 'Writes', metadata: 'Metadata',
+      processes: 'Processes', smb: 'SMB', overflow: 'Overflow',
+      disks: 'Disks'
+    };
+    Object.keys(retainedTableLabels).forEach(function (name) {
+      var o = el('option', '', retainedTableLabels[name]);
+      o.value = name;
+      retainedTableSel.appendChild(o);
+    });
+    /* Dropdown counts (Jer): "Writes (0 in range)",
+       "SMB (1365 in range)" for the current
+       range/disk/search/correlation/source, from the same
+       bounded backend scan as the table. A partial scan
+       shows lower bounds with ≥. Cleared when filters change
+       so stale counts never pose as current. */
+    function paintRetainedTableCounts() {
+      var counts = retainedExplorer.tableCounts;
+      Array.prototype.forEach.call(retainedTableSel.options,
+        function (o) {
+          var base = retainedTableLabels[o.value] || o.value;
+          o.textContent = counts &&
+              typeof counts[o.value] === 'number'
+            ? base + ' (' +
+              (retainedExplorer.tableCountsComplete
+                ? '' : '≥') +
+              counts[o.value] + ' in range)'
+            : base;
+        });
+      retainedTableSel.title = counts
+        ? 'Rows per table in the current range' +
+          (retainedExplorer.tableCountsComplete
+            ? '' : ' (partial scan: lower bounds)')
+        : 'History table';
+      /* History header count is the sum across every table,
+         not just the selected one, so a collapsed History
+         section says whether anything at all is in range.
+         Partial scans keep the ≥ lower-bound marker. */
+      var historyCount = counts
+        ? Object.keys(retainedTableLabels).reduce(
+            function (sum, name) {
+              return sum + (typeof counts[name] === 'number'
+                ? Math.max(0, counts[name]) : 0);
+            }, 0)
+        : retainedExplorer.totalRows;
+      setSectionCount('iol-history', historyCount,
+        retainedExplorer.tableCountsComplete &&
+          retainedExplorer.complete !== false);
+    }
+    function clearRetainedTableCounts() {
+      retainedExplorer.tableCounts = null;
+      paintRetainedTableCounts();
+    }
+    retainedControl('Table', retainedTableSel);
+    /* Multi-disk filter (Jer): a checkbox-list popover, since
+       one disk at a time cannot answer "these three disks".
+       Committed selection is a name list; empty means all
+       disks. The popover edits a pending copy: APPLY commits
+       and re-queries page 1 (table + graph), while Cancel,
+       Escape, or an outside click closes and reverts. Not
+       wrapped in a <label>: nested labels would forward
+       checkbox clicks to the toggle button. */
+    var retainedDiskSelection = [];
+    var retainedDiskNames = [];
+    var retainedDiskOptionsKey = '';
+    var retainedDiskWrap = el('div',
+      'iol-retained-control iol-retained-disk-wrap');
+    retainedDiskWrap.appendChild(el('span', '', 'Disks'));
+    var retainedDiskBtn = el('button', 'iol-retained-disk',
+      'all disks \u25be');
+    retainedDiskBtn.type = 'button';
+    retainedDiskBtn.setAttribute('aria-label',
+      'History disk filter');
+    retainedDiskBtn.setAttribute('aria-haspopup', 'true');
+    retainedDiskBtn.setAttribute('aria-expanded', 'false');
+    retainedDiskBtn.setAttribute('aria-controls',
+      'iol-retained-disk-pop');
+    retainedDiskBtn.title =
+      'Choose which disks History queries';
+    var retainedDiskPop = el('div', 'iol-retained-disk-pop');
+    retainedDiskPop.id = 'iol-retained-disk-pop';
+    retainedDiskPop.setAttribute('role', 'group');
+    retainedDiskPop.setAttribute('aria-label',
+      'History disks');
+    retainedDiskPop.style.display = 'none';
+    var retainedDiskList = el('div', 'iol-retained-disk-list');
+    var retainedDiskFoot = el('div', 'iol-retained-disk-foot');
+    var retainedDiskApply = el('button', 'iol-pager-btn', 'APPLY');
+    retainedDiskApply.type = 'button';
+    var retainedDiskCancel = el('button', 'iol-pager-btn', 'CANCEL');
+    retainedDiskCancel.type = 'button';
+    retainedDiskFoot.appendChild(retainedDiskApply);
+    retainedDiskFoot.appendChild(retainedDiskCancel);
+    retainedDiskPop.appendChild(retainedDiskList);
+    retainedDiskPop.appendChild(retainedDiskFoot);
+    retainedDiskWrap.appendChild(retainedDiskBtn);
+    retainedDiskWrap.appendChild(retainedDiskPop);
+    retainedControls.appendChild(retainedDiskWrap);
+    function retainedDiskSummary() {
+      var sel = retainedDiskSelection;
+      if (!sel.length) return 'all disks';
+      if (sel.length <= 2) return sel.join(', ');
+      return sel.length + ' disks';
+    }
+    function paintRetainedDiskBtn() {
+      retainedDiskBtn.textContent =
+        retainedDiskSummary() + ' \u25be';
+      retainedDiskBtn.title = retainedDiskSelection.length
+        ? 'History disks: ' +
+          retainedDiskSelection.join(', ')
+        : 'Choose which disks History queries';
+    }
+    function retainedDiskPending() {
+      var out = [];
+      Array.prototype.forEach.call(
+        retainedDiskList.querySelectorAll(
+          'input[type="checkbox"][data-disk]'),
+        function (box) {
+          if (box.checked) out.push(box.getAttribute('data-disk'));
+        });
+      return out;
+    }
+    function syncRetainedDiskAll() {
+      var all = retainedDiskList.querySelector(
+        'input[type="checkbox"][data-all]');
+      if (all) all.checked = retainedDiskPending().length === 0;
+    }
+    function buildRetainedDiskList(checked) {
+      retainedDiskList.textContent = '';
+      function diskRow(name, isAll) {
+        var row = el('label', 'iol-retained-disk-row');
+        var box = document.createElement('input');
+        box.type = 'checkbox';
+        if (isAll) box.setAttribute('data-all', '1');
+        else box.setAttribute('data-disk', name);
+        box.checked = isAll
+          ? checked.length === 0
+          : checked.indexOf(name) >= 0;
+        box.addEventListener('change', function () {
+          if (isAll) {
+            /* All disks is the empty selection; unchecking it
+               with nothing else selected is a no-op. */
+            Array.prototype.forEach.call(
+              retainedDiskList.querySelectorAll(
+                'input[type="checkbox"][data-disk]'),
+              function (b) { b.checked = false; });
+            box.checked = true;
+          } else {
+            syncRetainedDiskAll();
+          }
+        });
+        row.appendChild(box);
+        row.appendChild(el('span', '', isAll ? 'All disks' : name));
+        retainedDiskList.appendChild(row);
+      }
+      diskRow('', true);
+      retainedDiskNames.forEach(function (name) {
+        diskRow(name, false);
+      });
+    }
+    function retainedDiskPopOpen() {
+      return retainedDiskPop.style.display !== 'none';
+    }
+    function closeRetainedDiskPop(refocus) {
+      if (!retainedDiskPopOpen()) return;
+      retainedDiskPop.style.display = 'none';
+      retainedDiskBtn.setAttribute('aria-expanded', 'false');
+      if (refocus) retainedDiskBtn.focus();
+    }
+    function openRetainedDiskPop() {
+      buildRetainedDiskList(retainedDiskSelection);
+      retainedDiskPop.style.display = '';
+      retainedDiskBtn.setAttribute('aria-expanded', 'true');
+      var first = retainedDiskList.querySelector(
+        'input[type="checkbox"]:checked') ||
+        retainedDiskList.querySelector('input[type="checkbox"]');
+      if (first) first.focus();
+    }
+    retainedDiskBtn.addEventListener('click', function () {
+      if (retainedDiskPopOpen()) closeRetainedDiskPop(false);
+      else openRetainedDiskPop();
+    });
+    retainedDiskCancel.addEventListener('click', function () {
+      closeRetainedDiskPop(true);
+    });
+    retainedDiskApply.addEventListener('click', function () {
+      var pending = retainedDiskPending();
+      /* Every known disk checked means all disks, including
+         any historical disk no longer in the snapshot. */
+      if (retainedDiskNames.length &&
+          pending.length >= retainedDiskNames.length) {
+        pending = [];
+      }
+      var changed = pending.join('\n') !==
+        retainedDiskSelection.join('\n');
+      retainedDiskSelection = pending;
+      paintRetainedDiskBtn();
+      closeRetainedDiskPop(true);
+      if (changed) {
+        resetRetainedPage();
+        if (retainedExplorer.canQuery) {
+          runRetainedQuery(1, true);
+        }
+      }
+    });
+    retainedDiskWrap.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && retainedDiskPopOpen()) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeRetainedDiskPop(true);
+      }
+    });
+    document.addEventListener('click', function (ev) {
+      if (retainedDiskPopOpen() &&
+          !retainedDiskWrap.contains(ev.target)) {
+        closeRetainedDiskPop(false);
+      }
+    });
+    /* Backend params: `disks` comma list, plus legacy `disk`
+       when exactly one is selected. */
+    function retainedDiskParams() {
+      return {
+        disk: retainedDiskSelection.length === 1
+          ? retainedDiskSelection[0] : '',
+        disks: retainedDiskSelection.join(',')
+      };
+    }
+    var retainedSearch = document.createElement('input');
+    retainedSearch.type = 'search';
+    retainedSearch.placeholder =
+      'file, process, client, correlation ID…';
+    retainedSearch.setAttribute('aria-label', 'Search history');
+    retainedControl('Search', retainedSearch);
+    var retainedCorrelation = document.createElement('input');
+    retainedCorrelation.type = 'search';
+    retainedCorrelation.placeholder = 'correlation ID or prefix';
+    retainedCorrelation.setAttribute('aria-label',
+      'Filter history by correlation ID');
+    retainedCorrelation.title = 'Exact correlation ID or ' +
+      'prefix; legacy records match their derived legacy ID';
+    retainedControl('Correlation', retainedCorrelation);
+    var retainedQueryBtn = el('button', 'iol-pager-btn', 'QUERY');
+    retainedQueryBtn.type = 'button';
+    retainedControls.appendChild(retainedQueryBtn);
+    var retainedGraphWrap = el('div',
+      'iol-retained-graph-wrap iol-graph-compact');
+    var retainedGraphHead = el('div', 'iol-retained-graph-head');
+    var retainedGraphTitle = el('div', 'iol-retained-graph-title',
+      'Disk activity in range');
+    var retainedGraphTypeSel = el('select',
+      'iol-graph-type iol-retained-graph-type');
+    retainedGraphTypeSel.title = 'History graph type';
+    retainedGraphTypeSel.setAttribute('aria-label',
+      'History graph type');
+    GRAPH_TYPES.forEach(function (pair) {
+      var o = el('option', '', pair[1]);
+      o.value = pair[0];
+      retainedGraphTypeSel.appendChild(o);
+    });
+    retainedGraphTypeSel.value = graphType;
+    retainedGraphHead.appendChild(retainedGraphTitle);
+    retainedGraphHead.appendChild(retainedGraphTypeSel);
+    var retainedGraphBox = el('div', 'iol-retained-graph-box');
+    var retainedGraph = document.createElement('canvas');
+    retainedGraph.className = 'iol-retained-graph';
+    retainedGraph.setAttribute('role', 'img');
+    retainedGraph.tabIndex = 0;
+    retainedGraph.setAttribute('aria-label',
+      'History disk activity graph for the selected ' +
+      'range. Hover, tap, or use left and right arrow keys to ' +
+      'inspect buckets; Home and End jump to the ends. Drag ' +
+      'horizontally to select a time slice and re-query it; ' +
+      'Shift plus arrow keys extends a selection and Enter ' +
+      'applies it; Escape cancels.');
+    retainedGraph.title = 'Drag to select a time slice';
+    retainedGraph.setAttribute('aria-describedby',
+      'iol-retained-graph-tip');
+    var retainedGraphSel = el('div', 'iol-retained-graph-sel');
+    retainedGraphSel.style.display = 'none';
+    retainedGraphSel.setAttribute('aria-hidden', 'true');
+    var retainedGraphSelLabel = el('div',
+      'iol-retained-graph-sel-label');
+    retainedGraphSelLabel.style.display = 'none';
+    retainedGraphSelLabel.setAttribute('role', 'status');
+    var retainedGraphTip = el('div', 'iol-retained-graph-tip');
+    retainedGraphTip.id = 'iol-retained-graph-tip';
+    retainedGraphTip.setAttribute('role', 'status');
+    retainedGraphTip.style.display = 'none';
+    retainedGraphBox.appendChild(retainedGraph);
+    retainedGraphBox.appendChild(retainedGraphSel);
+    retainedGraphBox.appendChild(retainedGraphSelLabel);
+    retainedGraphBox.appendChild(retainedGraphTip);
+    var retainedGraphLegend = el('div', 'iol-retained-graph-legend');
+    var retainedGraphStatus = el('div',
+      'iol-retained-graph-status',
+      'Disk activity for the selected range will draw here.');
+    retainedGraphWrap.appendChild(retainedGraphHead);
+    retainedGraphWrap.appendChild(retainedGraphBox);
+    retainedGraphWrap.appendChild(retainedGraphLegend);
+    retainedGraphWrap.appendChild(retainedGraphStatus);
+    retainedHolder.appendChild(retainedGraphWrap);
+    retainedHolder.appendChild(retainedControls);
+    var retainedTableWrap = el('div', 'iol-table-scroll');
+    var retainedTableEl = el('table', 'iol-table iol-retained-table');
+    retainedTableEl.setAttribute('data-iol-title', 'History');
+    retainedTableWrap.appendChild(retainedTableEl);
+    retainedHolder.appendChild(retainedTableWrap);
+    var retainedPager = el('div', 'iol-pager iol-retained-pager');
+    var retainedCopyBtn = el('button', 'iol-pager-btn', 'COPY VIEW');
+    retainedCopyBtn.type = 'button';
+    var retainedResetColsBtn = el('button', 'iol-pager-btn',
+      'RESET COLUMNS');
+    retainedResetColsBtn.type = 'button';
+    retainedResetColsBtn.title =
+      'Reset History column order and widths';
+    retainedResetColsBtn.setAttribute('aria-label',
+      'Reset History column order and widths');
+    retainedResetColsBtn.addEventListener('click', function () {
+      retainedTableEl._iolTableId = retainedSortId();
+      resetTableColumns(retainedTableEl);
+    });
+    var retainedExportBtn = el('button', 'iol-pager-btn', 'EXPORT RANGE');
+    retainedExportBtn.type = 'button';
+    retainedExportBtn.title = 'Download the selected History range as CSV. ' +
+      'Exports can contain filenames, share names, usernames, and client IPs.';
+    var retainedCancelBtn = el('button', 'iol-pager-btn', 'CANCEL EXPORT');
+    retainedCancelBtn.type = 'button';
+    retainedCancelBtn.style.display = 'none';
+    /* Footer controls match live tables: Rows per page (persisted
+       as page_sizes kind 'retained'), range, PREV, Page [X] / Y
+       with Enter-to-jump, NEXT. */
+    var retainedSizeLabel = el('label', 'iol-pager-size');
+    retainedSizeLabel.appendChild(
+      document.createTextNode('Rows per page '));
+    var retainedPageSize = document.createElement('select');
+    retainedPageSize.setAttribute('aria-label',
+      'Rows per page for History');
+    PAGE_SIZES.forEach(function (n) {
+      var o = el('option', '', String(n)); o.value = String(n);
+      retainedPageSize.appendChild(o);
+    });
+    retainedPageSize.value = String(storedPageSize('retained'));
+    retainedSizeLabel.appendChild(retainedPageSize);
+    var retainedRangeEl = el('span', 'iol-pager-range',
+      '0–0 of 0 rows');
+    retainedRangeEl.setAttribute('aria-live', 'polite');
+    var retainedPrevBtn = el('button', 'iol-pager-btn', '‹ PREV');
+    retainedPrevBtn.type = 'button';
+    retainedPrevBtn.setAttribute('aria-label',
+      'Previous page of History');
+    var retainedPageEl = el('span', 'iol-pager-page');
+    retainedPageEl.appendChild(document.createTextNode('Page '));
+    var retainedPageInput = document.createElement('input');
+    retainedPageInput.type = 'text';
+    retainedPageInput.inputMode = 'numeric';
+    retainedPageInput.className = 'iol-pager-page-input';
+    retainedPageInput.value = '1';
+    retainedPageInput.setAttribute('aria-label',
+      'Page number for History; Enter jumps');
+    retainedPageInput.title =
+      'Type a page number and press Enter to jump';
+    var retainedPageTotal = el('span', 'iol-pager-page-total', '1');
+    retainedPageEl.appendChild(retainedPageInput);
+    retainedPageEl.appendChild(document.createTextNode(' / '));
+    retainedPageEl.appendChild(retainedPageTotal);
+    var retainedNextBtn = el('button', 'iol-pager-btn', 'NEXT ›');
+    retainedNextBtn.type = 'button';
+    retainedNextBtn.setAttribute('aria-label',
+      'Next page of History');
+    /* Detail badge: replaces a per-row Aggregate column when
+       every matching row is an aggregate (or flags a mixed
+       dataset, which also gets a compact Detail column). */
+    var retainedDetailBadge = el('span',
+      'iol-retained-detail-badge');
+    retainedDetailBadge.style.display = 'none';
+    var retainedStatus = el('span', 'iol-retained-status',
+      'History queries automatically when visible.');
+    retainedStatus.setAttribute('aria-live', 'polite');
+    var retainedProgress = document.createElement('progress');
+    retainedProgress.className = 'iol-retained-progress';
+    retainedProgress.max = 50000; retainedProgress.value = 0;
+    retainedProgress.style.display = 'none';
+    [retainedCopyBtn, retainedExportBtn, retainedResetColsBtn,
+     retainedCancelBtn,
+     retainedSizeLabel, retainedRangeEl, retainedPrevBtn,
+     retainedPageEl, retainedNextBtn,
+     retainedProgress, retainedDetailBadge,
+     retainedStatus].forEach(function (n) {
+      retainedPager.appendChild(n);
+    });
+    retainedHolder.appendChild(retainedPager);
+
+    function localInputValue(d) {
+      return inputValueInZone(Math.floor(d.getTime() / 1000));
+    }
+    /* History presets (Jer): 1H is the always-available RAM
+       ring and the default. Longer presets light up only when
+       Extended History storage is enabled on an available pool
+       AND the actual persisted span has passed the previous
+       preset threshold (24H after >1H persisted, 3D after
+       >24H, 7D after >3D), so a preset never zooms out into
+       mostly-empty time. CUSTOM is how a Snapshots selection
+       (or a manual From/To) is represented. */
+    var RETAINED_PRESET_GATES = {
+      '24h': { threshold: 3600, need: 'more than 1 hour' },
+      '3d': { threshold: 86400, need: 'more than 24 hours' },
+      '7d': { threshold: 259200, need: 'more than 3 days' }
+    };
+    function retainedPersistedSpanSec(r) {
+      if (!r) return 0;
+      var span = Math.max(0, +r.span_sec || 0);
+      var oldest = parseInstant(r.oldest);
+      var newest = parseInstant(r.newest);
+      if (oldest && newest && newest.ms > oldest.ms) {
+        span = Math.max(span, (newest.ms - oldest.ms) / 1000);
+      }
+      return span;
+    }
+    function retainedPresetAvailability(r) {
+      var span = retainedPersistedSpanSec(r);
+      var out = {
+        '1h': { enabled: true,
+          title: 'Last hour from RAM (always available)' },
+        custom: { enabled: true,
+          title: 'Custom range (also used for Snapshots selections)' }
+      };
+      Object.keys(RETAINED_PRESET_GATES).forEach(function (name) {
+        var gate = RETAINED_PRESET_GATES[name];
+        var label = name.toUpperCase();
+        if (!r || !r.enabled) {
+          out[name] = { enabled: false, title: label +
+            ' needs Extended History storage: enable it in ' +
+            'Settings to persist history beyond the RAM hour.' };
+        } else if (!r.available) {
+          out[name] = { enabled: false, title: label +
+            ' unavailable: the Extended History pool is not ' +
+            'available, so nothing is being persisted.' };
+        } else if (!(span > gate.threshold)) {
+          out[name] = { enabled: false, title: label +
+            ' unlocks after ' + gate.need + ' of Extended ' +
+            'History has actually been persisted (currently ' +
+            fmtSpan(span) + ').' };
+        } else {
+          out[name] = { enabled: true, title: label +
+            ' from Extended History storage (' + fmtSpan(span) +
+            ' persisted)' };
+        }
+      });
+      return out;
+    }
+    function paintRetainedPresetAvailability(r) {
+      var x = retainedExplorer;
+      x.extendedSpanSec = retainedPersistedSpanSec(r);
+      x.presetAvailability = retainedPresetAvailability(r);
+      Object.keys(retainedPresetBtns).forEach(function (name) {
+        var info = x.presetAvailability[name] ||
+          { enabled: true, title: '' };
+        var btn = retainedPresetBtns[name];
+        /* aria-disabled (not disabled) keeps the reason
+           reachable by hover/focus; clicks are guarded in
+           setRetainedPreset. CSS dims unavailable presets. */
+        btn.setAttribute('aria-disabled',
+          info.enabled ? 'false' : 'true');
+        btn.classList.toggle('iol-preset-unavailable',
+          !info.enabled);
+        btn.title = info.title;
+      });
+      return x.presetAvailability;
+    }
+    function retainedPresetEnabled(name) {
+      var info = retainedExplorer.presetAvailability[name];
+      return !info || info.enabled;
+    }
+    function retainedSource() {
+      var x = retainedExplorer;
+      if (x.preset === '1h') return 'ram';
+      if (x.preset !== 'custom') return 'extended';
+      return x.source === 'extended' ? 'extended' : 'ram';
+    }
+    function retainedSourceLabel() {
+      return retainedSource() === 'ram'
+        ? 'RAM' : 'Extended History';
+    }
+    function setRetainedPreset(name, seconds, query) {
+      if (!retainedPresetEnabled(name)) return false;
+      retainedExplorer.preset = name;
+      retainedExplorer.presetSeconds = seconds;
+      if (name === '1h') retainedExplorer.source = 'ram';
+      else if (name !== 'custom') {
+        retainedExplorer.source = 'extended';
+      }
+      Object.keys(retainedPresetBtns).forEach(function (k) {
+        retainedPresetBtns[k].setAttribute('aria-pressed',
+          k === name ? 'true' : 'false');
+      });
+      if (seconds) {
+        var to = new Date();
+        retainedTo.value = localInputValue(to);
+        retainedFrom.value = localInputValue(
+          new Date(to.getTime() - seconds * 1000));
+      } else if (name === 'custom' && !query) {
+        retainedFrom.focus();
+      }
+      resetRetainedPage();
+      if (query) runRetainedQuery(1, true);
+      return true;
+    }
+    function retainedRange() {
+      /* From/To are wall time in the selected display zone. */
+      var from = epochFromInputInZone(retainedFrom.value);
+      var to = epochFromInputInZone(retainedTo.value);
+      return { from: from, to: to, valid: from !== null &&
+        to !== null && from < to };
+    }
+    function retainedBaseParams(limit) {
+      var range = retainedRange();
+      var diskParams = retainedDiskParams();
+      return {
+        action: 'retained_query',
+        source: retainedSource(),
+        table: retainedTableSel.value,
+        from: String(range.from), to: String(range.to),
+        limit: String(limit),
+        disk: diskParams.disk, disks: diskParams.disks,
+        correlation_id: retainedCorrelation.value.trim(),
+        filters: activeElementFilters.length
+          ? JSON.stringify(activeElementFilters.map(
+              function (f) {
+                return { field: f.field, values: f.values,
+                op: f.op || 'AND' };
+              }))
+          : '',
+        q: retainedSearch.value.trim()
+      };
+    }
+    function retainedParams(cursor, limit) {
+      var params = retainedBaseParams(limit);
+      params.cursor = cursor || '';
+      return params;
+    }
+    /* Explorer queries are paged/sorted/counted server-side across
+       the full matching range (bounded scan; see config.php
+       iolens_retained_query_paged). Export-by-range keeps the
+       chronological cursor walk, except a non-chronological sort
+       exports one bounded sorted page of up to 50,000 rows. */
+    function retainedPagedParams(page, limit) {
+      var params = retainedBaseParams(limit);
+      params.page = String(page);
+      params.sort = retainedExplorer.sort.col;
+      params.dir = retainedExplorer.sort.dir > 0 ? 'asc' : 'desc';
+      params.count = '1';
+      return params;
+    }
+    function resetRetainedPage() {
+      retainedExplorer.page = 1;
+      paintRetainedPager();
+    }
+    function paintRetainedPager() {
+      var x = retainedExplorer;
+      var size = parseInt(retainedPageSize.value, 10) || 25;
+      var start = x.totalRows ? (x.page - 1) * size + 1 : 0;
+      var end = Math.min(x.totalRows, x.page * size);
+      if (x.rows.length && x.page === x.totalPages) {
+        end = start + x.rows.length - 1;
+      }
+      retainedRangeEl.textContent = start + '–' + end + ' of ' +
+        x.totalRows + ' rows';
+      if (document.activeElement !== retainedPageInput) {
+        retainedPageInput.value = String(x.page);
+      }
+      retainedPageTotal.textContent = String(x.totalPages);
+      retainedPrevBtn.disabled = !x.canQuery || x.loading ||
+        x.exporting || x.page <= 1;
+      retainedNextBtn.disabled = !x.canQuery || x.loading ||
+        x.exporting || x.page >= x.totalPages;
+      retainedPageInput.disabled = !x.canQuery || x.loading ||
+        x.exporting;
+      retainedQueryBtn.disabled = !x.canQuery || x.loading || x.exporting;
+      retainedCopyBtn.disabled = !x.rows.length || x.exporting;
+      retainedExportBtn.disabled = !x.canQuery || x.loading || x.exporting;
+      retainedCancelBtn.style.display = x.exporting ? '' : 'none';
+      retainedProgress.style.display = x.exporting ? '' : 'none';
+    }
+    function retainedPost(params) {
+      return postConfig(params).then(function (out) {
+        if (!out.res || out.res.error || !Array.isArray(out.res.rows)) {
+          throw new Error((out.res && out.res.error) ||
+            ('HTTP ' + out.status));
+        }
+        return out.res;
+      });
+    }
+    function retainedQuery(cursor, limit) {
+      return retainedPost(retainedParams(cursor, limit));
+    }
+    function retainedPagedQuery(page, limit) {
+      return retainedPost(retainedPagedParams(page, limit));
+    }
+    function retainedSortId() {
+      return 'retained-' + retainedTableSel.value;
+    }
+    /* Saved sorts from before the schema normalization name
+     * columns that no longer exist (Time/Record Time/Time
+     * Unix, Disk, Source, Aggregate); map them onto the
+     * displayed column instead of losing the preference.
+     * config.php migrates the persisted form the same way. */
+    var RETAINED_SORT_ALIASES = {
+      time_local: 'time', time_utc: 'time',
+      capture_time: 'time', record_time: 'time',
+      time_unix: 'time', timestamp: 'time', ts: 'time',
+      event_time: 'time', event_time_local: 'time',
+      event_time_utc: 'time',
+      disk: 'disks', device: 'disks', logical: 'disks',
+      pool: 'disks', source: 'sources', aggregate: 'detail'
+    };
+    function retainedSortColumn(col) {
+      return RETAINED_SORT_ALIASES[col] || col || 'time';
+    }
+    function syncRetainedSort() {
+      var saved = tableSortState[retainedSortId()];
+      retainedExplorer.sort = saved
+        ? { col: retainedSortColumn(saved.col), dir: saved.dir }
+        : { col: 'time', dir: 1 };
+    }
+    /* Explorer column schema (Jer): one normalized set per
+     * table, derived from the rows actually present.
+     *  - Timestamps are Time (Local) + Time (UTC) only; the
+     *    record instant arrives once as row.time and the old
+     *    Record Time / Time Unix duplicates never render.
+     *    Metadata event times get their own Local/UTC pair
+     *    only when an event time actually differs.
+     *  - No Aggregate column: all-aggregate datasets carry a
+     *    status badge instead, mixed datasets get one compact
+     *    Detail column, all-full datasets get neither.
+     *  - Disk/Disks and Source/Sources are single unified
+     *    columns (config.php normalizes the row schema; the
+     *    merges here also cover legacy-shaped rows).
+     *  - All-empty columns hide (unknown Share/Sources on
+     *    legacy aggregates, zero other-direction counts,
+     *    all-false flags, count/files stuck at 1), as do
+     *    duplicates (Events == Reads, Direction implied by
+     *    the Reads/Writes table, all-[REDACTED] file columns)
+     *    and internal keys (members, pids, truncation counts).
+     * Copy view and CSV export use this same column set, so
+     * what is copied is what is shown. */
+    var RETAINED_INTERNAL_KEYS = {
+      record_time: 1, time_unix: 1, timestamp: 1,
+      ts: 1, event_time: 1, event_time_utc: 1,
+      event_time_first: 1, capture_time_utc: 1,
+      time_utc: 1, capture_time: 1, time_local: 1,
+      time_kind: 1, window_start_utc: 1, window_end_utc: 1,
+      window_sec: 1, boot_epoch: 1, sequence: 1,
+      correlation_legacy: 1, capture_correlation_id: 1,
+      event_sequence_last: 1,
+      aggregate: 1, detail: 1,
+      disk: 1, device: 1,
+      logical: 1, pool: 1, source: 1, members: 1, pids: 1,
+      aggregate_only: 1, v: 1, system_noise: 1, overflows: 1,
+      sampled_dropped: 1
+    };
+    var RETAINED_TABLE_ORDER = {
+      reads: ['correlation_id', 'time', 'detail',
+        'disks', 'share', 'sources', 'rel', 'dir', 'files',
+        'reads', 'writes', 'events', 'last_seen'],
+      writes: ['correlation_id', 'time', 'detail',
+        'disks', 'share', 'sources', 'rel', 'dir', 'files',
+        'writes', 'reads', 'events', 'last_seen'],
+      metadata: ['correlation_id', 'time', 'event_sequence',
+        'detail', 'type', 'disks', 'share', 'sources', 'pid',
+        'old', 'new', 'path', 'dir', 'count'],
+      processes: ['correlation_id', 'time', 'detail',
+        'comm', 'pid', 'read_mbs', 'write_mbs',
+        'block_read_mbs', 'block_write_mbs', 'count'],
+      smb: ['correlation_id', 'time', 'detail',
+        'client', 'user', 'share', 'access', 'rel', 'count',
+        'pid', 'deleted'],
+      overflow: ['correlation_id', 'time', 'detail',
+        'disks', 'process', 'pid', 'dir', 'reads',
+        'writes', 'opens', 'events', 'distinct_refused',
+        'distinct_lower_bound'],
+      disks: ['correlation_id', 'time', 'detail',
+        'disks', 'read_mbs', 'write_mbs', 'read_iops',
+        'write_iops', 'util_pct']
+    };
+    var RETAINED_KEY_PRIORITY = [
+      'correlation_id', 'time', 'event_sequence', 'detail',
+      'disks', 'client', 'user', 'share', 'sources',
+      'process', 'comm', 'type', 'access', 'pid', 'old',
+      'new', 'path', 'rel', 'file', 'dir', 'directory',
+      'direction', 'files', 'reads', 'writes', 'opens',
+      'events', 'count', 'distinct_refused',
+      'distinct_lower_bound', 'read_mbs', 'write_mbs',
+      'block_read_mbs', 'block_write_mbs', 'read_iops',
+      'write_iops', 'iops', 'util_pct', 'util', 'rate_mbs',
+      'last_seen', 'deleted'
+    ];
+    function retainedRowDisks(row) {
+      var out = [], seen = {};
+      [row && row.disks, row && row.disk, row && row.device,
+       row && row.logical, row && row.pool].forEach(function (v) {
+        arr(Array.isArray(v) ? v : (v ? [v] : []))
+          .forEach(function (name) {
+            if (typeof name === 'string' && name &&
+                name !== REDACTED && !seen[name]) {
+              seen[name] = true; out.push(name);
+            }
+          });
+      });
+      return out;
+    }
+    function retainedRowSources(row) {
+      var out = [], seen = {};
+      [row && row.sources, row && row.source].forEach(function (v) {
+        arr(Array.isArray(v) ? v : (v ? [v] : []))
+          .forEach(function (name) {
+            if (typeof name === 'string' && name &&
+                name !== REDACTED && !seen[name]) {
+              seen[name] = true; out.push(name);
+            }
+          });
+      });
+      return out;
+    }
+    function retainedValuePresent(row, key) {
+      if (!row || typeof row !== 'object') return false;
+      if (key === 'disks') return retainedRowDisks(row).length > 0;
+      if (key === 'sources')
+        return retainedRowSources(row).length > 0;
+      var v = row[key];
+      if (v === null || v === undefined || v === '' ||
+          v === false || v === REDACTED) return false;
+      if (Array.isArray(v)) return v.length > 0;
+      return true;
+    }
+    /* Detail mix: server counts across the full matching
+     * range when available (paged query), else the rows at
+     * hand (export walk). */
+    function retainedDetailState(rows, detailCounts) {
+      var agg = 0, full = 0;
+      if (detailCounts &&
+          (detailCounts.aggregate || detailCounts.full)) {
+        agg = +detailCounts.aggregate || 0;
+        full = +detailCounts.full || 0;
+      } else {
+        (rows || []).forEach(function (row) {
+          if (row && row.aggregate === true) agg++;
+          else if (row) full++;
+        });
+      }
+      if (agg && full) return 'mixed';
+      if (agg) return 'aggregate';
+      if (full) return 'full';
+      return 'none';
+    }
+    /* Legacy rows (old segments / preview data) get the same
+     * time/correlation facts client-side, labelled legacy. */
+    function decorateRetainedRowClient(row, table) {
+      if (!row || row._decorated) return row;
+      row._decorated = true;
+      var capture = normalizeInstantUTC(row.capture_time_utc ||
+        row.capture_time || row.time);
+      if (!row.capture_time_utc) row.capture_time_utc = capture;
+      if (!row.capture_time) row.capture_time = capture;
+      if (!row.window_end_utc) row.window_end_utc = capture;
+      if (!row.window_start_utc && capture &&
+          typeof row.window_sec === 'number') {
+        var cp = parseInstant(capture);
+        row.window_start_utc = new Date(
+          cp.ms - row.window_sec * 1000).toISOString();
+      }
+      if (table === 'metadata') {
+        var event = normalizeInstantUTC(row.event_time_utc ||
+          row.event_time || (row.time_kind === 'event'
+            ? row.time_utc : null));
+        if (event) {
+          row.event_time = event;
+          row.event_time_utc = event;
+          if (!row.time_utc) row.time_utc = event;
+          if (!row.time_kind) row.time_kind = 'event';
+        }
+      }
+      if (!row.time_utc) row.time_utc = capture;
+      if (!row.time_kind) row.time_kind = 'capture_window';
+      if (!row.correlation_id) {
+        row.correlation_id = legacyCorrelationFor(capture);
+        row.correlation_legacy = true;
+      }
+      return row;
+    }
+    function retainedColumns(rows, table, detailCounts) {
+      rows = (rows || []).filter(function (row) {
+        return row && typeof row === 'object';
+      });
+      if (!rows.length) return [];
+      var candidates = {};
+      rows.forEach(function (row) {
+        Object.keys(row).forEach(function (k) {
+          if (RETAINED_INTERNAL_KEYS[k] || k.charAt(0) === '_' ||
+              /_truncated$/.test(k)) return;
+          candidates[k] = true;
+        });
+      });
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, table);
+      });
+      if (rows.some(function (row) { return row.time_utc; })) {
+        candidates.time = true;
+        candidates.correlation_id = true;
+      }
+      if (table === 'metadata' && rows.some(function (row) {
+            return row.event_sequence !== null &&
+              row.event_sequence !== undefined;
+          })) {
+        candidates.event_sequence = true;
+      }
+      if (rows.some(function (row) {
+        return retainedRowDisks(row).length;
+      })) candidates.disks = true;
+      if (rows.some(function (row) {
+        return retainedRowSources(row).length;
+      })) candidates.sources = true;
+      if (retainedDetailState(rows, detailCounts) === 'mixed') {
+        candidates.detail = true;
+      }
+      var keys = Object.keys(candidates).filter(function (key) {
+        if (key === 'time' || key === 'correlation_id' ||
+            key === 'event_sequence' || key === 'detail') {
+          return true;
+        }
+        /* Direction is implied by the Reads/Writes table
+         * itself; a constant column earns no width. It stays
+         * available (compact) for any mixed-direction shape. */
+        if (key === 'direction' &&
+            (table === 'reads' || table === 'writes')) {
+          return false;
+        }
+        /* Last Seen duplicates the record instant on retained
+           file rows; Time (Local)/(UTC) already carry it. */
+        if (key === 'last_seen' && rows.every(function (row) {
+              return !row.last_seen || !row.time ||
+                normalizeInstantUTC(row.last_seen) ===
+                  normalizeInstantUTC(row.capture_time_utc ||
+                    row.time);
+            })) {
+          return false;
+        }
+        /* Events duplicates the table-direction count. */
+        if (key === 'events' &&
+            (table === 'reads' || table === 'writes') &&
+            rows.every(function (row) {
+              return (+row.events || 0) === (+row[table] || 0);
+            })) {
+          return false;
+        }
+        /* Count/files stuck at 1 on every row is noise;
+         * grouped counts above 1 are the information. */
+        if ((key === 'count' || key === 'files') &&
+            rows.every(function (row) {
+              return (+row[key] || 0) <= 1;
+            })) {
+          return false;
+        }
+        /* Zero other-direction / opens / refused counts and
+         * zero pids hide; primary rate columns stay even at
+         * zero (idle is the measurement there). */
+        if (/^(reads|writes|opens|distinct_refused|pid)$/
+            .test(key) &&
+            rows.every(function (row) {
+              return !(+row[key] > 0);
+            })) {
+          return false;
+        }
+        /* All-empty / all-redacted / all-false columns hide:
+         * unknown Share/Sources identity, redacted file
+         * columns on aggregate rows, directory/deleted flags
+         * that never fire. The aggregate badge carries the
+         * redaction cue the File column used to repeat. */
+        return rows.some(function (row) {
+          return retainedValuePresent(row, key);
+        });
+      });
+      return retainedOrderColumns(keys, table).slice(0, 18);
+    }
+    function retainedOrderColumns(keys, table) {
+      var order = RETAINED_TABLE_ORDER[table] || [];
+      return keys.slice().sort(function (a, b) {
+        var ai = order.indexOf(a), bi = order.indexOf(b);
+        if (ai < 0) ai = 100 + RETAINED_KEY_PRIORITY.indexOf(a);
+        if (bi < 0) bi = 100 + RETAINED_KEY_PRIORITY.indexOf(b);
+        if (ai < 100 && bi >= 100) return -1;
+        if (bi < 100 && ai >= 100) return 1;
+        return ai - bi || naturalCmp(a, b);
+      });
+    }
+    function retainedInstant(row, key) {
+      var raw = key === 'capture_time'
+        ? (row && (row.capture_time_utc || row.capture_time ||
+            row.time))
+        : (row && (row.time_utc || row.event_time || row.time));
+      if (!raw) return null;
+      var d = typeof raw === 'number'
+        ? new Date(raw > 100000000000 ? raw : raw * 1000)
+        : new Date(raw);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    function retainedRawValue(row, key) {
+      if (key === 'time') {
+        return normalizeInstantUTC(row && (row.time_utc ||
+          row.time)) || '';
+      }
+      if (key === 'capture_time') {
+        return normalizeInstantUTC(row &&
+          (row.capture_time_utc || row.capture_time ||
+           row.time)) || '';
+      }
+      if (key === 'correlation_id') {
+        return (row && row.correlation_id) || '';
+      }
+      if (key === 'event_sequence') {
+        var seq = row && row.event_sequence;
+        return seq === null || seq === undefined ? '' : String(seq);
+      }
+      if (key === 'detail')
+        return row && row.aggregate === true
+          ? 'aggregate' : 'full';
+      if (key === 'disks') return retainedRowDisks(row).join(', ');
+      if (key === 'sources')
+        return retainedRowSources(row).join(', ');
+      var v = row ? row[key] : '';
+      if (v === null || v === undefined) return '';
+      if (Array.isArray(v)) return v.join(', ');
+      if (typeof v === 'object') return JSON.stringify(v);
+      return String(v);
+    }
+    function retainedDisplayValue(row, key) {
+      if (key === 'time') return fmtInstant(row && row.time_utc);
+      if (key === 'capture_time')
+        return fmtInstant(row && (row.capture_time_utc ||
+          row.capture_time));
+      if (key === 'correlation_id') {
+        return compactCorrelation(row && row.correlation_id,
+          row && row.correlation_legacy);
+      }
+      if (key === 'event_sequence') {
+        var first = row && row.event_sequence;
+        var last = row && row.event_sequence_last;
+        if (first === null || first === undefined) return '—';
+        return last && last !== first
+          ? '#' + first + '–' + last : '#' + first;
+      }
+      if (key === 'detail')
+        return row && row.aggregate === true
+          ? 'Aggregate' : 'Full';
+      if (key === 'direction') {
+        var dir = retainedRawValue(row, key);
+        return dir
+          ? dir.charAt(0).toUpperCase() + dir.slice(1) : '—';
+      }
+      if (key === 'dir' && typeof (row && row.dir) === 'boolean')
+        return row.dir ? 'Yes' : '—';
+      if ((key === 'deleted' ||
+           key === 'distinct_lower_bound') &&
+          typeof (row && row[key]) === 'boolean')
+        return row[key] ? 'Yes' : '—';
+      var v = row ? row[key] : '';
+      if (key === 'last_seen' && v) {
+        var seen = new Date(v);
+        if (!isNaN(seen.getTime()) &&
+            seen.getFullYear() > 2000) {
+          return fmtInstant(seen);
+        }
+        return '—';
+      }
+      if (typeof v === 'number' && /(_mbs|rate|util)$/.test(key))
+        return fmtMBs(v);
+      if (typeof v === 'number' && !Number.isInteger(v))
+        return fmtNumMax2(v);
+      return retainedRawValue(row, key) || '—';
+    }
+    function retainedLabel(key) {
+      var labels = {
+        time: timeHeaderLabel(),
+        correlation_id: 'Correlation',
+        event_sequence: 'Event seq',
+        window_sec: 'Window (s)', detail: 'Detail',
+        disks: 'Disk', sources: 'Sources', share: 'Share',
+        rel: 'File', comm: 'Process', pid: 'PID',
+        dir: 'Directory',
+        direction: 'Direction', util_pct: 'Util %',
+        distinct_refused: 'Distinct Refused',
+        distinct_lower_bound: 'Distinct Is Lower Bound'
+      };
+      if (labels[key]) return labels[key];
+      return key.replace(/_/g, ' ').replace(/\b\w/g, function (c) {
+        return c.toUpperCase();
+      }).replace('Mbs', 'MB/s').replace('Iops', 'IOPS');
+    }
+    /* Extended-history columns get the same fixed-layout
+     * treatment as live tables: known compact keys keep one
+     * best-fit width across sorts/pages, file/path keys flex
+     * into the remaining width, unknown keys get a stable
+     * default instead of sizing to the current page. Counts
+     * and Direction are tight (Jer): headers fit, values are
+     * short, and the freed width goes to File/Sources. */
+    function retainedColumnLayout(key, table) {
+      if (/^(time|capture_time|last_seen)$/.test(key))
+        return { id: key, width: '24rem',
+          cls: 'iol-col-time iol-col-compact' };
+      if (key === 'correlation_id')
+        return { id: key, width: '15rem',
+          cls: 'iol-col-correlation iol-col-compact' };
+      if (key === 'event_sequence')
+        return { id: key, width: '12rem', cls: 'iol-num' };
+      if (/^(file|rel|path|old|new)$/.test(key))
+        return { id: key, minWidth: '26rem', cls: 'iol-path' };
+      if (key === 'dir' && table !== 'overflow')
+        return { id: key, width: '9rem',
+          cls: 'iol-col-compact' };
+      if (/^(dir|directory)$/.test(key))
+        return { id: key, minWidth: '16rem', cls: 'iol-path' };
+      if (/^(process|comm)$/.test(key))
+        return { id: key, minWidth: '16rem', cls: 'iol-col-wrap' };
+      if (key === 'disks')
+        return { id: key, width: '9rem', cls: 'iol-col-wrap' };
+      /* Source values are usually short ("shfs (share)", a
+         process name, or one SMB client); keep the column
+         compact and let long client lists wrap, with the full
+         value in the cell tooltip. */
+      if (key === 'sources' || key === 'client')
+        return { id: key, width: '15rem', cls: 'iol-col-wrap' };
+      if (key === 'share' || key === 'user')
+        return { id: key, width: '10rem', cls: 'iol-col-wrap' };
+      if (key === 'type')
+        return { id: key, width: '9rem',
+          cls: 'iol-meta-type iol-col-compact' };
+      if (key === 'access' || key === 'direction' ||
+          key === 'detail' || key === 'deleted')
+        return { id: key, width: '9.5rem',
+          cls: 'iol-col-compact' };
+      if (key === 'window_sec')
+        return { id: key, width: '9.5rem', cls: 'iol-num' };
+      if (key === 'pid')
+        return { id: key, width: '7.5rem', cls: 'iol-num' };
+      if (/(_mbs|rate_mbs)$/.test(key))
+        return { id: key, width: '11.5rem', cls: 'iol-num' };
+      if (/_iops$/.test(key))
+        return { id: key, width: '11rem', cls: 'iol-num' };
+      if (key === 'distinct_lower_bound')
+        return { id: key, width: '15rem', cls: 'iol-col-compact' };
+      if (key === 'distinct_refused')
+        return { id: key, width: '13rem', cls: 'iol-num' };
+      if (/^(files|reads|writes|opens|events|count|util|util_pct)$/
+          .test(key))
+        return { id: key, width: '7.5rem', cls: 'iol-num' };
+      /* Unknown keys are variable too: flexible floor, wrap,
+         full value in the title tooltip. */
+      return { id: key, minWidth: '14rem', cls: 'iol-col-wrap' };
+    }
+    function paintRetainedDetailBadge() {
+      var x = retainedExplorer;
+      var state = x.rows.length
+        ? retainedDetailState(x.rows, x.detailCounts) : 'none';
+      if (state === 'aggregate') {
+        retainedDetailBadge.textContent =
+          'Aggregate rows · filenames redacted';
+        retainedDetailBadge.title = RETAIN_REDACTED_TITLE;
+        retainedDetailBadge.style.display = '';
+      } else if (state === 'mixed') {
+        retainedDetailBadge.textContent =
+          'Mixed aggregate/full rows';
+        retainedDetailBadge.title =
+          'The Detail column marks each row.';
+        retainedDetailBadge.style.display = '';
+      } else {
+        retainedDetailBadge.textContent = '';
+        retainedDetailBadge.style.display = 'none';
+      }
+    }
+    function renderRetainedRows() {
+      var x = retainedExplorer;
+      /* Union the column set across sorts/pages of one query:
+         a page whose rows happen to omit an optional value
+         (unknown share, zero writes) must not drop its column
+         and shift every column after it. The set resets when
+         the query itself changes (table/range/disks/search),
+         so stale all-empty columns from a previous dataset
+         never linger. Detail is dataset-wide via the server
+         detail counts, so it cannot flicker per page. */
+      var fresh = retainedColumns(x.rows,
+        retainedTableSel.value, x.detailCounts);
+      var queryKey = [retainedTableSel.value, retainedFrom.value,
+        retainedTo.value, retainedDiskSelection.join(','),
+        retainedSearch.value.trim(),
+        retainedCorrelation.value.trim()].join('|');
+      if (x.columnsKey === queryKey && x.columns.length) {
+        var union = {};
+        x.columns.concat(fresh).forEach(function (k) {
+          union[k] = true;
+        });
+        /* Detail is dataset-wide: if a re-query of the same
+         * range is no longer mixed, the badge replaces it. */
+        if (retainedDetailState(x.rows, x.detailCounts) !==
+            'mixed') {
+          delete union.detail;
+        }
+        x.columns = retainedOrderColumns(Object.keys(union),
+          retainedTableSel.value).slice(0, 18);
+      } else {
+        x.columns = fresh;
+        x.columnsKey = queryKey;
+        x.columnsTable = retainedTableSel.value;
+      }
+      x.columns = arrangeColumnIds(retainedSortId(),
+        x.columns);
+      retainedTableEl._iolTableId = retainedSortId();
+      retainedTableEl._iolColumns = x.columns.map(function (key) {
+        return retainedColumnLayout(key,
+          retainedTableSel.value);
+      });
+      retainedTableEl._iolRefreshColumns = function (focusId) {
+        renderRetainedRows();
+        if (focusId) {
+          var btn = retainedTableEl.querySelector(
+            'th[data-iol-col="' + focusId + '"] .iol-sortbtn');
+          if (btn) btn.focus();
+        }
+      };
+      paintRetainedDetailBadge();
+      retainedTableEl.textContent = '';
+      applyTableLayout(retainedTableEl,
+        x.columns.map(function (key) {
+          return retainedColumnLayout(key,
+            retainedTableSel.value);
+        }));
+      var thead = el('thead'), htr = el('tr');
+      var corner = el('th', 'iol-col-corner');
+      corner.setAttribute('data-nocopy', '');
+      htr.appendChild(corner);
+      x.columns.forEach(function (key) {
+        var th = el('th',
+          retainedColumnLayout(key, retainedTableSel.value).cls);
+        th.scope = 'col';
+        th.setAttribute('data-iol-label', retainedLabel(key));
+        th.setAttribute('data-iol-col', key);
+        var sorted = x.sort.col === key;
+        if (sorted) {
+          th.setAttribute('aria-sort',
+            x.sort.dir > 0 ? 'ascending' : 'descending');
+          th.classList.add('iol-sorted');
+        }
+        var btn = el('button', 'iol-sortbtn');
+        btn.type = 'button';
+        btn.title = 'Sort by ' + retainedLabel(key) +
+          ' across the full matching range (click again to ' +
+          'invert; remembered)';
+        btn.appendChild(el('span', '', retainedLabel(key)));
+        var arrow = el('span', 'iol-sort-arrow',
+          sorted ? (x.sort.dir > 0 ? '▲' : '▼') : '↕');
+        arrow.setAttribute('aria-hidden', 'true');
+        btn.appendChild(arrow);
+        btn.addEventListener('click', function () {
+          if (btn._iolSuppressClickUntil &&
+              Date.now() < btn._iolSuppressClickUntil) return;
+          retainedSortClicked(key);
+        });
+        th.appendChild(btn);
+        enhanceColumnHeader(retainedTableEl, th, btn, key,
+          retainedLabel(key));
+        htr.appendChild(th);
+      });
+      thead.appendChild(htr);
+      retainedTableEl.appendChild(thead);
+      var tbody = el('tbody');
+      if (!x.rows.length) {
+        var tr0 = el('tr'); tr0.setAttribute('data-iol-empty', '');
+        var td0 = el('td', 'iol-empty',
+          x.queried ? 'No History rows in this range.'
+                    : 'Waiting for History data…');
+        td0.colSpan = Math.max(2, x.columns.length + 1);
+        tr0.appendChild(td0); tbody.appendChild(tr0);
+      }
+      x.rows.forEach(function (row) {
+        decorateRetainedRowClient(row, retainedTableSel.value);
+        row._history_source = retainedSource();
+        var tr = el('tr');
+        tr._iolRow = row;
+        tr._iolRetainedColumns = x.columns;
+        tr._iolColumns = x.columns.map(function (key) {
+          return { id: key, label: retainedLabel(key),
+            value: function (r) {
+              return retainedRawValue(r, key); },
+            copy: function (r) {
+              return retainedRawValue(r, key); } };
+        });
+        var c0 = el('td', 'iol-col-corner');
+        c0.setAttribute('data-nocopy', '');
+        var b = el('button', 'iol-copybtn', '⧉');
+        b.type = 'button'; b.title = 'Copy row (TSV)';
+        b.setAttribute('aria-label', 'Copy History row as TSV');
+        b.setAttribute('data-iol-copy', 'row');
+        c0.appendChild(b); tr.appendChild(c0);
+        x.columns.forEach(function (key) {
+          var td = el('td',
+            retainedColumnLayout(key, retainedTableSel.value).cls);
+          var main = el('span', 'iol-cell-main',
+            retainedDisplayValue(row, key));
+          td.appendChild(main);
+          var subText = '';
+          if (key === 'time') {
+            subText = row.time_kind === 'event'
+              ? 'event time'
+              : 'capture window' +
+                (row.window_sec !== null &&
+                 row.window_sec !== undefined
+                  ? ' · ' + row.window_sec + 's' : '');
+          } else if (key === 'correlation_id' &&
+              row.correlation_legacy) {
+            subText = 'legacy fallback';
+          }
+          if (subText) {
+            td.appendChild(el('span', 'iol-cell-sub', subText));
+          }
+          td.setAttribute('data-copy', retainedRawValue(row, key));
+          td.title = row.aggregate === true &&
+              (/^(file|rel|path|old|new|directory)$/.test(key) ||
+               retainedRawValue(row, key) === REDACTED)
+            ? RETAIN_REDACTED_TITLE
+            : (key === 'time'
+              ? timeTooltip(row)
+              : key === 'correlation_id'
+                ? 'Correlation ID: ' + row.correlation_id +
+                  (row.correlation_legacy
+                    ? '\nLegacy fallback derived from ' +
+                      'segment/time; not stored with the record.'
+                    : '') +
+                  '\nClick to copy.' +
+                  '\nCtrl/Cmd+Click: pivot to this capture. ' +
+                  'Shift+Ctrl/Cmd+Click: add as dimension.' +
+                  '\nKeyboard: Ctrl/Cmd+Enter pivots; ' +
+                  'Shift+Ctrl/Cmd+Enter adds.'
+                : (retainedRawValue(row, key) ||
+                   retainedLabel(key)));
+          if (key === 'correlation_id') {
+            markCorrelationCell(td, row);
+            makeCopyable(td, 'Copy Correlation ID: ' +
+              row.correlation_id +
+              '. Ctrl or Cmd plus Enter pivots all views ' +
+              'to this capture; Shift adds it as a dimension');
+          } else {
+            td.removeAttribute('data-correlation-id');
+            makeCopyable(td, 'Copy ' + retainedLabel(key) +
+              '. Ctrl or Cmd plus Enter pivots the filter ' +
+              'to this value; Shift adds another dimension');
+          }
+          markFilterCell(td, key,
+            retainedRawValue(row, key), row);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      retainedTableEl.appendChild(tbody);
+      paintRetainedPager();
+    }
+    function retainedGraphHasData() {
+      return retainedExplorer.graphSeries.some(function (entry) {
+        return entry && Array.isArray(entry.points) &&
+          entry.points.length;
+      });
+    }
+    function fmtBucketSec(sec) {
+      sec = +sec || 0;
+      if (sec < 60) return fmtNumMax2(sec) + 's';
+      if (sec < 3600) return fmtNumMax2(sec / 60) + 'm';
+      return fmtNumMax2(sec / 3600) + 'h';
+    }
+    /* Disk activity in range: server-side time-bucketed aggregate
+       (action=retained_disk_series) for the selected range and
+       disk filter, regardless of the table below. Colors are the
+       same per-disk read/write variants as the per-disk graph
+       (diskColor over the user's read/write colors): read solid,
+       write dashed in line modes, and the legend swatches carry
+       the exact stroke/fill color and dash style drawn. Graph
+       type is the shared graph_type preference (lines, smoothed,
+       stacked bars, stacked area). Hover/tap/keyboard inspection
+       snaps to a bucket with a crosshair and a tooltip of bucket
+       range plus per-disk read/write MB/s. The canvas only
+       reserves height when there is data to draw; otherwise the
+       block collapses to the status line only — no orphan
+       title, selector, or legend (Jer). */
+    function retainedGraphAtt(i) {
+      return {
+        read: diskColor(colors.read, i),
+        write: diskColor(colors.write, i)
+      };
+    }
+    function retainedGraphCompact(statusText) {
+      var x = retainedExplorer;
+      x.graphGeom = null;
+      x.graphHover = -1;
+      x.graphDrag = null;
+      x.graphSelection = null;
+      retainedGraph.classList.remove('iol-dragging');
+      retainedGraphSel.style.display = 'none';
+      retainedGraphSelLabel.style.display = 'none';
+      retainedGraphWrap.classList.add('iol-graph-compact');
+      retainedGraphLegend.textContent = '';
+      retainedGraphStatus.textContent = statusText;
+      retainedGraphTip.style.display = 'none';
+    }
+    function paintRetainedGraphLegend(statusText) {
+      var x = retainedExplorer;
+      retainedGraphLegend.textContent = '';
+      x.graphSeries.forEach(function (entry, i) {
+        var att = retainedGraphAtt(i);
+        var group = el('span', 'iol-graph-key-group');
+        group.setAttribute('data-disk', entry.disk);
+        group.title = entry.disk + ': read ' +
+          fmtBytes((+entry.read_total_mb || 0) * 1000000) +
+          ', write ' +
+          fmtBytes((+entry.write_total_mb || 0) * 1000000) +
+          ' over ' + (+entry.samples || 0) + ' samples';
+        [['read', '↑ Read', att.read, 'solid'],
+         ['write', '↓ Write', att.write,
+          graphType === 'bars' || graphType === 'area'
+            ? 'solid' : 'dashed']]
+          .forEach(function (pair) {
+            var key = el('span', 'iol-retained-graph-key');
+            key.setAttribute('data-disk', entry.disk);
+            key.setAttribute('data-dir', pair[0]);
+            var swatch = el('span',
+              'iol-retained-graph-swatch');
+            swatch.style.borderTopColor = pair[2].color;
+            swatch.style.borderTopStyle = pair[3];
+            swatch.style.opacity = String(pair[2].opacity);
+            var label = el('span', '',
+              entry.disk + ' ' + pair[1]);
+            label.style.color = textColor(pair[2].color, root);
+            label.style.opacity = String(pair[2].opacity);
+            key.appendChild(swatch);
+            key.appendChild(label);
+            group.appendChild(key);
+          });
+        retainedGraphLegend.appendChild(group);
+      });
+      retainedGraphStatus.textContent = statusText;
+    }
+    function fmtBucketRange(startSec, endSec) {
+      var start = new Date(startSec * 1000);
+      var end = new Date(endSec * 1000);
+      function day(d) {
+        return d.toLocaleDateString(undefined,
+          { month: 'short', day: 'numeric' });
+      }
+      if (start.toDateString() === end.toDateString()) {
+        return day(start) + ' ' + fmtTime(start) + '–' +
+          fmtTime(end);
+      }
+      return day(start) + ' ' + fmtTime(start) + '–' +
+        day(end) + ' ' + fmtTime(end);
+    }
+    function hideRetainedGraphTip(redraw) {
+      retainedExplorer.graphHover = -1;
+      retainedGraphTip.style.display = 'none';
+      if (redraw) drawRetainedGraph();
+    }
+    /* Click-drag time slicing (Jer): dragging horizontally on
+       the graph selects a time slice (overlay + range label);
+       release snaps the slice to bucket boundaries, writes it
+       into Custom From/To, and re-queries table + graph for
+       that slice. A small click (under the drag threshold)
+       keeps the existing bucket tooltip inspection. Escape
+       cancels a drag or keyboard selection without querying.
+       Keyboard: Shift+arrows extend a selection from the
+       inspected bucket, Enter applies it. Pointer capture
+       keeps touch/mouse drags tracking outside the canvas;
+       touch-action: pan-y still lets vertical page scroll
+       win, which pointercancel then cancels cleanly. */
+    var RETAINED_DRAG_MIN_PX = 6;
+    function retainedGraphPoint(ev) {
+      var geom = retainedExplorer.graphGeom;
+      if (!geom || !geom.buckets.length) return null;
+      var rect = retainedGraph.getBoundingClientRect();
+      if (!rect.width) return null;
+      var gx = (ev.clientX - rect.left) / rect.width *
+        geom.width;
+      var frac = (gx - geom.padL) / geom.plotW;
+      frac = Math.max(0, Math.min(1, frac));
+      return {
+        gx: gx, frac: frac,
+        time: geom.from + frac * (geom.to - geom.from),
+        index: Math.max(0, Math.min(geom.buckets.length - 1,
+          Math.floor((gx - geom.padL) / geom.slot)))
+      };
+    }
+    function paintRetainedGraphSelection() {
+      var x = retainedExplorer;
+      var geom = x.graphGeom;
+      var sel = x.graphSelection;
+      if (!geom || !sel) {
+        retainedGraphSel.style.display = 'none';
+        retainedGraphSelLabel.style.display = 'none';
+        return;
+      }
+      var span = Math.max(1, geom.to - geom.from);
+      function xPct(time) {
+        var frac = Math.max(0, Math.min(1,
+          (time - geom.from) / span));
+        return (geom.padL + frac * geom.plotW) / geom.width * 100;
+      }
+      var leftPct = xPct(Math.min(sel.from, sel.to));
+      var rightPct = xPct(Math.max(sel.from, sel.to));
+      retainedGraphSel.style.display = 'block';
+      retainedGraphSel.style.left = leftPct + '%';
+      retainedGraphSel.style.width =
+        Math.max(0, rightPct - leftPct) + '%';
+      retainedGraphSel.style.top =
+        (geom.padT / geom.height * 100) + '%';
+      retainedGraphSel.style.height =
+        (geom.plotH / geom.height * 100) + '%';
+      retainedGraphSelLabel.textContent =
+        fmtBucketRange(Math.min(sel.from, sel.to),
+          Math.max(sel.from, sel.to)) +
+        (sel.source === 'keyboard'
+          ? ' · Enter to query · Esc cancels'
+          : ' · release to query · Esc cancels');
+      retainedGraphSelLabel.style.display = 'block';
+      var boxW = retainedGraphBox.clientWidth ||
+        retainedGraph.clientWidth || geom.width;
+      var labelW = retainedGraphSelLabel.offsetWidth || 220;
+      var centerPx = (leftPct + rightPct) / 200 * boxW;
+      var labelLeft = Math.max(0,
+        Math.min(boxW - labelW - 4, centerPx - labelW / 2));
+      retainedGraphSelLabel.style.left = labelLeft + 'px';
+      retainedGraphSelLabel.style.top = '2px';
+    }
+    function clearRetainedGraphSelection() {
+      var x = retainedExplorer;
+      x.graphDrag = null;
+      x.graphSelection = null;
+      retainedGraph.classList.remove('iol-dragging');
+      retainedGraphSel.style.display = 'none';
+      retainedGraphSelLabel.style.display = 'none';
+    }
+    function applyRetainedGraphSelection() {
+      var x = retainedExplorer;
+      var geom = x.graphGeom;
+      var sel = x.graphSelection;
+      if (!geom || !sel) return;
+      /* Snap outward to whole buckets so the queried slice is
+         exactly the buckets the overlay covered. */
+      var lo = Math.min(sel.from, sel.to);
+      var hi = Math.max(sel.from, sel.to);
+      var from = geom.from + Math.floor(
+        (lo - geom.from) / geom.bucketSec) * geom.bucketSec;
+      var to = geom.from + Math.ceil(
+        (hi - geom.from) / geom.bucketSec) * geom.bucketSec;
+      from = Math.max(geom.from, Math.min(from, geom.to - 1));
+      to = Math.max(from + 1, Math.min(to, geom.to));
+      clearRetainedGraphSelection();
+      hideRetainedGraphTip(false);
+      x.preset = 'custom';
+      x.presetSeconds = 0;
+      Object.keys(retainedPresetBtns).forEach(function (k) {
+        retainedPresetBtns[k].setAttribute('aria-pressed',
+          k === 'custom' ? 'true' : 'false');
+      });
+      retainedFrom.value = localInputValue(new Date(from * 1000));
+      retainedTo.value = localInputValue(new Date(to * 1000));
+      resetRetainedPage();
+      runRetainedQuery(1, true);
+    }
+    function inspectRetainedGraph(index) {
+      var x = retainedExplorer;
+      var geom = x.graphGeom;
+      if (!geom || !geom.buckets.length) return;
+      index = Math.max(0, Math.min(geom.buckets.length - 1,
+        Math.round(index)));
+      x.graphHover = index;
+      drawRetainedGraph();
+      geom = x.graphGeom;
+      if (!geom) return;
+      var bucket = geom.buckets[index];
+      retainedGraphTip.textContent = '';
+      retainedGraphTip.appendChild(el('div',
+        'iol-retained-graph-tip-head',
+        fmtBucketRange(bucket.start,
+          bucket.start + geom.bucketSec) +
+        ' · bucket averages'));
+      var tipRows = 0;
+      x.graphSeries.forEach(function (entry, i) {
+        var att = retainedGraphAtt(i);
+        var v = bucket.values[i];
+        if (!v) return; // no sample: omit, never fabricate zero
+        var active = [['read', '↑', att.read, +v.r || 0],
+                      ['write', '↓', att.write, +v.w || 0]]
+          .filter(function (pair) { return pair[3] > 0; });
+        if (!active.length) return;
+        tipRows++;
+        var row = el('div', 'iol-retained-graph-tip-row');
+        active.forEach(function (pair, ai) {
+          var dot = el('span', 'iol-retained-graph-tip-dot');
+          dot.style.background = pair[2].color;
+          dot.style.opacity = String(pair[2].opacity);
+          row.appendChild(dot);
+          row.appendChild(el('span', '',
+            (ai === 0 ? entry.disk + ' ' : '') +
+            pair[1] + ' ' + fmtMBs(pair[3]) + ' MB/s'));
+        });
+        retainedGraphTip.appendChild(row);
+      });
+      if (!tipRows) {
+        retainedGraphTip.appendChild(el('div',
+          'iol-retained-graph-tip-row', 'No activity'));
+      }
+      retainedGraphTip.style.display = 'block';
+      var boxW = retainedGraphBox.clientWidth ||
+        retainedGraph.clientWidth || geom.width;
+      var scale = boxW / geom.width;
+      var px = (geom.padL + geom.slot * (index + 0.5)) * scale;
+      var tipW = retainedGraphTip.offsetWidth || 220;
+      var left = px + 12;
+      if (left + tipW > boxW - 4) left = px - tipW - 12;
+      retainedGraphTip.style.left =
+        Math.max(0, Math.min(boxW - tipW - 4, left)) + 'px';
+      retainedGraphTip.style.top = '8px';
+    }
+    function setGraphType(next, save) {
+      if (!GRAPH_TYPES.some(function (pair) {
+            return pair[0] === next; })) return;
+      var prev = graphType;
+      graphType = next;
+      retainedGraphTypeSel.value = next;
+      if (typeof graphTypeSel !== 'undefined' && graphTypeSel) {
+        graphTypeSel.value = next;
+      }
+      drawRetainedGraph();
+      if (lastSnap) renderDiskGraph(lastSnap);
+      if (!save || next === prev) return;
+      saveConfig(root, { graph_type: next }, function (ok, err) {
+        if (!ok) {
+          graphType = prev;
+          retainedGraphTypeSel.value = prev;
+          if (typeof graphTypeSel !== 'undefined' &&
+              graphTypeSel) graphTypeSel.value = prev;
+          drawRetainedGraph();
+          if (lastSnap) renderDiskGraph(lastSnap);
+          toast(root, 'Graph type save failed: ' + err, 4000);
+        }
+      });
+    }
+    retainedGraphTypeSel.addEventListener('change', function () {
+      setGraphType(retainedGraphTypeSel.value, true);
+    });
+    retainedGraph.addEventListener('pointermove', function (ev) {
+      var x = retainedExplorer;
+      var pt = retainedGraphPoint(ev);
+      if (!pt) return;
+      var drag = x.graphDrag;
+      if (drag && ev.pointerId === drag.pointerId) {
+        if (!drag.moved &&
+            Math.abs(ev.clientX - drag.startClientX) <
+              RETAINED_DRAG_MIN_PX) return;
+        drag.moved = true;
+        ev.preventDefault();
+        x.graphSelection = {
+          from: drag.startTime, to: pt.time, source: 'drag'
+        };
+        retainedGraphTip.style.display = 'none';
+        paintRetainedGraphSelection();
+        return;
+      }
+      if (ev.pointerType === 'mouse' && ev.buttons) return;
+      inspectRetainedGraph(pt.index);
+    });
+    retainedGraph.addEventListener('pointerdown', function (ev) {
+      var x = retainedExplorer;
+      if (ev.button !== undefined && ev.button !== 0) return;
+      var pt = retainedGraphPoint(ev);
+      if (!pt) return;
+      preventAccidentalTextSelection(ev);
+      try {
+        retainedGraph.focus({ preventScroll: true });
+      } catch (e) { retainedGraph.focus(); }
+      try {
+        retainedGraph.setPointerCapture(ev.pointerId);
+      } catch (e) { /* capture is best-effort */ }
+      x.graphDrag = {
+        pointerId: ev.pointerId,
+        startClientX: ev.clientX, startTime: pt.time,
+        startIndex: pt.index, moved: false
+      };
+      x.graphSelection = null;
+      retainedGraph.classList.add('iol-dragging');
+      inspectRetainedGraph(pt.index);
+    });
+    retainedGraph.addEventListener('pointerup', function (ev) {
+      var x = retainedExplorer;
+      var drag = x.graphDrag;
+      if (!drag || ev.pointerId !== drag.pointerId) return;
+      var pt = retainedGraphPoint(ev);
+      var moved = drag.moved && pt &&
+        Math.abs(ev.clientX - drag.startClientX) >=
+          RETAINED_DRAG_MIN_PX;
+      x.graphDrag = null;
+      retainedGraph.classList.remove('iol-dragging');
+      try {
+        retainedGraph.releasePointerCapture(ev.pointerId);
+      } catch (e) { /* already released */ }
+      if (moved) {
+        ev.preventDefault();
+        x.graphSelection = {
+          from: drag.startTime, to: pt.time, source: 'drag'
+        };
+        applyRetainedGraphSelection();
+      } else {
+        /* Small click: keep bucket tooltip inspection. */
+        clearRetainedGraphSelection();
+        if (pt) inspectRetainedGraph(pt.index);
+      }
+    });
+    retainedGraph.addEventListener('pointercancel', function (ev) {
+      var drag = retainedExplorer.graphDrag;
+      if (!drag || ev.pointerId !== drag.pointerId) return;
+      clearRetainedGraphSelection();
+    });
+    retainedGraph.addEventListener('pointerleave', function () {
+      if (retainedExplorer.graphDrag) return;
+      if (!retainedExplorer.graphFocused) {
+        hideRetainedGraphTip(true);
+      }
+    });
+    retainedGraph.addEventListener('focus', function () {
+      retainedExplorer.graphFocused = true;
+      var geom = retainedExplorer.graphGeom;
+      if (geom && retainedExplorer.graphHover < 0) {
+        inspectRetainedGraph(geom.buckets.length - 1);
+      }
+    });
+    retainedGraph.addEventListener('blur', function () {
+      retainedExplorer.graphFocused = false;
+      if (!retainedExplorer.graphDrag) {
+        clearRetainedGraphSelection();
+      }
+      hideRetainedGraphTip(true);
+    });
+    retainedGraph.addEventListener('keydown', function (ev) {
+      var x = retainedExplorer;
+      var geom = x.graphGeom;
+      if (!geom || !geom.buckets.length) return;
+      var last = geom.buckets.length - 1;
+      var idx = x.graphHover < 0 ? last : x.graphHover;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        if (x.graphDrag || x.graphSelection) {
+          clearRetainedGraphSelection();
+        } else {
+          hideRetainedGraphTip(true);
+        }
+        return;
+      }
+      if (ev.key === 'Enter' && x.graphSelection &&
+          x.graphSelection.source === 'keyboard') {
+        ev.preventDefault();
+        applyRetainedGraphSelection();
+        return;
+      }
+      var extend = ev.shiftKey &&
+        /^(ArrowLeft|ArrowRight|Home|End)$/.test(ev.key);
+      if (ev.key === 'ArrowLeft') idx--;
+      else if (ev.key === 'ArrowRight') idx++;
+      else if (ev.key === 'Home') idx = 0;
+      else if (ev.key === 'End') idx = last;
+      else return;
+      ev.preventDefault();
+      idx = Math.max(0, Math.min(last, idx));
+      if (extend) {
+        var sel = x.graphSelection;
+        var anchor = sel && sel.source === 'keyboard'
+          ? sel.anchorIndex
+          : (x.graphHover < 0 ? last : x.graphHover);
+        var lo = Math.min(anchor, idx);
+        var hi = Math.max(anchor, idx);
+        x.graphSelection = {
+          from: geom.buckets[lo].start,
+          to: Math.min(geom.to,
+            geom.buckets[hi].start + geom.bucketSec),
+          anchorIndex: anchor, focusIndex: idx,
+          source: 'keyboard'
+        };
+        inspectRetainedGraph(idx);
+        retainedGraphTip.style.display = 'none';
+        paintRetainedGraphSelection();
+      } else {
+        clearRetainedGraphSelection();
+        inspectRetainedGraph(idx);
+      }
+    });
+    function drawRetainedGraph() {
+      var x = retainedExplorer;
+      var meta = x.graphMeta;
+      x.graphColorKey = colors.read + '|' + colors.write + '|' +
+        colors.preset;
+      if (x.graphLoading && !retainedGraphHasData()) {
+        retainedGraphCompact(
+          'Loading disk activity for the selected range…');
+        return;
+      }
+      if (x.graphError) {
+        retainedGraphCompact(
+          'Disk activity unavailable: ' + x.graphError);
+        return;
+      }
+      if (!meta || !retainedGraphHasData()) {
+        retainedGraphCompact(meta
+          ? 'No disk activity samples in this range.'
+          : 'Disk activity for the selected range will draw here.');
+        return;
+      }
+      retainedGraphWrap.classList.remove('iol-graph-compact');
+      var canvas = retainedGraph;
+      var width = Math.max(320, canvas.clientWidth || 720);
+      var height = 140;
+      var dpr = window.devicePixelRatio || 1;
+      canvas.width = width * dpr; canvas.height = height * dpr;
+      canvas.style.height = height + 'px';
+      var from = +meta.from, to = +meta.to;
+      var bucketSec = Math.max(1, +meta.bucket_sec || 1);
+      var bucketCount = Math.max(1, Math.min(1000,
+        +meta.buckets ||
+        Math.floor((to - from) / bucketSec) + 1));
+      /* Normalize sparse server points into fixed buckets.
+         Missing bucket/disk stays null (no sample), never a
+         fabricated zero in the tooltip; stacked geometry treats
+         a missing disk in a sampled bucket as contributing 0. */
+      var buckets = [];
+      for (var bi = 0; bi < bucketCount; bi++) {
+        buckets.push({
+          start: from + bi * bucketSec,
+          values: x.graphSeries.map(function () { return null; }),
+          cum: x.graphSeries.map(function () {
+            return { r: 0, w: 0 }; }),
+          totalR: 0, totalW: 0, sampled: false
+        });
+      }
+      x.graphSeries.forEach(function (entry, di) {
+        (entry.points || []).forEach(function (pt) {
+          var idx = Math.floor(((+pt[0] || from) - from) /
+            bucketSec);
+          if (idx < 0 || idx >= bucketCount) return;
+          buckets[idx].values[di] = {
+            r: Math.max(0, +pt[1] || 0),
+            w: Math.max(0, +pt[2] || 0),
+            samples: +pt[5] || 0
+          };
+          buckets[idx].sampled = true;
+        });
+      });
+      buckets.forEach(function (bucket) {
+        var cumR = 0, cumW = 0;
+        bucket.values.forEach(function (v, di) {
+          cumR += v ? v.r : 0;
+          cumW += v ? v.w : 0;
+          bucket.cum[di] = { r: cumR, w: cumW };
+        });
+        bucket.totalR = cumR;
+        bucket.totalW = cumW;
+      });
+      var stacked = graphType === 'bars' || graphType === 'area';
+      var maxV = 0;
+      buckets.forEach(function (bucket) {
+        if (stacked) {
+          maxV = Math.max(maxV, bucket.totalR, bucket.totalW);
+        } else {
+          bucket.values.forEach(function (v) {
+            if (v) maxV = Math.max(maxV, v.r, v.w);
+          });
+        }
+      });
+      if (!(maxV > 0)) maxV = 1;
+      var names = x.graphSeries.map(function (entry) {
+        return entry.disk;
+      });
+      var status = meta.complete
+        ? 'complete range'
+        : '⚠️ partial scan' + (meta.scanned_through
+            ? ' through ' +
+              fmtTime(new Date(meta.scanned_through * 1000))
+            : '') + ' (scan cap reached)';
+      paintRetainedGraphLegend(
+        retainedSourceLabel() + ' · ' +
+        (stacked ? '↑ read stack / ↓ write stack · bucket '
+                 : '↑ read solid / ↓ write dashed · bucket ') +
+        fmtBucketSec(bucketSec) + ' averages · ' + status +
+        ' · ' + (+meta.records_in_range || 0) +
+        ' records in range · segment scan ' +
+        (+meta.scanned_records || 0) +
+        ' records · drag to slice time');
+      canvas.setAttribute('aria-label',
+        'History disk activity (' + retainedSourceLabel() +
+        ') for ' + names.join(', ') +
+        ', ' + graphType + ' graph, read and write average MB/s ' +
+        'per ' + fmtBucketSec(bucketSec) + ' bucket, ' + status +
+        '. Hover, tap, or use left and right arrow keys to ' +
+        'inspect buckets; Home and End jump to the ends. Drag ' +
+        'horizontally to select a time slice and re-query it; ' +
+        'Shift plus arrow keys extends a selection and Enter ' +
+        'applies it; Escape cancels.');
+      var padL = 44, padR = 8, padT = 8, padB = 22;
+      var plotW = width - padL - padR;
+      var plotH = height - padT - padB;
+      var slot = plotW / bucketCount;
+      x.graphGeom = {
+        width: width, height: height, padL: padL, padR: padR,
+        padT: padT, padB: padB, plotW: plotW, plotH: plotH,
+        slot: slot, bucketSec: bucketSec, buckets: buckets,
+        from: from, to: to, maxV: maxV
+      };
+      var ctx = canvas.getContext && canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, width, height);
+      function xCenter(idx) {
+        return padL + slot * (idx + 0.5);
+      }
+      function yOf(v) {
+        return padT + plotH - v / maxV * plotH;
+      }
+      ctx.strokeStyle = 'rgba(128,128,128,.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, padT);
+      ctx.lineTo(padL, padT + plotH);
+      ctx.lineTo(padL + plotW, padT + plotH);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(128,128,128,.95)';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(fmtMBs(maxV) + ' MB/s', 2, padT + 4);
+      ctx.fillText(fmtClockAxis(new Date(from * 1000)), padL,
+        height - 6);
+      var endLabel = fmtClockAxis(new Date(to * 1000));
+      ctx.fillText(endLabel,
+        Math.max(padL, width - padR -
+          ctx.measureText(endLabel).width), height - 6);
+      function smoothSegment(xy) {
+        /* Monotone cubic (Fritsch-Carlson), as the per-disk
+           graph: never overshoots neighbouring bucket values. */
+        var n = xy.length;
+        if (n < 3) {
+          ctx.moveTo(xy[0][0], xy[0][1]);
+          xy.slice(1).forEach(function (q) {
+            ctx.lineTo(q[0], q[1]); });
+          return;
+        }
+        var dx = [], slope = [], m = [];
+        for (var i = 0; i < n - 1; i++) {
+          dx[i] = xy[i + 1][0] - xy[i][0] || 1;
+          slope[i] = (xy[i + 1][1] - xy[i][1]) / dx[i];
+        }
+        m[0] = slope[0]; m[n - 1] = slope[n - 2];
+        for (var j = 1; j < n - 1; j++) {
+          m[j] = slope[j - 1] * slope[j] <= 0 ? 0
+            : (slope[j - 1] + slope[j]) / 2;
+        }
+        for (var k = 0; k < n - 1; k++) {
+          if (slope[k] === 0) { m[k] = 0; m[k + 1] = 0; continue; }
+          var a = m[k] / slope[k], b = m[k + 1] / slope[k];
+          var h = Math.hypot(a, b);
+          if (h > 3) {
+            m[k] = 3 * a / h * slope[k];
+            m[k + 1] = 3 * b / h * slope[k];
+          }
+        }
+        ctx.moveTo(xy[0][0], xy[0][1]);
+        for (var q = 0; q < n - 1; q++) {
+          ctx.bezierCurveTo(
+            xy[q][0] + dx[q] / 3, xy[q][1] + m[q] * dx[q] / 3,
+            xy[q + 1][0] - dx[q] / 3,
+            xy[q + 1][1] - m[q + 1] * dx[q] / 3,
+            xy[q + 1][0], xy[q + 1][1]);
+        }
+      }
+      if (graphType === 'bars') {
+        var barW = Math.max(1, slot * 0.42);
+        buckets.forEach(function (bucket, idx) {
+          if (!bucket.sampled) return;
+          var bx = padL + slot * idx;
+          [['r', 'read', 0], ['w', 'write', 1]]
+            .forEach(function (dir) {
+              var cum = 0;
+              bucket.values.forEach(function (v, di) {
+                var val = v ? v[dir[0]] : 0;
+                if (val > 0) {
+                  var att = retainedGraphAtt(di)[dir[1]];
+                  ctx.globalAlpha = 0.85 * att.opacity;
+                  ctx.fillStyle = att.color;
+                  ctx.fillRect(
+                    bx + dir[2] * slot / 2 + slot * 0.04,
+                    yOf(cum + val), barW,
+                    Math.max(0.6, yOf(cum) - yOf(cum + val)));
+                }
+                cum += val;
+              });
+            });
+          ctx.globalAlpha = 1;
+        });
+      } else if (graphType === 'area') {
+        [['r', 'read'], ['w', 'write']].forEach(function (dir) {
+          x.graphSeries.forEach(function (entry, di) {
+            var att = retainedGraphAtt(di)[dir[1]];
+            var run = [];
+            function flushRun() {
+              if (!run.length) return;
+              ctx.beginPath();
+              run.forEach(function (idx, n) {
+                var px = xCenter(idx);
+                var py = yOf(buckets[idx].cum[di][dir[0]]);
+                if (n === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              });
+              run.slice().reverse().forEach(function (idx) {
+                var below = buckets[idx].cum[di][dir[0]] -
+                  (buckets[idx].values[di]
+                    ? buckets[idx].values[di][dir[0]] : 0);
+                ctx.lineTo(xCenter(idx), yOf(below));
+              });
+              ctx.closePath();
+              ctx.globalAlpha = 0.45 * att.opacity;
+              ctx.fillStyle = att.color;
+              ctx.fill();
+              ctx.globalAlpha = att.opacity;
+              ctx.strokeStyle = att.color;
+              ctx.lineWidth = 1;
+              ctx.setLineDash([]);
+              ctx.stroke();
+              ctx.globalAlpha = 1;
+              run = [];
+            }
+            buckets.forEach(function (bucket, idx) {
+              if (bucket.sampled) run.push(idx);
+              else flushRun();
+            });
+            flushRun();
+          });
+        });
+      } else {
+        x.graphSeries.forEach(function (entry, di) {
+          [['r', 'read', false], ['w', 'write', true]]
+            .forEach(function (dir) {
+              var att = retainedGraphAtt(di)[dir[1]];
+              ctx.strokeStyle = att.color;
+              ctx.globalAlpha = att.opacity;
+              ctx.lineWidth = di === 0 ? 1.8 : 1.5;
+              ctx.setLineDash(dir[2] ? [5, 4] : []);
+              var run = [];
+              function flushRun() {
+                if (!run.length) return;
+                ctx.beginPath();
+                if (run.length === 1) {
+                  ctx.moveTo(run[0][0] - 2, run[0][1]);
+                  ctx.lineTo(run[0][0] + 2, run[0][1]);
+                } else if (graphType === 'smooth') {
+                  smoothSegment(run);
+                } else {
+                  run.forEach(function (q, n) {
+                    if (n === 0) ctx.moveTo(q[0], q[1]);
+                    else ctx.lineTo(q[0], q[1]);
+                  });
+                }
+                ctx.stroke();
+                run = [];
+              }
+              buckets.forEach(function (bucket, idx) {
+                var v = bucket.values[di];
+                if (v) {
+                  run.push([xCenter(idx), yOf(v[dir[0]])]);
+                } else flushRun();
+              });
+              flushRun();
+              ctx.setLineDash([]);
+              ctx.globalAlpha = 1;
+            });
+        });
+      }
+      if (x.graphHover >= 0 && x.graphHover < bucketCount) {
+        var hoverIdx = x.graphHover;
+        var hoverBucket = buckets[hoverIdx];
+        var hx = xCenter(hoverIdx);
+        ctx.strokeStyle = 'rgba(128,128,128,.75)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(hx, padT);
+        ctx.lineTo(hx, padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        hoverBucket.values.forEach(function (v, di) {
+          if (!v && !stacked) return;
+          [['r', 'read', -1], ['w', 'write', 1]]
+            .forEach(function (dir) {
+              var att = retainedGraphAtt(di)[dir[1]];
+              var val = stacked
+                ? hoverBucket.cum[di][dir[0]]
+                : v[dir[0]];
+              var dotX = graphType === 'bars'
+                ? padL + slot * hoverIdx +
+                  (dir[0] === 'r' ? slot * 0.25 : slot * 0.75)
+                : hx;
+              ctx.globalAlpha = att.opacity;
+              ctx.fillStyle = att.color;
+              ctx.beginPath();
+              ctx.arc(dotX, yOf(val), 3.5, 0, Math.PI * 2);
+              ctx.fill();
+            });
+        });
+        ctx.globalAlpha = 1;
+      }
+    }
+    function runRetainedGraph(force, preserve) {
+      var x = retainedExplorer;
+      if (!x.canQuery) {
+        x.graphSeq++;
+        x.graphSeries = []; x.graphMeta = null;
+        x.graphLoading = false; x.graphError = '';
+        x.graphKey = '';
+        drawRetainedGraph();
+        return;
+      }
+      var range = retainedRange();
+      if (!range.valid) {
+        x.graphSeq++;
+        x.graphSeries = []; x.graphMeta = null;
+        x.graphLoading = false;
+        x.graphError = 'choose a valid From before To';
+        x.graphKey = '';
+        drawRetainedGraph();
+        return;
+      }
+      var key = retainedSource() + '|' + range.from + '|' +
+        range.to + '|' + retainedDiskSelection.join(',') + '|' +
+        retainedCorrelation.value.trim();
+      if (!force && key === x.graphKey &&
+          (x.graphLoading || x.graphMeta)) return;
+      x.graphKey = key;
+      x.graphLoading = true;
+      x.graphError = '';
+      /* Live element-filter refresh keeps the last series on
+         screen until the sliding-domain series lands, so the
+         graph advances instead of blinking empty each poll. */
+      if (!preserve) { x.graphSeries = []; x.graphMeta = null; }
+      var seq = ++x.graphSeq;
+      drawRetainedGraph();
+      var diskParams = retainedDiskParams();
+      postConfig({
+        action: 'retained_disk_series',
+        source: retainedSource(),
+        from: String(range.from), to: String(range.to),
+        disk: diskParams.disk, disks: diskParams.disks,
+        correlation_id: retainedCorrelation.value.trim(),
+        buckets: '240'
+      }).then(function (out) {
+        if (seq !== x.graphSeq) return;
+        if (!out.res || out.res.error ||
+            !Array.isArray(out.res.series)) {
+          throw new Error((out.res && out.res.error) ||
+            ('HTTP ' + out.status));
+        }
+        x.graphMeta = out.res;
+        x.graphSeries = out.res.series;
+      }).catch(function (err) {
+        if (seq !== x.graphSeq) return;
+        if (!preserve) { x.graphSeries = []; x.graphMeta = null; }
+        var msg = err && err.message ? err.message : String(err);
+        x.graphError = msg === 'bad_range'
+          ? 'range too large for the graph (31 days max)'
+          : msg === 'bad_disk' ? 'invalid disk filter' : msg;
+        x.graphKey = ''; // Query retries the same range
+      }).then(function () {
+        if (seq === x.graphSeq) {
+          x.graphLoading = false;
+          drawRetainedGraph();
+          /* A slow series scan can expand the graph above
+             Support after the anchor settle window; re-settle
+             unless the user already took over scrolling. */
+          if (hashAnchorId() === 'iol-support') {
+            scheduleAnchorScroll(false);
+          }
+        }
+      });
+    }
+    function retainedSortClicked(key) {
+      var x = retainedExplorer;
+      if (!x.canQuery || x.loading || x.exporting) return;
+      if (x.sort.col === key) {
+        x.sort.dir = -x.sort.dir;
+      } else {
+        /* First click: strings A→Z; numbers/dates largest or
+           newest first, matching live tables. */
+        var numeric = /^(time|capture_time|event_sequence|window_sec|pid|reads|writes|opens|events|count|files|distinct_refused|read_mbs|write_mbs|block_read_mbs|block_write_mbs|read_iops|write_iops|iops|util|util_pct|total_mbs|rate_mbs|last_seen)$/
+          .test(key);
+        x.sort = { col: key, dir: numeric ? -1 : 1 };
+      }
+      tableSortState[retainedSortId()] = x.sort;
+      tableSortDirty[retainedSortId()] = true;
+      saveTableSorts(retainedTableEl);
+      runRetainedQuery(1, false);
+    }
+    function runRetainedQuery(page, freshGraph, clampRetry, quiet) {
+      var x = retainedExplorer;
+      if (!x.canQuery || x.loading || x.exporting) return;
+      if (!retainedRange().valid) {
+        retainedStatus.textContent = 'Choose a valid From before To.';
+        return;
+      }
+      x.autoQueried = true;
+      x.purgedAwaitingEmpty = false;
+      clearPurgeGate();
+      if (freshGraph) runRetainedGraph(true, quiet);
+      x.loading = true; x.queried = true;
+      var seq = ++x.seq;
+      if (!quiet) {
+        retainedStatus.textContent = 'Querying History (' +
+          retainedSourceLabel() + ')…';
+      }
+      paintRetainedPager();
+      retainedPagedQuery(page, parseInt(retainedPageSize.value, 10))
+        .then(function (res) {
+          if (seq !== x.seq) return;
+          x.totalRows = +res.total_rows || 0;
+          x.totalPages = Math.max(1, +res.total_pages || 1);
+          x.complete = res.complete !== false;
+          x.sortTruncated = !!res.sort_truncated;
+          x.scannedRecords = +res.scanned_records || 0;
+          x.recordsInRange = +res.records_in_range || 0;
+          x.scannedBytes = +res.scanned_bytes || 0;
+          x.truncated = !!res.truncated_scan;
+          if (!clampRetry && x.totalRows > 0 &&
+              page > x.totalPages) {
+            /* Data shrank under us: land on the last page. */
+            x.loading = false;
+            runRetainedQuery(x.totalPages, false, true, quiet);
+            return;
+          }
+          x.page = Math.min(page, x.totalPages);
+          x.rows = res.rows;
+          x.detailCounts = res.detail || null;
+          x.tableCounts = res.table_counts || null;
+          x.tableCountsComplete =
+            res.table_counts_complete !== false;
+          paintRetainedTableCounts();
+          var sortText = 'sorted by ' + retainedLabel(x.sort.col) +
+            ' ' + (x.sort.dir > 0 ? '↑' : '↓') +
+            ' across the full matching range';
+          retainedStatus.textContent = x.sortTruncated
+            ? '⚠️ Too many matching rows to sort (' + x.totalRows +
+              '); narrow the range or search. Page ' + x.page +
+              ' / ' + x.totalPages + ' · ' + sortText
+            : x.rows.length + ' rows · ' + x.totalRows +
+              ' matching · Page ' + x.page + ' / ' + x.totalPages +
+              ' · ' + sortText + ' · ' + x.recordsInRange +
+              ' records in range · segment scan ' +
+              x.scannedRecords + ' records (' +
+              fmtBytes(x.scannedBytes) + ')' +
+              (x.complete ? ''
+                : ' · ⚠️ partial scan; totals cover the scanned ' +
+                  'prefix only');
+          renderRetainedRows();
+        })
+        .catch(function (err) {
+          if (seq !== x.seq) return;
+          x.rows = []; x.detailCounts = null;
+          clearRetainedTableCounts();
+          retainedStatus.textContent = 'History query failed: ' +
+            (err && err.message ? err.message : err);
+          renderRetainedRows();
+        })
+        .then(function () {
+          if (seq === x.seq) {
+            x.loading = false; paintRetainedPager();
+            if (hashAnchorId() === 'iol-support') {
+              scheduleAnchorScroll(false);
+            }
+          }
+        });
+    }
+    function retainedMatrix(rows, columns) {
+      var cols = exportColumns(columns.map(function (key) {
+        return { id: key, label: retainedLabel(key),
+          value: function (r) {
+            return retainedRawValue(r, key); },
+          copy: function (r) {
+            return retainedRawValue(r, key); } };
+      }));
+      /* Correlation legacy flag rides along in export. */
+      var corrAt = -1;
+      cols.forEach(function (c, i) {
+        if (c.id === 'correlation_id') corrAt = i;
+      });
+      if (corrAt >= 0) {
+        cols.splice(corrAt + 1, 0,
+          { id: 'correlation_legacy',
+            label: 'correlation_legacy' });
+      }
+      var matrix = [cols.map(function (c) { return c.label; })];
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, retainedTableSel.value);
+        matrix.push(cols.map(function (c) {
+          return exportValue(row, c);
+        }));
+      });
+      return matrix;
+    }
+    retainedQueryBtn.addEventListener('click', function () {
+      runRetainedQuery(1, true);
+    });
+    retainedNextBtn.addEventListener('click', function () {
+      var x = retainedExplorer;
+      if (x.page < x.totalPages) runRetainedQuery(x.page + 1, false);
+    });
+    retainedPrevBtn.addEventListener('click', function () {
+      var x = retainedExplorer;
+      if (x.page > 1) runRetainedQuery(x.page - 1, false);
+    });
+    function restoreRetainedPageInput() {
+      retainedPageInput.value = String(retainedExplorer.page);
+    }
+    retainedPageInput.addEventListener('focus', function () {
+      retainedPageInput.select();
+    });
+    retainedPageInput.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        restoreRetainedPageInput(); retainedPageInput.blur();
+        return;
+      }
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      var x = retainedExplorer;
+      var raw = retainedPageInput.value.trim();
+      var target = /^[0-9]+$/.test(raw) ? parseInt(raw, 10) : NaN;
+      if (!isFinite(target) || target < 1 ||
+          target > x.totalPages || x.loading || x.exporting) {
+        restoreRetainedPageInput(); // invalid/out-of-range cancels
+        return;
+      }
+      retainedPageInput.blur();
+      if (target !== x.page) runRetainedQuery(target, false);
+    });
+    retainedPageInput.addEventListener('blur',
+      restoreRetainedPageInput);
+    retainedCopyBtn.addEventListener('click', function () {
+      var x = retainedExplorer;
+      var lines = ['# I/O Lens — History (' +
+        retainedSourceLabel() + ') — ' +
+        retainedTableSel.value + ' — ' +
+        new Date(retainedRange().from * 1000).toISOString() +
+        ' to ' +
+        new Date(retainedRange().to * 1000).toISOString() +
+        ' — display_time_zone=' + displayZoneName() +
+        (retainedCorrelation.value.trim()
+          ? ' — correlation_id=' +
+            retainedCorrelation.value.trim() : '') +
+        ' — sorted by ' + retainedLabel(x.sort.col) + ' ' +
+        (x.sort.dir > 0 ? 'asc' : 'desc') +
+        ' across the full matching range — page ' + x.page +
+        ' / ' + x.totalPages + ' of ' + x.totalRows + ' rows' +
+        (retainedDetailState(x.rows, x.detailCounts) ===
+            'aggregate'
+          ? ' — aggregate rows, filenames redacted'
+          : retainedDetailState(x.rows, x.detailCounts) ===
+              'mixed'
+            ? ' — mixed aggregate/full rows (Detail column)'
+            : '')];
+      retainedMatrix(retainedExplorer.rows, retainedExplorer.columns)
+        .forEach(function (row) { lines.push(row.join('\t')); });
+      copyText(root, lines.join('\n'));
+    });
+    retainedCancelBtn.addEventListener('click', function () {
+      retainedExplorer.exportCancel = true;
+      retainedStatus.textContent = 'Cancelling export…';
+    });
+    retainedExportBtn.addEventListener('click', function () {
+      var x = retainedExplorer;
+      if (!x.canQuery || x.exporting || x.loading) return;
+      if (!retainedRange().valid) {
+        retainedStatus.textContent = 'Choose a valid From before To.';
+        return;
+      }
+      x.exporting = true; x.exportCancel = false;
+      var exportSeq = ++x.exportSeq;
+      retainedProgress.value = 0;
+      paintRetainedPager();
+      var rows = [], cursor = '', pages = 0, approxBytes = 0;
+      /* Time (Local)/(UTC) ascending is the chronological
+         cursor walk; every other sort exports through one
+         bounded server-side sorted query. */
+      var sortedExport = !(x.sort.col === 'time' &&
+        retainedTableSel.value !== 'metadata' &&
+        x.sort.dir > 0);
+      var truncated = false, boundHit = false, cancelled = false;
+      function finish(err) {
+        if (exportSeq !== x.exportSeq) return; // purged mid-export
+        x.exporting = false;
+        paintRetainedPager();
+        if (err) {
+          retainedStatus.textContent = 'Export failed: ' + err.message;
+          return;
+        }
+        if (!rows.length) {
+          retainedStatus.textContent = 'No History rows to export.';
+          return;
+        }
+        var partial = truncated || boundHit || cancelled;
+        if (cancelled && !window.confirm(
+            'Export cancelled. Download the ' + rows.length +
+            ' rows fetched so far as a partial CSV?')) {
+          retainedStatus.textContent = 'Export cancelled; no file downloaded.';
+          return;
+        }
+        var columns = arrangeColumnIds(retainedSortId(),
+          retainedColumns(rows, retainedTableSel.value));
+        var range = retainedRange();
+        var name = 'io-lens-history-' + retainedSource() + '-' +
+          retainedTableSel.value + '-' +
+          stampName(new Date(range.from * 1000)) + '-' +
+          stampName(new Date(range.to * 1000)) +
+          (partial ? '-partial' : '') + '.csv';
+        downloadBytes(new Blob([utf8Bytes(
+          csvText(retainedMatrix(rows, columns)))],
+          { type: 'text/csv;charset=utf-8' }), name);
+        retainedStatus.textContent = 'Exported ' + rows.length +
+          ' rows' + (sortedExport
+            ? ' sorted by ' + retainedLabel(x.sort.col) + ' ' +
+              (x.sort.dir > 0 ? 'asc' : 'desc')
+            : ' in ' + pages + ' pages') +
+          (retainedDetailState(rows) === 'aggregate'
+            ? ' · aggregate rows, filenames redacted'
+            : retainedDetailState(rows) === 'mixed'
+              ? ' · mixed aggregate/full rows (Detail column)'
+              : '') +
+          (truncated ? ' · ⚠️ scan truncated; file is partial' : '') +
+          (boundHit ? ' · ⚠️ export bound reached; file is partial' : '') +
+          (cancelled ? ' · partial after cancel' : '');
+        if (partial) toast(root,
+          'History export is partial — see History status', 5000);
+      }
+      if (sortedExport) {
+        /* One bounded server-side sorted query (limit 50000)
+           instead of re-scanning per 500-row page. */
+        retainedPagedQuery(1, 50000).then(function (res) {
+          pages = 1;
+          truncated = !res.complete || !!res.sort_truncated;
+          boundHit = (+res.total_rows || 0) > res.rows.length;
+          rows = res.rows;
+          retainedProgress.value = rows.length;
+          finish();
+        }).catch(finish);
+        return;
+      }
+      (function nextPage() {
+        if (exportSeq !== x.exportSeq) return; // purged mid-export
+        if (x.exportCancel) { cancelled = true; finish(); return; }
+        if (pages >= 200 || rows.length >= 50000 ||
+            approxBytes >= 25 * 1024 * 1024) {
+          boundHit = true; finish(); return;
+        }
+        retainedQuery(cursor, 500).then(function (res) {
+          pages++;
+          truncated = truncated || !!res.truncated_scan;
+          res.rows.forEach(function (row) {
+            if (rows.length < 50000) {
+              rows.push(row);
+              approxBytes += JSON.stringify(row).length;
+            }
+          });
+          retainedProgress.value = rows.length;
+          retainedStatus.textContent = 'Exporting… ' + rows.length +
+            ' rows, ' + pages + ' pages, ' +
+            (+res.records_in_range || 0) +
+            ' records in range, segment scan ' +
+            (+res.scanned_records || 0) + ' records' +
+            (truncated ? ' · ⚠️ truncated scan' : '');
+          cursor = res.next_cursor || '';
+          if (!cursor || !res.rows.length) { finish(); return; }
+          nextPage();
+        }).catch(finish);
+      })();
+    });
+    var retainedSearchTimer = null;
+    function retainedFilterChanged(queryNow, graphToo) {
+      resetRetainedPage();
+      if (queryNow && retainedExplorer.queried) {
+        runRetainedQuery(1, !!graphToo);
+      } else if (graphToo && retainedExplorer.canQuery) {
+        runRetainedGraph(true);
+      }
+    }
+    retainedTableSel.addEventListener('change', function () {
+      syncRetainedSort(); // each table remembers its own sort
+      retainedFilterChanged(true, false);
+    });
+    retainedPageSize.addEventListener('change', function () {
+      var n = parseInt(retainedPageSize.value, 10);
+      if (PAGE_SIZES.indexOf(n) >= 0) {
+        storePageSize('retained', n, retainedTableEl);
+      }
+      retainedFilterChanged(true, false);
+    });
+    retainedSearch.addEventListener('input', function () {
+      clearRetainedTableCounts();
+      resetRetainedPage();
+      clearTimeout(retainedSearchTimer);
+      retainedSearchTimer = setTimeout(function () {
+        if (retainedExplorer.queried) runRetainedQuery(1, false);
+      }, 400);
+    });
+    [retainedFrom, retainedTo].forEach(function (input) {
+      input.addEventListener('change', function () {
+        clearRetainedTableCounts();
+        retainedExplorer.preset = 'custom';
+        retainedExplorer.presetSeconds = 0;
+        var range = retainedRange();
+        if (range.valid) {
+          /* A manual range inside the RAM ring queries RAM;
+             anything reaching further back needs Extended
+             History storage. */
+          retainedExplorer.source =
+            range.from >= Math.floor(Date.now() / 1000) - 3900
+              ? 'ram' : 'extended';
+        }
+        Object.keys(retainedPresetBtns).forEach(function (k) {
+          retainedPresetBtns[k].setAttribute('aria-pressed',
+            k === 'custom' ? 'true' : 'false');
+        });
+        resetRetainedPage();
+        /* Custom range: graph follows the selected range even
+           before the table is re-queried with QUERY. */
+        if (retainedExplorer.canQuery) runRetainedGraph(true);
+      });
+    });
+    /* Purge is signal-async: config.php returns once SIGUSR1/2 is
+       sent, before the daemon deletes segments. Clear the explorer
+       locally at once and gate auto-query until a snapshot confirms
+       segments are gone, so neither the stale rows/graph nor a
+       pre-purge snapshot poll (or an immediate re-query racing the
+       deletion) can resurrect purged history (Jer). Manual QUERY
+       remains available and reads post-purge server truth. */
+    function clearRetainedExplorerAfterPurge() {
+      var x = retainedExplorer;
+      x.seq++; x.graphSeq++; x.exportSeq++;
+      x.loading = false; x.exporting = false; x.exportCancel = true;
+      x.rows = []; x.columns = []; x.columnsTable = null;
+      x.columnsKey = ''; x.detailCounts = null;
+      clearRetainedTableCounts();
+      x.stack = []; x.page = 1; x.totalRows = 0; x.totalPages = 1;
+      x.scannedRecords = 0; x.scannedBytes = 0; x.truncated = false;
+      x.complete = true; x.sortTruncated = false;
+      x.queried = true; x.autoQueried = true;
+      x.purgedAwaitingEmpty = true; x.hasData = false;
+      x.graphSeries = []; x.graphMeta = null;
+      x.graphLoading = false; x.graphError = ''; x.graphKey = '';
+      x.graphHover = -1; x.graphGeom = null;
+      x.graphDrag = null; x.graphSelection = null;
+      retainedProgress.value = 0;
+      retainedStatus.textContent =
+        'History purged — no rows in this range.';
+      paintRetainedPresetAvailability(null);
+      setRetainedPreset('1h', 3600, false);
+      renderRetainedRows();
+      drawRetainedGraph();
+      paintRetainedPager();
+      /* Zero the accumulated meter/state line immediately; the
+         purgedAwaitingEmpty gate in paintData keeps a pre-purge
+         snapshot poll from repainting the old totals. */
+      if (lastSnap) {
+        var zeroed = JSON.parse(JSON.stringify(lastSnap));
+        if (zeroed.retained) {
+          zeroed.retained.bytes = 0;
+          zeroed.retained.segments = 0;
+          zeroed.retained.span_sec = 0;
+          delete zeroed.retained.oldest;
+          delete zeroed.retained.newest;
+          zeroed.retained.buffered_bytes = 0;
+          zeroed.retained.buffered_records = 0;
+          zeroed.retained.dropped_records = 0;
+          zeroed.retained.dropped_bytes = 0;
+        }
+        render(zeroed);
+        /* The synthetic zeroed snapshot is not daemon confirmation;
+           keep the gate until a real snapshot reports no segments. */
+        x.purgedAwaitingEmpty = true;
+        x.autoQueried = true;
+      }
+    }
+    function maybeAutoRetainedQuery() {
+      var x = retainedExplorer;
+      if (x.autoQueried || x.loading || x.exporting ||
+          x.purgedAwaitingEmpty ||
+          !x.canQuery || !x.hasData || !retainedVisible) return;
+      /* Refresh a preset range to now: From/To were stamped at
+         page build and go stale while the section sits below
+         the fold or data is still accumulating. */
+      if (x.preset !== 'custom') {
+        setRetainedPreset(x.preset, x.presetSeconds, false);
+      } else {
+        resetRetainedPage();
+      }
+      if (!retainedRange().valid) return;
+      runRetainedQuery(1, true);
+    }
+    function updateRetainedExplorerState(snap) {
+      var r = snap && snap.retained;
+      var x = retainedExplorer;
+      var disks = {};
+      arr(snap && snap.disks).concat(arr(snap && snap.other_disks))
+        .forEach(function (d) {
+          var name = d.logical || d.name || d.device;
+          if (name) disks[name] = true;
+        });
+      arr(r && r.pools).forEach(function (pool) {
+        if (pool.logical) disks[pool.logical] = true;
+      });
+      /* Preserve the selection across polls: rebuild the
+         checkbox list only when the known-disk set changes,
+         keep selected disks that have since disappeared (they
+         may still exist in the retained range), and never
+         clobber a pending edit while the popover is open. */
+      retainedDiskSelection.forEach(function (name) {
+        disks[name] = true;
+      });
+      var diskNames = Object.keys(disks).sort(naturalCmp);
+      var diskKey = diskNames.join('\n');
+      if (diskKey !== retainedDiskOptionsKey) {
+        var pending = retainedDiskPopOpen()
+          ? retainedDiskPending() : retainedDiskSelection;
+        retainedDiskOptionsKey = diskKey;
+        retainedDiskNames = diskNames;
+        if (retainedDiskPopOpen()) {
+          var active = document.activeElement;
+          var activeKey = active && retainedDiskList.contains(active)
+            ? (active.getAttribute('data-disk') || '') : null;
+          buildRetainedDiskList(pending);
+          if (activeKey !== null) {
+            Array.prototype.forEach.call(
+              retainedDiskList.querySelectorAll(
+                'input[type="checkbox"]'),
+              function (box) {
+                if ((box.getAttribute('data-disk') || '') ===
+                    activeKey) box.focus();
+              });
+          }
+        }
+      }
+      if (x.purgedAwaitingEmpty && r && !(r.segments > 0) &&
+          !(typeof purgeReloading !== 'undefined' &&
+            purgeReloading)) {
+        /* Daemon confirmed the purge: auto-query may resume when
+           new history accumulates. The synthetic zeroed
+           snapshot during purge reload is not confirmation. */
+        x.purgedAwaitingEmpty = false;
+        x.autoQueried = false;
+        /* The synthetic zeroed snapshot rendered by
+           clearRetainedExplorerAfterPurge is not daemon
+           confirmation; keep the cross-reload gate until a
+           real snapshot after the reload confirms. */
+        if (typeof purgeReloading === 'undefined' ||
+            !purgeReloading) clearPurgeGate();
+      }
+      if (x.purgedAwaitingEmpty && r) {
+        r = JSON.parse(JSON.stringify(r));
+        r.bytes = 0; r.segments = 0; r.span_sec = 0;
+        delete r.oldest; delete r.newest;
+        r.buffered_bytes = 0; r.buffered_records = 0;
+      }
+      paintRetainedWarning(retainedExplorerWarning, r);
+      paintRetainedPresetAvailability(r);
+      var ram = snap && snap.ram_history;
+      var ramHasData = !!((ram && (ram.bytes > 0 ||
+        ram.segments > 0)) || arr(snap && snap.history).length);
+      x.hasData = ramHasData ||
+        !!(r && (r.bytes > 0 || r.segments > 0));
+      /* History is always queryable from the RAM ring once a
+         daemon snapshot exists; Extended History storage only
+         gates the longer presets. */
+      x.canQuery = !!snap;
+      if (!snap) {
+        retainedStateEl.textContent =
+          'History state unavailable from this daemon snapshot.';
+      } else if (!r) {
+        retainedStateEl.textContent =
+          'History · RAM last hour. Extended History state ' +
+          'unavailable from this daemon snapshot.';
+      } else if (!r.available) {
+        retainedStateEl.textContent =
+          'History · RAM last hour. Extended History requires ' +
+          'a cache pool; no pool is available.';
+      } else if (!r.enabled && !(r.bytes > 0 || r.segments > 0)) {
+        retainedStateEl.textContent =
+          'History · RAM last hour. Extended History is off; ' +
+          'enable it in Settings to persist history on ' +
+          (r.pool || 'the cache pool') + '.';
+      } else {
+        retainedStateEl.textContent = r.enabled
+          ? 'History · RAM last hour · Extended History on ' +
+            (r.pool || 'cache pool') + ' · ' +
+            fmtBytes(r.bytes || 0) + ' · ' +
+            (r.segments || 0) + ' segments · ' +
+            fmtSpan(x.extendedSpanSec) + ' persisted.'
+          : 'History · RAM last hour · Extended History ' +
+            'collection is off; existing storage on ' +
+            (r.pool || 'the cache pool') + ' · ' +
+            fmtBytes(r.bytes || 0) + '.';
+      }
+      /* A selected longer preset can become unavailable
+         (purge, pool loss, Extended History disabled): fall
+         back to the always-available RAM hour and re-query
+         if the explorer was already showing data. */
+      if (!retainedPresetEnabled(x.preset)) {
+        var wasQueried = x.queried;
+        setRetainedPreset('1h', 3600, false);
+        if (wasQueried && retainedVisible &&
+            !x.loading && !x.exporting) {
+          runRetainedQuery(1, true);
+        } else {
+          x.autoQueried = false;
+        }
+      }
+      [retainedFrom, retainedTo, retainedTableSel, retainedDiskBtn,
+       retainedSearch, retainedPageSize].forEach(function (input) {
+        input.disabled = !x.canQuery;
+      });
+      if (!x.canQuery) closeRetainedDiskPop(false);
+      if (!x.canQuery && (x.graphMeta || x.graphLoading)) {
+        runRetainedGraph(false);
+      }
+      paintRetainedPager();
+      maybeAutoRetainedQuery();
+    }
+    if (typeof IntersectionObserver !== 'undefined') {
+      new IntersectionObserver(function (entries) {
+        retainedVisible = entries.some(function (entry) {
+          return entry.isIntersecting;
+        });
+        if (retainedVisible) maybeAutoRetainedQuery();
+      }, { threshold: 0.01 }).observe(retainedHolder);
+    }
+    paintRetainedPresetAvailability(null);
+    setRetainedPreset('1h', 3600, false);
+    renderRetainedRows();
+    drawRetainedGraph();
+
+    wireCopy(root, function () { return lastSnap; },
+      focusCorrelationCapture, applyElementFilter);
 
     /* ---- pause / refresh-rate control ---- */
     var viewPoller = null;
@@ -1647,14 +7406,1809 @@
       if (sec !== refreshSec) setRefresh(sec);
     });
 
+    /* ---------- Snapshots selection ----------
+     * Overall capture timeline: RAM last hour always, plus
+     * extended history when enabled. Drag (or Shift+arrows +
+     * Enter) selects an absolute range; every view below is
+     * restricted to captures/events in that range, aggregated
+     * honestly across the selected windows, while capture
+     * continues live in the background. The selection is
+     * fixed in absolute time, so as the timeline advances it
+     * visually slides right-to-left. CLEAR / LIVE returns to
+     * the live snapshot. */
+    var snapshotsHolder = section('Snapshots',
+      'Overall capture timeline — stacked bars over the ' +
+      'actual collected range, historical Extended History ' +
+      'in greytones and current RAM in read/write colors. ' +
+      'Drag to select a range ' +
+      '(or focus the graph, Shift+←/→, Enter): Disks, reads, ' +
+      'writes, by-disk, metadata, processes, SMB, diagnostics ' +
+      'and History then show only that range, ' +
+      'aggregated across its capture windows. Ctrl/Cmd+Click ' +
+      'any Correlation cell to focus every view on that one ' +
+      'capture, or any data cell to pivot the filter to ' +
+      'that element (Shift+Ctrl/Cmd+Click adds a dimension; ' +
+      'plain click copies). Capture continues live; the fixed selection ' +
+      'slides left as time advances. CLEAR / LIVE returns ' +
+      'to live.',
+      'iol-snapshots', ICONS.retained);
+    var snapGraphWrap = el('div', 'iol-snap-graph-wrap');
+    var snapGraphBox = el('div', 'iol-snap-graph-box');
+    var snapGraph = document.createElement('canvas');
+    snapGraph.className = 'iol-snap-graph';
+    snapGraph.tabIndex = 0;
+    snapGraph.setAttribute('role', 'img');
+    snapGraph.setAttribute('aria-label',
+      'Overall capture timeline. Drag to select a time range. ' +
+      'Keyboard: left and right arrows move the inspection ' +
+      'point, Shift plus arrows extends a selection, Enter ' +
+      'applies it, Escape clears to live.');
+    var snapSelOverlay = el('div', 'iol-snap-sel');
+    snapSelOverlay.style.display = 'none';
+    var snapFocusLine = el('div', 'iol-snap-focus-line');
+    snapFocusLine.style.display = 'none';
+    snapFocusLine.setAttribute('aria-hidden', 'true');
+    var snapTip = el('div', 'iol-snap-tip');
+    snapTip.style.display = 'none';
+    snapTip.setAttribute('role', 'status');
+    snapGraphBox.appendChild(snapGraph);
+    snapGraphBox.appendChild(snapSelOverlay);
+    snapGraphBox.appendChild(snapFocusLine);
+    snapGraphBox.appendChild(snapTip);
+    snapGraphWrap.appendChild(snapGraphBox);
+    var snapLegend = el('div', 'iol-snap-legend');
+    snapGraphWrap.appendChild(snapLegend);
+    var snapBar = el('div', 'iol-snap-bar');
+    var snapReadout = el('span', 'iol-snap-readout',
+      'Live — drag on the timeline to restrict every view ' +
+      'to a selected range.');
+    snapReadout.setAttribute('aria-live', 'polite');
+    var snapClearBtn = el('button', 'iol-pager-btn',
+      'CLEAR / LIVE');
+    snapClearBtn.type = 'button';
+    snapClearBtn.disabled = true;
+    snapBar.appendChild(snapReadout);
+    snapBar.appendChild(snapClearBtn);
+    snapshotsHolder.appendChild(snapGraphWrap);
+    snapshotsHolder.appendChild(snapBar);
+    /* Sticky filter flyover: fixed just below the Unraid menu
+       strip so the active Snapshots range / exact-capture
+       focus stays visible while scrolling the filtered views.
+       Appended to root (not the Snapshots section) so it also
+       shows in section popouts where Snapshots itself is
+       hidden; CSS drops it to the top there, where the menu
+       strip is gone. */
+    var filterFlyover = el('div', 'iol-filter-flyover');
+    filterFlyover.style.display = 'none';
+    filterFlyover.setAttribute('role', 'status');
+    filterFlyover.setAttribute('aria-live', 'polite');
+    var filterFlyoverIcon = el('span',
+      'iol-filter-flyover-icon');
+    filterFlyoverIcon.innerHTML = ICONS.filter;
+    filterFlyoverIcon.setAttribute('role', 'img');
+    filterFlyoverIcon.setAttribute('aria-label', 'Filter');
+    filterFlyoverIcon.title = 'Filter';
+    var filterFlyoverText = el('span',
+      'iol-filter-flyover-text');
+    var filterFlyoverChips = el('span',
+      'iol-filter-flyover-chips');
+    var filterFlyoverClear = el('button',
+      'iol-filter-flyover-clear', '×');
+    filterFlyoverClear.type = 'button';
+    filterFlyoverClear.title =
+      'Clear all filters and return to Live';
+    filterFlyoverClear.setAttribute('aria-label',
+      'Clear all filters and return to Live');
+    filterFlyoverClear.addEventListener('click', function () {
+      clearSnapshotSelection();
+    });
+    filterFlyover.appendChild(filterFlyoverIcon);
+    filterFlyover.appendChild(filterFlyoverText);
+    filterFlyover.appendChild(filterFlyoverChips);
+    filterFlyover.appendChild(filterFlyoverClear);
+    root.appendChild(filterFlyover);
+    var snapshotSelection = null; // {from,to,source,records}
+    var snapExtendedSeries = null; // {from,to,points:[{t,r,w}]}
+    var snapExtendedFetchedAt = 0;
+    var snapGeom = null;
+    var snapDrag = null;
+    var snapHover = null;
+    var snapKeyboard = null; // {anchor, cursor} epoch sec
+
+    function snapHistoryPoints(snap) {
+      return arr(snap && snap.history).map(function (h) {
+        var r = 0, w = 0;
+        Object.keys(h.disks || {}).forEach(function (k) {
+          r += (h.disks[k] || [])[0] || 0;
+          w += (h.disks[k] || [])[1] || 0;
+        });
+        var p = parseInstant(h.time);
+        var ws = parseInstant(h.window_start);
+        var we = parseInstant(h.window_end) || p;
+        return { t: p ? p.ms / 1000 : 0, r: r, w: w,
+          start: ws ? ws.ms / 1000 :
+            (p ? p.ms / 1000 - (+h.window_sec || 2) : 0),
+          end: we ? we.ms / 1000 : (p ? p.ms / 1000 : 0),
+          source: 'ram',
+          correlation_id: h.correlation_id || null,
+          window_start_utc: h.window_start || null,
+          window_end_utc: h.window_end || h.time || null };
+      }).filter(function (pt) { return pt.t > 0; })
+        .sort(function (a, b) { return a.t - b.t; });
+    }
+    function snapExtendedPoints() {
+      return snapExtendedSeries
+        ? snapExtendedSeries.points : [];
+    }
+    /* Domain is the actual collected data, oldest to newest:
+       no empty depth/RAM space before the first sample or
+       after the last one. A fixed selection slides left
+       inside this advancing domain; it never expands the
+       domain into empty time. */
+    function snapDomain(snap) {
+      var ram = snapHistoryPoints(snap);
+      var ext = snapExtendedPoints();
+      var boundary = ram.length ? ram[0].start : null;
+      var from = null, to = null;
+      if (ext.length) {
+        from = ext[0].t;
+        to = ext[ext.length - 1].t +
+          (ext[ext.length - 1].bucket_sec || 0);
+      }
+      if (ram.length) {
+        from = from === null ? ram[0].start
+          : Math.min(from, ram[0].start);
+        to = to === null ? ram[ram.length - 1].end
+          : Math.max(to, ram[ram.length - 1].end);
+      }
+      if (from === null || to === null || !(to > from)) {
+        var now = snap ? (parseInstant(snap.time) || {}).ms / 1000
+          : Date.now() / 1000;
+        if (!now) now = Date.now() / 1000;
+        from = now - 60;
+        to = now;
+        boundary = null;
+      }
+      return { from: from, to: to, boundary: boundary,
+        ram: ram, ext: ext };
+    }
+    function maybeFetchSnapExtended(snap) {
+      var r = snap && snap.retained;
+      if (!r || !r.enabled || !r.available) {
+        snapExtendedSeries = null;
+        return;
+      }
+      if (Date.now() - snapExtendedFetchedAt < 60000) return;
+      snapExtendedFetchedAt = Date.now();
+      var snapP = parseInstant(snap.time);
+      var to = snapP ? Math.floor(snapP.ms / 1000)
+        : Math.floor(Date.now() / 1000);
+      var depth = (+r.depth_hours || 24) * 3600;
+      var from = to - depth;
+      var oldest = parseInstant(r.oldest);
+      if (oldest) {
+        from = Math.max(from, Math.floor(oldest.ms / 1000));
+      }
+      postConfig({ action: 'retained_disk_series',
+        source: 'extended', from: String(from),
+        to: String(to), buckets: '360', disk: '', disks: '' })
+        .then(function (out) {
+          if (!out.res || !out.res.ok) return;
+          var byBucket = {};
+          arr(out.res.series).forEach(function (entry) {
+            arr(entry.points).forEach(function (pt) {
+              var t = Array.isArray(pt) ? pt[0] : pt.t;
+              var read = Array.isArray(pt) ? pt[1]
+                : pt.read_mbs;
+              var write = Array.isArray(pt) ? pt[2]
+                : pt.write_mbs;
+              var b = byBucket[t] ||
+                (byBucket[t] = { t: t, r: 0, w: 0,
+                  source: 'extended',
+                  bucket_sec: out.res.bucket_sec || 0 });
+              b.r += read || 0;
+              b.w += write || 0;
+            });
+          });
+          var points = Object.keys(byBucket).map(function (k) {
+            return byBucket[k];
+          }).sort(function (a, b) { return a.t - b.t; });
+          snapExtendedSeries = { from: from, to: to,
+            points: points };
+          drawSnapGraph(lastSnap);
+        }).catch(function () { /* RAM timeline still draws */ });
+    }
+    function paintSnapLegend(domain) {
+      snapLegend.textContent = '';
+      function item(color, label) {
+        var span = el('span', 'iol-snap-legend-item');
+        var sw = el('span', 'iol-snap-legend-swatch');
+        sw.style.background = color;
+        span.appendChild(sw);
+        span.appendChild(document.createTextNode(label));
+        snapLegend.appendChild(span);
+      }
+      if (domain.ext.length) {
+        item('#9aa0a6', 'Extended History read');
+        item('#5f6368', 'Extended History write');
+      }
+      if (domain.ram.length) {
+        item(colors.read, 'RAM read');
+        item(colors.write, 'RAM write');
+      }
+      if (domain.ext.length && domain.ram.length &&
+          domain.boundary !== null) {
+        var boundary = el('span', 'iol-snap-legend-item',
+          '┊ RAM begins ' + fmtInstant(new Date(
+            domain.boundary * 1000).toISOString()));
+        boundary.title = 'Boundary between historical ' +
+          'Extended History (grey) and current RAM capture ' +
+          '(read/write colors)';
+        snapLegend.appendChild(boundary);
+      }
+      snapLegend.style.display =
+        snapLegend.children.length ? '' : 'none';
+    }
+    function drawSnapGraph(snap) {
+      var domain = snapDomain(snap);
+      var width = snapGraphBox.clientWidth || 900;
+      var height = 150;
+      var dpr = window.devicePixelRatio || 1;
+      snapGraph.width = Math.round(width * dpr);
+      snapGraph.height = Math.round(height * dpr);
+      snapGraph.style.height = height + 'px';
+      snapGraph.setAttribute('data-domain-from',
+        String(domain.from));
+      snapGraph.setAttribute('data-domain-to',
+        String(domain.to));
+      snapGraph.setAttribute('data-boundary',
+        domain.boundary === null ? '' :
+          String(domain.boundary));
+      snapGraph.setAttribute('data-graph-type', 'stacked-bars');
+      paintSnapLegend(domain);
+      var ctx = snapGraph.getContext &&
+        snapGraph.getContext('2d');
+      snapGeom = { from: domain.from, to: domain.to,
+        boundary: domain.boundary,
+        width: width, height: height, padL: 44, padR: 8,
+        padT: 8, padB: 20 };
+      paintSnapOverlay();
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      var plotW = Math.max(1,
+        width - snapGeom.padL - snapGeom.padR);
+      var plotH = height - snapGeom.padT - snapGeom.padB;
+      var span = Math.max(1, domain.to - domain.from);
+      function x(t) {
+        return snapGeom.padL + plotW * (t - domain.from) / span;
+      }
+      /* Always stacked bars (Jer), regardless of the shared
+         graph_type preference: read stacks up, write stacks
+         down. Samples are binned to pixel columns with
+         duration-weighted averages so a 7-day domain does
+         not overdraw thousands of RAM bars into the last
+         hour. Historical Extended bars are greytones; the
+         current RAM window uses the read/write colors. */
+      var binCount = Math.max(1, Math.floor(plotW));
+      var binSec = span / binCount;
+      var bins = [];
+      for (var bi = 0; bi < binCount; bi++) {
+        bins.push({ extR: 0, extW: 0, extWeight: 0,
+          ramR: 0, ramW: 0, ramWeight: 0 });
+      }
+      function addInterval(pt, start, end, prefix) {
+        if (!(end > start)) return;
+        var first = Math.max(0,
+          Math.floor((start - domain.from) / binSec));
+        var last = Math.min(binCount - 1,
+          Math.floor((Math.min(end, domain.to) -
+            domain.from) / binSec));
+        for (var i = first; i <= last; i++) {
+          var binStart = domain.from + i * binSec;
+          var overlap = Math.min(end, binStart + binSec) -
+            Math.max(start, binStart);
+          if (!(overlap > 0)) continue;
+          bins[i][prefix + 'R'] += pt.r * overlap;
+          bins[i][prefix + 'W'] += pt.w * overlap;
+          bins[i][prefix + 'Weight'] += overlap;
+        }
+      }
+      domain.ext.forEach(function (pt) {
+        var end = pt.t + (pt.bucket_sec || binSec);
+        if (domain.boundary !== null) {
+          end = Math.min(end, domain.boundary);
+        }
+        addInterval(pt, pt.t, end, 'ext');
+      });
+      domain.ram.forEach(function (pt) {
+        addInterval(pt, pt.start, pt.end, 'ram');
+      });
+      var maxR = 0, maxW = 0;
+      bins.forEach(function (bin) {
+        ['ext', 'ram'].forEach(function (prefix) {
+          var weight = bin[prefix + 'Weight'];
+          if (!weight) return;
+          maxR = Math.max(maxR, bin[prefix + 'R'] / weight);
+          maxW = Math.max(maxW, bin[prefix + 'W'] / weight);
+        });
+      });
+      maxR = Math.max(1, maxR);
+      maxW = Math.max(1, maxW);
+      var scale = plotH / (maxR + maxW);
+      var baseline = snapGeom.padT + maxR * scale;
+      ctx.strokeStyle = 'rgba(128,128,128,0.35)';
+      ctx.beginPath();
+      ctx.moveTo(snapGeom.padL, snapGeom.padT);
+      ctx.lineTo(snapGeom.padL, snapGeom.padT + plotH);
+      ctx.lineTo(snapGeom.padL + plotW, snapGeom.padT + plotH);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(128,128,128,0.55)';
+      ctx.beginPath();
+      ctx.moveTo(snapGeom.padL, baseline);
+      ctx.lineTo(snapGeom.padL + plotW, baseline);
+      ctx.stroke();
+      function drawBin(bin, prefix, readColor, writeColor,
+          clipLeft, clipRight) {
+        var weight = bin[prefix + 'Weight'];
+        if (!weight) return;
+        var left = Math.max(clipLeft,
+          snapGeom.padL + bin._index * plotW / binCount);
+        var right = Math.min(clipRight,
+          snapGeom.padL +
+            (bin._index + 1) * plotW / binCount);
+        if (!(right > left)) return;
+        var readH = bin[prefix + 'R'] / weight * scale;
+        var writeH = bin[prefix + 'W'] / weight * scale;
+        ctx.fillStyle = readColor;
+        ctx.fillRect(left, baseline - readH,
+          Math.max(1, right - left), readH);
+        ctx.fillStyle = writeColor;
+        ctx.fillRect(left, baseline,
+          Math.max(1, right - left), writeH);
+      }
+      bins.forEach(function (bin, i) {
+        bin._index = i;
+        var boundaryX = domain.boundary === null
+          ? snapGeom.padL + plotW : x(domain.boundary);
+        drawBin(bin, 'ext', '#9aa0a6', '#5f6368',
+          snapGeom.padL, boundaryX);
+        drawBin(bin, 'ram', colors.read, colors.write,
+          boundaryX, snapGeom.padL + plotW);
+      });
+      if (domain.ext.length && domain.ram.length &&
+          domain.boundary !== null &&
+          domain.boundary > domain.from &&
+          domain.boundary < domain.to) {
+        var bx = x(domain.boundary);
+        ctx.strokeStyle = 'rgba(232,89,12,0.95)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(bx, snapGeom.padT);
+        ctx.lineTo(bx, snapGeom.padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(232,89,12,0.95)';
+        ctx.font = '11px sans-serif';
+        var label = 'RAM →';
+        ctx.fillText(label,
+          Math.min(width - snapGeom.padR -
+            ctx.measureText(label).width, bx + 4),
+          snapGeom.padT + 10);
+      }
+      ctx.fillStyle = 'rgba(128,128,128,0.9)';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(fmtMBs(maxR) + ' MB/s', 2,
+        snapGeom.padT + 10);
+      function axisLabel(t) {
+        var d = new Date(t * 1000);
+        var clock = fmtClockAxis(d) + ' ' + zoneAbbreviation(d);
+        if (domain.to - domain.from > 86400) {
+          return fmtInstant(d.toISOString()).slice(0, 10) +
+            ' ' + clock;
+        }
+        return clock;
+      }
+      ctx.fillText(axisLabel(domain.from),
+        snapGeom.padL, height - 5);
+      var endLabel = axisLabel(domain.to);
+      ctx.fillText(endLabel,
+        width - snapGeom.padR -
+          ctx.measureText(endLabel).width, height - 5);
+      if (snapHover) {
+        ctx.strokeStyle = 'rgba(128,128,128,0.7)';
+        ctx.beginPath();
+        ctx.moveTo(x(snapHover.t), snapGeom.padT);
+        ctx.lineTo(x(snapHover.t), snapGeom.padT + plotH);
+        ctx.stroke();
+      }
+    }
+    function paintSnapOverlay() {
+      if (!snapGeom) return;
+      var sel = snapDrag
+        ? { from: Math.min(snapDrag.from, snapDrag.to),
+            to: Math.max(snapDrag.from, snapDrag.to) }
+        : (snapshotSelection &&
+           (snapshotSelection.rangeExplicit ||
+            snapshotSelection.correlationId)
+          ? snapshotSelection : null);
+      if (!sel) {
+        snapSelOverlay.style.display = 'none';
+        snapFocusLine.style.display = 'none';
+        return;
+      }
+      var plotW = snapGeom.width - snapGeom.padL - snapGeom.padR;
+      var span = Math.max(1, snapGeom.to - snapGeom.from);
+      var left = snapGeom.padL + plotW *
+        (sel.from - snapGeom.from) / span;
+      var right = snapGeom.padL + plotW *
+        (sel.to - snapGeom.from) / span;
+      left = Math.max(snapGeom.padL, left);
+      right = Math.min(snapGeom.width - snapGeom.padR, right);
+      var mid = (left + right) / 2;
+      var exactCapture = !!(snapshotSelection &&
+        snapshotSelection.correlationId && !snapDrag);
+      /* High-contrast vertical line only for an exact capture,
+         visible even when a 2-second capture is sub-pixel on a
+         multi-day domain. Range selections use the overlay and
+         its edges; a midpoint line would imply a focal instant
+         that the range does not have. */
+      snapFocusLine.style.display = exactCapture ? '' : 'none';
+      snapFocusLine.style.left = (mid - 1.5) + 'px';
+      snapFocusLine.style.top = snapGeom.padT + 'px';
+      snapFocusLine.style.height =
+        (snapGeom.height - snapGeom.padT - snapGeom.padB) + 'px';
+      snapFocusLine.classList.toggle('iol-snap-focus-exact',
+        exactCapture);
+      if (right - left < 3) {
+        var w = 3;
+        left = Math.max(snapGeom.padL,
+          Math.min(mid - w / 2,
+            snapGeom.width - snapGeom.padR - w));
+        right = left + w;
+      }
+      snapSelOverlay.style.display = '';
+      snapSelOverlay.style.left = left + 'px';
+      snapSelOverlay.style.width = (right - left) + 'px';
+      snapSelOverlay.style.top = snapGeom.padT + 'px';
+      snapSelOverlay.style.height =
+        (snapGeom.height - snapGeom.padT - snapGeom.padB) + 'px';
+    }
+    function snapTimeAt(clientX) {
+      if (!snapGeom) return null;
+      var rect = snapGraph.getBoundingClientRect();
+      var px = clientX - rect.left;
+      var plotW = snapGeom.width - snapGeom.padL - snapGeom.padR;
+      var frac = (px - snapGeom.padL) / Math.max(1, plotW);
+      frac = Math.max(0, Math.min(1, frac));
+      return snapGeom.from + frac * (snapGeom.to - snapGeom.from);
+    }
+    function snapNearest(t) {
+      var domain = snapDomain(lastSnap);
+      var useRam = domain.boundary === null ||
+        t >= domain.boundary;
+      var points = useRam ? domain.ram : domain.ext;
+      var best = null;
+      points.forEach(function (pt) {
+        if (!best || Math.abs(pt.t - t) <
+            Math.abs(best.t - t)) best = pt;
+      });
+      return best;
+    }
+    /* Compact Snapshots tooltip (Jer): at most three short
+       lines (time/source, R/W, short correlation). Full UTC,
+       capture window/bucket, boundary, and selection detail
+       go to the status line below the graph and the tooltip
+       title, so the cursor/selection stays visible. */
+    function snapTipInfo(t) {
+      var domain = snapDomain(lastSnap);
+      var near = snapNearest(t);
+      var source = near
+        ? (near.source === 'ram' ? 'RAM' : 'Extended History')
+        : '';
+      var lines = [fmtInstant(new Date(t * 1000).toISOString()) +
+        (source ? ' · ' + source : '')];
+      if (near) {
+        lines.push('↑ ' + fmtMBs(near.r) + ' MB/s · ↓ ' +
+          fmtMBs(near.w) + ' MB/s');
+      }
+      var boundaryNear = domain.boundary !== null &&
+        domain.ext.length && domain.ram.length &&
+        Math.abs(t - domain.boundary) <=
+          Math.max(2, (domain.to - domain.from) / 240);
+      if (near && near.correlation_id) {
+        lines.push(compactCorrelation(near.correlation_id));
+      } else if (boundaryNear) {
+        lines.push('┊ RAM begins');
+      } else if (near && near.bucket_sec) {
+        lines.push(fmtSpan(near.bucket_sec) + ' bucket');
+      }
+      var detail = ['UTC ' +
+        new Date(t * 1000).toISOString()];
+      if (source) detail.push(source);
+      if (boundaryNear) {
+        detail.push('Boundary: Extended History | RAM begins ' +
+          fmtInstantUTC(new Date(
+            domain.boundary * 1000).toISOString()));
+      }
+      if (near && near.correlation_id) {
+        detail.push('Correlation ID: ' + near.correlation_id);
+        if (near.window_start_utc) {
+          detail.push('Capture window: ' +
+            fmtInstantUTC(near.window_start_utc) + ' → ' +
+            fmtInstantUTC(near.window_end_utc));
+        }
+      } else if (near && near.bucket_sec) {
+        detail.push('Extended bucket: ' +
+          fmtInstantUTC(new Date(near.t * 1000).toISOString()) +
+          ' → ' + fmtInstantUTC(new Date(
+            (near.t + near.bucket_sec) * 1000).toISOString()));
+      }
+      if (snapshotSelection &&
+          (snapshotSelection.rangeExplicit ||
+           snapshotSelection.correlationId)) {
+        detail.push('Selected: ' +
+          fmtInstantUTC(new Date(
+            snapshotSelection.from * 1000).toISOString()) +
+          ' → ' + fmtInstantUTC(new Date(
+            snapshotSelection.to * 1000).toISOString()));
+      }
+      return { lines: lines.slice(0, 3),
+        detail: detail.join(' · ') };
+    }
+    function snapRangeTipInfo(from, to, hint) {
+      var lo = Math.min(from, to), hi = Math.max(from, to);
+      return {
+        lines: [
+          fmtInstant(new Date(lo * 1000).toISOString()) +
+            ' → ' +
+            fmtInstant(new Date(hi * 1000).toISOString()),
+          fmtSpan(hi - lo) + (hint ? ' · ' + hint : '')
+        ],
+        detail: 'Selection UTC ' +
+          new Date(lo * 1000).toISOString() + ' → ' +
+          new Date(hi * 1000).toISOString() +
+          ' · ' + fmtSpan(hi - lo) +
+          (hint ? ' · ' + hint : '')
+      };
+    }
+    function paintSnapTip(info, cursorPx) {
+      snapTip.textContent = info.lines.join('\n');
+      snapTip.title = info.detail;
+      snapTip.style.display = '';
+      snapReadout.textContent = info.detail;
+      snapReadout.title = info.detail;
+      var boxW = snapGraphBox.clientWidth || 0;
+      var tipW = snapTip.offsetWidth || 220;
+      var left = cursorPx + 14;
+      if (boxW && left + tipW > boxW - 4) {
+        left = cursorPx - tipW - 14;
+      }
+      if (boxW) {
+        left = Math.max(4, Math.min(left, boxW - tipW - 4));
+      } else {
+        left = Math.max(4, left);
+      }
+      snapTip.style.left = left + 'px';
+      snapTip.style.top = '8px';
+    }
+    function hideSnapTip() {
+      snapTip.style.display = 'none';
+      paintSnapReadout();
+    }
+    snapGraph.addEventListener('mousemove', function (ev) {
+      var t = snapTimeAt(ev.clientX);
+      if (t === null) return;
+      snapHover = { t: t };
+      if (snapDrag) snapDrag.to = t;
+      var rect = snapGraphBox.getBoundingClientRect();
+      paintSnapTip(snapDrag
+        ? snapRangeTipInfo(snapDrag.from, snapDrag.to,
+            'release to apply')
+        : snapTipInfo(t), ev.clientX - rect.left);
+      drawSnapGraph(lastSnap);
+    });
+    snapGraph.addEventListener('mouseleave', function () {
+      snapHover = null;
+      hideSnapTip();
+      drawSnapGraph(lastSnap);
+    });
+    snapGraph.addEventListener('blur', function () {
+      snapHover = null;
+      hideSnapTip();
+      drawSnapGraph(lastSnap);
+    });
+    snapGraph.addEventListener('mousedown', function (ev) {
+      var t = snapTimeAt(ev.clientX);
+      if (t === null) return;
+      preventAccidentalTextSelection(ev);
+      snapDrag = { from: t, to: t };
+      paintSnapOverlay();
+    });
+    document.addEventListener('mouseup', function () {
+      if (!snapDrag) return;
+      var from = Math.floor(Math.min(snapDrag.from, snapDrag.to));
+      var to = Math.ceil(Math.max(snapDrag.from, snapDrag.to));
+      snapDrag = null;
+      if (to - from >= 2) applyExplicitRangeSelection(from, to);
+      else paintSnapOverlay();
+    });
+    snapGraph.addEventListener('keydown', function (ev) {
+      var domain = snapDomain(lastSnap);
+      var step = Math.max(2, (domain.to - domain.from) / 120);
+      if (!snapKeyboard) {
+        snapKeyboard = { anchor: domain.to - step,
+          cursor: domain.to - step };
+      }
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        snapKeyboard = null;
+        clearSnapshotSelection();
+        return;
+      }
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        var from = Math.floor(Math.min(
+          snapKeyboard.anchor, snapKeyboard.cursor));
+        var to = Math.ceil(Math.max(
+          snapKeyboard.anchor, snapKeyboard.cursor));
+        if (to - from >= 2) applyExplicitRangeSelection(from, to);
+        return;
+      }
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' &&
+          ev.key !== 'Home' && ev.key !== 'End') return;
+      ev.preventDefault();
+      if (ev.key === 'Home') snapKeyboard.cursor = domain.from;
+      else if (ev.key === 'End') snapKeyboard.cursor = domain.to;
+      else {
+        snapKeyboard.cursor +=
+          (ev.key === 'ArrowLeft' ? -step : step);
+      }
+      snapKeyboard.cursor = Math.max(domain.from,
+        Math.min(domain.to, snapKeyboard.cursor));
+      if (!ev.shiftKey) snapKeyboard.anchor = snapKeyboard.cursor;
+      snapHover = { t: snapKeyboard.cursor };
+      var plotW = snapGeom.width - snapGeom.padL -
+        snapGeom.padR;
+      var cursorPx = snapGeom.padL + plotW *
+        (snapKeyboard.cursor - snapGeom.from) /
+        Math.max(1, snapGeom.to - snapGeom.from);
+      paintSnapTip(ev.shiftKey
+        ? snapRangeTipInfo(snapKeyboard.anchor,
+            snapKeyboard.cursor, 'Enter applies')
+        : snapTipInfo(snapKeyboard.cursor), cursorPx);
+      if (ev.shiftKey) {
+        snapDrag = { from: snapKeyboard.anchor,
+          to: snapKeyboard.cursor };
+        paintSnapOverlay();
+        snapDrag = null;
+        /* Keep the pending keyboard selection visible. */
+        snapDrag = { from: snapKeyboard.anchor,
+          to: snapKeyboard.cursor };
+      }
+      drawSnapGraph(lastSnap);
+      if (ev.shiftKey) paintSnapOverlay();
+    });
+    snapClearBtn.addEventListener('click', function () {
+      clearSnapshotSelection();
+    });
+
+    function selectionQueryTable(table, sel) {
+      var rows = [];
+      var cursor = '';
+      var pages = 0;
+      function walk() {
+        return postConfig({ action: 'retained_query',
+          source: sel.source, table: table,
+          from: String(sel.from), to: String(sel.to),
+          limit: '500', cursor: cursor, disk: '', disks: '',
+          correlation_id: sel.correlationId || '',
+          filters: sel.filters && sel.filters.length
+            ? JSON.stringify(sel.filters.map(function (f) {
+                return { field: f.field, values: f.values,
+                op: f.op || 'AND' };
+              }))
+            : '',
+          q: '' }).then(function (out) {
+          if (!out.res || !out.res.ok) {
+            throw new Error((out.res && out.res.error) ||
+              ('HTTP ' + out.status));
+          }
+          rows = rows.concat(arr(out.res.rows));
+          sel.records = Math.max(sel.records || 0,
+            +out.res.records_in_range || 0);
+          cursor = out.res.next_cursor || '';
+          pages++;
+          if (cursor && pages < 40 && rows.length < 20000) {
+            return walk();
+          }
+          sel.truncated = sel.truncated || !!cursor;
+          return rows;
+        });
+      }
+      return walk();
+    }
+    function aggKey(parts) { return parts.join('\u0000'); }
+    function aggregateFileRows(rows, dir) {
+      var by = {};
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, dir);
+        var key = aggKey([row.rel || '', row.share || '',
+          arr(row.disks).join(','), arr(row.sources).join(','),
+          row.aggregate ? 'agg' : 'full']);
+        var out = by[key];
+        if (!out) {
+          out = by[key] = Object.assign({}, row,
+            { reads: 0, writes: 0, events: 0, _windows: 0,
+              capture_windows: 0, _windowKeys: {} });
+        }
+        out.reads += +row.reads || 0;
+        out.writes += +row.writes || 0;
+        out.events += +row.events || 0;
+        out.files = Math.max(out.files || 0, row.files || 0);
+        /* Windows is distinct capture windows folded into
+           this aggregate, not raw row count: duplicate rows
+           from one capture must not inflate it. */
+        var windowKey = row.correlation_id ||
+          row.capture_correlation_id ||
+          ((row.window_start_utc || '') + '/' +
+           (row.window_end_utc || '')) ||
+          row.capture_time_utc || row.time_utc || row.time ||
+          ('row-' + out._windows);
+        if (!out._windowKeys[windowKey]) {
+          out._windowKeys[windowKey] = true;
+          out._windows++;
+          out.capture_windows = out._windows;
+        }
+        if ((row.capture_time_utc || '') >
+            (out.capture_time_utc || '')) {
+          out.capture_time_utc = row.capture_time_utc;
+          out.time_utc = row.capture_time_utc;
+          out._time_utc = row.capture_time_utc;
+          out._correlation_id = row.correlation_id;
+          out.correlation_id = row.correlation_id;
+          out._window_start_utc = row.window_start_utc;
+          out._window_end_utc = row.window_end_utc;
+          out._window_sec = row.window_sec;
+          out.last_seen = row.last_seen || out.last_seen;
+        }
+        out._time_kind = 'capture_window';
+        out.time_kind = 'capture_window';
+        out._correlation_legacy = !!row.correlation_legacy;
+      });
+      return Object.keys(by).map(function (k) {
+          var out = by[k];
+          delete out._windowKeys;
+          return out;
+        })
+        .sort(function (a, b) {
+          return (dir === 'reads' ? b.reads - a.reads
+            : b.writes - a.writes);
+        });
+    }
+    function aggregateMetadataRows(rows) {
+      var by = {};
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, 'metadata');
+        var key = aggKey([row.type || '', row.old || '',
+          row.new || '', row.path || '', row.disk || '',
+          arr(row.disks).join(','), row.source || '',
+          arr(row.sources).join(','), row.pid || 0,
+          row.aggregate ? 'agg' : 'full']);
+        var out = by[key];
+        if (!out) {
+          out = by[key] = Object.assign({}, row, { count: 0 });
+          out.disk = row.disk || arr(row.disks)[0] || '';
+          out.source = row.source ||
+            arr(row.sources).join(', ');
+        }
+        out.count += +row.count || 1;
+        if ((row.time_utc || '') > (out.time_utc || '')) {
+          out.time = row.time_utc;
+          out.time_utc = row.time_utc;
+          out._time_utc = row.time_utc;
+          out.event_time_first = out.event_time_first ||
+            row.event_time_first;
+          out._correlation_id = row.correlation_id;
+          out._capture_correlation_id =
+            row.capture_correlation_id || row.correlation_id;
+          out._window_start_utc = row.window_start_utc;
+          out._window_end_utc = row.window_end_utc;
+          out._window_sec = row.window_sec;
+          out._capture_time_utc = row.capture_time_utc;
+        }
+        if (row.event_sequence &&
+            (!out._event_sequence ||
+             row.event_sequence < out._event_sequence)) {
+          out._event_sequence = row.event_sequence;
+          out.event_sequence = row.event_sequence;
+        }
+        if (row.event_sequence_last &&
+            row.event_sequence_last >
+              (out._event_sequence_last || 0)) {
+          out._event_sequence_last = row.event_sequence_last;
+          out.event_sequence_last = row.event_sequence_last;
+        }
+        out._time_kind = 'event';
+        out.time_kind = 'event';
+        out._correlation_legacy = !!row.correlation_legacy;
+      });
+      return Object.keys(by).map(function (k) { return by[k]; })
+        .sort(function (a, b) {
+          return String(b.time_utc || '')
+            .localeCompare(String(a.time_utc || ''));
+        });
+    }
+    function aggregateProcessRows(rows) {
+      var by = {};
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, 'processes');
+        var key = aggKey([row.comm || '', row.pid || 0]);
+        var out = by[key];
+        if (!out) {
+          out = by[key] = Object.assign({}, row,
+            { read_mbs: 0, write_mbs: 0, block_read_mbs: 0,
+              block_write_mbs: 0, _weight: 0 });
+        }
+        var w = +row.window_sec || 1;
+        out.read_mbs += (+row.read_mbs || 0) * w;
+        out.write_mbs += (+row.write_mbs || 0) * w;
+        out.block_read_mbs += (+row.block_read_mbs || 0) * w;
+        out.block_write_mbs += (+row.block_write_mbs || 0) * w;
+        out._weight += w;
+        out._time_utc = row.capture_time_utc;
+        out._time_kind = 'capture_window';
+        out._correlation_id = row.correlation_id;
+        out._correlation_legacy = !!row.correlation_legacy;
+        out._window_start_utc = row.window_start_utc;
+        out._window_end_utc = row.window_end_utc;
+        out._window_sec = row.window_sec;
+        out._capture_time_utc = row.capture_time_utc;
+      });
+      return Object.keys(by).map(function (k) {
+        var out = by[k];
+        var w = out._weight || 1;
+        out.read_mbs /= w; out.write_mbs /= w;
+        out.block_read_mbs /= w; out.block_write_mbs /= w;
+        return out;
+      }).sort(function (a, b) {
+        return (b.read_mbs + b.write_mbs) -
+          (a.read_mbs + a.write_mbs);
+      });
+    }
+    function aggregateSMBRows(rows) {
+      var by = {};
+      rows.forEach(function (row) {
+        decorateRetainedRowClient(row, 'smb');
+        var key = aggKey([row.client || '', row.user || '',
+          row.share || '', row.rel || '', row.access || '',
+          row.pid || 0]);
+        var out = by[key];
+        if (!out) out = by[key] = Object.assign({}, row);
+        out.count = Math.max(out.count || 1, row.count || 1);
+        out._time_utc = row.capture_time_utc;
+        out._time_kind = 'capture_window';
+        out._correlation_id = row.correlation_id;
+        out._correlation_legacy = !!row.correlation_legacy;
+        out._window_start_utc = row.window_start_utc;
+        out._window_end_utc = row.window_end_utc;
+        out._window_sec = row.window_sec;
+        out._capture_time_utc = row.capture_time_utc;
+      });
+      return Object.keys(by).map(function (k) { return by[k]; });
+    }
+    function selectionSnapClone(sel, diskRows, overflowRows,
+                                byTable, measuredDiskRows) {
+      var snap = Object.assign({}, lastSnap || {});
+      byTable = byTable || {};
+      var rawReads = arr(byTable.reads);
+      var rawWrites = arr(byTable.writes);
+      /* Filter first (Jer): the disk set is only disks the
+         filtered rows touched. Measured disk rows are then
+         fetched for that set over the same range/capture, so
+         rates stay measured disk totals — never presented as
+         bytes attributed to the filtered element. */
+      var nameSet = {};
+      function noteDisk(row) {
+        arr(row.disks).forEach(function (d) {
+          if (d) nameSet[d] = true;
+        });
+        var one = row.disk || row.device;
+        if (one) nameSet[one] = true;
+      }
+      if (sel.filters && sel.filters.length) {
+        ['reads', 'writes', 'metadata', 'processes', 'smb',
+         'disks', 'overflow'].forEach(function (table) {
+          arr(byTable[table]).forEach(noteDisk);
+        });
+      } else {
+        arr(measuredDiskRows).forEach(noteDisk);
+        arr(diskRows).forEach(noteDisk);
+      }
+      var names = Object.keys(nameSet).sort(function (a, b) {
+        return diskSort({ device: a }, { device: b });
+      });
+      var attributed = {};
+      rawReads.concat(rawWrites).forEach(function (row) {
+        arr(row.disks).forEach(function (name) {
+          var a = attributed[name] || (attributed[name] = {
+            events: 0, files: {} });
+          a.events += (+row.reads || 0) + (+row.writes || 0) +
+            (+row.events || 0);
+          if (row.rel) a.files[row.rel] = true;
+        });
+      });
+      var measured = {};
+      arr(measuredDiskRows).forEach(function (row) {
+        decorateRetainedRowClient(row, 'disks');
+        var name = arr(row.disks)[0] || row.disk ||
+          row.device || '';
+        if (!name || !nameSet[name]) return;
+        var out = measured[name] || (measured[name] = {
+          device: name, read_mbs: 0, write_mbs: 0,
+          read_iops: 0, write_iops: 0, util_pct: 0,
+          _weight: 0, _time_utc: row.capture_time_utc,
+          _time_kind: 'capture_window',
+          _correlation_id: row.correlation_id,
+          _correlation_legacy: !!row.correlation_legacy,
+          _window_start_utc: row.window_start_utc,
+          _window_end_utc: row.window_end_utc,
+          _window_sec: row.window_sec,
+          _capture_time_utc: row.capture_time_utc });
+        var w = +row.window_sec || 1;
+        ['read_mbs', 'write_mbs', 'read_iops', 'write_iops',
+         'util_pct'].forEach(function (f) {
+          out[f] += (+row[f] || 0) * w;
+        });
+        out._weight += w;
+      });
+      var hasElementFilter = !!(sel.filters &&
+        sel.filters.length);
+      snap.disks = names.map(function (name) {
+        var out = measured[name] || {
+          device: name, read_mbs: 0, write_mbs: 0,
+          read_iops: 0, write_iops: 0, util_pct: 0,
+          _weight: 0, _attributedOnly: true };
+        if (out._weight) {
+          ['read_mbs', 'write_mbs', 'read_iops', 'write_iops',
+           'util_pct'].forEach(function (f) {
+            out[f] /= out._weight;
+          });
+        }
+        var a = attributed[name];
+        out._attributed_events = a ? a.events : 0;
+        out._attributed_files = a
+          ? Object.keys(a.files).length : 0;
+        out._filter_note = out._attributedOnly
+          ? 'attributed only · no measured rate in range'
+          : hasElementFilter
+            ? 'measured disk total in range · ' +
+              out._attributed_events + ' attributed events'
+            : 'measured in range';
+        return out;
+      });
+      snap._disk_rate_label = hasElementFilter
+        ? 'Measured disk totals for filtered disks ' +
+          '(not element-attributed bytes)'
+        : 'Measured disk totals in range';
+      /* Graph points from measured rows for the filtered disk
+         set only; legend files are the filtered file rows at
+         each capture. */
+      var pointsByKey = {};
+      arr(measuredDiskRows).forEach(function (row) {
+        var name = arr(row.disks)[0] || row.disk ||
+          row.device || '';
+        if (!name || !nameSet[name]) return;
+        var key = row.correlation_id ||
+          row.capture_time_utc || row.time_utc || row.time;
+        var pt = pointsByKey[key] || (pointsByKey[key] = {
+          time: row.capture_time_utc || row.time_utc ||
+            row.time,
+          window_sec: row.window_sec,
+          correlation_id: row.correlation_id,
+          window_start: row.window_start_utc,
+          window_end: row.window_end_utc,
+          disks: {}, iops: {}, files: {} });
+        pt.disks[name] = [+row.read_mbs || 0,
+          +row.write_mbs || 0];
+        pt.iops[name] = [+row.read_iops || 0,
+          +row.write_iops || 0];
+      });
+      rawReads.concat(rawWrites).forEach(function (row) {
+        var key = row.correlation_id ||
+          row.capture_time_utc || row.time_utc || row.time;
+        var pt = pointsByKey[key];
+        if (!pt) {
+          pt = pointsByKey[key] = {
+            time: row.capture_time_utc || row.time_utc ||
+              row.time,
+            window_sec: row.window_sec,
+            correlation_id: row.correlation_id,
+            window_start: row.window_start_utc,
+            window_end: row.window_end_utc,
+            disks: {}, iops: {}, files: {} };
+        }
+        arr(row.disks).forEach(function (name) {
+          if (!nameSet[name]) return;
+          var list = pt.files[name] || (pt.files[name] = []);
+          list.push({
+            rel: row.rel, source: arr(row.sources).join(', '),
+            dir: rawWrites.indexOf(row) >= 0
+              ? 'write' : 'read',
+            evs: ((+row.reads || 0) + (+row.writes || 0) ||
+              (+row.events || 0)) /
+              Math.max(1, +row.window_sec || 1),
+            aggregate: !!row.aggregate,
+            files: row.files || 0 });
+        });
+      });
+      var points = Object.keys(pointsByKey).map(function (k) {
+        return pointsByKey[k];
+      }).filter(function (pt) {
+        var p = parseInstant(pt.time);
+        return p && p.ms / 1000 >= sel.from - 1 &&
+          p.ms / 1000 <= sel.to + 1;
+      }).sort(function (a, b) {
+        return String(a.time).localeCompare(String(b.time));
+      });
+      snap.history = points;
+      /* The Disks graph domain is the selection itself, not
+         the live graph-span preference: an exact capture or
+         an old range must not render as an empty live 5m
+         window beside a full filtered legend (Jer). */
+      snap._selection_domain = {
+        from: sel.from, to: sel.to,
+        correlationId: sel.correlationId || '',
+        rangeExplicit: !!sel.rangeExplicit,
+        elementOnly: !!sel.elementOnly,
+        records: points.length };
+      /* Diagnostics counters summed over selected history
+       * points (RAM) — honest totals for the range. */
+      var diag = { overflows: 0, dropped_pid0: 0,
+        system_noise: 0, sampled_dropped: 0,
+        events_by_mount: {}, metadata_counts: {} };
+      arr((lastSnap || {}).history).filter(function (h) {
+        var p = parseInstant(h.time);
+        return p && p.ms / 1000 >= sel.from &&
+          p.ms / 1000 <= sel.to &&
+          (!sel.correlationId || !h.correlation_id ||
+           h.correlation_id === sel.correlationId);
+      }).forEach(function (h) {
+        var d = h.diag || {};
+        diag.overflows += +d.overflows || 0;
+        diag.dropped_pid0 += +d.dropped_pid0 || 0;
+        diag.system_noise += +d.system_noise || 0;
+        diag.sampled_dropped += +d.sampled_dropped || 0;
+        Object.keys(d.events || d.events_by_mount || {})
+          .forEach(function (k) {
+            diag.events_by_mount[k] =
+              (diag.events_by_mount[k] || 0) +
+              (+(d.events || d.events_by_mount)[k] || 0);
+          });
+        Object.keys(d.metadata || d.metadata_counts || {})
+          .forEach(function (k) {
+            diag.metadata_counts[k] =
+              (diag.metadata_counts[k] || 0) +
+              (+(d.metadata || d.metadata_counts)[k] || 0);
+          });
+      });
+      snap.overflows = diag.overflows;
+      snap.dropped_pid0 = diag.dropped_pid0;
+      snap.system_noise = diag.system_noise;
+      snap.sampled_dropped = diag.sampled_dropped;
+      snap.events_by_mount = diag.events_by_mount;
+      snap.metadata_counts = diag.metadata_counts;
+      snap.overflow = overflowRows || [];
+      snap.other_disks = [];
+      return snap;
+    }
+    function filterExpressionText(filters) {
+      return (filters || []).reduce(function (expr, f, i) {
+        var term = '(' + (f.label || f.field) + ': ' +
+          f.values.join(' OR ') + ')';
+        return i === 0 ? term
+          : '(' + expr + ' ' + (f.op || 'AND') + ' ' +
+            term + ')';
+      }, '');
+    }
+    function paintFilterChips(sel) {
+      filterFlyoverChips.textContent = '';
+      var filters = (sel && sel.filters) || [];
+      var hasTimeFilter = !!(sel &&
+        (sel.rangeExplicit || sel.correlationId));
+      if (hasTimeFilter) {
+        var rangeChip = el('span',
+          'iol-filter-chip iol-filter-range-chip');
+        var rangeLabel = sel.correlationId
+          ? '(Capture: ' +
+            compactCorrelation(sel.correlationId, sel.legacy) +
+            ' · ' +
+            fmtInstant(new Date(sel.from * 1000).toISOString()) +
+            ' → ' +
+            fmtInstant(new Date(sel.to * 1000).toISOString()) +
+            ')'
+          : '(Range: ' +
+            fmtInstant(new Date(sel.from * 1000).toISOString()) +
+            ' → ' +
+            fmtInstant(new Date(sel.to * 1000).toISOString()) +
+            (sel.records
+              ? ' · ' + sel.records + ' capture windows' : '') +
+            ')';
+        rangeChip.title = sel.correlationId
+          ? 'Exact capture filter: Correlation ID ' +
+            sel.correlationId + '. Remove it to keep only ' +
+            'the element filters.'
+          : 'Explicit time-range filter. Remove it to keep ' +
+            'only the element filters.';
+        rangeChip.appendChild(el('span',
+          'iol-filter-chip-text', rangeLabel));
+        var rangeX = el('button', 'iol-filter-chip-x', '×');
+        rangeX.type = 'button';
+        rangeX.title = sel.correlationId
+          ? 'Remove capture filter' : 'Remove time-range filter';
+        rangeX.setAttribute('aria-label', rangeX.title);
+        rangeX.addEventListener('click', function () {
+          dismissRangeFilter();
+        });
+        rangeChip.appendChild(rangeX);
+        filterFlyoverChips.appendChild(rangeChip);
+        if (filters.length) {
+          filterFlyoverChips.appendChild(el('span',
+            'iol-filter-chip-and', 'AND'));
+        }
+      }
+      if (filters.length > 1) {
+        filterFlyoverChips.appendChild(el('span',
+          'iol-filter-chip-and',
+          '('.repeat(filters.length - 1)));
+      }
+      filters.forEach(function (f, i) {
+        if (i > 0) {
+          filterFlyoverChips.appendChild(el('span',
+            'iol-filter-chip-and', f.op || 'AND'));
+        }
+        var chip = el('span', 'iol-filter-chip');
+        chip.title = 'Filter term: (' +
+          (f.label || f.field) + ': ' +
+          f.values.join(' OR ') + '). Expression evaluates ' +
+          'left-to-right; same-dimension values always OR. ' +
+          'Ctrl/Cmd+Click pivots, Shift+Ctrl/Cmd+Click ' +
+          'ANDs, Alt+Ctrl/Cmd+Click ORs.';
+        chip.appendChild(el('span', 'iol-filter-chip-text',
+          '(' + (f.label || f.field) + ': ' +
+          f.values.join(' OR ') + ')'));
+        var x = el('button', 'iol-filter-chip-x', '×');
+        x.type = 'button';
+        x.title = 'Remove this filter dimension';
+        x.setAttribute('aria-label', 'Remove filter ' +
+          (f.label || f.field) + ' ' + f.values.join(' OR '));
+        x.addEventListener('click', function () {
+          dismissElementFilter(i);
+        });
+        chip.appendChild(x);
+        filterFlyoverChips.appendChild(chip);
+        if (i > 0) {
+          /* Close the left-to-right parenthesized group:
+             (((A) AND (B)) OR (C)) — the opening parens are
+             the chips' own, this adds the outer closers. */
+          filterFlyoverChips.appendChild(el('span',
+            'iol-filter-chip-and', ')'));
+        }
+      });
+    }
+    function paintSnapReadout() {
+      if (!snapshotSelection) {
+        snapReadout.textContent = 'Live — drag on the ' +
+          'timeline to restrict every view to a selected range.';
+        snapClearBtn.disabled = true;
+        filterFlyover.style.display = 'none';
+        filterFlyoverText.textContent = '';
+        filterFlyoverChips.textContent = '';
+        return;
+      }
+      var sel = snapshotSelection;
+      snapClearBtn.disabled = false;
+      if (sel.correlationId) {
+        snapReadout.textContent = 'Focused capture ' +
+          compactCorrelation(sel.correlationId, sel.legacy) +
+          ' · ' +
+          fmtInstant(new Date(sel.from * 1000).toISOString()) +
+          ' → ' +
+          fmtInstant(new Date(sel.to * 1000).toISOString()) +
+          ' · 1 capture window (' + sel.source + ')' +
+          (sel.truncated ? ' · ⚠️ row cap reached' : '') +
+          ' · capture continues live';
+        if (sel.filters && sel.filters.length) {
+          snapReadout.textContent += ' · filters: ' +
+            filterExpressionText(sel.filters);
+        }
+        snapReadout.title = 'All views are filtered to ' +
+          'Correlation ID: ' + sel.correlationId +
+          '\nCLEAR / LIVE exits this focus.';
+        filterFlyoverText.textContent = '';
+        filterFlyover.title = 'All views are filtered to ' +
+          'Correlation ID: ' + sel.correlationId;
+        paintFilterChips(sel);
+        filterFlyover.style.display = '';
+        return;
+      }
+      if (sel.elementOnly) {
+        /* A non-time element pivot is not a time-range
+           filter (Jer): from/to are only the internal query
+           scope over the available store, so neither the
+           readout nor the flyover presents a range. */
+        snapReadout.textContent = 'Filtered to ' +
+          filterExpressionText(sel.filters) +
+          (sel.truncated ? ' · ⚠️ row cap reached' : '') +
+          ' · live-updates as matching records arrive; ' +
+          'Pause freezes it';
+        snapReadout.title = 'All views are filtered to ' +
+          filterExpressionText(sel.filters) +
+          '. No time-range filter is active, so this filter ' +
+          're-queries on the View refresh cadence over the ' +
+          'sliding available domain; Pause freezes it. Drag ' +
+          'on the Snapshots timeline to add a fixed range.';
+        filterFlyoverText.textContent = '';
+        filterFlyover.title = snapReadout.title;
+        paintFilterChips(sel);
+        filterFlyover.style.display = '';
+        return;
+      }
+      snapReadout.textContent = 'Selected ' +
+        fmtInstant(new Date(sel.from * 1000).toISOString()) +
+        ' → ' +
+        fmtInstant(new Date(sel.to * 1000).toISOString()) +
+        ' · UTC ' +
+        new Date(sel.from * 1000).toISOString() + ' → ' +
+        new Date(sel.to * 1000).toISOString() +
+        ' · ' + (sel.records || 0) + ' capture windows (' +
+        sel.source + ')' +
+        (sel.truncated ? ' · ⚠️ row cap reached' : '') +
+        ' · capture continues live';
+      snapReadout.title = 'Views below aggregate only this ' +
+        'range. Correlation range: ' +
+        (sel.fromCorrelation || '—') + ' → ' +
+        (sel.toCorrelation || '—');
+      filterFlyoverText.textContent = '';
+      filterFlyover.title = 'All views are filtered to ' +
+        'this range. Correlation range: ' +
+        (sel.fromCorrelation || '—') + ' → ' +
+        (sel.toCorrelation || '—');
+      if (sel.filters && sel.filters.length) {
+        snapReadout.textContent += ' · filters: ' +
+          filterExpressionText(sel.filters);
+      }
+      paintFilterChips(sel);
+      filterFlyover.style.display = '';
+    }
+    /* A cell pivot must not yank the page to Snapshots
+       (Jer): the flyover already shows the active filter.
+       Remember where the clicked section sits in the
+       viewport and put it back there after the filtered
+       re-render, in case sections above it change height.
+       If the user scrolls while the query runs, their
+       scroll wins and no correction is applied. */
+    function capturePivotScrollAnchor(facts) {
+      if (!facts || !facts.anchorSectionId) return null;
+      var heading = document.getElementById(
+        facts.anchorSectionId);
+      if (!heading || !heading.getBoundingClientRect) {
+        return null;
+      }
+      return { sectionId: facts.anchorSectionId,
+        top: heading.getBoundingClientRect().top,
+        scrollY: window.scrollY || 0 };
+    }
+    function restorePivotScrollAnchor(anchor) {
+      if (!anchor) return;
+      if (Math.abs((window.scrollY || 0) -
+          anchor.scrollY) > 4) return;
+      var heading = document.getElementById(anchor.sectionId);
+      if (!heading || !heading.getBoundingClientRect) return;
+      var delta = heading.getBoundingClientRect().top -
+        anchor.top;
+      if (Math.abs(delta) > 1 && window.scrollBy) {
+        window.scrollBy(0, delta);
+        anchor.scrollY = window.scrollY || 0;
+      }
+    }
+    function applySnapshotSelection(from, to, options) {
+      options = options || {};
+      var now = Math.floor(Date.now() / 1000);
+      var priorSaved = snapshotSelection &&
+        snapshotSelection.savedSelectedDisks;
+      var sel = { from: from, to: to,
+        savedSelectedDisks: priorSaved || null,
+        source: options.source ||
+          (from >= now - 3900 ? 'ram' : 'extended'),
+        correlationId: options.correlationId || '',
+        legacy: !!options.legacy,
+        filters: options.filters || [],
+        rangeExplicit: !!options.rangeExplicit ||
+          !!options.correlationId,
+        elementOnly: !options.rangeExplicit &&
+          !options.correlationId,
+        liveRefresh: !!options.liveRefresh,
+        priorFilteredDiskNames:
+          options.priorFilteredDiskNames || null,
+        filteredDiskNames: null,
+        queryInFlight: true,
+        records: 0, truncated: false };
+      activeElementFilters = sel.filters.slice();
+      snapshotSelection = sel;
+      snapDrag = null;
+      paintSnapReadout();
+      drawSnapGraph(lastSnap);
+      if (sel.liveRefresh) {
+        /* Advance History in parallel with the selection
+           tables, preserving page/search/disk choices. */
+        retainedFrom.value = inputValueInZone(sel.from);
+        retainedTo.value = inputValueInZone(sel.to);
+        retainedCorrelation.value = '';
+        retainedExplorer.preset = 'custom';
+        retainedExplorer.presetSeconds = 0;
+        retainedExplorer.source = sel.source;
+        if (retainedExplorer.canQuery &&
+            !retainedExplorer.loading &&
+            !retainedExplorer.exporting) {
+          sel.historyLiveStarted = true;
+          runRetainedQuery(retainedExplorer.page || 1,
+            true, false, true);
+        }
+      }
+      restorePivotScrollAnchor(options.scrollAnchor);
+      if (!sel.liveRefresh) {
+        snapReadout.textContent = sel.correlationId
+          ? 'Querying focused capture…'
+          : sel.elementOnly
+            ? 'Querying element filter…'
+            : 'Querying selected range…';
+      }
+      var tables = ['reads', 'writes', 'metadata',
+        'processes', 'smb', 'disks', 'overflow'];
+      var measuredSel = Object.assign({}, sel,
+        { filters: [] });
+      Promise.all(tables.map(function (table) {
+        return selectionQueryTable(table, sel)
+          .then(function (rows) { return [table, rows]; })
+          .catch(function () { return [table, []]; });
+      }).concat([selectionQueryTable('disks', measuredSel)
+        .then(function (rows) {
+          return ['measuredDisks', rows];
+        }).catch(function () {
+          return ['measuredDisks', []];
+        })])).then(function (pairs) {
+        sel.queryInFlight = false;
+        if (snapshotSelection !== sel) return;
+        var byTable = {};
+        pairs.forEach(function (pair) {
+          byTable[pair[0]] = pair[1];
+        });
+        var all = [];
+        pairs.forEach(function (pair) {
+          pair[1].forEach(function (row) {
+            row._history_source = sel.source;
+          });
+          all = all.concat(pair[1]);
+        });
+        var corrs = all.map(function (r) {
+          return r.correlation_id;
+        }).filter(Boolean).sort();
+        sel.fromCorrelation = sel.correlationId ||
+          corrs[0] || null;
+        sel.toCorrelation = sel.correlationId ||
+          corrs[corrs.length - 1] || null;
+        if (sel.correlationId) sel.records = 1;
+        var reads = aggregateFileRows(byTable.reads, 'reads');
+        var writes = aggregateFileRows(byTable.writes, 'writes');
+        renderRows(readsTable, reads,
+          function (r) { return fileRowKey(r, 'read'); },
+          sel.elementOnly
+            ? 'No reads attributed for this filter.'
+            : 'No reads attributed in the selected range.');
+        renderRows(writesTable, writes,
+          function (r) { return fileRowKey(r, 'write'); },
+          sel.elementOnly
+            ? 'No writes attributed for this filter.'
+            : 'No writes attributed in the selected range.');
+        var clone = selectionSnapClone(sel, byTable.disks,
+          byTable.overflow, byTable,
+          byTable.measuredDisks);
+        clone.reads = reads;
+        clone.writes = writes;
+        /* Filter first, then disk selection: keep only
+           selected disks inside the filtered set; if none
+           survive, graph the busiest filtered disk. The
+           pre-filter selection is restored on CLEAR/LIVE. */
+        if (!sel.savedSelectedDisks) {
+          sel.savedSelectedDisks = selectedDisks.slice();
+        }
+        var filteredNames = arr(clone.disks).map(
+          function (d) { return d.device; });
+        sel.filteredDiskNames = filteredNames.slice();
+        var priorNames = sel.priorFilteredDiskNames;
+        var wasAllFiltered = sel.liveRefresh && priorNames &&
+          priorNames.length &&
+          selectedDisks.length === priorNames.length &&
+          priorNames.every(function (d) {
+            return selectedDisks.indexOf(d) >= 0;
+          });
+        selectedDisks = wasAllFiltered
+          ? filteredNames.slice()
+          : selectedDisks.filter(function (d) {
+              return filteredNames.indexOf(d) >= 0;
+            });
+        if (!selectedDisks.length && clone.disks.length) {
+          selectedDisks = [clone.disks.slice().sort(
+            function (a, b) {
+              return ((b.read_mbs || 0) + (b.write_mbs || 0) +
+                (b._attributed_events || 0)) -
+                ((a.read_mbs || 0) + (a.write_mbs || 0) +
+                 (a._attributed_events || 0));
+            })[0].device];
+        }
+        anchorDisk = selectedDisks[0] || null;
+        renderDisks(clone);
+        var byDiskCount = renderByDisk(clone);
+        var meta = aggregateMetadataRows(byTable.metadata);
+        setTableColumns(metaTable, metaColumns(meta.some(
+          function (m) { return m.type === 'rename'; })));
+        renderRows(metaTable, meta,
+          function (m) {
+            return m.type + '|' + (m.old || '') + '|' +
+              (m.new || '') + '|' + (m.path || '') + '|' +
+              (m.disk || '') + '|' + (m.source || '');
+          },
+          sel.elementOnly
+            ? 'No metadata events for this filter.'
+            : 'No metadata events in the selected range.');
+        var procRows = aggregateProcessRows(byTable.processes);
+        renderRows(procTable, procRows,
+          function (p) {
+            return (p.comm || '') + '|pid' + p.pid;
+          },
+          sel.elementOnly
+            ? 'No process activity for this filter.'
+            : 'No process activity in the selected range.');
+        var smbRows = aggregateSMBRows(byTable.smb);
+        renderRows(smbTable, smbRows,
+          function (f) {
+            return [f.rel || '', f.share || '', f.client || '',
+              f.user || '', f.pid || 0, f.access || '']
+              .join('|');
+          },
+          sel.elementOnly
+            ? 'No SMB files open for this filter.'
+            : 'No SMB files open in the selected range.');
+        renderDiagnostics(clone);
+        updateSectionCounts({
+          'iol-disks': arr(clone.disks).length,
+          'iol-reads': reads.length,
+          'iol-writes': writes.length,
+          'iol-by-disk': byDiskCount,
+          'iol-metadata': meta.length,
+          'iol-processes': procRows.length,
+          'iol-smb': smbRows.length
+        });
+        /* History explorer follows the selection as CUSTOM,
+           querying the same source the selection used. */
+        retainedFrom.value = inputValueInZone(sel.from);
+        retainedTo.value = inputValueInZone(sel.to);
+        retainedCorrelation.value = sel.correlationId || '';
+        if (!sel.liveRefresh &&
+            (sel.correlationId || sel.filters.length)) {
+          /* Focus/pivot must show the scoped records: leftover
+             search/disk filters from browsing must not hide
+             them (counts then reflect the active filters).
+             Live element refresh preserves the user's History
+             search/disk/page choices instead. */
+          retainedSearch.value = '';
+          retainedDiskSelection = [];
+          paintRetainedDiskBtn();
+          closeRetainedDiskPop(false);
+        }
+        retainedExplorer.preset = 'custom';
+        retainedExplorer.presetSeconds = 0;
+        retainedExplorer.source = sel.source;
+        Object.keys(retainedPresetBtns).forEach(function (k) {
+          retainedPresetBtns[k].setAttribute('aria-pressed',
+            k === 'custom' ? 'true' : 'false');
+        });
+        if (!sel.liveRefresh) resetRetainedPage();
+        if (retainedExplorer.canQuery &&
+            !(sel.liveRefresh && sel.historyLiveStarted)) {
+          runRetainedQuery(
+            sel.liveRefresh ? retainedExplorer.page || 1 : 1,
+            true, false, sel.liveRefresh);
+        }
+        paintSnapReadout();
+        drawSnapGraph(lastSnap);
+        restorePivotScrollAnchor(options.scrollAnchor);
+      });
+    }
+    function clearSnapshotSelection() {
+      if (!snapshotSelection) {
+        paintSnapReadout();
+        return;
+      }
+      var savedDisks = snapshotSelection.savedSelectedDisks;
+      snapshotSelection = null;
+      snapDrag = null;
+      snapKeyboard = null;
+      activeElementFilters = [];
+      if (savedDisks && savedDisks.length) {
+        selectedDisks = savedDisks.slice();
+        anchorDisk = selectedDisks[0] || null;
+      }
+      retainedCorrelation.value = '';
+      paintSnapReadout();
+      drawSnapGraph(lastSnap);
+      if (lastSnap) render(lastSnap);
+      /* CLEAR / LIVE exits the filter everywhere, including
+         the History explorer, which returns to the default
+         always-available RAM hour. */
+      setRetainedPreset('1h', 3600, false);
+      resetRetainedPage();
+      if (retainedExplorer.canQuery) {
+        runRetainedQuery(1, true);
+      }
+    }
+    function focusCorrelationCapture(facts) {
+      if (!facts || (!facts.correlationId &&
+          !facts.windowStart && !facts.captureTime)) return;
+      var start = parseInstant(facts.windowStart);
+      var end = parseInstant(facts.windowEnd);
+      var capture = parseInstant(facts.captureTime);
+      var fromMs = start ? start.ms :
+        (capture ? capture.ms : Date.now());
+      var toMs = end ? end.ms :
+        (capture ? capture.ms : fromMs + 1000);
+      /* Pad one second each side: backend range bounds are
+         whole seconds while window edges carry nanoseconds,
+         and the correlation filter itself is exact, so the
+         pad can only include the scoped record, never others. */
+      var from = Math.floor(fromMs / 1000) - 1;
+      var to = Math.ceil(toMs / 1000) + 1;
+      if (to <= from) to = from + 1;
+      var now = Math.floor(Date.now() / 1000);
+      applySnapshotSelection(from, to, {
+        correlationId: facts.correlationId,
+        rangeExplicit: true,
+        legacy: !!facts.legacy,
+        /* Pivot (Ctrl) replaces element filters with this
+           capture; Shift+Ctrl adds the capture dimension to
+           the existing element filters. Time cells pivot to
+           the capture window the same way. */
+        filters: (facts.add || facts.or)
+          ? activeElementFilters.slice() : [],
+        source: facts.source === 'ram' ||
+            facts.source === 'extended'
+          ? facts.source
+          : (from >= now - 3900 ? 'ram' : 'extended'),
+        scrollAnchor: capturePivotScrollAnchor(facts)
+      });
+    }
+    /* Internal query scope for an element-only filter: the
+       full available span of the store the clicked row came
+       from. This is deliberately not a time-range filter —
+       no range chip, overlay, or readout range is shown —
+       it only bounds the backend query to data that exists.
+       An explicit Snapshots range or exact capture is a
+       separate filter term with its own chip. */
+    function elementQueryScope(source) {
+      var now = Math.floor(Date.now() / 1000);
+      var snap = lastSnap || {};
+      if (source === 'extended') {
+        var retained = snap.retained || {};
+        var oldest = parseInstant(retained.oldest);
+        var newest = parseInstant(retained.newest);
+        if (oldest && newest && newest.ms > oldest.ms) {
+          return { from: Math.floor(oldest.ms / 1000) - 1,
+            to: Math.ceil(newest.ms / 1000) + 1,
+            source: 'extended' };
+        }
+        return { from: now - 7 * 86400, to: now,
+          source: 'extended' };
+      }
+      var ram = snap.ram_history || {};
+      var ramOldest = parseInstant(ram.oldest);
+      var ramNewest = parseInstant(ram.newest);
+      if (ramOldest && ramNewest &&
+          ramNewest.ms > ramOldest.ms) {
+        return { from: Math.floor(ramOldest.ms / 1000) - 1,
+          to: Math.ceil(ramNewest.ms / 1000) + 1,
+          source: 'ram' };
+      }
+      var history = arr(snap.history);
+      if (history.length) {
+        var first = parseInstant(history[0].window_start ||
+          history[0].time);
+        var last = parseInstant(
+          history[history.length - 1].window_end ||
+          history[history.length - 1].time);
+        if (first && last && last.ms > first.ms) {
+          return { from: Math.floor(first.ms / 1000) - 1,
+            to: Math.ceil(last.ms / 1000) + 1,
+            source: 'ram' };
+        }
+      }
+      return { from: now - 3600, to: now, source: 'ram' };
+    }
+    /* Element-only filters are live (Jer): no time term was
+       chosen, so each View-refresh poll whose available
+       domain has advanced re-queries over the sliding scope
+       and every filtered view advances with new matching
+       records. Explicit ranges and exact captures are fixed
+       absolute terms and never re-query. Pause freezes this
+       exactly like the live views. One refresh in flight at
+       a time; a slow query simply skips polls. */
+    function maybeLiveRefreshElementSelection() {
+      var sel = snapshotSelection;
+      if (!sel || !sel.elementOnly || sel.queryInFlight ||
+          isPaused()) return;
+      var scope = elementQueryScope(sel.source);
+      if (scope.source !== sel.source) return;
+      if (scope.from === sel.from && scope.to === sel.to) return;
+      if (scope.to < sel.to && scope.from >= sel.from) return;
+      applySnapshotSelection(scope.from, scope.to, {
+        filters: sel.filters.slice(),
+        source: scope.source,
+        liveRefresh: true,
+        priorFilteredDiskNames: sel.filteredDiskNames
+          ? sel.filteredDiskNames.slice() : null
+      });
+    }
+    function applyExplicitRangeSelection(from, to) {
+      var sel = snapshotSelection;
+      var now = Math.floor(Date.now() / 1000);
+      var source = sel && sel.filters && sel.filters.length &&
+          sel.source === 'extended'
+        ? 'extended'
+        : (from >= now - 3900 ? 'ram' : 'extended');
+      applySnapshotSelection(from, to, {
+        rangeExplicit: true,
+        /* Dragging a range adds a time term; it does not
+           discard element filters already active. */
+        filters: activeElementFilters.slice(),
+        source: source
+      });
+    }
+    function applyElementFilter(facts) {
+      if (!facts || !facts.field || !facts.value) return;
+      var filter = { field: facts.field,
+        values: [facts.value], op: facts.or ? 'OR' : 'AND',
+        label: facts.label || facts.field };
+      var filters;
+      if (facts.add || facts.or) {
+        /* Same-dimension values always OR together (merge
+           into the existing term, whatever its operator).
+           A new dimension appends with AND (Shift+Ctrl) or
+           OR (Alt+Ctrl); evaluation is left-to-right. */
+        var merged = false;
+        filters = activeElementFilters.map(function (f) {
+          if (f.field !== filter.field) return f;
+          merged = true;
+          var values = f.values.slice();
+          if (values.indexOf(facts.value) < 0) {
+            values.push(facts.value);
+          }
+          return { field: f.field, values: values,
+            op: f.op || 'AND', label: f.label };
+        });
+        if (!merged) filters.push(filter);
+      } else {
+        /* Pivot: this element becomes the element filter. */
+        filters = [filter];
+      }
+      var sel = snapshotSelection;
+      var adding = !!(facts.add || facts.or);
+      /* An explicit drag range is its own filter term and
+         survives an element pivot/add. An exact capture is
+         inherently a time filter: Shift/Alt adds the element
+         to it, while a plain Ctrl pivot to a non-time
+         element replaces the capture instead of silently
+         keeping its window as an implicit range (Jer). */
+      if (sel && sel.rangeExplicit &&
+          (!sel.correlationId || adding)) {
+        applySnapshotSelection(sel.from, sel.to, {
+          correlationId: sel.correlationId,
+          rangeExplicit: true,
+          legacy: sel.legacy,
+          filters: filters,
+          source: sel.source,
+          scrollAnchor: capturePivotScrollAnchor(facts)
+        });
+        return;
+      }
+      var preferredSource = facts.source === 'ram' ||
+          facts.source === 'extended'
+        ? facts.source
+        : (sel && sel.elementOnly ? sel.source : 'ram');
+      var scope = sel && sel.elementOnly && adding
+        ? { from: sel.from, to: sel.to, source: sel.source }
+        : elementQueryScope(preferredSource);
+      applySnapshotSelection(scope.from, scope.to, {
+        filters: filters,
+        source: scope.source,
+        scrollAnchor: capturePivotScrollAnchor(facts)
+      });
+    }
+    function dismissElementFilter(index) {
+      var sel = snapshotSelection;
+      if (!sel) return;
+      var filters = (sel.filters || []).slice();
+      filters.splice(index, 1);
+      if (!filters.length && sel.elementOnly) {
+        clearSnapshotSelection();
+        return;
+      }
+      /* Removing the last element chip leaves an explicit
+         range / exact capture standing on its own. */
+      applySnapshotSelection(sel.from, sel.to, {
+        correlationId: sel.correlationId,
+        rangeExplicit: sel.rangeExplicit,
+        legacy: sel.legacy,
+        filters: filters,
+        source: sel.source
+      });
+    }
+    function dismissRangeFilter() {
+      var sel = snapshotSelection;
+      if (!sel || !(sel.rangeExplicit || sel.correlationId)) {
+        return;
+      }
+      if (!sel.filters || !sel.filters.length) {
+        clearSnapshotSelection();
+        return;
+      }
+      /* Removing the range/capture chip leaves the element
+         expression, re-scoped to the full available store
+         rather than the dismissed window. */
+      var scope = elementQueryScope(sel.source);
+      applySnapshotSelection(scope.from, scope.to, {
+        filters: sel.filters.slice(),
+        source: scope.source
+      });
+    }
+    /* Every successful purge ends in a page reload (Jer).
+       Clear the state that would otherwise survive or be
+       restored around that reload first: the shared Pause
+       frozen snapshot (and Pause itself, back to the previous
+       nonzero refresh rate), the Snapshots selection and its
+       cached Extended series, and the explorer rows/cursors.
+       Preferences (sorts, page sizes, colors, graph choices)
+       are not purge data and stay. location.reload preserves
+       the query string and hash exactly, including popout and
+       deep-link state. Failure paths never call this. */
+    var purgeReloading = false;
+    function reloadAfterSuccessfulPurge(message) {
+      if (purgeReloading) return;
+      purgeReloading = true;
+      markPurgeReload(message);
+      snapshotSelection = null;
+      snapDrag = null;
+      snapKeyboard = null;
+      snapHover = null;
+      snapExtendedSeries = null;
+      snapExtendedFetchedAt = 0;
+      paintSnapReadout();
+      clearRetainedExplorerAfterPurge();
+      if (isPaused()) setRefresh(lastNonZeroSec || 2);
+      clearFrozen();
+      if (viewPoller) viewPoller.stop();
+      window.location.reload();
+    }
+
     /* ---- settings: Main-links toggle + read/write colors ---- */
     var settingsHolder = section('Settings',
       'Arrows are disk-centric: \u2191 read is data coming up off the ' +
       'disk, \u2193 write is data going down onto it. Read/write ' +
       'colors apply to LEDs, disk fills, badges, sparklines ' +
       'and util bars everywhere (tile, this page, Main tab); changes ' +
-      'preview live and save immediately. View refresh (last row) ' +
-      'repaints all I/O Lens views; daemon collection interval is ' +
+      'preview live and save immediately. View refresh, beside ' +
+      'Daemon collection interval, repaints all I/O Lens views; ' +
+      'daemon collection interval is ' +
       'the measurement window and needs a daemon restart to apply.',
       'iol-settings', ICONS.settings);
     var setForm = el('div', 'iol-settings');
@@ -1741,6 +9295,82 @@
     saveAsForm.appendChild(saveAsCancel);
     presetControl.appendChild(saveAsForm);
     var savedPresets = [];
+    var captureFilesLabel = el('label', 'iol-setting');
+    captureFilesLabel.title = 'Capture filenames in the live ' +
+      'view and 60-minute RAM history. Off shows [REDACTED] ' +
+      'instead of file paths/names only; share, client, user, ' +
+      'source, and PID identity remain. Rows collapse by ' +
+      'disk, direction, share, and source. File paths ' +
+      'are processed transiently to attribute activity, then ' +
+      'discarded rather than stored, displayed, or exported. ' +
+      'Turning this off also turns off Retain filenames, ' +
+      'aggregates existing extended history after a download ' +
+      'offer, clears any frozen Pause snapshot, and restarts ' +
+      'the daemon to scrub RAM history.';
+    captureFilesLabel.appendChild(el('span', 'iol-setting-label',
+      'Capture filenames in live history'));
+    var captureFilesBox = document.createElement('input');
+    captureFilesBox.type = 'checkbox';
+    captureFilesBox.checked = true;
+    captureFilesBox.disabled = true;
+    captureFilesBox.setAttribute('aria-label',
+      'Capture filenames in live history');
+    var captureFilesControl = el('span', 'iol-setting-control');
+    captureFilesControl.appendChild(captureFilesBox);
+    captureFilesLabel.appendChild(captureFilesControl);
+    setForm.appendChild(captureFilesLabel);
+    var timeZoneLabel = el('label', 'iol-setting');
+    timeZoneLabel.title = 'Time zone used to display times. ' +
+      'Stored timestamps are always UTC at nanosecond ' +
+      'precision; this setting only changes presentation. ' +
+      'Copy and export always include the stored UTC instant. ' +
+      'Default is UTC.';
+    timeZoneLabel.appendChild(el('span', 'iol-setting-label',
+      'Display time zone'));
+    var timeZoneSelect = document.createElement('select');
+    timeZoneSelect.className = 'iol-time-zone-select';
+    timeZoneSelect.disabled = true;
+    timeZoneSelect.setAttribute('aria-label',
+      'Display time zone');
+    (function buildTimeZoneOptions() {
+      var zones = null;
+      try {
+        if (Intl.supportedValuesOf) {
+          zones = Intl.supportedValuesOf('timeZone');
+        }
+      } catch (e) { zones = null; }
+      if (!zones || !zones.length) {
+        zones = ['Africa/Cairo', 'Africa/Johannesburg',
+          'America/Anchorage', 'America/Chicago',
+          'America/Denver', 'America/Los_Angeles',
+          'America/Mexico_City', 'America/New_York',
+          'America/Phoenix', 'America/Sao_Paulo',
+          'America/Toronto', 'Asia/Dubai', 'Asia/Kolkata',
+          'Asia/Seoul', 'Asia/Shanghai', 'Asia/Singapore',
+          'Asia/Tokyo', 'Australia/Perth', 'Australia/Sydney',
+          'Europe/Berlin', 'Europe/London', 'Europe/Moscow',
+          'Europe/Paris', 'Pacific/Auckland',
+          'Pacific/Honolulu'];
+      }
+      var utcOpt = el('option', '', 'UTC');
+      utcOpt.value = 'UTC';
+      timeZoneSelect.appendChild(utcOpt);
+      var localOpt = el('option', '',
+        'Local browser (' + browserTimeZoneName() + ')');
+      localOpt.value = 'local';
+      timeZoneSelect.appendChild(localOpt);
+      zones.forEach(function (zone) {
+        if (zone === 'UTC') return;
+        var o = el('option', '', zone);
+        o.value = zone;
+        timeZoneSelect.appendChild(o);
+      });
+      timeZoneSelect.value = displayTimeZone;
+    })();
+    var timeZoneControl = el('span', 'iol-setting-control');
+    timeZoneControl.appendChild(timeZoneSelect);
+    timeZoneLabel.appendChild(timeZoneControl);
+    setForm.appendChild(timeZoneLabel);
     var mainSummaryLabel = el('label', 'iol-setting');
     mainSummaryLabel.title = 'Show the compact I/O Lens summary ' +
       'section at the bottom of the Main tab. Turn off to remove it ' +
@@ -1816,31 +9446,1736 @@
     var collectValue = el('span', 'iol-refresh-value', '2s');
     collectControl.appendChild(collectSlider);
     collectControl.appendChild(collectValue);
+    /* Extended history (feature branch): opt-in cache-pool
+       history. Settings save to flash; daemon applies on restart. */
+    var RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
+    var RETAINED_PCTS = [0,0.0025,0.005,0.01,0.025,0.05,0.1]; // %/day
+    var RETAINED_PRESSURE_PCTS = [0,0.5,1,2,5,10]; // % of pool
+    var RETAINED_PRESSURE_HELP = 'When free space on the cache pool is less than this, I/O Lens will pause increases and instead begin culling its oldest entries to make room for new ones. This reduces the chance that I/O Lens data storage will compete with other cache pool requests for remaining space.';
+    /* Each Extended history sub-setting carries its own detailed
+       plain-English tooltip/help text. Do not put a shared title
+       on the whole settings row: browsers would show that same
+       section tooltip for every control inside it. */
+    var RETAINED_HELP = {
+      enable: 'Turn extended history on or off. Off keeps only ' +
+        'the live 60-minute history in RAM. On also writes ' +
+        'extended-history samples to a hidden .io-lens/history directory ' +
+        'on the selected cache pool, where Mover does not move ' +
+        'them. A cache pool is required, and changes apply after ' +
+        'the daemon restarts.',
+      setup: 'Open a guided setup that asks about the pool, ' +
+        'history depth, filename privacy, guaranteed and ' +
+        'opportunistic size caps, and Pressure Point, then ' +
+        'applies those choices and enables extended history.',
+      pool: 'Choose which cache pool stores extended history. ' +
+        'Auto prefers the pool named cache. If you name a pool ' +
+        'and it later disappears, capture is disabled with a ' +
+        'warning instead of silently using another pool. ' +
+        'Changes apply after the daemon restarts.',
+      depth: 'How far back extended history tries to keep ' +
+        'samples before the oldest entries are pruned. Longer ' +
+        'depth also increases the total size allowed by the ' +
+        'per-day caps below. Changes apply after the daemon ' +
+        'restarts.',
+      min: 'The defended floor for extended history, as a ' +
+        'percent of pool size per day of selected depth. When ' +
+        'the pool is under pressure, I/O Lens may cull oldest ' +
+        'entries down toward this amount, but it tries not to ' +
+        'shrink below it. Set it to 0 to let pressure yield all ' +
+        'extended history. Changes apply after the daemon ' +
+        'restarts.',
+      max: 'The normal upper limit for extended history when ' +
+        'pool space is plentiful, as a percent of pool size per ' +
+        'day of selected depth. Under pressure, history can ' +
+        'yield from this maximum down toward the guaranteed ' +
+        'minimum. Changes apply after the daemon restarts.',
+      pressure: RETAINED_PRESSURE_HELP,
+      filenames: 'Choose whether extended-history records include ' +
+        'full file paths/names for a detailed audit trail. ' +
+        'This requires Capture filenames in live history: ' +
+        'filenames discarded live cannot be retained later. ' +
+        'Turn this off to store filename-redacted aggregates ' +
+        'in extended history while keeping share, client, ' +
+        'user, source, and PID identity; live history can ' +
+        'still show full detail. ' +
+        'Switching off aggregates existing history in place ' +
+        'after a download offer; switching back on gives full ' +
+        'detail only for new records.'
+    };
+    function retainedHelp(id, text) {
+      var help = el('span', 'iol-sr-only', text);
+      help.id = id;
+      return help;
+    }
+    function setRetainedHelp(control, label, id, text) {
+      if (label) label.title = text;
+      if (control) {
+        control.title = text;
+        control.setAttribute('aria-describedby', id);
+      }
+      return retainedHelp(id, text);
+    }
+    var retainedCfg = { retained_enabled:'no', retained_depth_hours:'24',
+      retained_min_pct:'0.005', retained_max_pct:'0.01',
+      capture_filenames:'yes',
+      retained_pressure_pct:'2', retained_filenames:'yes',
+      retained_pool:'auto' };
+    var retainedSnap = null;
+    var retainedCfgLoaded = false;
+    var retainedStateBadge = null;
+    function paintRetainedStateBadge() {
+      if (!retainedStateBadge) return;
+      var on = retainedCfgLoaded
+        ? retainedCfg.retained_enabled === 'yes'
+        : !!(retainedSnap && retainedSnap.enabled);
+      retainedStateBadge.textContent = on ? 'ON' : 'OFF';
+      retainedStateBadge.classList.toggle('iol-on', on);
+      retainedStateBadge.title = 'Extended history is ' +
+        (on ? 'on' : 'off');
+      var rec = sectionEls['iol-settings-extended'];
+      if (rec) {
+        rec.stateText = on ? 'on' : 'off';
+        /* Refresh collapse/expand aria-label immediately, not
+           only on the next collapse toggle. */
+        paintSection('iol-settings-extended');
+      }
+    }
+    var retainedControl = settingRow('Extended history');
+    retainedControl.parentNode.classList.add('iol-setting-retained');
+    retainedControl.parentNode.firstChild.title =
+      RETAINED_HELP.enable;
+    var retainedBox = el('div', 'iol-history-settings');
+    var retainedToggleLabel = el('label', 'iol-retained-toggle');
+    var retainedToggle = document.createElement('input');
+    retainedToggle.type = 'checkbox'; retainedToggle.disabled = true;
+    retainedToggleLabel.appendChild(retainedToggle);
+    retainedToggleLabel.appendChild(document.createTextNode(
+      ' Keep extended history on cache pool'));
+    retainedToggle.setAttribute('aria-label',
+      'Keep extended history on cache pool');
+    retainedBox.appendChild(retainedToggleLabel);
+    retainedBox.appendChild(setRetainedHelp(retainedToggle,
+      retainedToggleLabel, 'iol-retained-enable-help',
+      RETAINED_HELP.enable));
+    var retainedFilesLabel = el('label', 'iol-retained-toggle');
+    var retainedFiles = document.createElement('input');
+    retainedFiles.type = 'checkbox'; retainedFiles.disabled = true;
+    retainedFilesLabel.appendChild(retainedFiles);
+    retainedFilesLabel.appendChild(document.createTextNode(
+      ' Retain filenames (off keeps aggregates only)'));
+    retainedFiles.setAttribute('aria-label', 'Retain filenames');
+    retainedBox.appendChild(retainedFilesLabel);
+    retainedBox.appendChild(setRetainedHelp(retainedFiles,
+      retainedFilesLabel, 'iol-retained-filenames-help',
+      RETAINED_HELP.filenames));
+    var retainedFilesNote = el('div', 'iol-retained-note');
+    retainedFilesNote.style.display = 'none';
+    retainedBox.appendChild(retainedFilesNote);
+    var retainedSetupBtn = el('button', 'iol-pager-btn iol-retained-setup',
+      'SET UP EXTENDED HISTORY');
+    retainedSetupBtn.type = 'button';
+    retainedSetupBtn.title = RETAINED_HELP.setup;
+    retainedSetupBtn.setAttribute('aria-describedby',
+      'iol-retained-setup-help');
+    retainedSetupBtn.addEventListener('click', function () {
+      if (openRetainedWizard) openRetainedWizard();
+    });
+    retainedBox.appendChild(retainedSetupBtn);
+    retainedBox.appendChild(retainedHelp(
+      'iol-retained-setup-help', RETAINED_HELP.setup));
+    var retainedSettingsWarning = makeRetainedWarning();
+    retainedBox.appendChild(retainedSettingsWarning);
+    var retainedNote = el('div', 'iol-retained-note',
+      'Without this, I/O Lens keeps 60 minutes in RAM only.');
+    retainedBox.appendChild(retainedNote);
+    var retainedPoolRow = el('label',
+      'iol-retained-slider-row iol-retained-pool-row');
+    retainedPoolRow.appendChild(el('span',
+      'iol-retained-slider-label', 'Pool'));
+    var retainedPoolSel = document.createElement('select');
+    retainedPoolSel.className = 'iol-retained-pool';
+    retainedPoolSel.disabled = true;
+    retainedPoolSel.setAttribute('aria-label',
+      'Extended history pool');
+    retainedPoolRow.appendChild(retainedPoolSel);
+    var retainedPoolValue = el('span', 'iol-retained-slider-value', '…');
+    retainedPoolValue.title = RETAINED_HELP.pool;
+    retainedPoolRow.appendChild(retainedPoolValue);
+    retainedBox.appendChild(retainedPoolRow);
+    retainedBox.appendChild(setRetainedHelp(retainedPoolSel,
+      retainedPoolRow, 'iol-retained-pool-help',
+      RETAINED_HELP.pool));
+    var retainedPoolSig = '';
+    function paintRetainedPoolOptions() {
+      var pools = (retainedSnap && retainedSnap.pools) || [];
+      var want = retainedCfg.retained_pool || 'auto';
+      var sig = want + '|' + pools.map(function (p) {
+        return p.logical + ':' + (p.total_bytes || 0) + ':' +
+          (p.free_bytes || 0) + ':' + (p.selected ? 1 : 0);
+      }).join(',');
+      if (sig !== retainedPoolSig) {
+        retainedPoolSig = sig;
+        retainedPoolSel.textContent = '';
+        var auto = el('option', '', 'Auto (prefer cache)');
+        auto.value = 'auto';
+        retainedPoolSel.appendChild(auto);
+        var seen = {};
+        pools.forEach(function (pool) {
+          if (!pool.logical || seen[pool.logical]) return;
+          seen[pool.logical] = true;
+          var o = el('option', '', pool.logical);
+          o.value = pool.logical;
+          retainedPoolSel.appendChild(o);
+        });
+        if (want !== 'auto' && !seen[want]) {
+          var missing = el('option', '', want + ' (unavailable)');
+          missing.value = want;
+          retainedPoolSel.appendChild(missing);
+        }
+      }
+      retainedPoolSel.value = want;
+      var chosen = null;
+      pools.forEach(function (pool) { if (pool.selected) chosen = pool; });
+      retainedPoolValue.textContent = !pools.length
+        ? 'no cache pool'
+        : chosen
+          ? chosen.logical + ' · ' + fmtBytes(chosen.free_bytes || 0) +
+            ' free of ' + fmtBytes(chosen.total_bytes || 0)
+          : 'selected pool unavailable';
+      retainedPoolSel.disabled = !pools.length && want === 'auto';
+    }
+    function retainedSlider(label, aria, helpId, helpText) {
+      var row = el('label', 'iol-retained-slider-row');
+      row.title = helpText;
+      var labelEl = el('span', 'iol-retained-slider-label', label);
+      labelEl.title = helpText;
+      row.appendChild(labelEl);
+      var input = document.createElement('input');
+      input.type = 'range'; input.step = '1'; input.disabled = true;
+      input.className = 'iol-retained-slider';
+      input.setAttribute('aria-label', aria);
+      input.title = helpText;
+      input.setAttribute('aria-describedby', helpId);
+      row.appendChild(input);
+      var value = el('span', 'iol-retained-slider-value', '…');
+      value.title = helpText;
+      row.appendChild(value);
+      retainedBox.appendChild(row);
+      retainedBox.appendChild(retainedHelp(helpId, helpText));
+      return { input:input, value:value };
+    }
+    var retainedDepth = retainedSlider('Depth',
+      'Extended history depth', 'iol-retained-depth-help',
+      RETAINED_HELP.depth);
+    retainedDepth.input.max = String(RETAINED_DEPTHS.length - 1);
+    var retainedMin = retainedSlider('Guaranteed minimum',
+      'Guaranteed minimum extended history, percent of cache pool per day',
+      'iol-retained-min-help', RETAINED_HELP.min);
+    var retainedMax = retainedSlider('Opportunistic maximum',
+      'Opportunistic maximum extended history, percent of cache pool per day',
+      'iol-retained-max-help', RETAINED_HELP.max);
+    retainedMin.input.max = retainedMax.input.max =
+      String(RETAINED_PCTS.length - 1);
+    var retainedPressure = retainedSlider('Pressure Point',
+      'Pressure Point, percent of cache pool free space',
+      'iol-retained-pressure-help', RETAINED_HELP.pressure);
+    retainedPressure.input.max =
+      String(RETAINED_PRESSURE_PCTS.length - 1);
+    var retainedPressureNote = el('div', 'iol-retained-note',
+      'Changes apply after daemon restart. Under cache pressure, ' +
+      'history yields down to the guaranteed minimum.');
+    retainedBox.appendChild(retainedPressureNote);
+    retainedControl.appendChild(retainedBox);
+    function fmtPoolBytes(n) {
+      if (!n) return '';
+      return ' (' + fmtBytes(n) + ')';
+    }
+    function retainedPctLabel(pct, depthHours, isMax) {
+      var total = retainedSnap && retainedSnap.pool_total_bytes;
+      var perDay = total ? total * pct / 100 : 0;
+      var depthDays = (depthHours || 24) / 24;
+      var totalCap = perDay * depthDays;
+      if (isMax && total) totalCap = Math.max(totalCap, 50 * 1024 * 1024);
+      var est = retainedSnap && retainedSnap.estimate;
+      var days = '';
+      if (est && est.avg_bytes_per_day > 0 && totalCap) {
+        days = (est.observed_days || 0) >= 1
+          ? ', roughly ' +
+            fmtNumMax2(totalCap / est.avg_bytes_per_day) +
+            ' days based on last ' +
+            fmtObservedDuration(est.observed_days) + ' observed'
+          : ', estimate available once more usage has been ' +
+            'observed (' + fmtObservedDuration(est.observed_days) +
+            ' observed)';
+      }
+      if (!total) return pct + '%/day' + days;
+      return pct + '%/day (about ' + fmtBytes(perDay) + '/day, ' +
+        fmtBytes(totalCap) + ' total for ' +
+        fmtDepthDuration(depthHours) + days + ')';
+    }
+    function retainedPctIndex(v) {
+      var n = parseFloat(v);
+      if (n === 0.25 || n === 0.5) n = 0.1; // legacy migration
+      var i = RETAINED_PCTS.indexOf(n);
+      return i < 0 ? 0 : i;
+    }
+    function paintRetained() {
+      paintRetainedStateBadge();
+      paintRetainedPoolOptions();
+      paintRetainedWarning(retainedSettingsWarning, retainedSnap);
+      var available = !retainedSnap || retainedSnap.available;
+      retainedToggle.checked = retainedCfg.retained_enabled === 'yes';
+      retainedToggle.disabled = !available && !retainedToggle.checked;
+      var captureOn = retainedCfg.capture_filenames !== 'no';
+      captureFilesBox.checked = captureOn;
+      captureFilesBox.disabled = !retainedCfgLoaded;
+      retainedFiles.checked = captureOn &&
+        retainedCfg.retained_filenames !== 'no';
+      var on = retainedToggle.checked && available;
+      [retainedDepth, retainedMin, retainedMax, retainedPressure].forEach(function (x) {
+        x.input.disabled = !on;
+      });
+      retainedFiles.disabled = !on || !captureOn;
+      retainedFilesNote.textContent = !captureOn
+        ? 'Turn on live filename capture first. Filenames ' +
+          'discarded live cannot be retained later.'
+        : !available
+          ? 'Retain filenames requires a cache pool. Live ' +
+            'filename capture above remains available.'
+          : !retainedToggle.checked
+            ? 'Retain filenames applies when extended history ' +
+              'is enabled. Existing stored history can be ' +
+              'aggregated or purged in Accumulated data.'
+            : '';
+      retainedFilesNote.style.display =
+        retainedFilesNote.textContent ? '' : 'none';
+      retainedDepth.input.value = String(Math.max(0,
+        RETAINED_DEPTHS.indexOf(parseInt(retainedCfg.retained_depth_hours,10))));
+      var dh = RETAINED_DEPTHS[+retainedDepth.input.value];
+      retainedDepth.value.textContent = fmtDepthDuration(dh);
+      retainedMin.input.value = String(
+        retainedPctIndex(retainedCfg.retained_min_pct));
+      retainedMax.input.value = String(
+        retainedPctIndex(retainedCfg.retained_max_pct));
+      retainedMin.value.textContent = retainedPctLabel(
+        RETAINED_PCTS[+retainedMin.input.value], dh);
+      retainedMax.value.textContent = retainedPctLabel(
+        RETAINED_PCTS[+retainedMax.input.value], dh, true);
+      var pressureIdx = RETAINED_PRESSURE_PCTS.indexOf(
+        parseFloat(retainedCfg.retained_pressure_pct));
+      retainedPressure.input.value = String(
+        pressureIdx < 0 ? RETAINED_PRESSURE_PCTS.indexOf(2) : pressureIdx);
+      var pressurePct =
+        RETAINED_PRESSURE_PCTS[+retainedPressure.input.value];
+      var poolTotal = retainedSnap && retainedSnap.pool_total_bytes;
+      retainedPressure.value.textContent = pressurePct === 0
+        ? '0% (pressure yielding off)'
+        : pressurePct + '% of pool' + (poolTotal
+            ? ' (about ' + fmtBytes(poolTotal * pressurePct / 100) +
+              ' free)'
+            : '');
+      var selectedMissing = retainedSnap &&
+        retainedSnap.selected_pool &&
+        retainedSnap.selected_pool !== 'auto' && !available;
+      retainedNote.textContent = retainedSnap &&
+          retainedSnap.aggregate_error
+        ? 'Aggregating existing history failed; originals ' +
+          'are unchanged: ' + retainedSnap.aggregate_error +
+          ' Download/export or purge the history, then retry ' +
+          'the filenames switch.'
+        : selectedMissing
+        ? 'Selected pool ' + retainedSnap.selected_pool +
+          ' is unavailable; extended history will not fall back ' +
+          'to another pool. Pick a pool above and restart the daemon.'
+        : !available
+        ? 'Extended history requires a cache pool. Sliders show ' +
+          'percentages of cache-pool size per day.'
+        : '';
+      retainedNote.style.display =
+        retainedNote.textContent ? '' : 'none';
+    }
+    function saveRetained(done, quiet) {
+      retainedCfg.retained_enabled = retainedToggle.checked ? 'yes' : 'no';
+      retainedCfg.capture_filenames =
+        captureFilesBox.checked ? 'yes' : 'no';
+      retainedCfg.retained_filenames =
+        captureFilesBox.checked && retainedFiles.checked
+          ? 'yes' : 'no';
+      if (!captureFilesBox.checked) retainedFiles.checked = false;
+      retainedCfg.retained_depth_hours =
+        String(RETAINED_DEPTHS[+retainedDepth.input.value]);
+      retainedCfg.retained_min_pct =
+        String(RETAINED_PCTS[+retainedMin.input.value]);
+      retainedCfg.retained_max_pct =
+        String(RETAINED_PCTS[+retainedMax.input.value]);
+      retainedCfg.retained_pressure_pct =
+        String(RETAINED_PRESSURE_PCTS[+retainedPressure.input.value]);
+      retainedCfg.retained_pool = retainedPoolSel.value || 'auto';
+      paintRetained();
+      saveConfig(root, retainedCfg, function (ok, err) {
+        if (!quiet) toast(root, ok
+          ? 'Extended history saved — restart daemon to apply'
+          : 'Save failed: ' + err, ok ? 3000 : 4000);
+        if (done) done(ok, err);
+      });
+    }
+    function retainedDataExists() {
+      var r = retainedSnap || {};
+      return (r.bytes || 0) > 0 || (r.segments || 0) > 0 ||
+        (r.buffered_bytes || 0) > 0;
+    }
+    /* Stored detail is what is actually in segments + the RAM
+       batch (daemon stored_detail counts), not the current
+       policy flag: older full records remain aggregatable
+       after switching policy, and new full records count even
+       if a config change has not restarted the daemon yet.
+       Older daemons without the counts fall back to the
+       policy flag. */
+    function retainedStoredFullExists() {
+      var r = retainedSnap || {};
+      if (!retainedDataExists()) return false;
+      if (r.stored_full_records != null ||
+          r.stored_detail != null) {
+        return (+r.stored_full_records || 0) > 0 ||
+          r.stored_detail === 'full' ||
+          r.stored_detail === 'mixed';
+      }
+      return r.filenames !== false;
+    }
+    function retainedStoredDetailText(r) {
+      if (r.stored_detail === 'mixed') {
+        return 'mixed aggregate + full detail';
+      }
+      if (r.stored_detail === 'full') return 'full detail';
+      if (r.stored_detail === 'aggregate') {
+        return 'aggregates only';
+      }
+      if (r.stored_detail === 'none') return 'none';
+      return r.filenames === false
+        ? 'aggregates only'
+        : 'filenames retained (may include older ' +
+          'aggregate rows)';
+    }
+
+    /* Privacy switch helpers: switching Retain filenames ->
+       Aggregates only rewrites existing history in place in
+       the daemon (SIGWINCH via config.php), after offering a
+       download through the usual export dialog. Failure
+       leaves originals and blocks the
+       switch; export or purge is the guidance then. */
+    function downloadExistingHistory(onSuccess) {
+      openExistingHistoryExport(root, retainedSnap, onSuccess);
+    }
+    function aggregateExistingHistory(done) {
+      var prevAttempts = retainedSnap
+        ? (+retainedSnap.aggregate_attempts || 0) : 0;
+      saveConfig(root, { action: 'aggregate_extended_history' },
+        function (ok, err) {
+          if (!ok) {
+            done(false, err,
+              /daemon_not_running/.test(err || ''));
+            return;
+          }
+          var deadline = Date.now() + 180000;
+          (function poll() {
+            fetch(STATE_URL, { cache: 'no-store' })
+              .then(function (r) { return r.json(); })
+              .then(function (snap) {
+                var r = snap && snap.retained;
+                if (r && (+r.aggregate_attempts || 0) >
+                    prevAttempts) {
+                  retainedSnap = r;
+                  paintRetained();
+                  if (!r.aggregate_error &&
+                      r.filenames === false) {
+                    done(true);
+                  } else {
+                    done(false, r.aggregate_error ||
+                      'aggregation did not finalize');
+                  }
+                  return;
+                }
+                if (Date.now() >= deadline) {
+                  done(false, 'aggregation did not report ' +
+                    'within 180 seconds');
+                  return;
+                }
+                setTimeout(poll, 1000);
+              })
+              .catch(function () {
+                if (Date.now() >= deadline) {
+                  done(false, 'daemon state unavailable ' +
+                    'while aggregating');
+                  return;
+                }
+                setTimeout(poll, 1000);
+              });
+          })();
+        });
+    }
+    function aggregateSwitchBody(captureOff) {
+      var r = retainedSnap || {};
+      return (captureOff
+        ? 'Capture filenames will turn off, so live history ' +
+          'will show [REDACTED], any frozen Pause snapshot ' +
+          'will be cleared, and the daemon will restart to ' +
+          'scrub RAM history. '
+        : '') +
+        fmtBytes(r.bytes || 0) + ' of existing extended ' +
+        'history across ' + (r.segments || 0) + ' segments ' +
+        'will be aggregated in place. File paths, filenames, ' +
+        'and directories are removed from existing records; ' +
+        'timestamps, disks, shares, sources, process/PID ' +
+        'identity, metadata counts, and SMB client/user/' +
+        'share/PID/access counts are preserved. ' +
+        'This cannot be undone. Download the existing history ' +
+        'first if you want to keep the full audit detail.';
+    }
+    function confirmAggregateSwitch(onContinue, onCancel, captureOff) {
+      var overlay = el('div', 'iol-dialog-overlay');
+      var box = el('div', 'iol-dialog');
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby',
+        'iol-aggregate-switch-title');
+      box.setAttribute('aria-describedby',
+        'iol-aggregate-switch-body');
+      var title = el('div', 'iol-dialog-title',
+        'Aggregate existing history?');
+      title.id = 'iol-aggregate-switch-title';
+      var body = el('p', 'iol-dialog-body',
+        aggregateSwitchBody(captureOff));
+      body.id = 'iol-aggregate-switch-body';
+      var downloadStatus = el('p', 'iol-dialog-body');
+      downloadStatus.setAttribute('role', 'status');
+      downloadStatus.style.display = 'none';
+      var row = el('div', 'iol-dialog-row');
+      var backBtn = el('button', 'iol-dialog-cancel', 'BACK');
+      backBtn.type = 'button';
+      var downloadBtn = el('button', 'iol-pager-btn',
+        'DOWNLOAD EXISTING HISTORY');
+      downloadBtn.type = 'button';
+      var continueBtn = el('button', 'iol-pager-btn',
+        'CONTINUE WITHOUT DOWNLOAD');
+      continueBtn.type = 'button';
+      row.appendChild(backBtn);
+      row.appendChild(downloadBtn);
+      row.appendChild(continueBtn);
+      box.appendChild(title);
+      box.appendChild(body);
+      box.appendChild(downloadStatus);
+      box.appendChild(row);
+      overlay.appendChild(box);
+      var buttons = [backBtn, downloadBtn, continueBtn];
+      function close(choice) {
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        if (choice === 'continue') onContinue();
+        else if (onCancel) onCancel();
+      }
+      function onKey(ev) {
+        /* Export dialog stacked above owns the keyboard. */
+        if (root.querySelector('.iol-export-dialog')) return;
+        if (ev.key === 'Escape') {
+          ev.preventDefault(); close('back');
+        }
+        if (ev.key === 'Tab') {
+          ev.preventDefault();
+          var i = buttons.indexOf(document.activeElement);
+          i = ev.shiftKey
+            ? (i <= 0 ? buttons.length - 1 : i - 1)
+            : (i < 0 || i === buttons.length - 1 ? 0 : i + 1);
+          buttons[i].focus();
+        }
+      }
+      backBtn.addEventListener('click', function () {
+        close('back');
+      });
+      downloadBtn.addEventListener('click', function () {
+        downloadExistingHistory(function () {
+          downloadStatus.textContent =
+            'Existing history downloaded.';
+          downloadStatus.style.display = '';
+          continueBtn.textContent = 'CONTINUE';
+        });
+      });
+      continueBtn.addEventListener('click', function () {
+        close('continue');
+      });
+      overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay) close('back');
+      });
+      document.addEventListener('keydown', onKey, true);
+      root.appendChild(overlay);
+      downloadBtn.focus();
+    }
+    function disableRetained(clearHistory) {
+      retainedToggle.checked = false;
+      saveRetained(function (ok, err) {
+        if (!ok) {
+          retainedToggle.checked = true;
+          paintRetained();
+          return;
+        }
+        if (!clearHistory) return;
+        saveConfig(root, { action:'purge_extended_history' },
+          function (purgeOk, purgeErr) {
+            if (purgeOk) {
+              reloadAfterSuccessfulPurge(
+                'Extended history disabled and cleared — ' +
+                'restart daemon to apply');
+              return;
+            }
+            toast(root, 'Extended history disabled, but ' +
+              'clearing history failed: ' + purgeErr, 5000);
+          });
+      }, clearHistory);
+    }
+    function confirmDisableRetained() {
+      var r = retainedSnap || {};
+      var overlay = el('div', 'iol-dialog-overlay');
+      var box = el('div', 'iol-dialog');
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby',
+        'iol-retained-disable-title');
+      box.setAttribute('aria-describedby',
+        'iol-retained-disable-body');
+      var title = el('div', 'iol-dialog-title',
+        'Turn off extended history?');
+      title.id = 'iol-retained-disable-title';
+      var body = el('p', 'iol-dialog-body',
+        fmtBytes(r.bytes || 0) + ' of extended history across ' +
+        (r.segments || 0) + ' segments has been gathered. ' +
+        'Keep it for later viewing, or clear it now? Clearing ' +
+        'deletes only the extended-history segments and buffered ' +
+        'records; RAM history, live metadata, fid cache, and ' +
+        'the flash estimate remain. Either way, capture stops ' +
+        'after the daemon restarts.');
+      body.id = 'iol-retained-disable-body';
+      var row = el('div', 'iol-dialog-row');
+      var cancelBtn = el('button', 'iol-dialog-cancel', 'Cancel');
+      cancelBtn.type = 'button';
+      var keepBtn = el('button', 'iol-dialog-keep',
+        'Keep history');
+      keepBtn.type = 'button';
+      var clearBtn = el('button', 'iol-dialog-stop',
+        'Clear history');
+      clearBtn.type = 'button';
+      row.appendChild(cancelBtn);
+      row.appendChild(keepBtn);
+      row.appendChild(clearBtn);
+      box.appendChild(title);
+      box.appendChild(body);
+      box.appendChild(row);
+      overlay.appendChild(box);
+      var buttons = [cancelBtn, keepBtn, clearBtn];
+      function close(choice) {
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        if (choice === 'keep') disableRetained(false);
+        else if (choice === 'clear') disableRetained(true);
+        else {
+          retainedToggle.checked = true;
+          paintRetained();
+          retainedToggle.focus();
+        }
+      }
+      function onKey(ev) {
+        if (ev.key === 'Escape') {
+          ev.preventDefault(); close('cancel');
+        }
+        if (ev.key === 'Tab') {
+          ev.preventDefault();
+          var i = buttons.indexOf(document.activeElement);
+          i = ev.shiftKey
+            ? (i <= 0 ? buttons.length - 1 : i - 1)
+            : (i < 0 || i === buttons.length - 1 ? 0 : i + 1);
+          buttons[i].focus();
+        }
+      }
+      cancelBtn.addEventListener('click', function () {
+        close('cancel');
+      });
+      keepBtn.addEventListener('click', function () {
+        close('keep');
+      });
+      clearBtn.addEventListener('click', function () {
+        close('clear');
+      });
+      overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay) close('cancel');
+      });
+      document.addEventListener('keydown', onKey, true);
+      root.appendChild(overlay);
+      cancelBtn.focus();
+    }
+    retainedToggle.addEventListener('change', function () {
+      if (!retainedToggle.checked && retainedDataExists()) {
+        /* Hold the enabled state until Jer chooses; Cancel
+           must leave config and capture untouched. */
+        retainedToggle.checked = true;
+        paintRetained();
+        confirmDisableRetained();
+        return;
+      }
+      saveRetained();
+    });
+    function restartDaemonAfterCaptureChange(message) {
+      saveConfig(root, { action: 'restart_daemon' },
+        function (ok, err) {
+          toast(root, ok ? message
+            : message + ' Restarting the daemon to apply ' +
+              'failed: ' + err, ok ? 5000 : 7000);
+        });
+    }
+    function finishCaptureOff() {
+      captureFilesBox.checked = false;
+      retainedFiles.checked = false;
+      clearFrozen();
+      saveRetained(function (saved, saveErr) {
+        if (!saved) {
+          captureFilesBox.checked = true;
+          retainedFiles.checked =
+            retainedCfg.retained_filenames !== 'no';
+          paintRetained();
+          toast(root, 'Save failed: ' + saveErr, 5000);
+          return;
+        }
+        paintRetained();
+        restartDaemonAfterCaptureChange(
+          'Capture filenames off; live rows will show ' +
+          '[REDACTED] and RAM/Pause detail is scrubbed.');
+      }, true);
+    }
+    captureFilesBox.addEventListener('change', function () {
+      if (captureFilesBox.checked) {
+        saveRetained(function (saved, saveErr) {
+          if (!saved) {
+            captureFilesBox.checked = false;
+            paintRetained();
+            toast(root, 'Save failed: ' + saveErr, 5000);
+            return;
+          }
+          paintRetained();
+          restartDaemonAfterCaptureChange(
+            'Capture filenames on for new live activity; ' +
+            'existing aggregates cannot recover filenames.');
+        }, true);
+        return;
+      }
+      var needsAggregate =
+        retainedCfg.retained_filenames !== 'no' &&
+        retainedDataExists() &&
+        (!retainedSnap || retainedStoredFullExists());
+      if (!needsAggregate) {
+        finishCaptureOff();
+        return;
+      }
+      captureFilesBox.checked = true;
+      paintRetained();
+      confirmAggregateSwitch(function () {
+        toast(root, 'Aggregating existing extended ' +
+          'history in place…', 5000);
+        aggregateExistingHistory(function (ok, err, stopped) {
+          if (ok || stopped) {
+            finishCaptureOff();
+            return;
+          }
+          captureFilesBox.checked = true;
+          paintRetained();
+          toast(root, 'Aggregation failed; originals ' +
+            'unchanged and Capture filenames still on: ' +
+            err + '. Download/export the history or purge ' +
+            'it, then retry.', 7000);
+        });
+      }, function () {
+        captureFilesBox.checked = true;
+        paintRetained();
+        captureFilesBox.focus();
+      }, true);
+    });
+    retainedFiles.addEventListener('change', function () {
+      if (retainedFiles.checked && !captureFilesBox.checked) {
+        if (!window.confirm(
+            'Retaining filenames also turns on Capture ' +
+            'filenames in live history. Filenames discarded ' +
+            'live cannot be retained later. Turn both on?')) {
+          retainedFiles.checked = false;
+          paintRetained();
+          return;
+        }
+        captureFilesBox.checked = true;
+        saveRetained(function (saved, saveErr) {
+          if (!saved) {
+            captureFilesBox.checked = false;
+            retainedFiles.checked = false;
+            paintRetained();
+            toast(root, 'Save failed: ' + saveErr, 5000);
+            return;
+          }
+          paintRetained();
+          restartDaemonAfterCaptureChange(
+            'Capture and Retain filenames on for new ' +
+            'records; existing aggregates stay aggregate.');
+        }, true);
+        return;
+      }
+      var switchingOff = !retainedFiles.checked &&
+        retainedCfg.retained_filenames !== 'no' &&
+        retainedDataExists() &&
+        (!retainedSnap || retainedStoredFullExists());
+      if (switchingOff) {
+        /* Hold the checkbox until aggregation succeeds; a
+           silent save would leave filename records behind. */
+        retainedFiles.checked = true;
+        paintRetained();
+        confirmAggregateSwitch(function () {
+          toast(root, 'Aggregating existing extended ' +
+            'history in place…', 5000);
+          aggregateExistingHistory(function (ok, err, stopped) {
+            if (ok) {
+              retainedFiles.checked = false;
+              saveRetained(function (saved, saveErr) {
+                toast(root, saved
+                  ? 'Existing history aggregated; filenames ' +
+                    'off for new records'
+                  : 'History aggregated, but saving the ' +
+                    'setting failed: ' + saveErr,
+                  saved ? 4000 : 5000);
+              }, true);
+              return;
+            }
+            if (stopped) {
+              retainedFiles.checked = false;
+              saveRetained(function (saved, saveErr) {
+                toast(root, saved
+                  ? 'Filenames off saved; restart the daemon ' +
+                    'to aggregate existing history in place'
+                  : 'Save failed: ' + saveErr,
+                  saved ? 5000 : 4000);
+              }, true);
+              return;
+            }
+            retainedFiles.checked = true;
+            paintRetained();
+            toast(root, 'Aggregation failed; originals ' +
+              'unchanged and filenames still on: ' + err +
+              '. Download/export the history or purge it, ' +
+              'then retry.', 7000);
+          });
+        }, function () {
+          retainedFiles.checked = true;
+          paintRetained();
+          retainedFiles.focus();
+        });
+        return;
+      }
+      var switchingOn = retainedFiles.checked &&
+        retainedCfg.retained_filenames === 'no';
+      if (switchingOn) {
+        /* Apply immediately like Capture-on: saving alone left
+           the daemon writing aggregates while config said
+           retain, so stored detail and Metadata disagreed
+           with the checkboxes until a manual restart. */
+        saveRetained(function (saved, saveErr) {
+          if (!saved) {
+            retainedFiles.checked = false;
+            paintRetained();
+            toast(root, 'Save failed: ' + saveErr, 5000);
+            return;
+          }
+          paintRetained();
+          restartDaemonAfterCaptureChange(
+            'Retain filenames on for new records; existing ' +
+            'aggregates cannot recover filenames.');
+        }, true);
+        return;
+      }
+      saveRetained();
+    });
+    retainedDepth.input.addEventListener('input', function () {
+      retainedCfg.retained_depth_hours =
+        String(RETAINED_DEPTHS[+retainedDepth.input.value]);
+      paintRetained();
+    });
+    retainedDepth.input.addEventListener('change', saveRetained);
+    retainedMin.input.addEventListener('input', function () {
+      if (+retainedMin.input.value > +retainedMax.input.value)
+        retainedMax.input.value = retainedMin.input.value;
+      retainedCfg.retained_min_pct =
+        String(RETAINED_PCTS[+retainedMin.input.value]);
+      retainedCfg.retained_max_pct =
+        String(RETAINED_PCTS[+retainedMax.input.value]);
+      paintRetained();
+    });
+    retainedMax.input.addEventListener('input', function () {
+      if (+retainedMax.input.value < +retainedMin.input.value)
+        retainedMin.input.value = retainedMax.input.value;
+      retainedCfg.retained_min_pct =
+        String(RETAINED_PCTS[+retainedMin.input.value]);
+      retainedCfg.retained_max_pct =
+        String(RETAINED_PCTS[+retainedMax.input.value]);
+      paintRetained();
+    });
+    retainedMin.input.addEventListener('change', saveRetained);
+    retainedMax.input.addEventListener('change', saveRetained);
+    retainedPressure.input.addEventListener('input', function () {
+      retainedCfg.retained_pressure_pct =
+        String(RETAINED_PRESSURE_PCTS[+retainedPressure.input.value]);
+      retainedCfg.retained_pool = retainedPoolSel.value || 'auto';
+      paintRetained();
+    });
+    retainedPressure.input.addEventListener('change', saveRetained);
+    retainedPoolSel.addEventListener('change', saveRetained);
+    focusRetainedPool = function () {
+      if (sectionStates['iol-settings'] === 'closed') {
+        sectionStates['iol-settings'] = 'open';
+        paintSection('iol-settings');
+      }
+      if (sectionStates['iol-settings-extended'] === 'closed') {
+        sectionStates['iol-settings-extended'] = 'open';
+        paintSection('iol-settings-extended');
+      }
+      retainedPoolSel.scrollIntoView({ behavior:'smooth',
+        block:'center' });
+      setTimeout(function () { retainedPoolSel.focus(); }, 250);
+    };
+    /* Guided setup wizard: questions swizzle the same retained
+       settings as the direct controls; applying saves all of
+       them through saveRetained and enables the toggle. */
+    openRetainedWizard = function () {
+      var pools = (retainedSnap && retainedSnap.pools) || [];
+      var state = {
+        pool: retainedCfg.retained_pool || 'auto',
+        depth: parseInt(retainedCfg.retained_depth_hours, 10) || 24,
+        capture: retainedCfg.capture_filenames !== 'no',
+        filenames: retainedCfg.capture_filenames !== 'no' &&
+          retainedCfg.retained_filenames !== 'no',
+        minIdx: retainedPctIndex(retainedCfg.retained_min_pct),
+        maxIdx: retainedPctIndex(retainedCfg.retained_max_pct),
+        pressureIdx: Math.max(0, RETAINED_PRESSURE_PCTS.indexOf(
+          parseFloat(retainedCfg.retained_pressure_pct)))
+      };
+      if (state.minIdx > state.maxIdx) state.maxIdx = state.minIdx;
+      var step = 0;
+      var step3b = false;
+      var existingHistoryDownloaded = false;
+      var originalCapture =
+        retainedCfg.capture_filenames !== 'no';
+      var originalFilenames = originalCapture &&
+        retainedCfg.retained_filenames !== 'no';
+      function policyLabel(capture, retain) {
+        return !capture ? 'aggregates everywhere'
+          : retain ? 'full detail everywhere'
+          : 'full detail live, aggregates in extended history';
+      }
+      function reducingDetail() {
+        return (originalCapture && !state.capture) ||
+          (originalFilenames && !state.filenames);
+      }
+      function needsStep3b() {
+        return reducingDetail() &&
+          ((originalCapture && !state.capture) ||
+           (retainedDataExists() &&
+            (!retainedSnap || retainedStoredFullExists())));
+      }
+      var applyState = 'idle'; // aggregating|saving|restarting|polling|success|error
+      var applyError = '';
+      var applyRetry = 'restart'; // apply|restart
+      var applyTimer = null;
+      var applyClosed = false;
+      var successRetained = null;
+      var overlay = el('div', 'iol-dialog-overlay');
+      var box = el('div', 'iol-dialog iol-retained-wizard');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby', 'iol-retained-wizard-title');
+      box.setAttribute('aria-describedby', 'iol-retained-wizard-body');
+      var title = el('div', 'iol-dialog-title',
+        'Set up extended history');
+      title.id = 'iol-retained-wizard-title';
+      var progress = el('div', 'iol-retained-wizard-progress');
+      var body = el('div', 'iol-retained-wizard-body');
+      body.id = 'iol-retained-wizard-body';
+      var row = el('div', 'iol-dialog-row');
+      var cancelBtn = el('button', 'iol-dialog-cancel', 'Cancel');
+      cancelBtn.type = 'button';
+      var backBtn = el('button', 'iol-pager-btn', 'BACK');
+      backBtn.type = 'button';
+      var nextBtn = el('button', 'iol-pager-btn', 'NEXT');
+      nextBtn.type = 'button';
+      row.appendChild(cancelBtn);
+      row.appendChild(backBtn);
+      row.appendChild(nextBtn);
+      box.appendChild(title);
+      box.appendChild(progress);
+      box.appendChild(body);
+      box.appendChild(row);
+      overlay.appendChild(box);
+      var opener = document.activeElement;
+      function captureVerb() {
+        return retainedSnap && (retainedSnap.enabled ||
+          retainedSnap.bytes > 0 || retainedSnap.segments > 0)
+          ? 'resume' : 'begin';
+      }
+      function poolTotal() {
+        var chosen = null;
+        pools.forEach(function (pool) {
+          if (state.pool !== 'auto' && pool.logical === state.pool)
+            chosen = pool;
+          if (state.pool === 'auto' && pool.selected) chosen = pool;
+        });
+        if (!chosen && pools.length) chosen = pools[0];
+        return chosen ? (chosen.total_bytes || 0) : 0;
+      }
+      function depthLabel(h) {
+        return fmtDepthDuration(h);
+      }
+      function capLabel(pct, isMax) {
+        var total = poolTotal();
+        var perDay = total ? total * pct / 100 : 0;
+        var cap = perDay * state.depth / 24;
+        if (isMax && total) cap = Math.max(cap, 50 * 1024 * 1024);
+        return pct + '%/day' + (total
+          ? ' (about ' + fmtBytes(perDay) + '/day, ' +
+            fmtBytes(cap) + ' total for ' +
+            fmtDepthDuration(state.depth) + ')'
+          : '');
+      }
+      function retainedMatchesWizard(r) {
+        if (!r || !r.enabled || !r.available) return false;
+        function near(a, b) { return Math.abs((+a || 0) - b) < 1e-9; }
+        return (+r.depth_hours || 0) === state.depth &&
+          near(r.min_percent_per_day != null
+            ? r.min_percent_per_day : r.min_percent,
+            RETAINED_PCTS[state.minIdx]) &&
+          near(r.max_percent_per_day != null
+            ? r.max_percent_per_day : r.max_percent,
+            RETAINED_PCTS[state.maxIdx]) &&
+          near(r.pressure_percent,
+            RETAINED_PRESSURE_PCTS[state.pressureIdx]) &&
+          !!r.filenames === state.filenames &&
+          (r.capture_filenames == null ||
+           !!r.capture_filenames === state.capture) &&
+          !r.aggregate_error &&
+          (r.selected_pool || 'auto') === state.pool;
+      }
+      function setApplyError(message, retry) {
+        if (applyClosed) return;
+        applyState = 'error';
+        applyError = message;
+        applyRetry = retry || 'restart';
+        renderStep();
+      }
+      function pollRetained(deadline) {
+        if (applyClosed) return;
+        fetch(STATE_URL, { cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (snap) {
+            if (applyClosed) return;
+            var r = snap && snap.retained;
+            if (retainedMatchesWizard(r)) {
+              successRetained = r;
+              retainedSnap = r;
+              paintRetained();
+              applyState = 'success';
+              applyError = '';
+              renderStep();
+              return;
+            }
+            if (Date.now() >= deadline) {
+              setApplyError('The daemon restarted, but extended ' +
+                'history did not report enabled and available ' +
+                'with these settings within 30 seconds. Check ' +
+                'the selected pool, then retry the restart.',
+                'restart');
+              return;
+            }
+            applyTimer = setTimeout(function () {
+              pollRetained(deadline);
+            }, 1000);
+          })
+          .catch(function () {
+            if (applyClosed) return;
+            if (Date.now() >= deadline) {
+              setApplyError('The daemon did not produce a state ' +
+                'snapshot within 30 seconds after restart. ' +
+                'Retry the restart, or close and check Daemon ' +
+                'status in Settings.', 'restart');
+              return;
+            }
+            applyTimer = setTimeout(function () {
+              pollRetained(deadline);
+            }, 1000);
+          });
+      }
+      function restartDaemonForWizard() {
+        if (applyClosed) return;
+        applyState = 'restarting';
+        applyError = '';
+        renderStep();
+        saveConfig(root, { action: 'restart_daemon' },
+          function (ok, err) {
+            if (applyClosed) return;
+            if (!ok) {
+              setApplyError('Settings were saved, but restarting ' +
+                'the daemon failed: ' + err + '. Retry the ' +
+                'restart to finish setup.', 'restart');
+              return;
+            }
+            applyState = 'polling';
+            renderStep();
+            pollRetained(Date.now() + 30000);
+          });
+      }
+      function applyWizard() {
+        var needsAggregate = originalFilenames &&
+          !state.filenames && retainedDataExists() &&
+          (!retainedSnap || retainedStoredFullExists());
+        if (needsAggregate && applyState !== 'aggregated') {
+          step = 6;
+          step3b = false;
+          applyState = 'aggregating';
+          applyError = '';
+          successRetained = null;
+          renderStep();
+          aggregateExistingHistory(function (ok, err, stopped) {
+            if (applyClosed) return;
+            if (ok || stopped) {
+              /* Stopped daemon: saving + restart aggregates
+                 on startup before the first tick. */
+              applyState = 'aggregated';
+              applyWizard();
+              return;
+            }
+            setApplyError('Aggregating existing history ' +
+              'failed; originals are unchanged and the ' +
+              'switch was not finalized: ' + err +
+              '. Download/export the existing history or ' +
+              'purge it, then retry applying.', 'apply');
+          });
+          return;
+        }
+        retainedCfg.retained_pool = state.pool;
+        retainedCfg.retained_depth_hours = String(state.depth);
+        retainedCfg.capture_filenames =
+          state.capture ? 'yes' : 'no';
+        retainedCfg.retained_filenames =
+          state.capture && state.filenames ? 'yes' : 'no';
+        if (!state.capture) clearFrozen();
+        retainedCfg.retained_min_pct =
+          String(RETAINED_PCTS[state.minIdx]);
+        retainedCfg.retained_max_pct =
+          String(RETAINED_PCTS[state.maxIdx]);
+        retainedCfg.retained_pressure_pct =
+          String(RETAINED_PRESSURE_PCTS[state.pressureIdx]);
+        retainedCfg.retained_enabled = 'yes';
+        retainedToggle.checked = true;
+        captureFilesBox.checked = state.capture;
+        retainedFiles.checked = state.capture && state.filenames;
+        paintRetainedPoolOptions();
+        retainedPoolSel.value = state.pool;
+        paintRetained();
+        step = 6;
+        applyState = 'saving';
+        applyError = '';
+        successRetained = null;
+        renderStep();
+        saveRetained(function (ok, err) {
+          if (applyClosed) return;
+          if (!ok) {
+            setApplyError('Saving extended-history settings ' +
+              'failed: ' + err + '. Nothing was restarted. ' +
+              'Retry applying to finish setup.', 'apply');
+            return;
+          }
+          restartDaemonForWizard();
+        }, true);
+      }
+      function radio(name, value, label, checked, onChange) {
+        var lab = el('label', 'iol-retained-wizard-choice');
+        var input = document.createElement('input');
+        input.type = 'radio'; input.name = name; input.value = value;
+        input.checked = !!checked;
+        input.addEventListener('change', function () {
+          if (input.checked) onChange(value);
+        });
+        lab.appendChild(input);
+        lab.appendChild(document.createTextNode(' ' + label));
+        return lab;
+      }
+      function slider(label, max, value, onInput) {
+        var wrap = el('label', 'iol-retained-wizard-slider');
+        wrap.appendChild(el('span', '', label));
+        var input = document.createElement('input');
+        input.type = 'range'; input.min = '0';
+        input.max = String(max); input.step = '1';
+        input.value = String(value);
+        input.setAttribute('aria-label', label);
+        var val = el('span', 'iol-retained-wizard-value');
+        input.addEventListener('input', function () {
+          onInput(+input.value, val);
+        });
+        wrap.appendChild(input);
+        wrap.appendChild(val);
+        onInput(value, val);
+        return { wrap:wrap, input:input, val:val };
+      }
+      function renderStep() {
+        progress.textContent = step3b
+          ? 'Step 3.b of 7'
+          : 'Step ' + (step + 1) + ' of 7';
+        body.textContent = '';
+        var applyBusy = step === 6 &&
+          (applyState === 'aggregating' ||
+           applyState === 'saving' || applyState === 'restarting' ||
+           applyState === 'polling');
+        backBtn.style.display = step === 6 &&
+          applyState === 'success' ? 'none' : '';
+        backBtn.disabled = step3b ? false
+          : step === 0 ||
+            (step === 6 && applyState !== 'error');
+        cancelBtn.textContent = step === 6 ? 'CLOSE' : 'CANCEL';
+        nextBtn.style.display = step === 6 &&
+          applyState !== 'error' ? 'none' : '';
+        nextBtn.disabled = applyBusy;
+        nextBtn.textContent = step3b
+          ? (existingHistoryDownloaded ||
+             !(originalFilenames && retainedDataExists())
+             ? 'CONTINUE' : 'CONTINUE WITHOUT DOWNLOAD')
+          : step === 5 ? 'APPLY AND ENABLE'
+          : step === 6
+            ? (applyRetry === 'apply' ? 'RETRY APPLY'
+               : 'RETRY RESTART')
+            : 'NEXT';
+        var q, p;
+        if (step3b) {
+          var canDownload = originalFilenames &&
+            retainedDataExists() &&
+            (!retainedSnap || retainedStoredFullExists());
+          q = el('h4', '', 'Reduce filename detail?');
+          p = el('p', '', canDownload
+            ? aggregateSwitchBody(originalCapture && !state.capture)
+            : 'Capture filenames will turn off. Live history ' +
+              'will show [REDACTED], any frozen Pause snapshot ' +
+              'will be cleared, and applying the wizard restarts ' +
+              'the daemon to scrub RAM history. Existing ' +
+              'extended history is already aggregate, so there ' +
+              'is no full-detail history to download.');
+          body.appendChild(q); body.appendChild(p);
+          if (canDownload) {
+            var downloadBtn = el('button', 'iol-pager-btn',
+              'DOWNLOAD EXISTING HISTORY');
+            downloadBtn.type = 'button';
+            downloadBtn.addEventListener('click', function () {
+              downloadExistingHistory(function () {
+                existingHistoryDownloaded = true;
+                if (step3b) renderStep();
+              });
+            });
+            body.appendChild(downloadBtn);
+          }
+          if (existingHistoryDownloaded) {
+            var downloadStatus = el('p',
+              'iol-retained-wizard-example-note',
+              'Existing history downloaded.');
+            downloadStatus.setAttribute('role', 'status');
+            body.appendChild(downloadStatus);
+          }
+          if (canDownload) {
+            body.appendChild(el('p',
+              'iol-retained-wizard-example-note',
+              'The download opens the usual export dialog: ' +
+              'raw segment files plus a manifest as .zip or ' +
+              '.tar.gz, optionally password-protected (ZIP ' +
+              'AES-256). Aggregation runs when you apply the ' +
+              'wizard; if it fails, originals stay unchanged ' +
+              'and the switch does not finalize.'));
+          }
+        } else if (step === 0) {
+          q = el('h4', '', 'Which pool should hold historical data?');
+          p = el('p', '', 'Extended history lives in a hidden ' +
+            '.io-lens directory on a cache pool, never inside a ' +
+            'user share, so Mover does not carry it to array disks. ' +
+            'Auto prefers the pool named cache.');
+          body.appendChild(q); body.appendChild(p);
+          body.appendChild(radio('iol-wiz-pool', 'auto',
+            'Auto (prefer cache)', state.pool === 'auto',
+            function (v) { state.pool = v; }));
+          pools.forEach(function (pool) {
+            body.appendChild(radio('iol-wiz-pool', pool.logical,
+              pool.logical + ' · ' + fmtBytes(pool.free_bytes || 0) +
+                ' free of ' + fmtBytes(pool.total_bytes || 0),
+              state.pool === pool.logical,
+              function (v) { state.pool = v; }));
+          });
+          if (!pools.length) body.appendChild(el('p',
+            'iol-retained-warning-callout',
+            'No cache pool is available. Add or start a cache ' +
+            'pool, then select a new pool to ' + captureVerb() +
+            ' capturing ' +
+            'historical data.'));
+          if (state.pool !== 'auto' && !pools.some(function (pool) {
+                return pool.logical === state.pool; })) {
+            body.appendChild(el('p', 'iol-retained-warning-callout',
+              'Selected pool “' + state.pool + '” is unavailable. ' +
+              'Select a new pool to ' + captureVerb() +
+              ' capturing historical data.'));
+          }
+        } else if (step === 1) {
+          q = el('h4', '', 'How far back should history go?');
+          p = el('p', '', 'Depth is how long extended-history samples are ' +
+            'kept, subject to the size caps and Pressure Point. ' +
+            'Longer depth scales the total size cap per day.');
+          body.appendChild(q); body.appendChild(p);
+          RETAINED_DEPTHS.forEach(function (h) {
+            body.appendChild(radio('iol-wiz-depth', String(h),
+              depthLabel(h), state.depth === h,
+              function (v) { state.depth = parseInt(v, 10); }));
+          });
+        } else if (step === 2) {
+          q = el('h4', '', 'Filename detail');
+          p = el('p', '', 'Choose where file paths/names may ' +
+            'appear. Share, client, user, source, and PID ' +
+            'identity remain in every choice. Capture filenames ' +
+            'governs the live view and 60-minute RAM history; ' +
+            'Retain filenames governs extended history on the ' +
+            'pool and requires live capture, because filenames ' +
+            'discarded live cannot be retained later. ' +
+            'Aggregates everywhere shows [REDACTED] for files ' +
+            'live and stores filename-redacted aggregates.');
+          body.appendChild(q); body.appendChild(p);
+          var exampleCards = {};
+          var filenameRadios = {};
+          function policyKey() {
+            return !state.capture ? 'aggregate'
+              : state.filenames ? 'full' : 'live';
+          }
+          function paintExampleSelection() {
+            ['full', 'live', 'aggregate'].forEach(function (key) {
+              var selected = policyKey() === key;
+              exampleCards[key].classList.toggle(
+                'iol-retained-wizard-example-selected', selected);
+              exampleCards[key].setAttribute('aria-pressed',
+                selected ? 'true' : 'false');
+              filenameRadios[key].checked = selected;
+            });
+          }
+          function selectPolicy(key) {
+            state.capture = key !== 'aggregate';
+            state.filenames = key === 'full';
+            paintExampleSelection();
+          }
+          [['full', 'Full detail everywhere'],
+           ['live', 'Full detail live, aggregates in extended history'],
+           ['aggregate', 'Aggregates everywhere']]
+            .forEach(function (pair) {
+              var choice = radio('iol-wiz-files', pair[0],
+                pair[1], policyKey() === pair[0], function () {
+                  selectPolicy(pair[0]);
+                });
+              filenameRadios[pair[0]] =
+                choice.querySelector('input');
+              body.appendChild(choice);
+            });
+          body.appendChild(el('p',
+            'iol-retained-wizard-example-note',
+            'Synthetic examples — the same 2-second window ' +
+            'under each choice. Other record fields are ' +
+            'omitted.'));
+          var examples = el('div',
+            'iol-retained-wizard-examples ' +
+            'iol-retained-wizard-examples-3');
+          function exampleCard(key, title, retain, record) {
+            var card = el('section',
+              'iol-retained-wizard-example');
+            card.setAttribute('role', 'button');
+            card.setAttribute('tabindex', '0');
+            card.setAttribute('aria-label',
+              'Select ' + title.toLowerCase());
+            card.title = 'Select ' + title.toLowerCase();
+            card.appendChild(el('h5', '', title));
+            var pre = el('pre', '');
+            pre.textContent = JSON.stringify(record, null, 2);
+            card.appendChild(pre);
+            card.addEventListener('click', function () {
+              var selection = window.getSelection &&
+                window.getSelection();
+              if (selection && !selection.isCollapsed &&
+                  selection.toString()) return;
+              selectPolicy(key);
+            });
+            card.addEventListener('keydown', function (ev) {
+              if (ev.key !== 'Enter' && ev.key !== ' ' &&
+                  ev.key !== 'Spacebar') return;
+              ev.preventDefault();
+              selectPolicy(key);
+            });
+            exampleCards[key] = card;
+            return card;
+          }
+          examples.appendChild(exampleCard('full',
+            'Full detail everywhere', true, {
+              time: '2026-01-15T20:30:00-08:00',
+              window_sec: 2,
+              reads: [{
+                rel: 'media/Movies/Example Movie (2026).mkv',
+                share: 'media',
+                disks: ['disk2'],
+                sources: ['SMB 192.0.2.25 (alex)'],
+                reads: 184,
+                writes: 0
+              }],
+              smb_open: [{
+                share: 'media',
+                rel: 'Movies/Example Movie (2026).mkv',
+                client: '192.0.2.25',
+                user: 'alex',
+                access: 'R'
+              }]
+            }));
+          examples.appendChild(exampleCard('live',
+            'Full live, aggregate extended', false, {
+              live_reads: [{
+                rel: 'media/Movies/Example Movie (2026).mkv',
+                disks: ['disk2'],
+                sources: ['SMB 192.0.2.25 (alex)'],
+                reads: 184
+              }],
+              extended_file_agg: [{
+                disk: 'disk2', dir: 'read', share: 'media',
+                source: 'SMB 192.0.2.25 (alex)',
+                files: 1, events: 184
+              }],
+              extended_smb_agg: [{
+                client: '192.0.2.25', user: 'alex',
+                share: 'media', pid: 4242,
+                access: 'R', count: 1
+              }]
+            }));
+          examples.appendChild(exampleCard('aggregate',
+            'Aggregates everywhere', false, {
+              live_reads: [{
+                rel: '[REDACTED]', share: 'media',
+                disks: ['disk2'],
+                sources: ['SMB 192.0.2.25 (alex)'],
+                reads: 184, aggregate: true, files: 1
+              }],
+              live_smb_open: [{
+                client: '192.0.2.25', user: 'alex',
+                share: 'media', rel: '[REDACTED]',
+                access: 'R', count: 1, pid: 4242
+              }],
+              time: '2026-01-15T20:30:00-08:00',
+              window_sec: 2,
+              file_agg: [{
+                disk: 'disk2', dir: 'read', share: 'media',
+                source: 'SMB 192.0.2.25 (alex)',
+                files: 1, events: 184
+              }],
+              processes: [{
+                comm: 'smbd', pid: 4242,
+                block_read_mbs: 42.5
+              }],
+              smb_agg: [{
+                client: '192.0.2.25', user: 'alex',
+                share: 'media', pid: 4242,
+                access: 'R', count: 1
+              }]
+            }));
+          body.appendChild(examples);
+          paintExampleSelection();
+          if (!originalFilenames && retainedDataExists()) {
+            body.appendChild(el('p',
+              'iol-retained-warning-callout',
+              'Existing aggregate history cannot recover ' +
+              'filenames. Increasing detail gives full ' +
+              'detail only for new records; older rows stay ' +
+              'labelled aggregate in the explorer, search, ' +
+              'sort, and export.'));
+          }
+        } else if (step === 3) {
+          q = el('h4', '', 'How much pool space may history use?');
+          p = el('p', '', 'Guaranteed minimum is defended under ' +
+            'cache pressure. Opportunistic maximum is how far ' +
+            'history may grow when space is plentiful. Both are ' +
+            'percent of pool per day of depth; the gap between ' +
+            'them is the yieldable buffer.');
+          body.appendChild(q); body.appendChild(p);
+          var minS, maxS;
+          minS = slider('Guaranteed minimum',
+            RETAINED_PCTS.length - 1, state.minIdx,
+            function (i, val) {
+              state.minIdx = i;
+              if (state.minIdx > state.maxIdx) {
+                state.maxIdx = state.minIdx;
+                if (maxS) maxS.input.value = String(state.maxIdx);
+              }
+              val.textContent = capLabel(RETAINED_PCTS[i], false);
+              if (maxS) maxS.val.textContent =
+                capLabel(RETAINED_PCTS[state.maxIdx], true);
+            });
+          maxS = slider('Opportunistic maximum',
+            RETAINED_PCTS.length - 1, state.maxIdx,
+            function (i, val) {
+              state.maxIdx = i;
+              if (state.maxIdx < state.minIdx) {
+                state.minIdx = state.maxIdx;
+                minS.input.value = String(state.minIdx);
+                minS.val.textContent =
+                  capLabel(RETAINED_PCTS[state.minIdx], false);
+              }
+              val.textContent = capLabel(RETAINED_PCTS[i], true);
+            });
+          body.appendChild(minS.wrap);
+          body.appendChild(maxS.wrap);
+        } else if (step === 4) {
+          q = el('h4', '', 'Pressure Point');
+          p = el('p', '', RETAINED_PRESSURE_HELP);
+          body.appendChild(q); body.appendChild(p);
+          var pressureS = slider('Pressure Point',
+            RETAINED_PRESSURE_PCTS.length - 1, state.pressureIdx,
+            function (i, val) {
+              state.pressureIdx = i;
+              var pct = RETAINED_PRESSURE_PCTS[i];
+              val.textContent = pct === 0
+                ? '0% (pressure yielding off)'
+                : pct + '% of pool' + (poolTotal()
+                    ? ' (about ' +
+                      fmtBytes(poolTotal() * pct / 100) + ' free)'
+                    : '');
+            });
+          body.appendChild(pressureS.wrap);
+        } else if (step === 5) {
+          q = el('h4', '', 'Summary');
+          body.appendChild(q);
+          var total = poolTotal();
+          var maxCap = total
+            ? Math.max(total * RETAINED_PCTS[state.maxIdx] / 100 *
+                state.depth / 24, 50 * 1024 * 1024)
+            : 0;
+          var est = retainedSnap && retainedSnap.estimate;
+          var estText;
+          if (est && est.avg_bytes_per_day > 0 && maxCap &&
+              (est.observed_days || 0) >= 1) {
+            estText = ' At recent activity (about ' +
+              fmtBytes(est.avg_bytes_per_day) + '/day over last ' +
+              fmtObservedDuration(est.observed_days) +
+              ' observed), the maximum cap represents roughly ' +
+              fmtNumMax2(maxCap / est.avg_bytes_per_day) + ' days.';
+          } else if (est && (est.observed_days || 0) > 0) {
+            estText = ' Estimate available once more usage has ' +
+              'been observed (' +
+              fmtObservedDuration(est.observed_days) +
+              ' observed so far; a full 24 hours is needed).';
+          } else {
+            estText = ' Estimate available once more usage has ' +
+              'been observed.';
+          }
+          var summary = el('dl', 'iol-retained-wizard-summary');
+          [
+            ['Pool', state.pool],
+            ['Depth', depthLabel(state.depth)],
+            ['Filename detail',
+              policyLabel(state.capture, state.filenames) +
+              (!originalFilenames && state.filenames &&
+               retainedDataExists()
+                ? '; full detail for new records, existing ' +
+                  'aggregates stay aggregate'
+                : '') +
+              (reducingDetail() && retainedDataExists()
+                ? '; existing full history aggregated in place'
+                : '') +
+              (originalCapture && !state.capture
+                ? '; RAM and Pause detail scrubbed'
+                : '')],
+            ['Guaranteed minimum',
+              capLabel(RETAINED_PCTS[state.minIdx], false)],
+            ['Opportunistic maximum',
+              capLabel(RETAINED_PCTS[state.maxIdx], true)],
+            ['Pressure Point',
+              RETAINED_PRESSURE_PCTS[state.pressureIdx] + '%'],
+            ['Estimate', estText.replace(/^\s+/, '')],
+            ['Apply / restart', 'Applying saves these settings, ' +
+              'enables extended history, restarts the daemon, ' +
+              'and verifies extended history is running.']
+          ].forEach(function (row) {
+            var item = el('div', 'iol-retained-wizard-summary-row');
+            item.appendChild(el('dt',
+              'iol-retained-wizard-summary-label', row[0]));
+            item.appendChild(el('dd',
+              'iol-retained-wizard-summary-value', row[1]));
+            summary.appendChild(item);
+          });
+          body.appendChild(summary);
+        } else {
+          var statusText;
+          if (applyState === 'success') {
+            q = el('h4', '', 'Extended history is set up');
+            statusText = 'The daemon restarted and extended ' +
+              'history is enabled and available.';
+          } else if (applyState === 'error') {
+            q = el('h4', '', 'Setup needs attention');
+            statusText = applyError;
+          } else if (applyState === 'aggregating') {
+            q = el('h4', '', 'Aggregating existing history');
+            statusText = 'Rewriting existing segments to ' +
+              'aggregates only. Originals stay untouched ' +
+              'until every transformed segment is ready…';
+          } else if (applyState === 'saving') {
+            q = el('h4', '', 'Applying settings');
+            statusText = 'Saving extended-history settings…';
+          } else if (applyState === 'restarting') {
+            q = el('h4', '', 'Restarting daemon');
+            statusText = 'Settings saved. Restarting the ' +
+              'I/O Lens daemon to apply them…';
+          } else {
+            q = el('h4', '', 'Verifying extended history');
+            statusText = 'Daemon restarted. Waiting for extended ' +
+              'history to report enabled and available…';
+          }
+          body.appendChild(q);
+          var status = el('p',
+            applyState === 'error'
+              ? 'iol-retained-warning-callout'
+              : applyState === 'success'
+                ? 'iol-retained-wizard-success'
+                : 'iol-retained-wizard-status', statusText);
+          status.setAttribute('role',
+            applyState === 'error' ? 'alert' : 'status');
+          status.setAttribute('aria-live', 'polite');
+          body.appendChild(status);
+          if (applyState === 'success' && successRetained) {
+            var done = el('dl', 'iol-retained-wizard-summary');
+            [
+              ['Pool', successRetained.pool || state.pool],
+              ['Depth', depthLabel(state.depth)],
+              ['Filename detail',
+                policyLabel(state.capture, state.filenames)],
+              ['Guaranteed minimum',
+                capLabel(RETAINED_PCTS[state.minIdx], false) +
+                (successRetained.min_cap_bytes
+                  ? ' · cap ' +
+                    fmtBytes(successRetained.min_cap_bytes)
+                  : '')],
+              ['Opportunistic maximum',
+                capLabel(RETAINED_PCTS[state.maxIdx], true) +
+                (successRetained.max_cap_bytes
+                  ? ' · cap ' +
+                    fmtBytes(successRetained.max_cap_bytes)
+                  : '')],
+              ['Pressure Point',
+                RETAINED_PRESSURE_PCTS[state.pressureIdx] + '%']
+            ].forEach(function (row) {
+              var item = el('div',
+                'iol-retained-wizard-summary-row');
+              item.appendChild(el('dt',
+                'iol-retained-wizard-summary-label', row[0]));
+              item.appendChild(el('dd',
+                'iol-retained-wizard-summary-value', row[1]));
+              done.appendChild(item);
+            });
+            body.appendChild(done);
+          }
+        }
+        var first = body.querySelector(
+          'input:not([disabled]), button:not([disabled])');
+        if (first) first.focus();
+        else if (step === 6 && applyState !== 'error')
+          cancelBtn.focus();
+        else nextBtn.focus();
+      }
+      function close() {
+        applyClosed = true;
+        if (applyTimer) clearTimeout(applyTimer);
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        if (opener && opener.focus) opener.focus();
+      }
+      function focusables() {
+        return Array.prototype.slice.call(box.querySelectorAll(
+          'input:not([disabled]), button:not([disabled]), ' +
+          'select:not([disabled])'))
+          .filter(function (n) { return n.offsetParent !== null; });
+      }
+      function onKey(ev) {
+        /* Export dialog stacked above owns the keyboard. */
+        if (root.querySelector('.iol-export-dialog')) return;
+        if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+        if (ev.key === 'Tab') {
+          var items = focusables();
+          if (!items.length) return;
+          var first = items[0], last = items[items.length - 1];
+          if (ev.shiftKey && document.activeElement === first) {
+            ev.preventDefault(); last.focus();
+          } else if (!ev.shiftKey &&
+              document.activeElement === last) {
+            ev.preventDefault(); first.focus();
+          }
+        }
+      }
+      cancelBtn.addEventListener('click', close);
+      backBtn.addEventListener('click', function () {
+        if (step3b) { step3b = false; step = 2; renderStep(); return; }
+        if (step === 6 && applyState === 'error') {
+          applyState = 'idle';
+          applyError = '';
+        }
+        if (step > 0) { step--; renderStep(); }
+      });
+      nextBtn.addEventListener('click', function () {
+        if (step3b) {
+          step3b = false; step = 3; renderStep(); return;
+        }
+        if (step === 2 && needsStep3b()) {
+          step3b = true; renderStep(); return;
+        }
+        if (step < 5) { step++; renderStep(); return; }
+        if (step === 5) { applyWizard(); return; }
+        if (step === 6 && applyState === 'error') {
+          if (applyRetry === 'apply') applyWizard();
+          else restartDaemonForWizard();
+        }
+      });
+      overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay) close();
+      });
+      document.addEventListener('keydown', onKey, true);
+      root.appendChild(overlay);
+      renderStep();
+    };
+    paintRetained();
     /* Accumulated data (2026.12.22u): what the daemon retains,
        where it lives, and a purge that clears it without a
        restart. Paths are exact and click-to-copy. Verified
        against rc.io.lens + config.php: state/log/pidfile are
-       RAM; config on flash is the only persistent file. */
+       RAM; config and the tiny aggregate estimate are the
+       persistent files on flash. */
     var dataControl = settingRow('Accumulated data',
       'History and metadata live in daemon RAM plus the RAM ' +
-      'state.json rewritten each collection interval. Nothing ' +
-      'is written to array, cache, or flash besides the config ' +
-      'file. Accumulated data clears on reboot, daemon ' +
-      'restart, or purge. Click a file to view it in the ' +
-      'file viewer; ⧉ copies its path.');
+      'state.json rewritten each collection interval. On ' +
+      'flash: the config file and a tiny aggregate estimate ' +
+      '(hourly would-be extended-history bytes, no filenames) ' +
+      'used for the size estimate. Purge accumulated data ' +
+      'clears RAM history/metadata/fid cache, Extended ' +
+      'history segments, and the flash estimate; settings ' +
+      'remain. Click a file to view it in the file viewer; ' +
+      '⧉ copies its path.');
     var dataBox = el('div', 'iol-data');
     /* Purge control at the top of the section (2026.12.23m),
        above the per-file sections, with a rule separating it
        from State below. Confirm/CSRF behavior unchanged. */
     dataBox.appendChild(el('div', 'iol-data-note',
-      'Accumulated history/metadata clear on reboot, daemon ' +
-      'restart, or purge.'));
+      'Purge accumulated data clears RAM history/metadata/fid ' +
+      'cache, Extended history segments, and the flash ' +
+      'estimate. Settings remain.'));
     purgeBtn = el('button', 'iol-purge-btn', 'Purge accumulated data');
     purgeBtn.type = 'button';
-    purgeBtn.title = 'Clear the history ring, retained metadata ' +
-      'events, and the fid path cache in the running daemon ' +
+    purgeBtn.title = 'Clear RAM history/metadata/fid cache, ' +
+      'Extended history segments, and the flash estimate ' +
       '(SIGUSR1 via config.php). No restart; collection ' +
-      'continues; config is untouched.';
+      'continues; settings/config are untouched.';
     dataBox.appendChild(purgeBtn);
     dataBox.appendChild(el('hr', 'iol-data-rule'));
     /* Per-file sections (2026.12.22w): each file carries its
@@ -1853,14 +11188,23 @@
        'history and metadata live inside it.'],
       ['config', 'Config',
        '/boot/config/plugins/io.lens/io.lens.cfg',
-       'Flash — the only persistent file. Settings only; ' +
-       'no activity history.'],
+       'Flash — persistent settings only; no activity ' +
+       'history.'],
+      ['estimate', 'Estimate',
+       '/boot/config/plugins/io.lens/estimate.json',
+       'Flash — second persistent file. Tiny aggregate ' +
+       'hourly would-be extended-history bytes for the size ' +
+       'estimate; no filenames. Saved at most hourly and ' +
+       'on clean daemon stop; purge deletes it.'],
       ['log', 'Log', '/var/log/io-lensd.log',
        'RAM daemon log.'],
       ['pidfile', 'Pidfile', '/var/run/io-lensd.pid',
-       'RAM; holds the running daemon pid.']
+       'RAM; holds the running daemon pid.'],
+      ['retained', 'Extended history', '.io-lens/history',
+       'Cache-pool extended history segment manifest.']
     ];
     dataSections = {};
+    var retainedManifestSec = null;
     DATA_FILES.forEach(function (spec) {
       var sec = el('div', 'iol-data-file');
       sec.setAttribute('data-iol-file', spec[0]);
@@ -1898,7 +11242,94 @@
       dataBox.appendChild(sec);
       dataSections[spec[0]] = { size: size, detail: detail,
         note: spec[3] };
+      if (spec[0] === 'retained') retainedManifestSec = sec;
     });
+    /* One Extended history block in Accumulated data: manifest
+       path/copy and description first, then the usage meter,
+       summary, and purge button. The manifest entry above is
+       the same block, not a separate section. */
+    var retainedDataSec = retainedManifestSec;
+    retainedDataSec.classList.add('iol-retained-data');
+    var retainedDataSize = dataSections.retained.size;
+    retainedDataSize.textContent = 'off';
+    var retainedMeter = el('div', 'iol-retained-meter');
+    var retainedMeterFill = el('div', 'iol-retained-meter-fill');
+    var retainedMeterMin = el('div', 'iol-retained-meter-min');
+    retainedMeter.appendChild(retainedMeterFill);
+    retainedMeter.appendChild(retainedMeterMin);
+    retainedDataSec.appendChild(retainedMeter);
+    var retainedDataDetail = el('div', 'iol-data-file-detail',
+      'Extended history is off; 60 minutes in RAM only.');
+    retainedDataSec.appendChild(retainedDataDetail);
+    var retainedDataActions = el('div',
+      'iol-retained-data-actions');
+    retainedPurgeBtn = el('button', 'iol-purge-btn',
+      'PURGE EXTENDED HISTORY');
+    retainedPurgeBtn.type = 'button';
+    retainedPurgeBtn.title = 'Purge Extended history: delete ' +
+      'only Extended history segments and buffered records ' +
+      '(SIGUSR2 via config.php). RAM history, live metadata, ' +
+      'fid cache, the flash estimate, and settings remain.';
+    retainedPurgeBtn.setAttribute('aria-label',
+      'Purge Extended history');
+    retainedPurgeBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      var r = retainedSnap || {};
+      if (!window.confirm('Purge Extended history?\n\n' +
+          'This deletes only Extended history: ' +
+          fmtBytes(r.bytes || 0) + ' across ' + (r.segments || 0) +
+          ' segments and any buffered records. RAM history, ' +
+          'live metadata, fid cache, the flash estimate, and ' +
+          'settings remain.')) return;
+      saveConfig(root, { action:'purge_extended_history' },
+        function (ok, err) {
+        if (ok) {
+          reloadAfterSuccessfulPurge('Extended history purged');
+          return;
+        }
+        toast(root, 'Purge failed: ' + err, 4000);
+      });
+    });
+    retainedDataActions.appendChild(retainedPurgeBtn);
+    retainedAggregateBtn = el('button', 'iol-purge-btn',
+      'AGGREGATE EXTENDED HISTORY');
+    retainedAggregateBtn.type = 'button';
+    retainedAggregateBtn.title = 'Aggregate stored Extended ' +
+      'history in place after a download offer, even while ' +
+      'Extended-history collection is off. File paths, ' +
+      'filenames, and directories are removed; timestamps, ' +
+      'disks, shares, sources, process/PID identity, ' +
+      'metadata counts, and SMB client/user/share/PID/' +
+      'access counts remain.';
+    retainedAggregateBtn.setAttribute('aria-label',
+      'Aggregate Extended history');
+    retainedAggregateBtn.disabled = true;
+    retainedAggregateBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      if (retainedAggregateBtn.disabled) return;
+      confirmAggregateSwitch(function () {
+        toast(root, 'Aggregating existing extended ' +
+          'history in place…', 5000);
+        aggregateExistingHistory(function (ok, err, stopped) {
+          if (ok || stopped) {
+            retainedFiles.checked = false;
+            saveRetained(function (saved, saveErr) {
+              toast(root, saved
+                ? 'Stored history aggregated; Retain ' +
+                  'filenames off'
+                : 'History aggregated, but saving failed: ' +
+                  saveErr, saved ? 4000 : 5000);
+            }, true);
+            return;
+          }
+          toast(root, 'Aggregation failed; originals ' +
+            'unchanged: ' + err + '. Download/export or ' +
+            'purge the history, then retry.', 7000);
+        });
+      }, null, false);
+    });
+    retainedDataActions.appendChild(retainedAggregateBtn);
+    retainedDataSec.appendChild(retainedDataActions);
     dataControl.parentNode.classList.add('iol-setting-data');
     dataControl.appendChild(dataBox);
     function paintDataFiles() {
@@ -1907,6 +11338,11 @@
       dataSections.config.size.textContent =
         f.config_bytes == null ? 'not created yet'
           : fmtBytes(f.config_bytes);
+      if (dataSections.estimate) {
+        dataSections.estimate.size.textContent =
+          f.estimate_bytes == null ? 'not created yet'
+            : fmtBytes(f.estimate_bytes);
+      }
       dataSections.log.size.textContent =
         f.log_bytes == null ? 'not created yet'
           : fmtBytes(f.log_bytes);
@@ -1914,6 +11350,68 @@
         f.pid ? 'pid ' + f.pid : 'daemon not running';
     }
     function paintData(snap) {
+      if (snap && snap.retained &&
+          retainedExplorer.purgedAwaitingEmpty &&
+          snap.retained.segments > 0) {
+        /* Pre-purge snapshot poll: do not repaint old totals. */
+        snap = JSON.parse(JSON.stringify(snap));
+        snap.retained.bytes = 0;
+        snap.retained.segments = 0;
+        snap.retained.span_sec = 0;
+        snap.retained.buffered_bytes = 0;
+        snap.retained.buffered_records = 0;
+        snap.retained.dropped_records = 0;
+        snap.retained.dropped_bytes = 0;
+      }
+      if (snap && snap.retained) {
+        retainedSnap = snap.retained;
+        paintRetained();
+        var r = retainedSnap;
+        retainedDataSize.textContent = r.bytes > 0
+          ? fmtBytes(r.bytes)
+          : (r.enabled ? fmtBytes(0) : 'off');
+        var max = r.max_cap_bytes || 1;
+        retainedMeterFill.style.width =
+          Math.min(100, 100 * (r.bytes || 0) / max) + '%';
+        retainedMeterMin.style.left =
+          Math.min(100, 100 * (r.min_cap_bytes || 0) / max) + '%';
+        retainedDataDetail.textContent = !r.available
+          ? 'Requires a cache pool.'
+          : (r.path || '') + ' · actual ' + fmtBytes(r.bytes || 0) +
+            ' · guaranteed ' + fmtBytes(r.min_cap_bytes || 0) +
+            ' · maximum ' + fmtBytes(r.max_cap_bytes || 0) +
+            ' · ' + (r.segments || 0) + ' segments · span ' +
+            ((r.span_sec || 0) / 3600).toFixed(1) + ' hours' +
+            (r.buffered_bytes ? ' · buffered ' +
+              fmtBytes(r.buffered_bytes) + ' in RAM' : '') +
+            (r.last_flush ? ' · last flush ' +
+              fmtTime(new Date(r.last_flush)) : '') +
+            (r.last_sync ? ' · last fsync ' +
+              fmtTime(new Date(r.last_sync)) : '') +
+            (r.dropped_records ? ' · dropped ' + r.dropped_records +
+              ' buffered records (' + fmtBytes(r.dropped_bytes || 0) +
+              ')' : '') +
+            (r.pressure ? ' · cache pressure' : '') +
+            (r.paused ? ' · paused above floor' : '') +
+            (r.bytes > 0
+              ? ' · stored detail: ' +
+                retainedStoredDetailText(r) +
+                (!r.enabled
+                  ? '; collection off, aggregate/purge ' +
+                    'available here'
+                  : '')
+              : '') +
+            (r.last_error ? ' · ' + r.last_error : '') +
+            (snap.sampled_dropped ? ' · overflow ' +
+              snap.sampled_dropped + ' refused events aggregated' : '');
+        retainedPurgeBtn.disabled = updateInProgress ||
+          daemonState === 'stopped' || !(r.bytes > 0);
+        if (retainedAggregateBtn) {
+          retainedAggregateBtn.disabled = updateInProgress ||
+            daemonState === 'stopped' || !(r.bytes > 0) ||
+            !retainedStoredFullExists();
+        }
+      }
       if (!dataSections) return;
       var sec = dataSections.state;
       var d = (snap && snap.data) || null;
@@ -1926,7 +11424,7 @@
         sec.size.textContent = 'size unknown';
         sec.detail.textContent = sec.note + ' History ' +
           hist.length + ' points · span ' + fmtSpan(span) +
-          ' · metadata retained ' +
+          ' · metadata events ' +
           arr(snap && snap.metadata).length +
           ' (sizes need daemon 2026.12.22u+).';
         return;
@@ -1935,19 +11433,25 @@
       sec.detail.textContent = sec.note + ' History ' +
         (d.history_points || 0) + ' points · span ' +
         fmtSpan(d.history_span_sec) + ' (~' +
-        fmtBytes(d.history_bytes) + ') · metadata retained ' +
+        fmtBytes(d.history_bytes) + ') · metadata events ' +
         (d.metadata_count || 0) + ' · fid cache ' +
-        (d.fid_cache_count || 0) + ' entries.';
+        (d.fid_cache_count || 0) + ' entries' +
+        (snap && snap.ram_history
+          ? ' · Snapshots RAM ring ' +
+            fmtBytes(snap.ram_history.bytes || 0) + ' (' +
+            (snap.ram_history.segments || 0) +
+            ' segments, last hour, tmpfs)' : '') + '.';
     }
     var purging = false;
     purgeBtn.addEventListener('click', function () {
       if (purging || updateInProgress) return;
       if (!window.confirm(
           'Purge accumulated I/O Lens data?\n\n' +
-          'Clears the history ring (graph), retained metadata ' +
-          'events, and the fid path cache in the running ' +
-          'daemon. No restart — collection continues and new ' +
-          'history starts immediately. Config is untouched.')) {
+          'Clears RAM history (graph), metadata events, and ' +
+          'the fid path cache, plus Extended history segments ' +
+          'and the flash estimate. No restart — collection ' +
+          'continues and new history starts immediately. ' +
+          'Settings/config are untouched.')) {
         return;
       }
       purging = true;
@@ -1964,25 +11468,12 @@
           }
           return;
         }
-        paintDaemonState();
-        toast(root, 'Purged — history, metadata and fid cache cleared');
-        /* Zero the view immediately; the next poll brings the
-           daemon's post-purge snapshot (fresh ring). */
-        if (lastSnap) {
-          var zeroed = JSON.parse(JSON.stringify(lastSnap));
-          zeroed.history = [];
-          zeroed.metadata = [];
-          zeroed.metadata_counts = {};
-          zeroed.data = { state_bytes: 0, history_points: 0,
-            history_span_sec: 0, history_bytes: 0,
-            metadata_count: 0, fid_cache_count: 0 };
-          render(zeroed);
-        } else {
-          paintData({ data: { history_points: 0 } });
-        }
+        reloadAfterSuccessfulPurge(
+          'Purged — RAM, Extended history and estimate cleared');
       });
     });
-    /* View refresh: last Settings row (Jer). Shared localStorage
+    /* View refresh: directly after Daemon collection interval
+       in the left Settings column (Jer). Shared localStorage
        rate governing all views; 0 = paused. */
     var refreshControl = settingRow('View refresh',
       'How often I/O Lens views refresh from the daemon ' +
@@ -1990,16 +11481,19 @@
       'tab summary. 0 = paused. View refresh only; the daemon ' +
       'keeps collecting at its own interval either way.');
     refreshControl.appendChild(refreshLabel);
-    /* Settings two columns (2026.12.22x, Jer): rows left, file
-       viewer right in the empty space, sticky; narrow screens
-       stack the viewer below. Viewer reads our own four files
+    /* settingRow appended View refresh at the end of setForm;
+       move its row up so it directly follows Daemon collection
+       interval in the general/left column. */
+    collectControl.parentNode.after(refreshControl.parentNode);
+    /* Settings two columns (Jer): general settings and
+       Accumulated data left; Extended history top-right with
+       the file viewer below it, aligned with Accumulated data.
+       Narrow screens stack in DOM order. Viewer reads our files
        via config.php action=get_file (enum -> fixed path, dual
        CSRF, 2 MiB cap, log tail). Contents render via
        textContent only — a hostile filename in state.json
        cannot inject markup. */
     var settingsLayout = el('div', 'iol-settings-layout');
-    var settingsCol = el('div', 'iol-settings-col');
-    settingsCol.appendChild(setForm);
     var viewer = el('div', 'iol-viewer');
     viewer.setAttribute('aria-label', 'I/O Lens file viewer');
     var viewerHead = el('div', 'iol-viewer-head');
@@ -2017,10 +11511,10 @@
     var viewerMeta = el('div', 'iol-viewer-meta', '…');
     viewer.appendChild(viewerMeta);
     var viewerBar = el('div', 'iol-viewer-bar');
-    var viewerRefreshBtn = el('button', 'iol-viewer-btn', 'Refresh');
+    var viewerRefreshBtn = el('button', 'iol-viewer-btn', 'REFRESH');
     viewerRefreshBtn.type = 'button';
     viewerRefreshBtn.title = 'Re-read this file from disk';
-    var viewerCopyBtn = el('button', 'iol-viewer-btn', 'Copy');
+    var viewerCopyBtn = el('button', 'iol-viewer-btn', 'COPY');
     viewerCopyBtn.type = 'button';
     viewerCopyBtn.title = 'Copy the displayed contents';
     var wrapLabel = el('label', 'iol-viewer-check');
@@ -2053,7 +11547,67 @@
        while a file is being viewed. It opens by clicking an
        Accumulated-data file/path and closes with the ‹ button;
        open/file are still persisted. */
-    settingsLayout.appendChild(settingsCol);
+    /* Larger Settings subsections collapse like section
+       headers: whole-header native button, chevron,
+       aria-expanded/controls, persisted in section_states
+       under their own keys, default open. */
+    function makeSettingsSubsection(control, id, title) {
+      var row = control.parentNode;
+      row.classList.add('iol-settings-subsection');
+      var oldLabel = row.firstChild;
+      var btn = el('button', 'iol-subsection-toggle');
+      btn.type = 'button';
+      btn.setAttribute('aria-expanded', 'true');
+      btn.setAttribute('aria-controls', id + '-body');
+      btn.setAttribute('aria-label', 'Collapse ' + title);
+      btn.appendChild(el('span', 'iol-subsection-title', title));
+      if (id === 'iol-settings-extended') {
+        retainedStateBadge = el('span',
+          'iol-subsection-state-badge', 'OFF');
+        retainedStateBadge.setAttribute('aria-hidden', 'true');
+        btn.appendChild(retainedStateBadge);
+      }
+      var chevron = el('span', 'iol-section-chevron', '▾');
+      chevron.setAttribute('aria-hidden', 'true');
+      btn.appendChild(chevron);
+      row.replaceChild(btn, oldLabel);
+      control.id = id + '-body';
+      control.classList.add('iol-subsection-body');
+      sectionEls[id] = {
+        btn: btn, chevron: chevron, prov: null, h: null,
+        holder: control, title: title, popBtn: null,
+        collapsible: true, subsection: true,
+        stateText: id === 'iol-settings-extended' ? 'off' : ''
+      };
+      if (id === 'iol-settings-extended') {
+        paintRetainedStateBadge();
+      }
+      btn.id = id;
+      btn.addEventListener('click', function () {
+        if (anchorScrollId === id) cancelAnchorScroll(true);
+        sectionStates[id] =
+          sectionStates[id] === 'closed' ? 'open' : 'closed';
+        paintSection(id);
+        saveSectionStates();
+      });
+      paintSection(id);
+      return row;
+    }
+    var retainedRow = makeSettingsSubsection(retainedControl,
+      'iol-settings-extended', 'Extended history');
+    var dataRow = makeSettingsSubsection(dataControl,
+      'iol-settings-data', 'Accumulated data');
+    setForm.classList.add('iol-settings-general');
+    /* DOM order is the narrow single-column order: general
+       (including View refresh after Daemon collection
+       interval), Extended history, Accumulated data, viewer.
+       Wide grid areas place general/data left and Extended
+       history/viewer right, with the viewer top on the
+       Accumulated-data row. Collapsing either subsection
+       only changes its own grid row height. */
+    settingsLayout.appendChild(setForm);
+    settingsLayout.appendChild(retainedRow);
+    settingsLayout.appendChild(dataRow);
     settingsLayout.appendChild(viewer);
     settingsHolder.appendChild(settingsLayout);
 
@@ -2242,7 +11796,7 @@
       '⏳ Update in progress — plugin install/remove is running; ' +
       'Start, Restart and Purge are disabled until it finishes.');
     updateNotice.style.display = 'none';
-    settingsCol.appendChild(updateNotice);
+    setForm.appendChild(updateNotice);
     var restartNotice = el('div', 'iol-restart-notice');
     restartNotice.style.display = 'none';
     var restartText = el('span');
@@ -2255,7 +11809,7 @@
     restartNotice.appendChild(restartText);
     restartNotice.appendChild(document.createTextNode(' '));
     restartNotice.appendChild(restartBtn);
-    settingsCol.appendChild(restartNotice);
+    setForm.appendChild(restartNotice);
     var configuredInterval = null; // from config, once loaded
     var runningWindow = null;      // window_sec of latest snapshot
     var restarting = false;
@@ -2363,10 +11917,49 @@
      settingsHolder.previousSibling, settingsHolder].forEach(function (n) {
       root.insertBefore(n, disksH3);
     });
+    /* Snapshots immediately after Settings, above Disks. */
+    [snapshotsHolder.previousSibling.previousSibling,
+     snapshotsHolder.previousSibling, snapshotsHolder]
+      .forEach(function (n) {
+        root.insertBefore(n, disksH3);
+      });
     /* Pause control just above Disks, near the data it freezes. */
     var pauseBar = el('div', 'iol-toolbar iol-pause-bar');
     pauseBar.appendChild(pauseBtn);
+    var exportSnapBtn = el('button', 'iol-export-snap-btn',
+      'EXPORT SNAPSHOT');
+    exportSnapBtn.type = 'button';
+    exportSnapBtn.title = 'Download every table as CSV files ' +
+      'plus a manifest, as .zip or .tar.gz, optionally ' +
+      'password-protected (ZIP AES-256).';
+    exportSnapBtn.setAttribute('aria-label',
+      'Export snapshot archive of all tables');
+    exportSnapBtn.addEventListener('click', function () {
+      openSnapshotExport(root, function () { return lastSnap; });
+    });
+    pauseBar.appendChild(exportSnapBtn);
     pauseBar.appendChild(status);
+    if (popoutId) {
+      /* Minimal popout chrome: pause/resume + snapshot status
+         only. Pause is the shared view pause, so pausing a
+         popout pauses every I/O Lens view, same as pausing
+         the full page. */
+      exportSnapBtn.style.display = 'none';
+      pauseBar.classList.add('iol-popout-bar');
+      var fullLink = el('a', 'iol-popout-full-link',
+        'OPEN FULL PAGE');
+      fullLink.href = fullPageUrl(popoutId);
+      fullLink.title = 'Open the full I/O Lens page at ' +
+        'this section';
+      pauseBar.appendChild(fullLink);
+      var pv = pluginVersion();
+      if (pv) {
+        var vSpan = el('span', 'iol-version', 'v' + pv);
+        vSpan.title = 'I/O Lens version ' + pv;
+        vSpan.style.marginLeft = 'auto';
+        pauseBar.appendChild(vSpan);
+      }
+    }
     root.insertBefore(pauseBar, disksH3);
 
     function syncColorFields(read, write) {
@@ -2546,6 +12139,10 @@
       });
     });
 
+    /* All sections exist now: first anchor attempt. Config
+       and the first snapshot re-arm the settle watcher as
+       they land and change the layout above the target. */
+    scheduleAnchorScroll(false);
     loadConfig(root, function (cfg, preset, read, write) {
       if (cfg) {
         setUpdateInProgress(!!cfg.update_in_progress);
@@ -2553,7 +12150,21 @@
         paintDataFiles();
         mainLinksBox.checked = cfg.main_links === 'yes';
         mainLinksBox.disabled = false;
+        timeZoneSelect.value = displayTimeZone;
+        timeZoneSelect.disabled = false;
         mainSummaryBox.checked = cfg.main_summary !== 'no';
+        ['capture_filenames','retained_enabled',
+         'retained_depth_hours','retained_min_pct',
+         'retained_max_pct','retained_pressure_pct',
+         'retained_filenames','retained_pool'].forEach(function (k) {
+          if (cfg[k] != null) retainedCfg[k] = String(cfg[k]);
+        });
+        if (retainedCfg.capture_filenames === 'no') {
+          retainedCfg.retained_filenames = 'no';
+          scrubFrozenForCaptureOff();
+        }
+        retainedCfgLoaded = true;
+        paintRetained();
         mainSummaryBox.disabled = false;
         wrapBox.checked = cfg.viewer_wrap === 'yes';
         wrapBox.disabled = false;
@@ -2562,7 +12173,7 @@
         applyViewerPrefs();
         /* Restore viewer open/closed + last file (ab). Set
            loaded only after applying, so restore never saves. */
-        if (['state', 'config', 'log', 'pidfile']
+        if (['state', 'config', 'estimate', 'log', 'pidfile', 'retained']
             .indexOf(cfg.viewer_file) !== -1) {
           viewerFile = cfg.viewer_file;
           paintViewerTabs();
@@ -2572,11 +12183,25 @@
         viewerPrefsLoaded = true;
         if (viewerOpen) loadViewerFile();
         applyPersistedTableSorts(cfg.table_sorts);
+        applyPersistedTableColumns(cfg.table_columns);
+        applyPersistedPageSizes(cfg.page_sizes, root);
+        if (pageSizeState.retained) {
+          retainedPageSize.value = String(pageSizeState.retained);
+        }
+        var prevRetainedSort = retainedExplorer.sort;
+        syncRetainedSort();
+        if (retainedExplorer.queried &&
+            (prevRetainedSort.col !== retainedExplorer.sort.col ||
+             prevRetainedSort.dir !== retainedExplorer.sort.dir)) {
+          runRetainedQuery(1, false);
+        }
         applySectionStates(cfg.section_states);
         if (GRAPH_TYPES.some(function (pair) {
               return pair[0] === cfg.graph_type; })) {
           graphType = cfg.graph_type;
           graphTypeSel.value = graphType;
+          retainedGraphTypeSel.value = graphType;
+          drawRetainedGraph();
         }
         if (GRAPH_SPANS.some(function (pair) {
               return pair[0] === String(cfg.graph_span); })) {
@@ -2603,6 +12228,9 @@
       rebuildPresetOptions(preset);
       syncColorFields(read, write);
       if (lastSnap && !isPaused()) render(lastSnap);
+      /* Collapse states/viewer prefs just changed heights
+         above any deep-link target: settle again. */
+      scheduleAnchorScroll(false);
     });
     /* Re-check the update lock periodically so buttons disable
        if an install starts while this page is open (and
@@ -2627,6 +12255,44 @@
           if (ok) toast(root, 'Saved — reload the Main tab to apply');
           else { mainLinksBox.checked = !mainLinksBox.checked;
                  toast(root, 'Save failed: ' + err, 4000); }
+        });
+    });
+    timeZoneSelect.addEventListener('change', function () {
+      var previous = displayTimeZone;
+      var next = validDisplayTimeZone(timeZoneSelect.value);
+      /* Preserve the absolute retained range across the
+       * display change: read it in the old zone, rewrite the
+       * inputs in the new zone. */
+      var range = retainedRange();
+      displayTimeZone = next;
+      timeZoneSelect.value = next;
+      if (range && range.valid) {
+        retainedFrom.value = inputValueInZone(range.from);
+        retainedTo.value = inputValueInZone(range.to);
+      }
+      if (lastSnap) render(lastSnap);
+      renderRetainedRows();
+      drawRetainedGraph();
+      timeZoneSelect.disabled = true;
+      saveConfig(root, { display_time_zone: next },
+        function (ok, err) {
+          timeZoneSelect.disabled = false;
+          if (!ok) {
+            displayTimeZone = previous;
+            timeZoneSelect.value = previous;
+            if (range && range.valid) {
+              retainedFrom.value = inputValueInZone(range.from);
+              retainedTo.value = inputValueInZone(range.to);
+            }
+            if (lastSnap) render(lastSnap);
+            renderRetainedRows();
+            drawRetainedGraph();
+            toast(root, 'Display time zone save failed: ' + err,
+              4000);
+          } else {
+            toast(root, 'Display time zone: ' +
+              displayZoneName());
+          }
         });
     });
     mainSummaryBox.addEventListener('change', function () {
@@ -2680,13 +12346,6 @@
        lines, stacked bars, stacked area. Persisted to flash
        config graph_type (validated server-side), restored on
        load like table sorts. */
-    var GRAPH_TYPES = [
-      ['lines', 'Lines (jagged)'],
-      ['smooth', 'Lines (smoothed)'],
-      ['bars', 'Stacked bars'],
-      ['area', 'Stacked area']
-    ];
-    var graphType = 'lines';
     var graphTypeSel = el('select', 'iol-graph-type');
     graphTypeSel.title = 'Graph type';
     graphTypeSel.setAttribute('aria-label', 'Graph type');
@@ -2697,18 +12356,7 @@
     });
     graphTypeSel.value = graphType;
     graphTypeSel.addEventListener('change', function () {
-      var prev = graphType;
-      graphType = graphTypeSel.value;
-      if (lastSnap) renderDiskGraph(lastSnap);
-      saveConfig(root, { graph_type: graphType },
-        function (ok, err) {
-          if (!ok) {
-            graphType = prev;
-            graphTypeSel.value = prev;
-            if (lastSnap) renderDiskGraph(lastSnap);
-            toast(root, 'Graph type save failed: ' + err, 4000);
-          }
-        });
+      setGraphType(graphTypeSel.value, true);
     });
     /* Graph span (2026.12.24b, Jer): advertised 60-minute
        history, but the axis auto-picked the available span, so
@@ -2769,9 +12417,11 @@
     diskHolder.appendChild(diskLayout);
 
     /* Multi-select (2026.12.23t): plain click = single disk,
-       ctrl/cmd+click toggles, shift+click selects the range from
-       the anchor disk, ctrl+shift+click adds the range. Selection
-       persists in localStorage; ?disk= deep link wins as single. */
+       clicking the only selected disk again = every disk in the
+       current (possibly filtered) set, ctrl/cmd+click toggles,
+       shift+click selects the range from the anchor disk,
+       ctrl+shift+click adds the range. Selection persists in
+       localStorage; ?disk= deep link wins as single. */
     var selectedDisks = [];
     var anchorDisk = null;
     var diskOrder = [];
@@ -2793,6 +12443,12 @@
     function selectionTitle() {
       if (!selectedDisks.length) return '—';
       if (selectedDisks.length === 1) return selectedDisks[0];
+      if (diskOrder.length > 1 &&
+          selectedDisks.length === diskOrder.length &&
+          diskOrder.every(function (d) {
+            return selectedDisks.indexOf(d) >= 0;
+          }))
+        return 'All disks (' + selectedDisks.length + ')';
       var idx = selectedDisks.map(function (d) {
         return diskOrder.indexOf(d); });
       var contiguous = idx.every(function (v, i) {
@@ -2906,7 +12562,11 @@
       } else if (toggle) {
         var i = selectedDisks.indexOf(name);
         if (i >= 0) {
+          /* Deselecting the last disk means "all disks", not an
+             empty graph. diskOrder is the current filtered set
+             under a selection, so this never escapes the filter. */
           if (selectedDisks.length > 1) selectedDisks.splice(i, 1);
+          else selectedDisks = diskOrder.slice();
         } else {
           selectedDisks.push(name);
           selectedDisks.sort(function (x, y) {
@@ -2914,14 +12574,17 @@
         }
         anchorDisk = name;
       } else {
-        selectedDisks = [name];
+        selectedDisks = selectedDisks.length === 1 &&
+            selectedDisks[0] === name
+          ? diskOrder.slice() : [name];
         anchorDisk = name;
       }
-      persistSelection();
+      if (!snapshotSelection) persistSelection();
       paintSelection();
       /* renderDisks repaints card sparklines in the new variant
-         colors and then the graph (2026.12.23v). */
-      if (lastSnap) renderDisks(lastSnap);
+         colors and then the graph (2026.12.23v). During a
+         selection that is the filtered clone, never live. */
+      if (lastDiskSnap) renderDisks(lastDiskSnap);
     }
 
     function niceMax(v) {
@@ -3033,9 +12696,11 @@
           badge.style.background = 'color-mix(in srgb, ' +
             att.color + ' 18%, transparent)';
           var name = el('span', 'iol-graph-file-name', shortPath(f.rel));
-          name.title = f.rel;
+          name.title = redactedTitle(f.rel);
           var meta = el('div', 'iol-graph-file-meta',
-            (f.source || '—') + ' · ' + (f.rate_mbs
+            (f.source || '—') +
+            (f.aggregate && f.files ? ' · ' + f.files + ' files' : '') +
+            ' · ' + (f.rate_mbs
               ? '~' + fmtMBs(f.rate_mbs) + ' MB/s (process)'
               : fmtAxis(f.evs || 0) + ' ev/s'));
           row.appendChild(dot); row.appendChild(badge);
@@ -3062,8 +12727,18 @@
         metricBtns[m].setAttribute('aria-pressed',
           m === graphMetric ? 'true' : 'false');
       });
+      var selectionDomain = snap._selection_domain || null;
+      graphSpanSel.disabled = !!selectionDomain;
+      graphSpanSel.title = selectionDomain
+        ? 'Graph domain follows the active selection; ' +
+          'CLEAR / LIVE restores the live span'
+        : 'Graph time span (history clears on daemon restart)';
       graphTitle.textContent = selectionTitle();
       graphLegend.textContent = '';
+      if (snap._disk_rate_label) {
+        graphLegend.appendChild(el('span',
+          'iol-graph-rate-label', snap._disk_rate_label));
+      }
       selectedDisks.forEach(function (disk, di) {
         /* Read/write keys grouped per disk (2026.12.23v) so the
            pair reads as one disk, matching the file legend. */
@@ -3159,7 +12834,11 @@
         peakR = Math.max(peakR, p.r); peakW = Math.max(peakW, p.w);
       });
       var yMax = niceMax(max);
-      var yKey = graphMetric + '|' + selectedDisks.join(',');
+      var yKey = graphMetric + '|' + selectedDisks.join(',') +
+        (selectionDomain
+          ? '|sel:' + selectionDomain.from + '-' +
+            selectionDomain.to + ':' +
+            selectionDomain.correlationId : '');
       if (yMax > (graphYCeil[yKey] || 0)) graphYCeil[yKey] = yMax;
       yMax = graphYCeil[yKey] || yMax;
       for (var gi = 0; gi <= 4; gi++) {
@@ -3202,11 +12881,32 @@
           spacingSec = spacingSteps[ssi]; break;
         }
       }
-      var binMs = Math.ceil(1800 / 140) * spacingSec * 1000;
       var firstT = pts.length ? pts[0].t : Date.now();
       var lastT = pts.length ? pts[pts.length - 1].t : Date.now();
       var actualSpanSec = Math.max(0, (lastT - firstT) / 1000);
-      var spanSec = graphSpanMin * 60;
+      var spanSec = selectionDomain
+        ? Math.max(1, selectionDomain.to -
+            selectionDomain.from)
+        : graphSpanMin * 60;
+      /* Live bins keep the fixed epoch width. A selection
+         bins its own domain into at most ~140 slots, never
+         finer than the capture spacing, so an exact capture
+         is one visible bin and a long range stays readable. */
+      var binMs;
+      if (selectionDomain) {
+        var binSteps = [1, 2, 5, 10, 15, 30, 60, 120, 300,
+          600, 900, 1800, 3600, 7200, 21600, 86400];
+        var binSec = binSteps[binSteps.length - 1];
+        for (var bsi = 0; bsi < binSteps.length; bsi++) {
+          if (binSteps[bsi] >= Math.max(spacingSec,
+              spanSec / 140)) {
+            binSec = binSteps[bsi]; break;
+          }
+        }
+        binMs = binSec * 1000;
+      } else {
+        binMs = Math.ceil(1800 / 140) * spacingSec * 1000;
+      }
       /* Right edge (2026.12.24b, Jer video): quantizing t1 up
          to the next bar-bin boundary for every graph type left
          lines/smoothed/area ending up to one bin (26s at a 2s
@@ -3217,15 +12917,26 @@
          exactly at the latest history timestamp, so the data
          touches the now edge; remaining lag is just the
          collection interval plus view refresh. */
-      var t1 = graphType === 'bars'
-        ? Math.ceil(lastT / binMs) * binMs : lastT;
-      if (graphType === 'bars' && t1 <= lastT) t1 += binMs;
-      var t0 = t1 - spanSec * 1000;
+      var t1, t0;
+      if (selectionDomain) {
+        t0 = selectionDomain.from * 1000;
+        t1 = selectionDomain.to * 1000;
+        if (t1 <= t0) t1 = t0 + 1000;
+      } else {
+        t1 = graphType === 'bars'
+          ? Math.ceil(lastT / binMs) * binMs : lastT;
+        if (graphType === 'bars' && t1 <= lastT) t1 += binMs;
+        t0 = t1 - spanSec * 1000;
+      }
       /* Scrolling window: points older than the held span fall
          off the left edge instead of compressing the axis.
          Bars keep whole bins only; other types keep one point
          before t0 so the clipped line reaches the Y axis. */
-      if (graphType === 'bars') {
+      if (selectionDomain) {
+        pts = pts.filter(function (p) {
+          return p.t >= t0 - 1000 && p.t <= t1 + 1000;
+        });
+      } else if (graphType === 'bars') {
         var keepFrom = Math.floor(t0 / binMs) * binMs - binMs;
         pts = pts.filter(function (p) {
           return Math.floor(p.t / binMs) * binMs >= keepFrom;
@@ -3247,24 +12958,47 @@
       });
       var spanMin = spanSec / 60;
       var availMin = actualSpanSec / 60;
-      graphRange.textContent = pts.length < 2
-        ? 'collecting history… (clears on daemon restart)'
-        : (availMin < spanMin - 0.5
-            ? (availMin < 1
-                ? Math.round(actualSpanSec) + 's'
-                : availMin.toFixed(1).replace(/\.0$/, '') + ' min') +
-              ' available · ' + spanMin + ' min selected' +
-              ' (history clears on daemon restart)'
-            : 'last ' + spanMin + (spanMin === 1 ? ' minute' : ' minutes')) +
+      if (selectionDomain) {
+        graphRange.textContent =
+          (selectionDomain.correlationId
+            ? 'exact capture · '
+            : selectionDomain.elementOnly
+              ? 'filtered history · '
+              : 'selected range · ') +
+          fmtInstant(new Date(t0).toISOString()) + ' → ' +
+          fmtInstant(new Date(t1).toISOString()) + ' · ' +
+          fmtSpan(spanSec) + ' · ' + pts.length +
+          (pts.length === 1 ? ' capture window' :
+            ' capture windows') +
           (graphType === 'bars'
-            ? ' · ' + Math.round(binMs / 1000) + 's bins' : '');
+            ? ' · ' + fmtSpan(binMs / 1000) + ' bins' : '');
+      } else {
+        graphRange.textContent = pts.length < 2
+          ? 'collecting history… (clears on daemon restart)'
+          : (availMin < spanMin - 0.5
+              ? (availMin < 1
+                  ? Math.round(actualSpanSec) + 's'
+                  : availMin.toFixed(1).replace(/\.0$/, '') + ' min') +
+                ' available · ' + spanMin + ' min selected' +
+                ' (history clears on daemon restart)'
+              : 'last ' + spanMin +
+                (spanMin === 1 ? ' minute' : ' minutes')) +
+            (graphType === 'bars'
+              ? ' · ' + Math.round(binMs / 1000) + 's bins' : '');
+      }
       for (var xi = 0; xi <= 4; xi++) {
         var frac = xi / 4;
-        var minsAgo = spanMin * (1 - frac);
-        var label = xi === 4 ? 'now'
-          : minsAgo >= 90 ? '-' + (minsAgo / 60).toFixed(1)
-              .replace(/\.0$/, '') + 'h'
-          : '-' + Math.round(minsAgo) + 'm';
+        var label;
+        if (selectionDomain) {
+          label = fmtClockAxis(new Date(t0 +
+            (t1 - t0) * frac));
+        } else {
+          var minsAgo = spanMin * (1 - frac);
+          label = xi === 4 ? 'now'
+            : minsAgo >= 90 ? '-' + (minsAgo / 60).toFixed(1)
+                .replace(/\.0$/, '') + 'h'
+            : '-' + Math.round(minsAgo) + 'm';
+        }
         svgEl('text', { x: L + iw * frac, y: H - 8,
           'text-anchor': xi === 0 ? 'start' : xi === 4 ? 'end' : 'middle',
           'class': 'iol-graph-axis' }, label);
@@ -3325,7 +13059,7 @@
         return sum;
       }
       var barBins = [];
-      if (pts.length >= 2 && graphType === 'bars') {
+      if (pts.length >= 1 && graphType === 'bars') {
         /* Epoch-anchored fixed-width bins (see stable-axis note
            above): bin start = floor(t / binMs) * binMs, mean per
            disk/dir over the points in that bin. Closed bins
@@ -3333,7 +13067,10 @@
            (and a new bin at its boundary) moves. */
         var binMap = {}, binStarts = [];
         pts.forEach(function (p) {
-          var bs = Math.floor(p.t / binMs) * binMs;
+          var bs = selectionDomain
+            ? t0 + Math.max(0, Math.floor((p.t - t0) / binMs)) *
+                binMs
+            : Math.floor(p.t / binMs) * binMs;
           if (!binMap[bs]) { binMap[bs] = []; binStarts.push(bs); }
           binMap[bs].push(p);
         });
@@ -3355,13 +13092,14 @@
             centerX: bx + slot / 2,
             readX: bx + slot * 0.04 + barW / 2,
             writeX: bx + slot / 2 + slot * 0.04 + barW / 2,
-            cum: {}, totalR: 0, totalW: 0,
+            cum: {}, val: {}, totalR: 0, totalW: 0,
             rep: slice.reduce(function (a, p) {
               return Math.abs(p.t - (bs + binMs / 2)) <
                 Math.abs(a.t - (bs + binMs / 2)) ? p : a;
             }) };
           selectedDisks.forEach(function (disk) {
             bin.cum[disk] = { r: 0, w: 0 };
+            bin.val[disk] = { r: 0, w: 0 };
           });
           [['r', colors.read, 0], ['w', colors.write, 1]]
             .forEach(function (s) {
@@ -3385,13 +13123,14 @@
                 }
                 cum += v;
                 bin.cum[disk][s[0]] = cum;
+                bin.val[disk][s[0]] = v;
               });
               if (s[0] === 'r') bin.totalR = cum;
               else bin.totalW = cum;
             });
           barBins.push(bin);
         });
-      } else if (pts.length >= 2 && graphType === 'area') {
+      } else if (pts.length >= 1 && graphType === 'area') {
         [['r', colors.read], ['w', colors.write]].forEach(function (s) {
           selectedDisks.forEach(function (disk, di) {
             var att = diskColor(s[1], di);
@@ -3412,7 +13151,7 @@
               points: top.concat(bottom).join(' ') });
           });
         });
-      } else if (pts.length >= 2) {
+      } else if (pts.length >= 1) {
         selectedDisks.forEach(function (disk, di) {
           [['r', colors.read], ['w', colors.write]].forEach(function (s) {
             var att = diskColor(s[1], di);
@@ -3439,6 +13178,10 @@
           });
         });
       }
+      /* Dots are inspection-only: persistent point markers on a
+         one/two-capture selection read as unexplained data
+         floating beside the bar. Hover/tap/keyboard inspection
+         below draws the dots; leaving hides them again. */
       // Hover: nearest point, crosshair + tooltip with clock + values.
       var hoverLine = svgEl('line', { y1: T, y2: T + ih,
         'class': 'iol-graph-hover', visibility: 'hidden' });
@@ -3456,8 +13199,16 @@
       var overlay = svgEl('rect', { x: L, y: T, width: iw, height: ih,
         fill: 'transparent' });
       var inspectIndex = -1;
+      function graphTipDirs(r, w) {
+        var parts = [];
+        if (+r > 0) parts.push('read ' + fmtAxis(r));
+        if (+w > 0) parts.push('write ' + fmtAxis(w));
+        if (!parts.length) return ' · No activity';
+        return ' · ' + parts.join(' · ') + ' ' + unit +
+          (selectedDisks.length > 1 ? ' (combined)' : '');
+      }
       function inspectAt(clientX, clientY, forcedIndex) {
-        if (pts.length < 2) return;
+        if (!pts.length) return;
         var rect = svg.getBoundingClientRect();
         var vx = forcedIndex === undefined
           ? (clientX - rect.left) / rect.width * W : null;
@@ -3486,13 +13237,12 @@
               hd.dir === 'r' ? bin.readX : bin.writeX);
             hd.node.setAttribute('cy',
               yOf(bin.cum[hd.disk][hd.dir]));
-            hd.node.setAttribute('visibility', 'visible');
+            hd.node.setAttribute('visibility',
+              bin.val[hd.disk][hd.dir] > 0 ? 'visible' : 'hidden');
           });
           tipText = fmtTime(new Date(bin.start)) + '–' +
             fmtTime(new Date(bin.end)) +
-            ' · read ' + fmtAxis(bin.totalR) + ' · write ' +
-            fmtAxis(bin.totalW) + ' ' + unit +
-            (selectedDisks.length > 1 ? ' (combined)' : '');
+            graphTipDirs(bin.totalR, bin.totalW);
         } else {
           /* Lines/smoothed/area: snap to the exact history
              point; dots on the point (cumulative for area). */
@@ -3515,12 +13265,11 @@
               graphType === 'area'
                 ? cumOf(best, hd.disk, hd.dir)
                 : best.per[hd.disk][hd.dir]));
-            hd.node.setAttribute('visibility', 'visible');
+            hd.node.setAttribute('visibility',
+              best.per[hd.disk][hd.dir] > 0 ? 'visible' : 'hidden');
           });
           tipText = fmtTime(new Date(best.t)) +
-            ' · read ' + fmtAxis(best.r) + ' · write ' +
-            fmtAxis(best.w) + ' ' + unit +
-            (selectedDisks.length > 1 ? ' (combined)' : '');
+            graphTipDirs(best.r, best.w);
         }
         hoverLine.setAttribute('x1', snapX);
         hoverLine.setAttribute('x2', snapX);
@@ -3544,6 +13293,7 @@
         inspectAt(ev.clientX, ev.clientY);
       });
       overlay.addEventListener('pointerdown', function (ev) {
+        if (ev.shiftKey) preventAccidentalTextSelection(ev);
         inspectAt(ev.clientX, ev.clientY);
       });
       overlay.addEventListener('pointermove', function (ev) {
@@ -3563,14 +13313,22 @@
         ev.preventDefault();
         inspectAt(null, null, idx);
       });
-      overlay.addEventListener('mouseleave', function () {
+      function hideInspection() {
         hoverPoint = null;
+        inspectIndex = -1;
         renderGraphFiles(pts.length ? pts[pts.length - 1] : null);
         hoverLine.setAttribute('visibility', 'hidden');
         hoverDots.forEach(function (hd) {
           hd.node.setAttribute('visibility', 'hidden'); });
         graphTip.style.display = 'none';
+      }
+      overlay.addEventListener('mouseleave', hideInspection);
+      overlay.addEventListener('pointerleave', hideInspection);
+      overlay.addEventListener('pointercancel', hideInspection);
+      overlay.addEventListener('pointerup', function (ev) {
+        if (ev.pointerType !== 'mouse') hideInspection();
       });
+      svg.addEventListener('blur', hideInspection);
       // Swap svg in place (tooltip div stays as sibling on top).
       var old = graphBox.querySelector('svg');
       if (old) old.remove();
@@ -3589,6 +13347,11 @@
         graphStats.textContent = 'No history yet.';
       }
       var legendPoint = null;
+      if (selectionDomain && hoverPoint &&
+          (hoverPoint.t < t0 - 1000 ||
+           hoverPoint.t > t1 + 1000)) {
+        hoverPoint = null;
+      }
       if (hoverPoint && pts.length) {
         legendPoint = pts.reduce(function (a, b) {
           return Math.abs(b.t - hoverPoint.t) <
@@ -3601,7 +13364,9 @@
       renderGraphFiles(legendPoint);
     }
 
+    var lastDiskSnap = null;
     function renderDisks(snap) {
+      lastDiskSnap = snap;
       var disks = arr(snap.disks).slice().sort(diskSort);
       diskOrder = disks.map(function (d) { return d.device; });
       var seen = {};
@@ -3617,7 +13382,13 @@
           card.setAttribute('aria-pressed',
             selectedDisks.indexOf(d.device) >= 0 ? 'true' : 'false');
           (function (name) {
+            card.addEventListener('mousedown', function (ev) {
+              if (ev.shiftKey)
+                preventAccidentalTextSelection(ev);
+            });
             card.addEventListener('click', function (ev) {
+              if (ev.shiftKey)
+                preventAccidentalTextSelection(null);
               selectDisk(name, ev);
             });
             card.addEventListener('keydown', function (ev) {
@@ -3638,6 +13409,12 @@
         var rates = card.querySelector('.iol-disk-rates');
         rates.textContent = '';
         var selIdx = selectedDisks.indexOf(d.device);
+        card.title = selectedDisks.length === 1 &&
+            selectedDisks[0] === d.device && diskOrder.length > 1
+          ? 'Click to graph all ' + diskOrder.length +
+            ' disks in the current set'
+          : 'Graph ' + d.device +
+            ' (ctrl/cmd+click toggles, shift+click selects a range)';
         var r = el('span', 'iol-r', '▲ ' + fmtMBs(d.read_mbs));
         r.title = 'Read: data coming up off the disk';
         var w = el('span', 'iol-w', '▼ ' + fmtMBs(d.write_mbs));
@@ -3651,6 +13428,12 @@
         rates.appendChild(el('div', 'iol-disk-sub',
           Math.round((d.read_iops || 0) + (d.write_iops || 0)) + ' IOPS · ' +
           Math.round(d.util_pct || 0) + '% util'));
+        if (d._filter_note) {
+          rates.appendChild(el('div',
+            'iol-disk-sub iol-disk-filter-note',
+            d._filter_note));
+          card.title += ' · ' + d.device + ': ' + d._filter_note;
+        }
         var utilBar = card.querySelector('.iol-util > div');
         utilBar.style.width = Math.min(100, d.util_pct || 0) + '%';
         var tot = (d.read_mbs || 0) + (d.write_mbs || 0);
@@ -3713,7 +13496,7 @@
       arr(snap.reads).concat(arr(snap.writes)).concat(moverRows(snap))
         .forEach(function (row) {
         arr(row.disks).forEach(function (d) {
-          (byDisk[d] = byDisk[d] || {})[row.rel] = row;
+          (byDisk[d] = byDisk[d] || {})[fileRowKey(row)] = row;
         });
       });
       /* Every named disk is listed, activity or not (Jer
@@ -3732,6 +13515,7 @@
         return diskSort({ device: a }, { device: b });
       });
       var seen = {};
+      var totalRows = 0;
       names.forEach(function (name) {
         seen[name] = true;
         var g = groups[name];
@@ -3763,6 +13547,7 @@
           return byDisk[name][k];
         }).sort(rowSort);
         g._count = rows.length;
+        totalRows += rows.length;
         g.classList.toggle('iol-open', !!expanded[name]);
         g._head.setAttribute('aria-expanded',
           expanded[name] ? 'true' : 'false');
@@ -3770,9 +13555,11 @@
           (expanded[name] ? 'Collapse ' : 'Expand ') + name +
           ', ' + rows.length + ' files');
         g._head.textContent = headText(name, rows.length);
-        renderRows(g._table, rows, function (r) { return r.rel; },
+        renderRows(g._table, rows, function (r) {
+          return fileRowKey(r);
+        },
           'No attributed files on this disk in the window.');
-        if (name === wantDisk && !scrolled) {
+        if (name === wantDisk && !scrolled && !hashAnchorId()) {
           scrolled = true;
           setTimeout(function () {
             g.scrollIntoView({ block: 'center' });
@@ -3806,97 +13593,577 @@
         var e = byDiskHolder.querySelector(':scope > .iol-empty');
         if (e) e.remove();
       }
+      return totalRows;
     }
     function headText(name, count) {
       return (expanded[name] ? '▾ ' : '▸ ') + name + ' — ' + count +
         ' file' + (count === 1 ? '' : 's');
     }
 
-    var hashScrolled = false;
+    var firstSnapshotAnchorDone = false;
     /* Diagnostics as its own section (Jer 2026-12-22): grouped
        rows/chips instead of one word-salad line. Every value is
        click-to-copy via [data-copy]. */
-    function diagGroup(title) {
+    var diagHelpSeq = 0;
+    function diagHelp(elm, text) {
+      if (!text) return null;
+      elm.title = text;
+      var help = el('span', 'iol-sr-only', text);
+      help.id = 'iol-diag-help-' + (++diagHelpSeq);
+      elm.setAttribute('aria-describedby', help.id);
+      return help;
+    }
+    function diagGroup(title, helpText) {
       var g = el('div', 'iol-diag-group');
-      g.appendChild(el('div', 'iol-diag-group-head', title));
+      var head = el('div', 'iol-diag-group-head', title);
+      var help = diagHelp(head, helpText);
+      g.appendChild(head);
+      if (help) g.appendChild(help);
       var body = el('div', 'iol-diag-group-body');
       g.appendChild(body);
       g._body = body;
       return g;
     }
-    function diagRow(body, label, value) {
+    /* Subsection inside a diagnostics box (Mounts under
+       Plugin): its own head with help tooltip plus a chip body,
+       without claiming a whole grid box. */
+    function diagSubgroup(parent, title, helpText) {
+      var sub = el('div', 'iol-diag-subgroup');
+      var head = el('div', 'iol-diag-subgroup-head', title);
+      var help = diagHelp(head, helpText);
+      sub.appendChild(head);
+      if (help) sub.appendChild(help);
+      var body = el('div', 'iol-diag-group-body');
+      sub.appendChild(body);
+      parent.appendChild(sub);
+      return body;
+    }
+    function diagRow(body, label, value, helpText) {
       var row = el('div', 'iol-diag-row');
-      row.appendChild(el('span', 'iol-diag-label', label));
+      var lab = el('span', 'iol-diag-label', label);
+      var help = diagHelp(lab, helpText);
+      row.appendChild(lab);
+      if (help) row.appendChild(help);
       var v = el('span', 'iol-diag-value', String(value));
       v.setAttribute('data-copy', label + ': ' + value);
       makeCopyable(v, 'Copy ' + label + ': ' + value);
       row.appendChild(v);
       body.appendChild(row);
     }
-    function diagChip(body, text) {
+    function diagChip(body, text, helpText) {
       var c = el('span', 'iol-diag-chip', text);
+      var help = diagHelp(c, helpText);
       c.setAttribute('data-copy', text);
       makeCopyable(c, 'Copy ' + text);
       body.appendChild(c);
+      if (help) body.appendChild(help);
     }
+    /* Diagnostics sparklines (last 60m of daemon history):
+       FANOTIFY counters, events by mount, metadata counts.
+       Respects the shared graph type (lines/smoothed/stacked
+       bars/stacked area); tooltip shows only non-zero series
+       at the inspected point. Older history points without
+       diag fields read as zeroes. */
+    /* Inspection state survives the per-tick diagnostics
+       rebuild, so a stationary pointer (or keyboard focus)
+       keeps its tooltip instead of blinking on every poll. */
+    var diagGraphInspect = {};
+    function diagGraph(title, history, series, helpText) {
+      var wrap = el('div', 'iol-diag-graph');
+      var pts = arr(history);
+      /* No graph yet (collecting history, or no series such as
+         metadata with no event types seen): hide the whole
+         block. A graph title/legend with no graph under it is
+         an orphan (Jer). The block appears once data draws. */
+      if (pts.length < 2 || !series.length) {
+        wrap.style.display = 'none';
+        wrap.setAttribute('aria-hidden', 'true');
+        return wrap;
+      }
+      var head = el('div', 'iol-diag-graph-head',
+        title + ' · last 60m');
+      var help = diagHelp(head, helpText);
+      wrap.appendChild(head);
+      if (help) wrap.appendChild(help);
+      var legend = el('div', 'iol-diag-graph-legend');
+      series.forEach(function (s) {
+        var peak = 0;
+        s.values.forEach(function (v) { peak = Math.max(peak, v); });
+        var chip = el('span', 'iol-diag-graph-chip');
+        var sw = el('span', 'iol-diag-graph-swatch');
+        sw.style.background = s.color;
+        if (s.opacity != null) sw.style.opacity = s.opacity;
+        chip.appendChild(sw);
+        chip.appendChild(document.createTextNode(
+          s.label + ' · peak ' + peak));
+        legend.appendChild(chip);
+      });
+      wrap.appendChild(legend);
+      var stacked = graphType === 'bars' || graphType === 'area';
+      /* Bars bin points (summed) so 1800 points stay legible;
+         lines/area plot every point. */
+      var bins = pts.map(function (p, i) { return i; });
+      var binVals = series.map(function (s) { return s.values.slice(); });
+      if (graphType === 'bars' && pts.length > 90) {
+        var per = Math.ceil(pts.length / 90);
+        bins = [];
+        binVals = series.map(function () { return []; });
+        for (var b = 0; b < pts.length; b += per) {
+          bins.push(b);
+          series.forEach(function (s, si) {
+            var sum = 0;
+            for (var j = b; j < Math.min(b + per, pts.length); j++)
+              sum += s.values[j] || 0;
+            binVals[si].push(sum);
+          });
+        }
+      }
+      var n = bins.length;
+      var max = 1;
+      for (var i = 0; i < n; i++) {
+        if (stacked) {
+          var tot = 0;
+          binVals.forEach(function (v) { tot += v[i] || 0; });
+          max = Math.max(max, tot);
+        } else {
+          binVals.forEach(function (v) {
+            max = Math.max(max, v[i] || 0);
+          });
+        }
+      }
+      var W = 300, H = 64;
+      var svg = document.createElementNS(
+        'http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('width', '100%');
+      svg.setAttribute('height', H);
+      svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('tabindex', '0');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', title +
+        ' graph, last 60 minutes, ' + graphType +
+        '. Arrow keys inspect points.');
+      function X(i) { return n < 2 ? 1 : 1 + (i / (n - 1)) * (W - 2); }
+      function Y(v) { return H - 2 - (v / max) * (H - 6); }
+      var base = document.createElementNS(
+        'http://www.w3.org/2000/svg', 'line');
+      base.setAttribute('x1', 0); base.setAttribute('x2', W);
+      base.setAttribute('y1', H - 2); base.setAttribute('y2', H - 2);
+      base.setAttribute('class', 'iol-diag-graph-base');
+      svg.appendChild(base);
+      if (graphType === 'bars') {
+        var bw = Math.max(1, (W - 2) / n - 0.5);
+        for (var bi = 0; bi < n; bi++) {
+          var y0 = H - 2;
+          series.forEach(function (s, si) {
+            var v = binVals[si][bi] || 0;
+            if (!v) return;
+            var h = Math.max(1, (v / max) * (H - 6));
+            var r = document.createElementNS(
+              'http://www.w3.org/2000/svg', 'rect');
+            r.setAttribute('x', (X(bi) - bw / 2).toFixed(1));
+            r.setAttribute('y', (y0 - h).toFixed(1));
+            r.setAttribute('width', bw.toFixed(1));
+            r.setAttribute('height', h.toFixed(1));
+            r.setAttribute('fill', s.color);
+            if (s.opacity != null)
+              r.setAttribute('fill-opacity', s.opacity);
+            svg.appendChild(r);
+            y0 -= h;
+          });
+        }
+      } else if (graphType === 'area') {
+        var cum = binVals.map(function () { return 0; });
+        series.forEach(function (s, si) {
+          var top = [], bot = [];
+          for (var ai = 0; ai < n; ai++) {
+            bot.push(X(ai).toFixed(1) + ',' +
+              Y(cum[ai]).toFixed(1));
+            cum[ai] += binVals[si][ai] || 0;
+            top.push(X(ai).toFixed(1) + ',' +
+              Y(cum[ai]).toFixed(1));
+          }
+          var poly = document.createElementNS(
+            'http://www.w3.org/2000/svg', 'polygon');
+          poly.setAttribute('points',
+            top.join(' ') + ' ' + bot.reverse().join(' '));
+          poly.setAttribute('fill', s.color);
+          poly.setAttribute('fill-opacity',
+            s.opacity != null ? s.opacity * 0.55 : 0.55);
+          poly.setAttribute('stroke', s.color);
+          poly.setAttribute('stroke-width', '1');
+          poly.setAttribute('vector-effect', 'non-scaling-stroke');
+          svg.appendChild(poly);
+        });
+      } else {
+        series.forEach(function (s, si) {
+          var line = document.createElementNS(
+            'http://www.w3.org/2000/svg', 'polyline');
+          line.setAttribute('fill', 'none');
+          line.setAttribute('stroke', s.color);
+          if (s.opacity != null)
+            line.setAttribute('stroke-opacity', s.opacity);
+          line.setAttribute('stroke-width', '1.5');
+          line.setAttribute('vector-effect', 'non-scaling-stroke');
+          line.setAttribute('points', binVals[si].map(
+            function (v, i) {
+              return X(i).toFixed(1) + ',' + Y(v || 0).toFixed(1);
+            }).join(' '));
+          svg.appendChild(line);
+        });
+      }
+      /* Floating tooltip overlay (Jer 2026-12-23): the old
+         in-flow readout below the graph grew the bottom-settled
+         graph block on hover, popping the graph up, and again
+         as values changed under a stationary pointer. The tip
+         is absolutely positioned inside a relative box around
+         the svg, so showing/hiding/resizing it can never move
+         the graph or the legend above it. */
+      var box = el('div', 'iol-diag-graph-box');
+      var cross = document.createElementNS(
+        'http://www.w3.org/2000/svg', 'line');
+      cross.setAttribute('y1', 0); cross.setAttribute('y2', H);
+      cross.setAttribute('class', 'iol-diag-graph-cross');
+      cross.style.display = 'none';
+      svg.appendChild(cross);
+      var tip = el('div', 'iol-diag-graph-tip');
+      tip.id = 'iol-diag-tip-' +
+        title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      tip.setAttribute('role', 'status');
+      tip.style.display = 'none';
+      svg.setAttribute('aria-describedby', tip.id);
+      var inspect = -1;
+      function hideTip(clearState) {
+        tip.style.display = 'none';
+        cross.style.display = 'none';
+        if (clearState) delete diagGraphInspect[title];
+      }
+      function showTip(i, anchor) {
+        if (i < 0 || i >= n) { hideTip(true); return; }
+        inspect = i;
+        anchor = anchor || {};
+        diagGraphInspect[title] = { index: i,
+          clientX: anchor.clientX, clientY: anchor.clientY,
+          keyboard: !!anchor.keyboard };
+        var when = pts[bins[i]] && pts[bins[i]].time
+          ? fmtTime(new Date(pts[bins[i]].time)) : '';
+        var lines = series.map(function (s, si) {
+          return { label: s.label, v: binVals[si][i] || 0,
+            color: s.color, opacity: s.opacity };
+        }).filter(function (r) { return r.v > 0; });
+        tip.textContent = '';
+        tip.appendChild(el('div', 'iol-diag-graph-tip-head',
+          when || title));
+        if (lines.length) {
+          lines.forEach(function (r) {
+            var row = el('div', 'iol-diag-graph-tip-row');
+            var dot = el('span', 'iol-diag-graph-tip-dot');
+            dot.style.background = r.color;
+            if (r.opacity != null) dot.style.opacity = r.opacity;
+            row.appendChild(dot);
+            row.appendChild(document.createTextNode(
+              r.label + ' ' + r.v));
+            tip.appendChild(row);
+          });
+        } else {
+          tip.appendChild(el('div', 'iol-diag-graph-tip-row',
+            'No activity'));
+        }
+        cross.setAttribute('x1', X(i).toFixed(1));
+        cross.setAttribute('x2', X(i).toFixed(1));
+        cross.style.display = '';
+        tip.style.display = 'block';
+        /* Anchor near the cursor/inspected point, clamped
+           inside the box; keyboard inspection has no cursor,
+           so it anchors deterministically at the point's x
+           and the top of the graph. */
+        var rect = box.getBoundingClientRect();
+        var boxW = rect.width || 300, boxH = rect.height || H;
+        var px = n < 2 ? 0 : (i / (n - 1)) * boxW;
+        var tipW = tip.offsetWidth || 180;
+        var tipH = tip.offsetHeight || 40;
+        var left = px + 10;
+        if (left + tipW > boxW - 4) left = px - tipW - 10;
+        left = Math.max(4, Math.min(left,
+          Math.max(4, boxW - tipW - 4)));
+        var top = 4;
+        if (!anchor.keyboard && anchor.clientY != null) {
+          var py = anchor.clientY - rect.top;
+          top = py - tipH - 10;
+          if (top < 4) top = py + 14;
+          top = Math.max(4, Math.min(top,
+            Math.max(4, boxH - tipH - 4)));
+        }
+        tip.style.left = left.toFixed(0) + 'px';
+        tip.style.top = top.toFixed(0) + 'px';
+      }
+      function pick(clientX, clientY) {
+        var rect = svg.getBoundingClientRect();
+        if (!rect.width) return;
+        var frac = (clientX - rect.left) / rect.width;
+        showTip(Math.max(0, Math.min(n - 1,
+          Math.round(frac * (n - 1)))),
+          { clientX: clientX, clientY: clientY });
+      }
+      svg.addEventListener('mousemove', function (e) {
+        pick(e.clientX, e.clientY);
+      });
+      svg.addEventListener('mouseleave', function () {
+        hideTip(true);
+      });
+      svg.addEventListener('touchstart', function (e) {
+        if (e.touches && e.touches[0])
+          pick(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      svg.addEventListener('touchmove', function (e) {
+        if (e.touches && e.touches[0])
+          pick(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      svg.addEventListener('blur', function () {
+        var saved = diagGraphInspect[title];
+        if (saved && saved.keyboard) hideTip(true);
+      });
+      svg.addEventListener('keydown', function (e) {
+        var kb = { keyboard: true };
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          showTip(Math.max(0, Math.min(n - 1,
+            (inspect < 0 ? n - 1 : inspect) +
+            (e.key === 'ArrowRight' ? 1 : -1))), kb);
+        } else if (e.key === 'Home') {
+          e.preventDefault(); showTip(0, kb);
+        } else if (e.key === 'End') {
+          e.preventDefault(); showTip(n - 1, kb);
+        } else if (e.key === 'Escape') hideTip(true);
+      });
+      box.appendChild(svg);
+      box.appendChild(tip);
+      wrap.appendChild(box);
+      /* Restore inspection across the per-tick rebuild only
+         if the pointer is still over this graph (or keyboard
+         focus was lost to the rebuild), so the tooltip tracks
+         changing data in place instead of vanishing/popping. */
+      var savedInspect = diagGraphInspect[title];
+      if (savedInspect) {
+        inspect = Math.max(0, Math.min(n - 1, savedInspect.index));
+        var restore = function () {
+          if (!wrap.isConnected) return;
+          if (savedInspect.keyboard) {
+            if (document.activeElement === document.body ||
+                document.activeElement === svg) {
+              try { svg.focus({ preventScroll: true }); }
+              catch (e) { svg.focus(); }
+              showTip(inspect, { keyboard: true });
+            } else delete diagGraphInspect[title];
+          } else if (savedInspect.clientX != null &&
+              document.elementFromPoint &&
+              box.contains(document.elementFromPoint(
+                savedInspect.clientX, savedInspect.clientY))) {
+            showTip(inspect, { clientX: savedInspect.clientX,
+              clientY: savedInspect.clientY });
+          } else delete diagGraphInspect[title];
+        };
+        if (window.requestAnimationFrame)
+          window.requestAnimationFrame(restore);
+        else setTimeout(restore, 0);
+      }
+      return wrap;
+    }
+    function diagValues(history, pickFn) {
+      return arr(history).map(function (h) {
+        return pickFn(h.diag || {}) || 0;
+      });
+    }
+    var DIAG_HELP = {
+      fanotify: 'Fanotify is the Linux kernel mechanism I/O Lens ' +
+        'uses to watch file activity on each mount. These counters ' +
+        'show whether that watching is keeping up: anything above ' +
+        'zero here means some activity may have been missed or ' +
+        'filtered, so file attribution can be incomplete.',
+      overflows: 'Times the kernel event queue filled up before ' +
+        'I/O Lens could drain it this window. Overflowed events ' +
+        'are lost, so some file activity in that window will not ' +
+        'be attributed. Occasional small counts during bursts ' +
+        'are survivable; steady overflows mean attribution is ' +
+        'missing real activity.',
+      dropped: 'Events the kernel reported with no user process ' +
+        'attached (process id 0), usually activity from inside ' +
+        'the kernel itself. They cannot be blamed on a program, ' +
+        'so I/O Lens counts and discards them instead of ' +
+        'inventing a source.',
+      noise: 'Mount-root polling by Unraid itself (the web ' +
+        'interface and the share filesystem checking that mounts ' +
+        'are alive). I/O Lens filters this out of the file ' +
+        'tables so it does not look like real file activity; ' +
+        'the count is shown here so the filtering is visible.',
+      events: 'Coalesced fanotify events seen on each mount this ' +
+        'window. The kernel merges rapid repeat events, so this ' +
+        'ranks where activity is happening rather than counting ' +
+        'exact operations or bytes. The graph shows the same ' +
+        'counts per window over the last 60 minutes.',
+      metadata: 'Rename, create, and delete events captured this ' +
+        'window, counted by type. These come from a separate ' +
+        'kernel watch on the array and pool mounts. The graph ' +
+        'shows counts by type per window over the last 60 ' +
+        'minutes; a rename spike usually means files are being ' +
+        'moved or reorganized.',
+      metaMounts: 'Mounts where the rename/create/delete watch ' +
+        'is active. Share mounts cannot carry this watch, so ' +
+        'only array disks and pools appear here.',
+      mounts: 'Every mount I/O Lens watches for file activity. ' +
+        'watch=filesystem means the kernel watch covers the whole ' +
+        'filesystem; watch=mount is the narrower fallback covering ' +
+        'just that mount point, which can miss activity arriving ' +
+        'through other paths. metadata= shows the separate ' +
+        'rename/create/delete watch on array and pool mounts; ' +
+        'metadata=n/a on the share layer (/mnt/user) is expected, ' +
+        'because the share filesystem cannot carry that watch — ' +
+        'renames are still caught on the underlying disks. A ' +
+        'degraded note means a watch fell back or failed, so ' +
+        'attribution for that mount may be partial; the note ' +
+        'says what happened.'
+    };
     function renderDiagnostics(snap) {
       diagHolder.textContent = '';
+      diagHelpSeq = 0;
       var grid = el('div', 'iol-diag-grid');
       var plug = diagGroup('Plugin');
       diagRow(plug._body, 'Version',
         pluginVersion() ? 'v' + pluginVersion() : 'unknown');
+      var diagFacts = snapshotFacts(snap);
+      diagRow(plug._body, 'Snapshot time',
+        fmtInstant(snap.time) + ' · UTC ' +
+        fmtInstantUTC(snap.time));
+      diagRow(plug._body, 'Correlation ID',
+        diagFacts.correlation_id +
+        (diagFacts.correlation_legacy ? ' (legacy)' : ''));
+      diagRow(plug._body, 'Boot epoch / sequence',
+        (diagFacts.boot_epoch || '—') + ' / ' +
+        (diagFacts.sequence === null
+          ? '—' : diagFacts.sequence));
+      /* Mounts watched/degraded lives inside the Plugin box
+         (Jer 2026-12-23): version on top, mounts subsection
+         below, instead of a separate mostly-empty grid box. */
+      var mountBody = diagSubgroup(plug,
+        'Mounts (watched / degraded)', DIAG_HELP.mounts);
+      var mountRows = arr(snap.mounts);
+      if (mountRows.length) {
+        mountRows.forEach(function (m) {
+          diagChip(mountBody, m.path + ' [' + (m.class || '?') +
+            ' -> ' + (m.logical || '?') + '] watch=' + m.watch +
+            ' metadata=' + (m.metadata || 'n/a') +
+            (m.degraded ? ' — ' + m.degraded : ''),
+            DIAG_HELP.mounts);
+        });
+      } else {
+        mountBody.appendChild(el('span', 'iol-diag-none',
+          'No mounts watched. Array stopped? The daemon keeps ' +
+          'checking and will pick mounts up when they appear.'));
+      }
       grid.appendChild(plug);
-      var fan = diagGroup('Fanotify');
-      diagRow(fan._body, 'Overflows', snap.overflows || 0);
+      var fan = diagGroup('Fanotify', DIAG_HELP.fanotify);
+      diagRow(fan._body, 'Overflows', snap.overflows || 0,
+        DIAG_HELP.overflows);
       diagRow(fan._body, 'Dropped (kernel-context)',
-        snap.dropped_pid0 || 0);
+        snap.dropped_pid0 || 0, DIAG_HELP.dropped);
       diagRow(fan._body, 'System noise (mount-root polling)',
-        snap.system_noise || 0);
+        snap.system_noise || 0, DIAG_HELP.noise);
       if (snap.sampled_dropped) diagRow(fan._body,
         'Sampled out at aggregation cap', snap.sampled_dropped);
       if (snap.processes_truncated) diagRow(fan._body,
         'Process rows truncated', snap.processes_truncated);
       if (snap.smb_truncated) diagRow(fan._body,
         'SMB rows truncated', snap.smb_truncated);
+      /* Graph is a direct flex child of the group (not the
+         wrapping text body) so margin-top:auto settles it at
+         the bottom of the box. */
+      fan.appendChild(diagGraph('Fanotify counters',
+        snap.history, [
+          { label: 'Overflows', color: colors.write,
+            values: diagValues(snap.history, function (d) {
+              return d.overflows; }) },
+          { label: 'Dropped',
+            color: diskColor(colors.write, 2).color,
+            opacity: diskColor(colors.write, 2).opacity,
+            values: diagValues(snap.history, function (d) {
+              return d.dropped_pid0; }) },
+          { label: 'System noise', color: colors.read,
+            values: diagValues(snap.history, function (d) {
+              return d.system_noise; }) }
+        ], DIAG_HELP.fanotify));
       grid.appendChild(fan);
-      var mountGroup = diagGroup('Mounts (watched / degraded)');
-      var mountRows = arr(snap.mounts);
-      if (mountRows.length) {
-        mountRows.forEach(function (m) {
-          diagChip(mountGroup._body, m.path + ' [' + (m.class || '?') +
-            ' -> ' + (m.logical || '?') + '] watch=' + m.watch +
-            ' metadata=' + (m.metadata || 'n/a') +
-            (m.degraded ? ' — ' + m.degraded : ''));
+      var overflowRows = arr(snap.overflow);
+      if (overflowRows.length) {
+        var ov = diagGroup('Aggregation overflow (20k cap)');
+        diagRow(ov._body, 'Refused events', snap.sampled_dropped || 0);
+        overflowRows.slice(0, 50).forEach(function (o) {
+          diagChip(ov._body, (o.disk || 'unknown') + ' · ' +
+            (o.process || (o.pid ? 'pid ' + o.pid : 'other')) +
+            (o.dir ? ' · ' + o.dir : '') + ' · ' + o.events +
+            ' events (\u2191' + (o.reads || 0) + ' \u2193' +
+            (o.writes || 0) + ' open ' + (o.opens || 0) + ') · ' +
+            (o.distinct_lower_bound ? 'at least ' : '') +
+            (o.distinct_refused || 0) + ' distinct refused');
         });
-      } else {
-        mountGroup._body.appendChild(el('span', 'iol-diag-none',
-          'No mounts watched. Array stopped? The daemon keeps ' +
-          'checking and will pick mounts up when they appear.'));
+        if (overflowRows.length > 50) diagRow(ov._body,
+          'Overflow groups shown', '50 of ' + overflowRows.length);
+        grid.appendChild(ov);
       }
-      grid.appendChild(mountGroup);
       var ev = snap.events_by_mount || {};
       var evKeys = Object.keys(ev).sort(naturalCmp);
-      var evGroup = diagGroup('Events by mount (this window)');
+      var evGroup = diagGroup('Events by mount (this window)',
+        DIAG_HELP.events);
       if (evKeys.length) {
         evKeys.forEach(function (k) {
-          diagChip(evGroup._body, k + ' = ' + ev[k]);
+          diagChip(evGroup._body, k + ' = ' + ev[k], DIAG_HELP.events);
         });
       } else {
         evGroup._body.appendChild(el('span', 'iol-diag-none',
           'No events this window.'));
       }
+      var mountKeys = {};
+      arr(snap.history).forEach(function (h) {
+        Object.keys((h.diag || {}).events || {}).forEach(
+          function (k) { mountKeys[k] = true; });
+      });
+      evKeys.forEach(function (k) { mountKeys[k] = true; });
+      evGroup.appendChild(diagGraph('Events by mount',
+        snap.history,
+        Object.keys(mountKeys).sort(naturalCmp).map(
+          function (k, i) {
+            var c = diskColor(colors.read, i);
+            return { label: k, color: c.color, opacity: c.opacity,
+              values: diagValues(snap.history, function (d) {
+                return (d.events || {})[k]; }) };
+          }), DIAG_HELP.events));
       grid.appendChild(evGroup);
-      var meta = diagGroup('Metadata');
+      var meta = diagGroup('Metadata', DIAG_HELP.metadata);
       var mounts = arr(snap.metadata_mounts).slice().sort(naturalCmp);
       diagRow(meta._body, 'Mounts watched',
-        mounts.length ? mounts.join(', ') : 'none');
+        mounts.length ? mounts.join(', ') : 'none',
+        DIAG_HELP.metaMounts);
       var mc = snap.metadata_counts || {};
       var mcKeys = Object.keys(mc).sort(naturalCmp);
       diagRow(meta._body, 'Events this window',
         mcKeys.length
           ? mcKeys.map(function (k) { return k + ' = ' + mc[k]; })
               .join(', ')
-          : 'none');
+          : 'none', DIAG_HELP.metadata);
+      var typeKeys = {};
+      arr(snap.history).forEach(function (h) {
+        Object.keys((h.diag || {}).metadata || {}).forEach(
+          function (k) { typeKeys[k] = true; });
+      });
+      mcKeys.forEach(function (k) { typeKeys[k] = true; });
+      meta.appendChild(diagGraph('Metadata events',
+        snap.history,
+        Object.keys(typeKeys).sort(naturalCmp).map(
+          function (k, i) {
+            var c = diskColor(colors.write, i);
+            return { label: k, color: c.color, opacity: c.opacity,
+              values: diagValues(snap.history, function (d) {
+                return (d.metadata || {})[k]; }) };
+          }), DIAG_HELP.metadata));
       grid.appendChild(meta);
       var other = diagGroup('Non-array devices');
       var others = arr(snap.other_disks).slice().sort(function (a, b) {
@@ -3925,35 +14192,54 @@
         'Attribution: disk bytes with no file row above are ' +
         'parity / scrub / metadata / unattributed activity \u2014 the ' +
         'disk strip is the ground truth.'));
+      return diagHolder.querySelectorAll(
+        '.iol-diag-row, .iol-diag-chip').length;
     }
     function render(snap) {
       lastSnap = snap;
+      var snapFacts = stampLiveRows(snap);
       if (daemonState !== 'running') setDaemonState('running');
       if (snap.window_sec) {
         runningWindow = +snap.window_sec;
         updateRestartNotice();
       }
-      if (!hashScrolled) {
-        hashScrolled = true;
-        // Section anchor from the dashboard tile links. A ?disk=
-        // deep link scrolls to its group instead (renderByDisk).
-        if (!wantDisk && location.hash.length > 1) {
-          var target = document.getElementById(
-            decodeURIComponent(location.hash.slice(1)));
-          if (target) setTimeout(function () {
-            target.scrollIntoView({ block: 'start' });
-          }, 50);
-        }
-      }
       var age = (Date.now() - new Date(snap.time).getTime()) / 1000;
       var stale = age > Math.max(10, (snap.window_sec || 2) * 4);
-      status.textContent = 'Snapshot ' + fmtTime(new Date(snap.time)) +
+      status.textContent = 'Snapshot ' + fmtTime(snap.time) +
         ' · window ' + (+snap.window_sec || 0).toFixed(1) + 's · ' +
-        Math.max(0, Math.round(age)) + 's old';
+        Math.max(0, Math.round(age)) + 's old · correlation ' +
+        compactCorrelation(snapFacts.correlation_id,
+          snapFacts.correlation_legacy);
+      status.title = 'Capture window: ' +
+        fmtInstantUTC(snapFacts.window_start_utc) + ' → ' +
+        fmtInstantUTC(snapFacts.window_end_utc) +
+        '\nCorrelation ID: ' + snapFacts.correlation_id +
+        (snapFacts.correlation_legacy
+          ? ' (legacy fallback)' : '') +
+        '\nDisplay time zone: ' + displayZoneName();
       status.classList.toggle('iol-warn', stale);
       if (stale) status.textContent += ' — stale, is the daemon running?';
+      maybeFetchSnapExtended(snap);
+      drawSnapGraph(snap);
+      if (snapshotSelection) {
+        /* Capture continues live. Explicit ranges/captures
+         * keep their fixed absolute term until CLEAR / LIVE,
+         * sliding left as the domain advances. Element-only
+         * filters have no time term, so they re-query over
+         * the sliding available domain on this poll cadence
+         * (Pause freezes them). */
+        paintData(snap);
+        updateRetainedExplorerState(snap);
+        maybeLiveRefreshElementSelection();
+        return;
+      }
       renderDisks(snap);
+      if (retainedExplorer.graphColorKey !==
+          colors.read + '|' + colors.write + '|' + colors.preset) {
+        drawRetainedGraph();
+      }
       paintData(snap);
+      updateRetainedExplorerState(snap);
       var mText = moverText(snap);
       if (mText) {
         lastMoverText = mText;
@@ -3967,16 +14253,20 @@
         paintMover('', false, null);
       }
       renderRows(readsTable, arr(snap.reads).slice().sort(rowSort),
-        function (r) { return r.rel; }, 'No reads attributed in this window.');
-      renderRows(writesTable,
+        function (r) { return fileRowKey(r, 'read'); },
+        'No reads attributed in this window.');
+      var liveWriteRows =
         moverRows(snap).concat(arr(snap.writes).slice().sort(rowSort)
           .filter(function (r) {
             return !moverRows(snap).some(function (m) {
-              return m.rel === r.rel;
+              return fileRowKey(m, 'write') ===
+                fileRowKey(r, 'write');
             });
-          })),
-        function (r) { return r.rel; }, 'No writes attributed in this window.');
-      renderByDisk(snap);
+          }));
+      renderRows(writesTable, liveWriteRows,
+        function (r) { return fileRowKey(r, 'write'); },
+        'No writes attributed in this window.');
+      var liveByDiskCount = renderByDisk(snap);
       var metaRows = arr(snap.metadata);
       setTableColumns(metaTable, metaColumns(metaRows.some(
         function (m) { return m.type === 'rename'; })));
@@ -3990,29 +14280,55 @@
           }),
         function (m) {
           return m.type + '|' + (m.old || '') + '|' + (m.new || '') +
-            '|' + (m.path || '') + '|' + (m.source || '');
+            '|' + (m.path || '') + '|' + (m.disk || '') + '|' +
+            (m.source || '') + '|' + (m.aggregate ? 'aggregate' : '');
         },
         'No renames, creates, or deletes captured yet.');
-      renderRows(procTable, arr(snap.processes).slice().sort(
+      var liveProcRows = arr(snap.processes).slice().sort(
           function (a, b) {
             var d = ((b.read_mbs || 0) + (b.write_mbs || 0)) -
                     ((a.read_mbs || 0) + (a.write_mbs || 0));
             if (d) return d;
             var c = naturalCmp(a.comm || '', b.comm || '');
             return c || ((a.pid || 0) - (b.pid || 0));
-          }),
-        function (p) { return 'pid' + p.pid; },
+          });
+      renderRows(procTable, liveProcRows,
+        function (p) {
+          return (p.comm || '') + '|pid' + p.pid + '|' +
+            (p.aggregate ? 'aggregate' : '');
+        },
         'No process byte activity in this window.');
-      renderRows(smbTable, arr(snap.smb_open).slice().sort(
+      var liveSmbRows = arr(snap.smb_open).slice().sort(
           function (a, b) {
             var c = naturalCmp(a.rel || '', b.rel || '');
             if (c) return c;
             return ((a.pid || 0) - (b.pid || 0)) ||
               naturalCmp(a.access || '', b.access || '');
-          }),
-        function (f) { return f.rel + '|' + f.pid + '|' + (f.access || ''); },
+          });
+      renderRows(smbTable, liveSmbRows,
+        function (f) {
+          return [f.rel || '', f.share || '', f.client || '',
+            f.user || '', f.pid || 0, f.access || '',
+            f.aggregate ? 'aggregate' : ''].join('|');
+        },
         'No SMB files open.');
       renderDiagnostics(snap);
+      updateSectionCounts({
+        'iol-disks': arr(snap.disks).length,
+        'iol-reads': arr(snap.reads).length,
+        'iol-writes': liveWriteRows.length,
+        'iol-by-disk': liveByDiskCount,
+        'iol-metadata': metaRows.length,
+        'iol-processes': liveProcRows.length,
+        'iol-smb': liveSmbRows.length
+      });
+      if (!firstSnapshotAnchorDone) {
+        firstSnapshotAnchorDone = true;
+        /* Tables/graphs just filled in above any deep-link
+           target: settle the anchor against the real layout.
+           Later polls do not re-arm it. */
+        scheduleAnchorScroll(false);
+      }
     }
 
     viewPoller = poller(function (snap) {
@@ -4070,6 +14386,7 @@
      ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
      ['Processes', '#iol-processes'], ['SMB', '#iol-smb'],
      ['Diagnostics', '#iol-diagnostics'],
+     ['History', '#iol-history'],
      ['Support', '#iol-support']
     ].forEach(function (pair, i) {
       if (i) nav.appendChild(document.createTextNode(' · '));
@@ -4248,17 +14565,18 @@
       return disks;
     }
     function topFiles(snap) {
-      var byRel = {};
+      var byKey = {};
       arr(snap.reads).concat(arr(snap.writes)).forEach(function (r) {
-        var cur = byRel[r.rel];
+        var key = fileRowKey(r);
+        var cur = byKey[key];
         if (!cur || (r.reads + r.writes) > (cur.reads + cur.writes)) {
-          byRel[r.rel] = r;
+          byKey[key] = r;
         }
       });
-      var rows = Object.keys(byRel).map(function (k) { return byRel[k]; })
+      var rows = Object.keys(byKey).map(function (k) { return byKey[k]; })
         .sort(rowSort);
       var mRows = moverRows(snap).filter(function (m) {
-        return !byRel[m.rel];
+        return !byKey[fileRowKey(m, 'write')];
       });
       if (mRows.length) rows = rows.slice(0, 4 - mRows.length)
         .concat(mRows);
@@ -4269,8 +14587,9 @@
       var win = +snap.window_sec || 2;
       var seen = {};
       rows.forEach(function (r, i) {
-        seen[r.rel] = true;
-        var tr = fileRows[r.rel];
+        var rowKey = fileRowKey(r);
+        seen[rowKey] = true;
+        var tr = fileRows[rowKey];
         if (!tr) {
           tr = el('tr');
           tr._badge = el('span', 'iol-badge');
@@ -4282,7 +14601,7 @@
           tr.appendChild(tdB); tr.appendChild(tr._name);
           tr.appendChild(tr._disk); tr.appendChild(tr._src);
           tr.appendChild(tr._rate);
-          fileRows[r.rel] = tr;
+          fileRows[rowKey] = tr;
         }
         if (filesBody.children[i] !== tr) {
           filesBody.insertBefore(tr, filesBody.children[i] || null);
@@ -4294,7 +14613,7 @@
         tr._badge.className = 'iol-badge ' +
           (isRead ? 'iol-badge-r' : 'iol-badge-w');
         tr._name.textContent = (r.dir ? '📁 ' : '') + shortPath(r.rel);
-        tr._name.title = r.rel;
+        tr._name.title = redactedTitle(r.rel);
         tr._disk.textContent = arr(r.disks).join(', ') || '—';
         tr._src.textContent = arr(r.sources).join(', ') || '—';
         tr._src.title = tr._src.textContent;

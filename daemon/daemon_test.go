@@ -334,3 +334,50 @@ func TestHistoryPointCarriesIOPS(t *testing.T) {
 		t.Fatalf("time = %v, want %v", hp.Time, snap.Time)
 	}
 }
+
+func TestHistoryPointCarriesDiag(t *testing.T) {
+	events := map[string]int{"/mnt/cache": 12, "/mnt/disk1": 9}
+	snap := Snapshot{Time: time.Unix(1700000000, 0),
+		Overflows: 2, DroppedPID0: 3, Noise: 63,
+		Events:         events,
+		MetadataCounts: map[string]int{"rename": 61, "create": 4}}
+	hp := historyPoint(snap)
+	if hp.Diag == nil || hp.Diag.Overflows != 2 ||
+		hp.Diag.Dropped != 3 || hp.Diag.Noise != 63 {
+		t.Fatalf("diag = %+v", hp.Diag)
+	}
+	if hp.Diag.Events["/mnt/cache"] != 12 ||
+		hp.Diag.Metadata["rename"] != 61 {
+		t.Fatalf("diag maps = %+v", hp.Diag)
+	}
+	// Copies, not aliases: later window mutation must not
+	// rewrite history.
+	events["/mnt/cache"] = 999
+	if hp.Diag.Events["/mnt/cache"] != 12 {
+		t.Fatalf("diag events aliased snapshot map")
+	}
+}
+
+func TestBoundedCountsFoldsTail(t *testing.T) {
+	in := map[string]int{}
+	for i := 0; i < 40; i++ {
+		in[string(rune('a'+i%26))+string(rune('0'+i/26))] = i + 1
+	}
+	out := boundedCounts(in, 32)
+	if len(out) > 32 {
+		t.Fatalf("bounded len = %d, want <= 32", len(out))
+	}
+	total, want := 0, 0
+	for _, v := range out {
+		total += v
+	}
+	for _, v := range in {
+		want += v
+	}
+	if total != want {
+		t.Fatalf("bounded total = %d, want %d (tail folded)", total, want)
+	}
+	if boundedCounts(nil, 32) != nil {
+		t.Fatalf("nil in should stay nil")
+	}
+}

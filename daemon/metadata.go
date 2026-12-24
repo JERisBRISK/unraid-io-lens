@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"hash/maphash"
 	"os"
 	"path"
 	"sort"
@@ -60,8 +61,9 @@ const oPath = 0x200000
 const sysOpenByHandleAt = 304
 
 const (
-	metaCap        = 50  // retained recent events in snapshot/UI
-	metaCacheCap   = 512 // fid -> parent path cache entries
+	metaCap        = 50   // retained recent events in snapshot/UI
+	metaPendingCap = 5000 // new-event deltas queued per retained tick
+	metaCacheCap   = 512  // fid -> parent path cache entries
 	metaCoalesceIn = 10 * time.Second
 	metaDedupeIn   = 500 * time.Millisecond
 )
@@ -70,17 +72,37 @@ const (
 // mount (share/.../name form, like JoinedRow.Rel). Count > 1 means
 // identical events coalesced inside the coalesce window.
 type MetadataEvent struct {
-	Time   time.Time `json:"time"`
-	Type   string    `json:"type"` // rename | create | delete
-	Old    string    `json:"old,omitempty"`
-	New    string    `json:"new,omitempty"`
-	Path   string    `json:"path,omitempty"` // create/delete
-	Disk   string    `json:"disk"`
-	Source string    `json:"source"`
-	Dir    bool      `json:"dir,omitempty"`
-	Count  int       `json:"count"`
+	// Time is the latest event receipt instant (UTC
+	// RFC3339Nano); EventTimeFirst is the first receipt in
+	// a coalesced group. EventSequence..EventSequenceLast
+	// is the monotonic per-boot occurrence range;
+	// CaptureCorrelationID is the capture window that most
+	// recently drained an occurrence into extended history.
+	Time                 time.Time `json:"time"`
+	EventTimeFirst       time.Time `json:"event_time_first,omitempty"`
+	EventSequence        uint64    `json:"event_sequence,omitempty"`
+	EventSequenceLast    uint64    `json:"event_sequence_last,omitempty"`
+	CaptureCorrelationID string    `json:"capture_correlation_id,omitempty"`
+	Type                 string    `json:"type"` // rename | create | delete
+	Old                  string    `json:"old,omitempty"`
+	New                  string    `json:"new,omitempty"`
+	Path                 string    `json:"path,omitempty"` // create/delete
+	Disk                 string    `json:"disk"`
+	Source               string    `json:"source"`
+	PID                  int32     `json:"pid,omitempty"`
+	Dir                  bool      `json:"dir,omitempty"`
+	Count                int       `json:"count"`
+	// Aggregate marks a filename-redacted count row grouped
+	// by disk/type/source/pid/dir: Old/New/Path "[REDACTED]",
+	// Count is occurrences. Source/PID identity survives.
+	Aggregate bool `json:"aggregate,omitempty"`
 
-	pid int32 // internal: dedupe/source, not serialized
+	pid int32  // internal mirror of PID for dedupe/legacy paths
+	seq uint64 // internal: retained delta sequence, not serialized per-event
+	// dedupeHash is a keyed hash of the operation identity
+	// for capture-off duplicate-mount dedupe. Raw names/pid
+	// are transient hash inputs only.
+	dedupeHash uint64
 }
 
 // fidRecord is one parsed fanotify_event_info_fid record.
@@ -235,6 +257,13 @@ type metaWatcher struct {
 	fd       int
 	markKind string
 	cache    *fidCache
+	// captureFilenames=false never resolves or caches parent
+	// paths and never emits names: convert returns a
+	// disk/type/source/pid aggregate count event plus a keyed
+	// dedupe hash. seed is shared with the daemon policy.
+	captureFilenames bool
+	seed             maphash.Seed
+	pidComms         map[int32]string
 	// resolveErrLogged dedupes parent-resolution failure logs.
 	resolveErrLogged bool
 }
@@ -265,7 +294,9 @@ func newMetaWatcherMount(info Mount) (*metaWatcher, error) {
 				logical = mountBase(mount)
 			}
 			return &metaWatcher{mount: mount, logical: logical, fd: int(fd),
-				markKind: cand.kind, cache: newFidCache()}, nil
+				markKind: cand.kind, cache: newFidCache(),
+				captureFilenames: true, seed: maphash.MakeSeed(),
+				pidComms: make(map[int32]string)}, nil
 		}
 	}
 	syscall.Close(int(fd))
@@ -370,12 +401,54 @@ func metaSource(pid int32) string {
 	return sourceLabel(pid)
 }
 
+func (w *metaWatcher) aggregateSourceForPID(pid int32) string {
+	// Source identity is not filename detail: SMB client/user
+	// labels and shfs (share) survive redaction.
+	return metaSource(pid)
+}
+
+// convertAggregate classifies a capture-off metadata event by
+// disk/type/source/pid/dir. Entry names and parent handles
+// are transient dedupe-hash inputs; parent paths are not
+// resolved and the fid cache is neither read nor populated.
+func (w *metaWatcher) convertAggregate(raw rawMetaEvent, now time.Time) (MetadataEvent, bool) {
+	var typ string
+	switch {
+	case raw.mask&fanRename != 0:
+		typ = "rename"
+	case raw.mask&fanCreate != 0:
+		typ = "create"
+	case raw.mask&fanDelete != 0:
+		typ = "delete"
+	default:
+		return MetadataEvent{}, false
+	}
+	ev := MetadataEvent{
+		Time: utcTime(now), Type: typ, Disk: w.logical,
+		Source: w.aggregateSourceForPID(raw.pid),
+		PID:    raw.pid, Dir: raw.mask&fanOndir != 0,
+		Count: 1, Aggregate: true, pid: raw.pid,
+	}
+	if len(raw.records) > 0 {
+		parts := []string{typ, itoa(int(raw.pid))}
+		for _, r := range raw.records {
+			parts = append(parts, itoa(int(r.typ)),
+				string(r.fsid[:]), string(r.handle), r.name)
+		}
+		ev.dedupeHash = hashWithSeed(w.seed, parts...)
+	}
+	return ev, true
+}
+
 // convert turns a raw event into a MetadataEvent, resolving parent
 // paths promptly (deleted parents go stale fast).
 func (w *metaWatcher) convert(raw rawMetaEvent, now time.Time) (MetadataEvent, bool) {
+	if !w.captureFilenames {
+		return w.convertAggregate(raw, now)
+	}
 	ev := MetadataEvent{
-		Time: now, Disk: w.logical, Count: 1,
-		Dir: raw.mask&fanOndir != 0, pid: raw.pid,
+		Time: utcTime(now), Disk: w.logical, Count: 1,
+		Dir: raw.mask&fanOndir != 0, pid: raw.pid, PID: raw.pid,
 		Source: metaSource(raw.pid),
 	}
 	entry := func(typ uint8) (string, bool) {
@@ -426,7 +499,6 @@ func (w *metaWatcher) run(out chan<- MetadataEvent, overflows chan<- struct{}) {
 		if err != nil {
 			return
 		}
-		now := time.Now()
 		for off := 0; off < n; {
 			raw, eventLen, ok := parseMetaEvent(buf[off:n])
 			if !ok {
@@ -440,7 +512,9 @@ func (w *metaWatcher) run(out chan<- MetadataEvent, overflows chan<- struct{}) {
 				}
 				continue
 			}
-			if ev, ok := w.convert(raw, now); ok {
+			// Receipt instant per event, not per read batch:
+			// events drained together still order by receipt.
+			if ev, ok := w.convert(raw, time.Now().UTC()); ok {
 				out <- ev
 			}
 		}
@@ -451,22 +525,259 @@ func (w *metaWatcher) run(out chan<- MetadataEvent, overflows chan<- struct{}) {
 // windows (a rename must not vanish after one 2s window), with
 // per-window counts for diagnostics.
 type metadataStore struct {
-	events       []*MetadataEvent // oldest first, capped
-	windowCounts map[string]int
-	totalCounts  map[string]int
-	overflows    int
-	mounts       []string // mounts with a live metadata group
-	failed       []string // mounts that refused fid marks
+	// captureFilenames=false stores only disk/type/source/pid
+	// aggregate counts (live list and retained delta queue).
+	// seed keys duplicate-operation dedupe hashes; recent
+	// holds hash -> last disk/time for the 500ms dedupe
+	// window and is pruned on add/purge.
+	captureFilenames bool
+	seed             maphash.Seed
+	recent           map[uint64]metaRecent
+	events           []*MetadataEvent // oldest first, capped
+	windowCounts     map[string]int
+	totalCounts      map[string]int
+	overflows        int
+	mounts           []string // mounts with a live metadata group
+	failed           []string // mounts that refused fid marks
+	// Retained-history delta queue: accepted events since the last
+	// serve tick, coalesced by identity so Count is this tick's
+	// delta, never the live recent-list total repeated.
+	pending      []MetadataEvent
+	pendingIndex map[string]int
+	pendingCap   int
+	pendingDrop  int // events refused at pendingCap since last tick
+	nextSeq      uint64
+	seqFrom      uint64 // first seq queued since last tick
+	seqTo        uint64 // last seq queued since last tick
+}
+
+type metaRecent struct {
+	disk string
+	time time.Time
 }
 
 func newMetadataStore() *metadataStore {
+	return newMetadataStoreWithCapture(true, maphash.Seed{})
+}
+
+func newMetadataStoreWithCapture(capture bool, seed maphash.Seed) *metadataStore {
+	if seed == (maphash.Seed{}) {
+		seed = maphash.MakeSeed()
+	}
 	return &metadataStore{
+		captureFilenames: capture, seed: seed,
+		recent:       make(map[uint64]metaRecent),
 		windowCounts: make(map[string]int),
 		totalCounts:  make(map[string]int),
+		pendingIndex: make(map[string]int),
+		pendingCap:   metaPendingCap,
+	}
+}
+
+func metaPendingKey(ev MetadataEvent) string {
+	pid := ev.PID
+	if pid == 0 {
+		pid = ev.pid
+	}
+	return ev.Type + "\x00" + ev.Old + "\x00" + ev.New + "\x00" + ev.Path +
+		"\x00" + ev.Disk + "\x00" + ev.Source + "\x00" + itoa(int(pid)) +
+		"\x00" + map[bool]string{true: "dir", false: "file"}[ev.Dir]
+}
+
+// queueDelta records one accepted occurrence for the next retained
+// record. Identical identities coalesce within the tick; Count is
+// therefore the delta since the previous tick. Distinct identities
+// beyond pendingCap are dropped and counted, never queued silently.
+// queueDelta returns the occurrence sequence range assigned
+// to this event (first,last), so the live coalesced event
+// can carry the same identity as its retained delta.
+func (s *metadataStore) queueDelta(ev MetadataEvent) (uint64, uint64) {
+	if s.pendingIndex == nil {
+		s.pendingIndex = make(map[string]int)
+	}
+	if s.pendingCap <= 0 {
+		s.pendingCap = metaPendingCap
+	}
+	count := ev.Count
+	if count <= 0 {
+		count = 1
+	}
+	ev.Time = utcTime(ev.Time)
+	first := s.nextSeq + 1
+	s.nextSeq += uint64(count)
+	last := s.nextSeq
+	if s.seqFrom == 0 {
+		s.seqFrom = first
+	}
+	s.seqTo = last
+	key := metaPendingKey(ev)
+	if i, ok := s.pendingIndex[key]; ok {
+		s.pending[i].Count += count
+		if s.pending[i].EventTimeFirst.IsZero() {
+			s.pending[i].EventTimeFirst = s.pending[i].Time
+		}
+		s.pending[i].Time = ev.Time
+		s.pending[i].EventSequenceLast = last
+		s.pending[i].seq = last
+		return first, last
+	}
+	if len(s.pending) >= s.pendingCap {
+		s.pendingDrop += count
+		return first, last
+	}
+	delta := ev
+	delta.Count = count
+	if delta.PID == 0 {
+		delta.PID = delta.pid
+	}
+	delta.pid = delta.PID
+	delta.dedupeHash = 0
+	delta.seq = last
+	delta.EventSequence = first
+	delta.EventSequenceLast = last
+	if delta.EventTimeFirst.IsZero() {
+		delta.EventTimeFirst = delta.Time
+	}
+	s.pendingIndex[key] = len(s.pending)
+	s.pending = append(s.pending, delta)
+	return first, last
+}
+
+// drainPending returns and clears the retained delta queue,
+// stamping each delta (and the live coalesced event it came
+// from) with the draining window's correlation ID.
+func (s *metadataStore) drainPending(correlationID string) (events []MetadataEvent, dropped int, seqFrom, seqTo uint64) {
+	events = s.pending
+	for i := range events {
+		events[i].CaptureCorrelationID = correlationID
+		events[i].Time = utcTime(events[i].Time)
+		events[i].EventTimeFirst = utcTime(events[i].EventTimeFirst)
+	}
+	dropped = s.pendingDrop
+	seqFrom, seqTo = s.seqFrom, s.seqTo
+	if correlationID != "" && seqTo > 0 {
+		for _, e := range s.events {
+			if e.EventSequenceLast >= seqFrom &&
+				e.EventSequence <= seqTo &&
+				e.EventSequenceLast > 0 {
+				e.CaptureCorrelationID = correlationID
+			}
+		}
+	}
+	s.pending = nil
+	s.pendingIndex = make(map[string]int)
+	s.pendingDrop = 0
+	s.seqFrom, s.seqTo = 0, 0
+	return events, dropped, seqFrom, seqTo
+}
+
+// addAggregate scrubs file names and coalesces one
+// capture-off metadata event into disk/type/source/pid/dir
+// counts. It defensively clears any path/name a caller
+// supplied, so the live list, retained delta queue, snapshot,
+// and exports carry [REDACTED] names with identity intact.
+// Duplicate delivery of one operation on another mount inside
+// the dedupe window is dropped via keyed hash, matching
+// full-mode dedupe without storing the operation.
+func (s *metadataStore) addAggregate(ev MetadataEvent) {
+	if isOwnRetainedRel(ev.Old) || isOwnRetainedRel(ev.New) ||
+		isOwnRetainedRel(ev.Path) {
+		return
+	}
+	if ev.Type != "rename" && ev.Type != "create" && ev.Type != "delete" {
+		return
+	}
+	count := ev.Count
+	if count <= 0 {
+		count = 1
+	}
+	pid := ev.PID
+	if pid == 0 {
+		pid = ev.pid
+	}
+	scrubbed := MetadataEvent{
+		Time: utcTime(ev.Time), Type: ev.Type, Disk: ev.Disk,
+		Source: aggregateMetadataSource(ev.Source),
+		PID:    pid, Dir: ev.Dir,
+		Count: count, Aggregate: true, pid: pid,
+	}
+	// Preserve table shape with redacted name fields; grouping
+	// is disk/type/source/pid/dir and counts sum. Retained
+	// aggregates keep identity/count only, never pseudo-paths.
+	if scrubbed.Type == "rename" {
+		scrubbed.Old, scrubbed.New = "[REDACTED]", "[REDACTED]"
+	} else {
+		scrubbed.Path = "[REDACTED]"
+	}
+	// Window/total counters include duplicate-mount delivery,
+	// matching full mode; live/retained counts below dedupe it.
+	s.windowCounts[scrubbed.Type] += count
+	s.totalCounts[scrubbed.Type] += count
+	hash := ev.dedupeHash
+	if hash == 0 && (ev.Old != "" || ev.New != "" || ev.Path != "") {
+		hash = hashWithSeed(s.seed, ev.Type, ev.Old, ev.New, ev.Path,
+			itoa(int(pid)))
+	}
+	if s.recent == nil {
+		s.recent = make(map[uint64]metaRecent)
+	}
+	for h, recent := range s.recent {
+		if ev.Time.Sub(recent.time) > metaDedupeIn {
+			delete(s.recent, h)
+		}
+	}
+	if hash != 0 {
+		if recent, ok := s.recent[hash]; ok &&
+			recent.disk != ev.Disk &&
+			ev.Time.Sub(recent.time) <= metaDedupeIn {
+			return
+		}
+		if len(s.recent) >= 8192 {
+			s.recent = make(map[uint64]metaRecent)
+		}
+		s.recent[hash] = metaRecent{disk: ev.Disk, time: ev.Time}
+	}
+	first, last := s.queueDelta(scrubbed)
+	for i := len(s.events) - 1; i >= 0; i-- {
+		e := s.events[i]
+		if e.Type == scrubbed.Type && e.Disk == scrubbed.Disk &&
+			e.Source == scrubbed.Source && e.PID == scrubbed.PID &&
+			e.Dir == scrubbed.Dir && e.Aggregate {
+			e.Count += count
+			if e.EventTimeFirst.IsZero() {
+				e.EventTimeFirst = e.Time
+			}
+			e.Time = scrubbed.Time
+			if e.EventSequence == 0 {
+				e.EventSequence = first
+			}
+			e.EventSequenceLast = last
+			e.seq = last
+			s.events = append(append(s.events[:i], s.events[i+1:]...), e)
+			return
+		}
+	}
+	e := scrubbed
+	e.EventSequence = first
+	e.EventSequenceLast = last
+	e.EventTimeFirst = e.Time
+	e.seq = last
+	s.events = append(s.events, &e)
+	if len(s.events) > metaCap {
+		s.events = s.events[len(s.events)-metaCap:]
 	}
 }
 
 func (s *metadataStore) add(ev MetadataEvent) {
+	ev.Time = utcTime(ev.Time)
+	if !s.captureFilenames {
+		s.addAggregate(ev)
+		return
+	}
+	if isOwnRetainedRel(ev.Old) || isOwnRetainedRel(ev.New) ||
+		isOwnRetainedRel(ev.Path) {
+		return
+	}
 	s.windowCounts[ev.Type]++
 	s.totalCounts[ev.Type]++
 	// Dedupe: the same operation can deliver on two mounts of one
@@ -485,13 +796,27 @@ func (s *metadataStore) add(ev MetadataEvent) {
 			// Coalesce identical repeats (bulk tools touching the
 			// same name, retry loops) into a count.
 			e.Count++
+			if e.EventTimeFirst.IsZero() {
+				e.EventTimeFirst = e.Time
+			}
 			e.Time = ev.Time
+			first, last := s.queueDelta(ev)
+			if e.EventSequence == 0 {
+				e.EventSequence = first
+			}
+			e.EventSequenceLast = last
+			e.seq = last
 			// Move to newest position.
 			s.events = append(append(s.events[:i], s.events[i+1:]...), e)
 			return
 		}
 	}
+	first, last := s.queueDelta(ev)
 	e := ev
+	e.EventSequence = first
+	e.EventSequenceLast = last
+	e.EventTimeFirst = e.Time
+	e.seq = last
 	s.events = append(s.events, &e)
 	if len(s.events) > metaCap {
 		s.events = s.events[len(s.events)-metaCap:]
@@ -508,13 +833,33 @@ func (s *metadataStore) snapshotEvents() []MetadataEvent {
 	return out
 }
 
+// purgePendingRetained clears only the not-yet-written
+// extended-history metadata delta queue. Live metadata events,
+// counts, sequence numbering, and fid caches survive, so an
+// extended-history-only purge cannot resurrect queued deltas in
+// the next segment while leaving the Metadata view untouched.
+func (s *metadataStore) purgePendingRetained() {
+	s.pending = nil
+	s.pendingIndex = make(map[string]int)
+	s.pendingDrop = 0
+	s.seqFrom, s.seqTo = 0, 0
+}
+
 // purge clears retained events and counts (Settings purge).
 // Mounts/failed are capability facts, not accumulated data, and
 // stay. Main-loop only, like add/snapshotEvents.
 func (s *metadataStore) purge() {
 	s.events = nil
+	s.recent = make(map[uint64]metaRecent)
 	s.windowCounts = make(map[string]int)
 	s.totalCounts = make(map[string]int)
+	s.pending = nil
+	s.pendingIndex = make(map[string]int)
+	s.pendingDrop = 0
+	// nextSeq is deliberately not reset: event sequences are
+	// monotonic for the daemon boot, so a purge cannot make
+	// a later event reuse an earlier event's identity.
+	s.seqFrom, s.seqTo = 0, 0
 }
 
 func (s *metadataStore) resetWindow() {

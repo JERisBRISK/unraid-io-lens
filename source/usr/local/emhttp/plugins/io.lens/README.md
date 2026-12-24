@@ -1,3 +1,3 @@
 **I/O Lens**
 
-Why are my disks active? Live file read/write activity per disk: which files, at what rate, and where the requests come from (process or SMB client, plus Mover and rename/create/delete events). Dashboard tile, full page under Settings - User Utilities, and a Main tab summary, with pause and click-to-copy. Read-only root daemon, server history in RAM, no telemetry (Pause stores a frozen snapshot in browser localStorage until Resume); sleeping disks stay asleep.
+I/O Lens answers "why are my disks active?" by showing live and historical file read/write activity per disk: which files, at what rate, and which process, SMB client, or Mover is responsible. It adds a dashboard tile, Main tab summary, and a full page under Settings - User Utilities, with optional extended history on a cache pool and opt-in Main READS/WRITES links (off by default). Its root daemon never reads or writes user files, sends no telemetry, and leaves sleeping disks asleep.

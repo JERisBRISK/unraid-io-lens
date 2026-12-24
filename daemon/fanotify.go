@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"hash/maphash"
 	"os"
 	"strings"
 	"syscall"
@@ -48,6 +49,21 @@ type FileEvent struct {
 	Mask    uint64
 	PID     int32
 	Path    string
+	// Capture-off pre-scrubbed classification. When
+	// preScrubbed is set, Path is empty: only the keyed
+	// joined-identity hash plus non-filename identity (disk,
+	// share, accessor pid/source/comm) cross the event
+	// channel. source/disk/share may also be set on direct
+	// events in tests to simulate classification without a
+	// live accessor process.
+	preScrubbed   bool
+	aggregateHash uint64
+	source        string
+	comm          string
+	share         string
+	disk          string
+	droppedPID0   bool
+	noPath        bool
 }
 
 func (e FileEvent) IsRead() bool  { return e.Mask&fanAccess != 0 }
@@ -95,6 +111,16 @@ type watcher struct {
 	mount string
 	info  Mount
 	fd    int
+	// captureFilenames=false pre-scrubs in the watcher
+	// goroutine: the resolved file path is a transient
+	// classification input and never queues on the event
+	// channel. Share, accessor pid, and source identity are
+	// not filenames and do queue. seed is shared with the
+	// aggregator so share/disk layers of one file hash to
+	// one identity. pidComms is pid -> bare comm, watcher-local.
+	captureFilenames bool
+	seed             maphash.Seed
+	pidComms         map[int32]string
 	// markKind is "filesystem" (superblock-wide: sees bind mounts in
 	// other namespaces, e.g. Docker containers) or "mount" (only this
 	// vfsmount: container bind-mount access is invisible at this layer).
@@ -123,11 +149,64 @@ func newWatcherMount(info Mount) (*watcher, error) {
 			fd, cand.flags, uintptr(eventMask), uintptr(atFdcwd),
 			uintptr(unsafe.Pointer(path)), 0)
 		if errno == 0 {
-			return &watcher{mount: mount, info: info, fd: int(fd), markKind: cand.kind}, nil
+			return &watcher{mount: mount, info: info, fd: int(fd), markKind: cand.kind,
+				captureFilenames: true, seed: maphash.MakeSeed(),
+				pidComms: make(map[int32]string)}, nil
 		}
 	}
 	syscall.Close(int(fd))
 	return nil, fmt.Errorf("fanotify_mark %s: %w", mount, errno)
+}
+
+func (w *watcher) commForPID(pid int32) string {
+	if pid <= 0 {
+		return "kernel"
+	}
+	if w.pidComms == nil {
+		w.pidComms = make(map[int32]string)
+	}
+	if comm, ok := w.pidComms[pid]; ok {
+		return comm
+	}
+	comm := readProcComm(pid)
+	if len(w.pidComms) >= 4096 {
+		w.pidComms = make(map[int32]string)
+	}
+	w.pidComms[pid] = comm
+	return comm
+}
+
+// preScrub classifies one capture-off event by disk/share/
+// source identity and joined-identity hash. The file path
+// itself never queues. ok=false means the event is our own
+// retained-history write and is dropped entirely, matching
+// full-mode aggregator exclusion.
+func (w *watcher) preScrub(now time.Time, mask uint64, pid int32, path string) (FileEvent, bool) {
+	rel := strings.TrimPrefix(strings.TrimPrefix(path, w.mount), "/")
+	if path != "" && isOwnRetainedRel(rel) {
+		return FileEvent{}, false
+	}
+	ev := FileEvent{
+		Time: utcTime(now), Mount: w.mount, Class: w.info.Class,
+		Logical: w.info.Logical, Mask: mask, PID: pid,
+		preScrubbed: true,
+		disk:        aggregateDiskName(w.info.Class, w.info.Logical, w.mount),
+		share:       shareNameForRel(w.info.Class, w.info.Logical, rel, mask&fanOndir != 0),
+	}
+	if pid <= 0 {
+		ev.droppedPID0 = true
+		return ev, true
+	}
+	ev.comm = w.commForPID(pid)
+	ev.source = cachedSourceLabel(pid)
+	if path == "" {
+		ev.noPath = true
+		return ev, true
+	}
+	if rel != "" {
+		ev.aggregateHash = aggregateIdentityHash(w.seed, w.info.Class, w.mount, rel)
+	}
+	return ev, true
 }
 
 // run drains events until the fd is closed, resolving paths via the
@@ -140,7 +219,6 @@ func (w *watcher) run(out chan<- FileEvent) {
 		if err != nil {
 			return
 		}
-		now := time.Now()
 		for off := 0; off+24 <= n; {
 			eventLen, mask, efd, pid, ok := parseEventMetadata(buf[off:n])
 			if !ok {
@@ -153,7 +231,15 @@ func (w *watcher) run(out chan<- FileEvent) {
 				}
 				syscall.Close(int(efd))
 			}
-			out <- FileEvent{Time: now, Mount: w.mount, Class: w.info.Class, Logical: w.info.Logical, Mask: mask, PID: pid, Path: path}
+			// Receipt instant per event (UTC), not per batch.
+			now := time.Now().UTC()
+			if !w.captureFilenames {
+				if ev, ok := w.preScrub(now, mask, pid, path); ok {
+					out <- ev
+				}
+			} else {
+				out <- FileEvent{Time: utcTime(now), Mount: w.mount, Class: w.info.Class, Logical: w.info.Logical, Mask: mask, PID: pid, Path: path}
+			}
 			off += eventLen
 		}
 	}

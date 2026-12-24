@@ -125,17 +125,57 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
   transition: width .4s; }
 .iolens .iol-spark { margin-top: 2px; }
 .iolens .iol-spark svg { display: block; width: 100%; height: 30px; }
-.iolens table.iol-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+/* Fixed table layout + explicit colgroups (Jer, sorting gaps):
+   auto layout redistributed spare width into whichever early
+   columns the current sort/page made widest, leaving huge gaps
+   before Type/File and shifting columns between sorts. Compact
+   columns now keep one best-fit width across sorts/pages; only
+   file/path columns (no colgroup width) absorb the remainder.
+   JS sets a table min-width from the colgroup so narrow screens
+   scroll inside .iol-table-scroll instead of squeezing columns
+   back into the old unstable layout. */
+.iolens table.iol-table { width: 100%; min-width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse; margin-bottom: 6px; }
+/* JS sets width:max(100%,<summed column widths>) so the table
+   is never compressed below its colgroup total: excess width
+   scrolls inside .iol-table-scroll, and flexible file/dir/
+   path/process columns absorb spare width on wide screens.
+   Cells clip to their own box — long text must never paint
+   over a neighbouring column (Jer overlap screenshots). */
 .iolens table.iol-table th, .iolens table.iol-table td {
+  position: relative; box-sizing: border-box;
   border-bottom: 1px solid var(--iol-border); padding: 4px 6px; text-align: left;
-  vertical-align: top; }
+  vertical-align: top; overflow: hidden; }
+.iolens table.iol-table th.iol-col-corner,
+.iolens table.iol-table td.iol-col-corner {
+  padding-right: 2px; padding-left: 2px; text-align: center;
+  white-space: nowrap; }
+.iolens table.iol-table th.iol-col-compact,
+.iolens table.iol-table td.iol-col-compact {
+  max-width: 0; white-space: nowrap; text-overflow: ellipsis; }
+/* Flexible columns wrap inside their own cell instead of
+   overflowing: paths break anywhere, other text wraps. */
+.iolens table.iol-table td.iol-col-wrap,
+.iolens table.iol-table td.iol-path {
+  white-space: normal; overflow-wrap: anywhere;
+  word-break: break-word; }
+.iolens table.iol-table th .iol-sortbtn > span:first-child {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
 .iolens table.iol-table td.iol-num, .iolens table.iol-table th.iol-num {
-  text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  max-width: 0; text-align: right; font-variant-numeric: tabular-nums;
+  white-space: nowrap; text-overflow: ellipsis; }
 .iolens td[data-copy] { cursor: copy; }
 .iolens td[data-copy]:hover { text-decoration: underline dotted; }
-.iolens .iol-path { word-break: break-all; }
-.iolens .iol-copybtn { border: none; background: none; font-size: 13px; padding: 0 2px;
-  opacity: .6; }
+.iolens .iol-path { overflow-wrap: anywhere; }
+.iolens .iol-copybtn { display: inline-flex; align-items: center;
+  justify-content: center; box-sizing: border-box; flex: none;
+  width: 28px; height: 28px; min-width: 0; min-height: 0;
+  margin: 0; padding: 0; border: none; background: none;
+  color: inherit; font-size: 13px; line-height: 1;
+  letter-spacing: normal; text-transform: none;
+  vertical-align: middle; opacity: .6; }
 .iolens .iol-copybtn:hover { opacity: 1; }
 /* Sortable headers: a real button (keyboard Enter/Space) reset
    against Dynamix base-button margins/min-width/gradient. The
@@ -150,7 +190,7 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .iolens .iol-sortbtn:hover { text-decoration: underline dotted; }
 .iolens .iol-sortbtn:focus-visible { outline: 2px solid var(--iol-accent);
   outline-offset: 2px; }
-.iolens .iol-sort-arrow { font-size: 10px; opacity: .35; }
+.iolens .iol-sort-arrow { flex: none; font-size: 10px; opacity: .35; }
 .iolens th.iol-sorted .iol-sort-arrow { opacity: 1; }
 .iolens .iol-empty { opacity: .65; font-style: italic; padding: 4px 6px; }
 .iolens .iol-group { border: 1px solid var(--iol-border); border-radius: 6px;
@@ -307,10 +347,12 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile td.iol-tile-name { max-width: 0; width: 100%;
   text-overflow: ellipsis; }
 .iolens-tile td.iol-tile-disk { opacity: .8; font-size: 11px; }
-/* Source (e.g. "SMB 192.0.2.10 (user)") gets room to show whole;
-   the path cell (width:100%, max-width:0) truncates first. */
+/* Source (e.g. "SMB 192.0.2.10 (user)") stays compact;
+   the path cell (width:100%, max-width:0) gets the freed
+   width, and a long source ellipsis-clips with its full
+   value in the cell tooltip. */
 .iolens-tile td.iol-tile-src { opacity: .65; font-size: 11px;
-  width: 190px; min-width: 150px; max-width: 240px;
+  width: 170px; min-width: 140px; max-width: 210px;
   text-overflow: ellipsis; }
 .iolens-tile td.iol-tile-rate { text-align: right;
   font-variant-numeric: tabular-nums; }
@@ -355,7 +397,8 @@ a.iolens-main-link:hover { opacity: 1; }
    provenance line land hidden under the bar and only the first
    data line shows (Jer, 2026-12-23). Applies to native footer
    link clicks and the JS scroll-on-load deep link alike. */
-.iolens h3[id] { scroll-margin-top: 76px; }
+.iolens h3[id],
+.iolens .iol-subsection-toggle[id] { scroll-margin-top: 76px; }
 .iolens .iol-restart-notice { padding: 6px 10px; margin: 8px 0;
   border: 1px solid var(--iol-accent); border-radius: 4px; }
 .iolens .iol-restart-btn { margin-left: 6px; }
@@ -439,6 +482,11 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens .iol-path-copy:hover { text-decoration: underline dotted; }
 .iolens .iol-data-note { opacity: .65; font-size: 11px; }
 .iolens .iol-purge-btn { align-self: flex-start; margin-top: 4px; }
+.iolens .iol-retained-data-actions { display: flex;
+  flex-wrap: wrap; gap: 8px; align-items: center;
+  margin-top: 4px; }
+.iolens .iol-retained-data-actions .iol-purge-btn {
+  margin-top: 0; }
 /* Rule below the purge button, above State (2026.12.23m):
    explicit border/margins so Dynamix hr defaults cannot
    double it; State's own top border is suppressed. */
@@ -454,8 +502,18 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens .iol-graph-files-empty.iol-unattributed {
   border-left: 3px solid var(--iol-accent); padding-left: 8px;
   opacity: .9; }
-.iolens .iol-setting-data { align-items: start; }
-.iolens .iol-setting-data .iol-setting-label { padding-top: 1px; }
+/* Multi-line setting controls (Extended history, Accumulated
+   data) top-justify their row label instead of centering it
+   against the whole control block. Single-line rows keep the
+   centered alignment from .iol-setting above. */
+.iolens .iol-setting-data,
+.iolens .iol-setting-retained { align-items: start; }
+.iolens .iol-setting-data .iol-setting-label,
+.iolens .iol-setting-retained .iol-setting-label {
+  padding-top: 1px; }
+.iolens .iol-sr-only { position: absolute; width: 1px;
+  height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 .iolens .iol-version { opacity: .75; font-size: 12px; font-variant-numeric: tabular-nums; }
 /* Banner version (2026.12.22y): far-right 12px at 65% was easy
@@ -464,15 +522,50 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   font-variant-numeric: tabular-nums; }
 .iolens .iol-tile-version { margin-left: 8px; }
 
-/* Settings two columns + file viewer (2026.12.22x, Jer): rows
-   left, viewer right sticky in the empty space; narrow stacks. */
-.iolens .iol-settings-layout { display: flex; gap: 18px;
-  align-items: flex-start; }
-.iolens .iol-settings-col { flex: 1 1 640px; min-width: 0;
-  max-width: 820px; }
-.iolens .iol-viewer { flex: 1 1 480px; min-width: 320px;
+/* Settings two columns (Jer): general settings and
+   Accumulated data left; Extended history top-right and the
+   file viewer below it on the Accumulated-data grid row, so
+   their tops align. Viewer sticks while scrolling that row.
+   DOM order is the narrow single-column order. */
+.iolens .iol-settings-layout { display: grid; gap: 0 18px;
+  grid-template-columns: minmax(0, 820px) minmax(320px, 1fr);
+  grid-template-areas:
+    "general extended"
+    "data viewer";
+  align-items: start; max-width: 100%; }
+.iolens .iol-settings-general { grid-area: general; min-width: 0; }
+.iolens .iol-setting-retained { grid-area: extended; }
+.iolens .iol-setting-data { grid-area: data; }
+.iolens .iol-settings-subsection { display: block;
+  min-width: 0; max-width: 100%; }
+.iolens .iol-subsection-toggle { display: flex; align-items: center;
+  gap: 8px; width: 100%; min-width: 0; min-height: 32px;
+  padding: 0; margin: 0; background: transparent; border: 0;
+  border-radius: 4px; color: inherit; font: inherit;
+  font-weight: 700; letter-spacing: inherit;
+  text-transform: none; text-align: left; cursor: pointer; }
+.iolens .iol-subsection-title { min-width: 0; }
+/* Neutral state badge: inherit the theme/header foreground
+   (white in dark mode, black in light mode), never the user's
+   read/write colors. Border/background are subtle tints of
+   that same foreground. */
+.iolens .iol-subsection-state-badge { flex: none;
+  padding: 1px 7px; color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 55%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border-radius: 999px; font-size: 11px; font-weight: 700;
+  line-height: 1.35; letter-spacing: .06em; opacity: .75; }
+.iolens .iol-subsection-state-badge.iol-on { opacity: 1; }
+.iolens .iol-subsection-toggle .iol-section-chevron {
+  margin-left: auto; }
+.iolens .iol-subsection-toggle:focus-visible {
+  outline: 2px solid currentColor; outline-offset: 2px; }
+.iolens .iol-subsection-body { display: block; width: 100%;
+  min-width: 0; max-width: 100%; padding-top: 6px; }
+.iolens .iol-viewer { grid-area: viewer; min-width: 320px;
   position: sticky; top: 12px; border: 1px solid var(--iol-border);
-  border-radius: 6px; padding: 10px 12px; }
+  border-radius: 6px; padding: 10px 12px;
+  box-sizing: border-box; }
 .iolens .iol-viewer-head { display: flex; align-items: center;
   gap: 12px; flex-wrap: wrap; }
 .iolens .iol-viewer-title { font-weight: 700; font-size: 14px; }
@@ -480,8 +573,8 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
    min-width:86px, margins and a gradient background; override
    every one so close is a small square, not a gradient bar. */
 .iolens .iol-viewer-close { box-sizing: border-box;
-  flex: 0 0 28px; width: 28px; height: 28px;
-  min-width: 28px; min-height: 28px; margin: 0; padding: 0;
+  flex: 0 0 34px; width: 34px; height: 34px;
+  min-width: 34px; min-height: 34px; margin: 0; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 18px; font-weight: 400; line-height: 1;
   background: transparent; background-image: none; box-shadow: none;
@@ -493,15 +586,21 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   border-color: var(--iol-accent); color: inherit; }
 .iolens .iol-viewer-close:focus-visible {
   outline: 2px solid var(--iol-accent); outline-offset: 1px; }
-/* Viewer closed: settings keep the same 820px cap and grid as
-   viewer-open; they do not stretch to full page width. */
-.iolens .iol-settings-layout.iol-viewer-closed .iol-settings-col {
-  max-width: 820px; flex: 0 1 820px; }
-.iolens .iol-viewer-tabs { display: inline-flex; flex-wrap: wrap; margin-left: auto; max-width: 100%; }
-.iolens .iol-viewer-tab { border: 1px solid var(--iol-border);
-  background: none; color: inherit; padding: 3px 10px; margin: 0;
-  min-width: 0;
-  font-size: 12px; text-transform: none; letter-spacing: normal; }
+/* Viewer closed: Extended history keeps the right column and
+   the left settings keep their 820px cap. */
+/* File-viewer tabs/buttons use the peer action-button height,
+   padding, and all-caps type. Tabs keep segmented borders and
+   no 86px minimum so the six labels can wrap cleanly. */
+.iolens .iol-viewer-tabs { display: inline-flex; flex-wrap: wrap;
+  margin-left: auto; max-width: 100%; }
+.iolens .iol-viewer-tab { display: inline-flex; align-items: center;
+  justify-content: center; flex: none;
+  border: 1px solid var(--iol-border);
+  background: none; background-image: none; color: inherit;
+  height: 34px; padding: 8px; margin: 0; min-width: 0;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  text-transform: uppercase; letter-spacing: 1.2px;
+  white-space: nowrap; }
 .iolens .iol-viewer-tab + .iol-viewer-tab { border-left: none; }
 .iolens .iol-viewer-tab:first-child { border-radius: 4px 0 0 4px; }
 .iolens .iol-viewer-tab:last-child { border-radius: 0 4px 4px 0; }
@@ -512,9 +611,10 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   text-transform: none; }
 .iolens .iol-viewer-bar { display: flex; gap: 12px;
   align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
-.iolens .iol-viewer-btn { font-size: 12px; padding: 2px 10px;
-  text-transform: none; letter-spacing: normal; }
 .iolens .iol-viewer-btn:disabled { opacity: .5; cursor: default; }
+.iolens .iol-viewer-tab:focus-visible,
+.iolens .iol-viewer-btn:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 1px; }
 .iolens .iol-viewer-check { font-size: 12px; cursor: pointer;
   display: inline-flex; gap: 4px; align-items: center; }
 .iolens .iol-viewer-trunc { font-size: 12px; font-weight: 600;
@@ -531,8 +631,13 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-data-path-row { display: flex; gap: 6px;
   align-items: baseline; min-width: 0; }
 @media (max-width: 1100px) {
-  .iolens .iol-settings-layout { flex-direction: column; }
-  .iolens .iol-settings-col { max-width: 820px; width: 100%; }
+  .iolens .iol-settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "general"
+      "extended"
+      "data"
+      "viewer"; }
   .iolens .iol-viewer { position: static; width: 100%;
     min-width: 0; }
 }
@@ -545,7 +650,6 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-table-wrap { max-width: 100%; overflow-x: auto;
   margin-bottom: 6px; }
 .iolens .iol-table-wrap table.iol-table { margin-bottom: 0; }
-.iolens table.iol-table td { overflow-wrap: anywhere; }
 .iolens .iol-disk-layout, .iolens .iol-settings-layout,
 .iolens .iol-graph-main { max-width: 100%; }
 .iolens .iol-disk-cards { width: min(460px, 100%); }
@@ -556,12 +660,20 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 10px; }
 .iolens .iol-diag-group { border: 1px solid var(--iol-border);
-  border-radius: 6px; padding: 8px 10px; min-width: 0; }
+  border-radius: 6px; padding: 8px 10px; min-width: 0;
+  display: flex; flex-direction: column; height: 100%; }
 .iolens .iol-diag-group-head { font-weight: 700; font-size: 12px;
   text-transform: uppercase; letter-spacing: .04em; opacity: .85;
-  margin-bottom: 6px; }
+  margin-bottom: 6px; flex: none; }
 .iolens .iol-diag-group-body { display: flex; flex-wrap: wrap;
-  gap: 4px 8px; align-items: baseline; }
+  gap: 4px 8px; align-items: baseline; align-content: flex-start; }
+/* Subsection inside a diagnostics box (Mounts under Plugin):
+   separated from the rows above, head matches graph heads. */
+.iolens .iol-diag-subgroup { margin-top: 10px; padding-top: 8px;
+  border-top: 1px solid var(--iol-border); }
+.iolens .iol-diag-subgroup-head { font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .04em; opacity: .75;
+  margin-bottom: 6px; }
 .iolens .iol-diag-row { display: flex; justify-content: space-between;
   gap: 12px; width: 100%; padding: 2px 0; }
 .iolens .iol-diag-label { opacity: .8; min-width: 0; }
@@ -576,6 +688,48 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-diag-chip:hover { text-decoration: underline dotted; }
 .iolens .iol-diag-none { opacity: .65; font-style: italic;
   font-size: 12px; }
+/* Graph settles at the bottom of its diagnostics box; the
+   text rows stay justified to the top and any negative space
+   collects between them. Padding (not margin) keeps the
+   minimum gap when the box is exactly content-height. */
+.iolens .iol-diag-graph { width: 100%; margin-top: auto;
+  padding-top: 8px; }
+.iolens .iol-diag-graph-head { font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .04em; opacity: .75;
+  margin-bottom: 4px; }
+/* Legend stays above the graph; reserve two lines so peak
+   values ticking over a wrap threshold cannot change its
+   height and shift the graph beneath it. */
+.iolens .iol-diag-graph-legend { display: flex; flex-wrap: wrap;
+  gap: 2px 10px; font-size: 11px; font-variant-numeric: tabular-nums;
+  margin-bottom: 2px; min-height: 30px; align-content: flex-start; }
+.iolens .iol-diag-graph-chip { display: inline-flex; align-items: center;
+  gap: 4px; white-space: nowrap; }
+.iolens .iol-diag-graph-swatch { width: 14px; height: 3px; flex: none;
+  border-radius: 2px; display: inline-block; }
+/* Relative box + absolute tooltip: inspection overlays the
+   graph and can never grow the bottom-settled block, so the
+   graph does not pop on hover or as data ticks beneath a
+   stationary pointer. */
+.iolens .iol-diag-graph-box { position: relative; height: 64px; }
+.iolens .iol-diag-graph svg { display: block; width: 100%; }
+.iolens .iol-diag-graph svg:focus-visible {
+  outline: 2px solid var(--iol-border); outline-offset: 2px; }
+.iolens .iol-diag-graph-base { stroke: var(--iol-border);
+  stroke-width: 1; vector-effect: non-scaling-stroke; }
+.iolens .iol-diag-graph-cross { stroke: currentColor; opacity: .45;
+  stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.iolens .iol-diag-graph-tip { position: absolute; pointer-events: none;
+  background: #222; color: #fff; padding: 5px 8px; border-radius: 4px;
+  font-size: 11px; z-index: 5; font-variant-numeric: tabular-nums;
+  max-width: min(300px, calc(100% - 8px)); box-sizing: border-box;
+  box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.iolens .iol-diag-graph-tip-head { font-weight: 700; margin-bottom: 2px;
+  white-space: nowrap; }
+.iolens .iol-diag-graph-tip-row { display: flex; align-items: center;
+  gap: 5px; white-space: nowrap; }
+.iolens .iol-diag-graph-tip-dot { display: inline-block; width: 8px;
+  height: 8px; border-radius: 50%; flex: none; }
 .iolens .iol-diag-note { opacity: .8; font-size: 12px;
   margin: 10px 0 0; overflow-wrap: anywhere; text-align: left; }
 
@@ -583,7 +737,35 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-section-icon { display: inline-flex; flex: none; }
 .iolens .iol-section-icon svg { width: 30px; height: 30px; display: block; }
 .iolens .iol-support-body { opacity: .85; font-size: 13px; margin: 4px 0 0; }
+.iolens .iol-support-rule { border: 0; border-top: 1px solid var(--iol-border);
+  margin: 28px 0 4px; opacity: .7; }
+.iolens.iol-popout .iol-support-rule { display: none; }
 .iolens .iol-pause-bar { margin: 14px 0 2px; }
+/* Peer action buttons share one normalized height/padding and
+   all-caps label style: PAUSE, EXPORT SNAPSHOT, SET UP
+   EXTENDED HISTORY, pager buttons, settings action buttons, and
+   file-viewer REFRESH/COPY align as the same button size
+   instead of a mix of native and small variants. */
+.iolens .iol-pause-bar .iol-pause-btn,
+.iolens .iol-pause-bar .iol-export-snap-btn,
+.iolens .iol-pause-bar .iol-popout-full-link,
+.iolens .iol-pager-btn,
+.iolens .iol-retained-setup,
+.iolens .iol-saveas-btn,
+.iolens .iol-delete-preset-btn,
+.iolens .iol-saveas-confirm,
+.iolens .iol-saveas-cancel,
+.iolens .iol-setting-control .iol-start-btn,
+.iolens .iol-setting-control .iol-stop-btn,
+.iolens .iol-setting-control .iol-restart-btn,
+.iolens .iol-purge-btn,
+.iolens .iol-viewer-btn {
+  display: inline-flex; align-items: center;
+  justify-content: center; flex: none; margin: 0;
+  min-width: 86px; height: 34px; padding: 8px;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  text-transform: uppercase; letter-spacing: 1.8px;
+  white-space: nowrap; }
 /* Each Read/Write color group wraps as one unit on narrow
    screens: label + picker + hex never split across lines. */
 .iolens .iol-color-group { display: inline-flex; gap: 6px;
@@ -595,15 +777,12 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
    lines up with Accumulated data. Groups wrap as units when
    the control column is too narrow for one line. */
 
-.iolens table.iol-table td.iol-meta-time { white-space: nowrap; }
+.iolens table.iol-table td.iol-meta-time {
+  max-width: 0; white-space: nowrap; text-overflow: ellipsis; }
 
-/* Save As / Delete saved color presets (2026.12.23n): small
-   native-ish buttons on the Preview line; inline name form
-   wraps to its own line under the pickers. */
-.iolens .iol-saveas-btn, .iolens .iol-delete-preset-btn,
-.iolens .iol-saveas-confirm, .iolens .iol-saveas-cancel {
-  flex: none; margin: 0; min-width: 0; padding: 3px 10px;
-  font-size: 12px; text-transform: none; letter-spacing: normal; }
+/* Save As / Delete saved color presets use the normalized
+   peer-action button size above; inline name form wraps to
+   its own line under the pickers. */
 .iolens .iol-saveas-form { display: inline-flex; gap: 8px;
   align-items: center; flex-wrap: wrap; flex: 1 1 100%;
   min-width: 0; }
@@ -645,6 +824,11 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   letter-spacing: inherit; text-transform: none; text-align: left;
   cursor: pointer; }
 .iolens .iol-section-title { min-width: 0; }
+.iolens .iol-section-empty .iol-section-title,
+.iolens .iol-section-empty .iol-section-icon { opacity: .45; }
+.iolens .iol-section-empty .iol-section-count { opacity: .62; }
+.iolens .iol-section-count { flex: none; opacity: .72;
+  font-size: .82em; font-weight: 400; white-space: nowrap; }
 .iolens .iol-section-chevron { margin-left: auto; flex: none;
   min-width: 32px; height: 32px; display: inline-flex;
   align-items: center; justify-content: center;
@@ -664,3 +848,424 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-graph-svg:focus-visible {
   outline: 2px solid var(--iol-accent); outline-offset: 2px; }
 .iolens .iol-graph-svg { touch-action: pan-y; }
+
+/* Pagination + copy/export (feature/extended-history): controls
+   below every full-page table, outside its horizontal scroll area.
+   Buttons reset Dynamix base-button margins/min-width/gradient. */
+.iolens .iol-table-scroll { display: block; max-width: 100%;
+  overflow-x: auto; overflow-y: hidden;
+  -webkit-overflow-scrolling: touch; }
+.iolens .iol-pager { display: flex; flex-wrap: wrap; gap: 6px 10px;
+  align-items: center; margin: 4px 0 10px; font-size: 12px; }
+.iolens .iol-export-download {
+  display: inline-flex; align-items: center;
+  justify-content: center; flex: none; margin: 0;
+  min-width: 86px; height: 34px; padding: 8px;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  text-transform: uppercase; letter-spacing: 1.8px;
+  white-space: nowrap; }
+.iolens .iol-pager-btn:disabled { opacity: .45; cursor: default; }
+.iolens .iol-pager-btn:focus-visible,
+.iolens .iol-export-snap-btn:focus-visible,
+.iolens .iol-pager select:focus-visible,
+.iolens .iol-export-dialog input:focus-visible,
+.iolens .iol-export-download:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 1px; }
+.iolens .iol-pager-size { display: inline-flex; gap: 5px;
+  align-items: center; flex: none; width: auto;
+  white-space: nowrap; }
+.iolens .iol-pager-size select { margin: 0; padding: 2px 4px;
+  font-size: 12px; color: inherit; background: none;
+  border: 1px solid var(--iol-border); border-radius: 4px; }
+.iolens .iol-pager-range, .iolens .iol-pager-page {
+  font-variant-numeric: tabular-nums; opacity: .85;
+  white-space: nowrap; }
+/* Editable page number in "Page [X] / Y" (Enter jumps, invalid
+   input restores the current page). */
+.iolens .iol-pager-page-input { width: 3.2em; margin: 0;
+  padding: 1px 4px; text-align: center; font: inherit; }
+.iolens .iol-pager-page-input:focus-visible {
+  outline: 2px solid var(--iol-read); outline-offset: 1px; }
+.iolens .iol-export-dialog { max-width: 480px; }
+.iolens .iol-export-row { display: flex; gap: 16px; flex-wrap: wrap;
+  margin: 0 0 10px; }
+.iolens .iol-export-choice { display: inline-flex; gap: 6px;
+  align-items: center; cursor: pointer; margin: 0 0 10px; }
+.iolens .iol-export-row .iol-export-choice { margin-bottom: 0; }
+.iolens .iol-export-pw { display: flex; flex-direction: column;
+  gap: 8px; margin: 0 0 10px; }
+.iolens .iol-export-pw input { width: 100%; box-sizing: border-box;
+  margin: 0; padding: 6px 8px; font-size: 13px; }
+.iolens .iol-export-note { opacity: .75; font-size: 12px;
+  margin: 0 0 10px; text-align: left; }
+.iolens .iol-export-error { color: #e03131; font-weight: 600;
+  margin: 0 0 10px; text-align: left; }
+.iolens .iol-export-error:empty { display: none; }
+
+.iolens .iol-history-settings{display:grid;gap:.45rem;width:100%}
+.iolens .iol-retained-slider-row{display:grid;grid-template-columns:10rem minmax(6rem,1fr) minmax(8rem,auto);align-items:center;gap:.6rem;min-width:0;max-width:100%}
+.iolens .iol-retained-slider-label,.iolens .iol-retained-slider-value{min-width:0;overflow-wrap:anywhere}
+.iolens .iol-retained-slider{width:100%}
+.iolens .iol-retained-pool-row{grid-template-columns:9rem minmax(12rem,18rem) minmax(12rem,1fr)}
+.iolens .iol-retained-pool{width:100%;max-width:320px;min-width:0;justify-self:start}
+.iolens .iol-retained-note{opacity:.8}
+.iolens .iol-retained-meter{position:relative;height:.8rem;border:1px solid var(--iol-border,#888);border-radius:.4rem;overflow:hidden;margin:.35rem 0}
+.iolens .iol-retained-meter-fill{height:100%;width:0;background:var(--iol-write,#e8a33d)}
+.iolens .iol-retained-meter-min{position:absolute;top:0;bottom:0;width:2px;background:var(--iol-read,#4caf7d)}
+@media(max-width:700px){.iolens .iol-retained-slider-row{grid-template-columns:1fr}.iolens .iol-retained-slider-value{overflow-wrap:anywhere}}
+
+/* History explorer (RAM + Extended History): server-cursor query controls. */
+.iolens .iol-retained-explorer-state { opacity: .8; font-size: 12px; margin: 0 0 8px; }
+.iolens .iol-retained-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 0 0 10px; }
+.iolens .iol-retained-presets { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.iolens .iol-retained-preset[aria-pressed="true"] { outline: 2px solid var(--iol-accent); outline-offset: 1px; }
+.iolens .iol-retained-preset.iol-preset-unavailable { opacity: .38; cursor: not-allowed; }
+.iolens .iol-retained-control { display: inline-flex; flex-direction: column; gap: 3px; font-size: 12px; margin: 0; }
+.iolens .iol-retained-control input,
+.iolens .iol-retained-control select { margin: 0; padding: 4px 6px; font-size: 12px; color: inherit; background: none; border: 1px solid var(--iol-border); border-radius: 4px; min-width: 0; height: 34px; box-sizing: border-box; }
+.iolens .iol-retained-disk { min-width: 130px; cursor: pointer;
+  height: 34px; box-sizing: border-box; margin: 0; padding: 4px 8px;
+  font-size: 12px; color: inherit; background: none;
+  background-image: none; border: 1px solid var(--iol-border);
+  border-radius: 4px; text-align: left; white-space: nowrap; }
+.iolens .iol-retained-disk-wrap { position: relative; }
+.iolens .iol-retained-disk-pop { position: absolute; top: 100%;
+  left: 0; z-index: 60; margin-top: 4px; min-width: 180px;
+  max-width: min(280px, 90vw); padding: 8px;
+  background: var(--background-color, Canvas); color: inherit;
+  border: 1px solid var(--iol-border); border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.iolens .iol-retained-disk-list { display: flex;
+  flex-direction: column; max-height: 240px; overflow-y: auto; }
+.iolens .iol-retained-disk-row { display: flex; align-items: center;
+  gap: 8px; padding: 5px 6px; margin: 0; font-size: 12px;
+  cursor: pointer; border-radius: 4px; }
+.iolens .iol-retained-disk-row:hover {
+  background: rgba(128, 128, 128, .16); }
+.iolens .iol-retained-disk-row:first-child {
+  border-bottom: 1px solid var(--iol-border); margin-bottom: 4px;
+  font-weight: 700; }
+.iolens .iol-retained-disk-row input[type="checkbox"] {
+  margin: 0; flex: none; }
+.iolens .iol-retained-disk-foot { display: flex; gap: 8px;
+  margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid var(--iol-border); }
+.iolens .iol-retained-disk-pop button:focus-visible,
+.iolens .iol-retained-disk-row input:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 1px; }
+.iolens .iol-retained-control input[type="search"] { min-width: 180px; }
+.iolens .iol-retained-controls input:focus-visible,
+.iolens .iol-retained-controls select:focus-visible,
+.iolens .iol-retained-controls button:focus-visible { outline: 2px solid var(--iol-accent); outline-offset: 1px; }
+.iolens .iol-retained-graph-wrap { margin: 0 0 10px; }
+.iolens .iol-retained-graph-head { display: flex; align-items: center;
+  gap: 8px; margin-bottom: 4px; }
+.iolens .iol-retained-graph-title { font-size: 12px; font-weight: 700; }
+.iolens .iol-retained-graph-type { margin-left: auto; }
+.iolens .iol-retained-graph-type:focus-visible,
+.iolens .iol-retained-graph:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 1px; }
+.iolens .iol-retained-graph-box { position: relative;
+  user-select: none; -webkit-user-select: none; }
+.iolens .iol-retained-graph { display: block; width: 100%; height: 140px;
+  cursor: crosshair; touch-action: pan-y;
+  user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; }
+.iolens .iol-retained-graph.iol-dragging { cursor: ew-resize; }
+.iolens .iol-retained-graph-sel { position: absolute;
+  pointer-events: none; z-index: 3; box-sizing: border-box;
+  background: rgba(128,128,128,.28);
+  border-left: 1px solid rgba(128,128,128,.95);
+  border-right: 1px solid rgba(128,128,128,.95); }
+.iolens .iol-retained-graph-sel-label { position: absolute;
+  pointer-events: none; z-index: 6; white-space: nowrap;
+  background: #222; color: #fff; padding: 3px 7px;
+  border-radius: 4px; font-size: 11px; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.iolens .iol-retained-graph-wrap.iol-graph-compact { margin-bottom: 6px; }
+/* No graph drawn yet: no orphan title, type selector, or
+   legend either — only the status line (loading / error /
+   no samples) remains until data draws. */
+.iolens .iol-retained-graph-wrap.iol-graph-compact .iol-retained-graph-head,
+.iolens .iol-retained-graph-wrap.iol-graph-compact .iol-retained-graph-box,
+.iolens .iol-retained-graph-wrap.iol-graph-compact .iol-retained-graph-legend { display: none; }
+.iolens .iol-retained-graph-legend { font-size: 11px; margin: 6px 0 2px;
+  display: flex; gap: 4px 10px; flex-wrap: wrap; }
+.iolens .iol-retained-graph-legend:empty { display: none; }
+.iolens .iol-retained-graph-key { display: inline-flex; align-items: center;
+  gap: 5px; white-space: nowrap; }
+.iolens .iol-retained-graph-swatch { display: inline-block; width: 18px;
+  border-top-width: 3px; border-top-style: solid; }
+.iolens .iol-retained-graph-status { opacity: .75; font-size: 11px;
+  overflow-wrap: anywhere; }
+.iolens .iol-retained-graph-tip { position: absolute; pointer-events: none;
+  background: #222; color: #fff; padding: 6px 8px; border-radius: 4px;
+  font-size: 11px; z-index: 5; font-variant-numeric: tabular-nums;
+  max-width: min(340px, calc(100% - 8px)); box-sizing: border-box;
+  box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.iolens .iol-retained-graph-tip-head { font-weight: 700; margin-bottom: 3px;
+  white-space: nowrap; }
+.iolens .iol-retained-graph-tip-row { display: flex; align-items: center;
+  gap: 5px; white-space: nowrap; }
+.iolens .iol-retained-graph-tip-dot { display: inline-block; width: 8px;
+  height: 8px; border-radius: 50%; flex: none; }
+.iolens .iol-retained-table td { overflow-wrap: anywhere; }
+/* Explorer cells sit tighter than live tables: compact count /
+   Direction / Detail columns (Jer) should not carry live-table
+   padding on top of their best-fit widths. */
+.iolens table.iol-retained-table th,
+.iolens table.iol-retained-table td { padding: 4px 5px; }
+.iolens table.iol-retained-table th.iol-col-corner,
+.iolens table.iol-retained-table td.iol-col-corner {
+  padding-right: 2px; padding-left: 2px; }
+/* Aggregate/mixed detail badge beside the explorer status:
+   replaces a per-row Aggregate column when every matching
+   row is an aggregate. */
+.iolens .iol-retained-detail-badge { display: inline-flex;
+  align-items: center; border: 1px solid var(--iol-border);
+  border-radius: 999px; padding: 2px 9px; font-size: 11px;
+  font-weight: 700; white-space: nowrap;
+  background: color-mix(in srgb, currentColor 6%, transparent); }
+.iolens .iol-retained-status { opacity: .85; font-size: 12px; overflow-wrap: anywhere; }
+.iolens .iol-retained-progress { width: 140px; max-width: 40vw; }
+@media (max-width: 700px) {
+  .iolens .iol-retained-control { flex: 1 1 140px; }
+  .iolens .iol-retained-control input,
+  .iolens .iol-retained-control select,
+  .iolens .iol-retained-disk { width: 100%; box-sizing: border-box; }
+}
+
+/* Retained pool warning + setup wizard. */
+.iolens .iol-retained-warning { border:1px solid #e03131; border-radius:6px; padding:10px 12px; margin:8px 0; background:rgba(224,49,49,.08); }
+.iolens .iol-retained-warning-text { font-weight:600; overflow-wrap:anywhere; }
+.iolens .iol-retained-warning-callout { margin:6px 0; font-weight:700; }
+.iolens .iol-retained-warning-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.iolens .iol-retained-setup { justify-self:start; }
+.iolens .iol-retained-wizard { max-width:780px; max-height:90vh; overflow:auto; }
+.iolens .iol-retained-wizard-progress { opacity:.75; font-size:12px; margin-bottom:8px; }
+.iolens .iol-retained-wizard-body h4 { margin:0 0 8px; }
+.iolens .iol-retained-wizard-body p { text-align:left; }
+.iolens .iol-retained-wizard-choice { display:flex; gap:8px; align-items:flex-start; margin:8px 0; cursor:pointer; }
+.iolens .iol-retained-wizard-slider { display:grid; grid-template-columns:11rem minmax(10rem,1fr); gap:6px 10px; align-items:center; margin:12px 0; }
+.iolens .iol-retained-wizard-slider input { width:100%; }
+.iolens .iol-retained-wizard-value { grid-column:2; overflow-wrap:anywhere; }
+.iolens .iol-retained-wizard-summary { margin:0; text-align:left; }
+.iolens .iol-retained-wizard-summary-row { display:grid; grid-template-columns:minmax(0,19rem) minmax(0,1fr); align-items:start; column-gap:18px; row-gap:2px; padding:7px 0; border-bottom:1px solid var(--iol-border); }
+.iolens .iol-retained-wizard-summary-row:last-child { border-bottom:0; }
+.iolens .iol-retained-wizard-summary-label { min-width:0; font-weight:700; line-height:1.35; overflow-wrap:break-word; }
+.iolens .iol-retained-wizard-summary-value { margin:0; min-width:0; line-height:1.35; overflow-wrap:break-word; }
+.iolens .iol-retained-wizard input:focus-visible,
+.iolens .iol-retained-wizard button:focus-visible,
+.iolens .iol-retained-warning button:focus-visible,
+.iolens .iol-retained-setup:focus-visible { outline:2px solid var(--iol-accent); outline-offset:1px; }
+.iolens .iol-retained-wizard-status { margin:6px 0 12px; }
+.iolens .iol-retained-wizard-success { margin:6px 0 12px; font-weight:700; }
+.iolens .iol-retained-wizard-example-note { margin:14px 0 8px; font-weight:600; }
+.iolens .iol-retained-wizard-examples { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:0 0 14px; }
+.iolens .iol-retained-wizard-examples-3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+@media(max-width:900px){.iolens .iol-retained-wizard-examples-3{grid-template-columns:minmax(0,1fr)}}
+.iolens .iol-retained-wizard-example { min-width:0; box-sizing:border-box; border:1px solid var(--iol-border); border-radius:6px; padding:10px; cursor:pointer; }
+.iolens .iol-retained-wizard-example:focus-visible { outline:2px solid var(--iol-accent); outline-offset:2px; }
+.iolens .iol-retained-wizard-example-selected { border-color:var(--iol-accent); box-shadow:inset 0 0 0 1px var(--iol-accent); }
+.iolens .iol-retained-wizard-example h5 { margin:0 0 8px; font-size:13px; }
+.iolens .iol-retained-wizard-example pre { margin:0; max-height:300px; overflow:auto; white-space:pre; font-size:11px; line-height:1.45; text-align:left; cursor:text; user-select:text; }
+@media(max-width:700px){.iolens .iol-retained-wizard-summary-row{grid-template-columns:minmax(0,1fr);column-gap:0;row-gap:2px}.iolens .iol-retained-wizard-slider{grid-template-columns:1fr}.iolens .iol-retained-wizard-value{grid-column:1}.iolens .iol-retained-wizard-examples{grid-template-columns:minmax(0,1fr)}}
+
+/* Section pop-out (Jer): external-link button at the right of
+   each section title, sibling of the collapse toggle. The
+   toggle flexes so title + chevron keep the left/center and
+   the pop-out button sits at the far right, chevron-sized. */
+.iolens .iol-section-head { display: flex; align-items: center;
+  gap: 8px; }
+.iolens .iol-section-toggle { flex: 1 1 auto; width: auto; }
+.iolens .iol-section-popout { flex: none; margin: 0 0 0 auto;
+  width: 32px; height: 32px; min-width: 32px; min-height: 32px;
+  padding: 0; display: inline-flex; align-items: center;
+  justify-content: center; background: transparent;
+  background-image: none; box-shadow: none; color: inherit;
+  border: 1px solid var(--iol-border, #555); border-radius: 4px;
+  cursor: pointer; text-transform: none; letter-spacing: normal; }
+.iolens .iol-section-toggle + .iol-section-popout {
+  margin-left: 0; }
+.iolens .iol-section-popout svg { width: 17px; height: 17px;
+  display: block; }
+.iolens .iol-section-popout:hover {
+  border-color: var(--iol-accent); }
+.iolens .iol-section-popout:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 2px; }
+/* Popout mode (?popout=<section>): minimal page chrome inside
+   our root — pause/status bar plus the one section. Other
+   sections are display:none from paintSection; the top
+   toolbar, collapse chevron, and (except on Disks) the Mover
+   banner hide here. Daemon-down and paused banners stay:
+   they are state, not chrome. */
+.iolens.iol-popout .iol-top-toolbar { display: none; }
+/* Dynamix chrome (Jer): popout windows also lose the UNRAID
+   banner, nav, title strip, and footer, scoped by the body
+   class initFull adds only in popout mode, so the full page
+   is untouched. Selectors are the known Dynamix 7.2 chrome
+   ids (#header banner, #nav-block/#menu nav, #title/div.title
+   page strip, #footer status bar) plus the consolidated
+   <unraid-header> / header.tilebar / nav.tabs variants; all
+   fail-open — a renamed element simply keeps showing and
+   the popout still works. Our own markup uses none of these
+   ids/classes, so nothing of I/O Lens can match. */
+body.iol-popout-page #header,
+body.iol-popout-page #nav-block,
+body.iol-popout-page #menu,
+body.iol-popout-page #footer,
+body.iol-popout-page #title,
+body.iol-popout-page div.title,
+body.iol-popout-page unraid-header,
+body.iol-popout-page header.tilebar,
+body.iol-popout-page nav.tabs { display: none !important; }
+/* Layout compensation for the hidden chrome: drop offsets
+   that reserved room for a fixed/sticky header or a sidebar
+   menu, and let the page itself scroll instead of a content
+   box sized to the viewport minus chrome. Only offsets are
+   reset; content padding and table scroll wrappers keep
+   their own rules. */
+body.iol-popout-page { padding-top: 0 !important; }
+body.iol-popout-page #template,
+body.iol-popout-page div.content,
+body.iol-popout-page #content {
+  margin-top: 0 !important; margin-left: 0 !important; }
+body.iol-popout-page div.content,
+body.iol-popout-page #content {
+  height: auto !important; max-height: none !important;
+  overflow: visible !important; padding-top: 6px; }
+.iolens .iol-popout-full-link { text-decoration: none;
+  color: inherit; }
+.iolens.iol-popout .iol-section-chevron { display: none; }
+.iolens.iol-popout .iol-section-toggle { cursor: default; }
+.iolens.iol-popout:not([data-popout="disks"]) .iol-mover-banner {
+  display: none !important; }
+.iolens.iol-popout .iol-popout-bar { margin: 6px 0 2px; }
+.iolens.iol-popout h3.iol-section-head { margin-top: 8px; }
+
+/* Time / correlation / snapshots (feature/extended-history) */
+.iolens .iol-col-time { white-space: nowrap; }
+.iolens .iol-col-correlation { font-family: monospace;
+  white-space: nowrap; }
+.iolens .iol-cell-main { display: block; }
+.iolens .iol-cell-sub { display: block; font-size: 0.82em;
+  opacity: 0.72; white-space: nowrap; }
+.iolens .iol-time-zone-select { max-width: 320px; }
+.iolens .iol-snap-graph-wrap { margin: 4px 0; }
+.iolens .iol-snap-graph-box { position: relative;
+  border: 1px solid rgba(128,128,128,0.35);
+  border-radius: 6px; overflow: hidden;
+  user-select: none; -webkit-user-select: none; }
+.iolens .iol-snap-graph { display: block; width: 100%;
+  cursor: crosshair; touch-action: none;
+  user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; }
+.iolens .iol-snap-graph:focus { outline: 2px solid
+  var(--iol-read, #4caf7d); outline-offset: -2px; }
+.iolens .iol-snap-sel { position: absolute; z-index: 3;
+  background: rgba(86,180,233,0.30);
+  border-left: 2px solid rgba(86,180,233,1);
+  border-right: 2px solid rgba(86,180,233,1);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.35);
+  pointer-events: none; }
+.iolens .iol-snap-focus-line { position: absolute; z-index: 4;
+  width: 3px; background: #ffffff;
+  box-shadow: 0 0 0 1.5px rgba(0,0,0,0.9),
+    0 0 8px rgba(255,255,255,0.95);
+  pointer-events: none; }
+.iolens .iol-snap-tip { position: absolute; z-index: 5;
+  max-width: 240px; white-space: pre-line; line-height: 1.35;
+  background: rgba(20,22,25,0.82); color: #f2f2f2;
+  border-radius: 6px; padding: 5px 7px; font-size: 12px;
+  pointer-events: none; }
+.iolens .iol-snap-legend { display: flex; flex-wrap: wrap;
+  gap: 4px 14px; margin-top: 5px; font-size: 11px;
+  opacity: .9; }
+.iolens .iol-snap-legend-item { display: inline-flex;
+  align-items: center; gap: 5px; white-space: nowrap; }
+.iolens .iol-snap-legend-swatch { width: 10px; height: 10px;
+  border-radius: 2px; flex: none; }
+.iolens .iol-snap-bar { display: flex; gap: 10px;
+  align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.iolens .iol-snap-readout { flex: 1 1 320px; }
+/* Active-filter flyover: compact fixed pill centered just
+   below the Unraid menu strip (top:52px, a small gap),
+   visible while scrolling filtered views without
+   covering more than one line. Popouts hide the menu strip,
+   so there it sits at the very top instead. */
+.iolens .iol-filter-flyover { position: fixed; top: 52px;
+  left: 50%; transform: translateX(-50%); z-index: 9000;
+  display: flex; align-items: center; gap: 8px;
+  max-width: min(96vw, 1100px); padding: 5px 6px 5px 12px;
+  flex-wrap: wrap; justify-content: center;
+  border: 1px solid var(--iol-accent); border-radius: 999px;
+  background: var(--background-color, Canvas);
+  color: var(--text-color, CanvasText);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .35);
+  font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums; }
+.iolens.iol-popout .iol-filter-flyover { top: 6px; }
+.iolens .iol-filter-flyover-icon { display: inline-flex;
+  flex: none; width: 15px; height: 15px;
+  color: var(--text-color, CanvasText); }
+.iolens .iol-filter-flyover-icon svg { display: block;
+  width: 100%; height: 100%; }
+.iolens .iol-filter-flyover-text { min-width: 0;
+  overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.iolens .iol-filter-flyover-clear { position: relative;
+  flex: none; min-width: 34px; height: 24px;
+  margin: 0; padding: 0 9px;
+  border: 1px solid var(--iol-border); border-radius: 999px;
+  background: none; color: var(--text-color, CanvasText);
+  font-size: 14px; line-height: 1; cursor: pointer; }
+.iolens .iol-filter-flyover-chips { display: inline-flex;
+  flex-wrap: wrap; gap: 4px; align-items: center; }
+.iolens .iol-filter-chip { display: inline-flex;
+  align-items: center; gap: 4px; max-width: 320px;
+  padding: 2px 4px 2px 9px; border-radius: 999px;
+  border: 1px solid var(--text-color, CanvasText);
+  font-size: 11px; font-weight: 600; }
+.iolens .iol-filter-chip-text { overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.iolens .iol-filter-chip-and { font-size: 10px;
+  font-weight: 700; opacity: .75; }
+.iolens .iol-filter-chip-x { position: relative; flex: none;
+  width: 18px; height: 18px; margin: 0; padding: 0;
+  border: none; border-radius: 999px; background: none;
+  color: var(--text-color, CanvasText); font-size: 13px;
+  line-height: 1; cursor: pointer; }
+.iolens .iol-filter-chip-x::after { content: '';
+  position: absolute; inset: -7px; }
+.iolens .iol-filter-chip-x:focus-visible {
+  outline: 2px solid var(--text-color, CanvasText);
+  outline-offset: 1px; }
+.iolens .iol-filter-flyover-clear::after {
+  content: ''; position: absolute; inset: -5px; }
+.iolens .iol-filter-flyover-clear:hover {
+  border-color: var(--text-color, CanvasText); }
+.iolens .iol-filter-flyover-clear:focus-visible {
+  outline: 2px solid var(--text-color, CanvasText);
+  outline-offset: 2px; }
+
+/* Column reorder/resize: drag a header to move it, drag its
+   right-edge handle to resize. Plain click still sorts. */
+.iolens table.iol-table th .iol-sortbtn {
+  padding-right: 8px; cursor: grab; touch-action: pan-y; }
+.iolens table.iol-table th.iol-col-dragging {
+  opacity: .55; cursor: grabbing; }
+.iolens table.iol-table th.iol-col-drop-before {
+  box-shadow: inset 3px 0 0 var(--iol-accent); }
+.iolens table.iol-table th.iol-col-drop-after {
+  box-shadow: inset -3px 0 0 var(--iol-accent); }
+.iolens .iol-col-resize {
+  position: absolute; top: 0; right: -4px; z-index: 2;
+  width: 8px; height: 100%; cursor: col-resize;
+  touch-action: none; }
+.iolens .iol-col-resize:hover,
+.iolens .iol-col-resize:focus-visible {
+  background: var(--iol-accent); opacity: .55; outline: none; }
+
+.iolens .iol-disk-filter-note { opacity: .75; font-size: .85em; }
+.iolens .iol-graph-rate-label { opacity: .75; font-size: .9em; margin-right: 8px; }

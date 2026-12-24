@@ -39,6 +39,12 @@ type SMBOpenFile struct {
 	PID     int    `json:"pid"`
 	Access  string `json:"access,omitempty"` // access_mask text, e.g. "R", "RW"
 	Deleted bool   `json:"deleted"`
+	// Aggregate marks a filename-redacted row collapsed by
+	// client/user/share/pid/access: Rel is "[REDACTED]" and
+	// Count is the number of open files in the group. The
+	// identity fields themselves are preserved.
+	Aggregate bool `json:"aggregate,omitempty"`
+	Count     int  `json:"count,omitempty"`
 }
 
 // flexInt accepts a JSON number or a numeric string. Samba 4.22 emits
@@ -291,28 +297,78 @@ func enrichWithSMB(rows []*JoinedRow, st SMBStatus) {
 	}
 }
 
-// smbCache refreshes smbstatus off the event-drain path, at most
-// every 5s. Snapshot assembly reads the last good result and never
-// blocks on a subprocess (3s timeout) while fanotify queues fill.
+// smbCache refreshes smbstatus off the event-drain path, at
+// most every 5s. Snapshot assembly reads the last good result
+// and never blocks on a subprocess (3s timeout) while
+// fanotify queues fill.
 type smbCache struct {
 	mu sync.Mutex
-	st SMBStatus
-	ok bool
-	at time.Time
+	// captureFilenames=false caches filename-redacted
+	// identity rows plus session clients by pid. Full open
+	// file paths are transient refresh-loop processing and
+	// are scrubbed before they reach this RAM cache; client,
+	// user, share, pid, and access identity remain.
+	captureFilenames bool
+	st               SMBStatus
+	aggregate        []SMBOpenFile
+	clients          map[int]SMBClient
+	ok               bool
+	at               time.Time
 }
 
-var smbCached smbCache
+var smbCached = smbCache{captureFilenames: true}
+
+func (c *smbCache) setCapture(capture bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.captureFilenames = capture
+	if !capture {
+		// Defensive: no full open-file path may survive.
+		c.aggregate = aggregateSMBOpen(c.st.Open)
+		c.clients = c.st.ClientsByPID
+		c.st = SMBStatus{}
+	}
+}
 
 func (c *smbCache) get() (SMBStatus, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.st, c.ok
 }
+
+// getAggregate returns filename-redacted identity rows plus
+// session clients for source enrichment. If a full status is
+// somehow present (tests, mode switch race), it is collapsed
+// transiently and never returned as-is.
+func (c *smbCache) getAggregate() ([]SMBOpenFile, SMBStatus, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.ok {
+		return nil, SMBStatus{}, false
+	}
+	clients := c.clients
+	if clients == nil {
+		clients = c.st.ClientsByPID
+	}
+	st := SMBStatus{ClientsByPID: clients}
+	if c.aggregate != nil {
+		return append([]SMBOpenFile(nil), c.aggregate...), st, true
+	}
+	return aggregateSMBOpen(c.st.Open), st, true
+}
+
 func (c *smbCache) refreshLoop(stop <-chan struct{}) {
 	for {
 		if st, err := fetchSMBStatus(); err == nil {
 			c.mu.Lock()
-			c.st, c.ok, c.at = st, true, time.Now()
+			if c.captureFilenames {
+				c.st, c.aggregate, c.clients = st, nil, nil
+			} else {
+				c.aggregate = aggregateSMBOpen(st.Open)
+				c.clients = st.ClientsByPID
+				c.st = SMBStatus{}
+			}
+			c.ok, c.at = true, time.Now()
 			c.mu.Unlock()
 		}
 		select {

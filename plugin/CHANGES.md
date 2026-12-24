@@ -1,3 +1,469 @@
+### 2026.12.24f - 2026-12-24
+- Clicking the only selected Disk card again now deselects
+  back to all disks in the current set, so the graph, cards,
+  and legend render every disk; under a filter that means
+  every disk the filtered rows touched, never disks outside
+  the filter. Ctrl/cmd+click toggling off the last disk does
+  the same.
+- New built-in read/write color presets: Christmas green/red
+  and reversed; University of Washington purple/gold and
+  reversed; Seattle Seahawks variants pairing Action Green,
+  College Navy, and Wolf Gray in every direction; Western
+  Washington University variants pairing Viking Blue, Viking
+  Light Blue, Viking Gray, and White; and Evergreen State
+  College green/white and reversed. Exact colors are used
+  for fills and lines, while small text keeps the existing
+  light/dark contrast adjustment.
+- Timestamps and correlation: every snapshot, RAM history
+  point, extended record, and metadata event now carries one
+  stored UTC RFC3339Nano instant. A new Display time zone
+  setting in primary Settings (above the Main options;
+  default UTC, Local browser, or any IANA zone) transforms
+  presentation only and persists on flash. Default columns
+  run general to specific: Correlation, then the one Time
+  column headed `Time (UTC)` or the selected zone
+  abbreviation, then disk/share/source/process identity,
+  file detail, and counts/rates. Provenance sublabels and
+  tooltips distinguish metadata event receipt from the
+  coalesced capture window (start/end/duration); duplicate
+  Time Utc/Capture window columns never render. Each
+  capture window has a sortable Correlation ID (daemon boot
+  epoch + random boot suffix + monotonic sequence), shown
+  compactly with full-ID tooltip/copy, inherited by rows,
+  searchable/filterable in Extended History, and exported
+  with `time_utc`, `time_kind`, window bounds, and legacy
+  flags. Metadata events carry a monotonic event sequence
+  and the capture correlation that drained them. Old
+  segments/state migrate on read; records without a stored
+  ID derive a labelled legacy fallback. Sorting and ranges
+  compare the stored instant at nanosecond precision, and
+  custom From/To inputs are wall time in the display zone.
+- Table columns can be reordered and resized in every
+  full-page, pop-out, By-disk, and Extended History table:
+  drag a header to move it (a plain click still sorts; the
+  click after a drag is suppressed), drag the right-edge
+  handle to resize, Alt+Left/Right moves the focused column,
+  and Alt+Shift+Left/Right resizes it. Order and widths
+  persist per table in flash config `table_columns`
+  (By-disk tables share one layout; Extended History
+  subtypes keep separate layouts), dynamic columns slot in
+  at their default position, and RESET COLUMNS in each
+  footer restores the general-to-specific defaults.
+- Snapshots section immediately after Settings, above
+  Disks: an overall capture timeline, always stacked bars
+  (read up, write down; shared graph_type does not apply)
+  over the actual collected oldest-to-newest domain, with
+  no empty depth space. Historical Extended History bars
+  are greytones, current RAM bars use the read/write
+  colors, and a dashed boundary marker, legend, and hover
+  source label show where RAM begins. Drag or keyboard
+  (Shift+arrows, Enter, Escape) selects a range; hover
+  shows display-zone time, UTC, source, and Correlation ID
+  or bucket range. A selection restricts Disks, reads,
+  writes, by-disk, metadata, processes, SMB, diagnostics,
+  and Extended History to that absolute range, aggregated
+  honestly across its capture windows (event/count sums,
+  window-weighted rate averages), while capture continues
+  live and the fixed selection slides right-to-left inside
+  the actual domain. Ctrl/Cmd+Click any Correlation cell
+  (or Ctrl/Cmd+Enter when focused) focuses every view on
+  that exact capture without scrolling away from the
+  clicked section; plain click still copies, and the
+  tooltip spells out both. A compact flyover centered
+  below the Unraid menu strip (top in popouts), marked
+  with a filter icon, shows the active filter, with an
+  accessible × to return to Live;
+  CLEAR / LIVE does the same. Recent selections query a
+  bounded tmpfs RAM record ring (last hour, capture policy
+  applied); older selections query Extended History.
+  Snapshots can be popped out.
+- Extended Metadata range matching now uses event receipt
+  time (aggregate event first/last overlap), with a bounded
+  scan lookahead for events drained into later records, so
+  a rename inside a narrow custom range is no longer hidden
+  by its record landing after the range end. Status now
+  distinguishes records in range from the whole segment
+  scan (prefix included). Stored detail and the Aggregate
+  Extended History button reflect actual stored/buffered
+  records (mixed/full/aggregate), not the current policy
+  flag; turning Retain filenames on now restarts the daemon
+  so the policy actually applies.
+- Contextual filename policy replaces the binary
+  retained-filenames switch with three states: Aggregates
+  everywhere, Full detail live with aggregates in extended
+  history, and Full detail everywhere (`capture_filenames`
+  for live history, `retained_filenames` for extended
+  history; capture off with retain on is invalid and
+  normalizes to retain off). Settings always shows the
+  primary Capture filenames in live history control, usable
+  with no pool and extended history off. Retain filenames
+  sits under Keep extended history and is enabled only when
+  extended history is enabled with a pool available; with
+  live capture off it is disabled with an explanation, and
+  asking to retain filenames while capture is off confirms
+  that live capture will also turn on. With capture off, the
+  daemon scrubs at the aggregation boundary: paths are
+  handled only transiently while events are classified, and
+  filename/directory detail never enters RAM history, live
+  metadata, SMB/process views, Mover naming, overflow groups,
+  retained records, or exports made from them; share, client,
+  user, source, access, and PID identity remain. Upgrading a config without `capture_filenames`
+  defaults capture to on and preserves the existing
+  `retained_filenames` choice. Capture sits above the Main-tab
+  summary/links controls. Capture-off live views keep their
+  shape/headings and show `[REDACTED]` for file paths/names
+  only, collapsed by disk/direction/share/source (SMB by
+  client/user/share/PID/access, metadata by
+  disk/type/source/PID), with tooltips pointing to Capture
+  filenames; extended aggregate rows point to Retain
+  filenames and present File as `[REDACTED]` with identity
+  intact.
+- Extended-history Pool dropdown is capped at 320px instead
+  of consuming the full settings row; the pool free-space
+  text sits beside it and wraps in the remaining space.
+- Wizard Step 7 success shows Close only, without a disabled
+  Back button. Failure keeps Back to the summary alongside
+  Retry and Close.
+- Wizard Step 3 shows three filename-detail cards (Aggregates
+  everywhere; Full detail live, aggregates in extended
+  history; Full detail everywhere) with synthetic excerpts.
+  The cards are clickable and keyboard selectable, syncing
+  the radio buttons and selected highlight without
+  preventing text selection in the excerpts.
+  Step 6 summary labels and values no longer overlap; the
+  definition list stacks on narrow screens.
+- Reducing filename detail aggregates existing extended
+  history in place: wizard Step 3.b appears on any reduction
+  (and the direct Settings controls get the same modal),
+  offers a download first through the usual export dialog
+  (.zip / .tar.gz, optional ZIP AES-256 password) over the
+  exact raw segments plus manifest when stored detail
+  exists, then rewrites existing records to aggregates,
+  removing file paths/filenames/directories while preserving
+  timestamps, disks, shares, sources, process/PID identity,
+  metadata counts, and SMB client/user/share/PID/access
+  counts. Segments stored while
+  extended history is currently off are included and remain
+  reachable for aggregate or purge. Turning Capture
+  filenames off while Retain filenames is on follows the
+  same download/aggregate path, then turns both off and
+  scrubs filename detail from daemon RAM and the browser
+  Pause snapshot. After a successful download the forward
+  button reads CONTINUE and notes the download; cancelling
+  or failing keeps CONTINUE WITHOUT DOWNLOAD. Aggregation
+  failure leaves originals unchanged and blocks the switch.
+  Increasing detail cannot recover existing aggregates;
+  only new records carry full detail, and mixed
+  aggregate/full rows are labelled by the explorer Detail
+  column (all-aggregate results carry a badge instead) in
+  search, sort, copy, and export.
+- Support copy spells out Functional Neurological Disorder
+  (FND), links Elly's GoFundMe directly, and says bug reports
+  and kind words are always appreciated.
+- Deep-link anchors land reliably: #iol-support (and every
+  other section anchor, including #iol-history and the
+  Settings subsections) auto-opens its target and settles
+  below the sticky tab bar, re-checking position as config,
+  the first snapshot, and the Extended-history auto-query
+  change layout heights above it. Scrolling or interacting
+  cancels the settle; hash changes and same-page anchor
+  clicks re-arm it.
+- Extended history's deep-link anchor is #iol-history and
+  its pop-out slug is ?popout=history; the dashboard-tile
+  footer link and persisted collapse state use the same
+  iol-history name.
+- Purging Extended history (or accumulated data, or
+  disable-and-clear) now clears Pause/selection/explorer
+  state and reloads the page at the same URL on success,
+  so no table can keep showing pre-purge rows. The success
+  message and a short-lived auto-query gate cross the
+  reload, so the signal-async purge cannot resurrect
+  purged history from a pre-purge snapshot or an immediate
+  re-query racing segment deletion. A failed purge does
+  not reload.
+- The Extended history disk filter is a checkbox-list popover
+  (All disks plus each known disk) instead of a datalist text
+  input whose popup would not stay open, so several disks can
+  be queried at once; the button summarizes the selection,
+  APPLY commits and re-queries table and graph from page 1,
+  Cancel/Escape/outside click reverts, and the selection is
+  preserved across polls. The backend accepts a validated
+  `disks` comma list (at most 64) on the query, disk-series,
+  and export paths, with the legacy single `disk` param still
+  accepted and unioned when both are sent.
+- Diagnostics earns its graph icon: FANOTIFY, EVENTS BY MOUNT,
+  and METADATA boxes now carry last-60-minutes sparklines
+  (fanotify overflows/dropped/system noise, events per mount,
+  metadata counts by type) from the daemon history ring,
+  respecting the shared graph type, with peak legends and
+  non-zero-only inspection tooltips. Plain-English tooltips
+  explain the Fanotify section, each counter, events by mount,
+  metadata counts, and mounts watched/degraded. Graphs settle
+  at the bottom of their diagnostics box with text rows
+  justified to the top. The Mounts (watched / degraded) list
+  now lives inside the Plugin box under the version row,
+  instead of claiming its own diagnostics box. A graph with
+  nothing to draw yet shows no title or legend: diagnostics
+  graph blocks hide entirely while collecting history, and
+  the Extended-history graph compact state leaves only its
+  status line. Diagnostics graph inspection is a floating
+  tooltip overlay anchored at the inspected point (legend
+  stable above the graph), so hovering or data ticking
+  beneath a stationary pointer no longer makes the graph
+  pop vertically.
+- Table columns use fixed layout with explicit colgroups:
+  compact time/type/source/disk/numeric columns keep one
+  best-fit width across sorts and pages, file/path columns
+  absorb the remaining width, and narrow screens scroll the
+  table instead of redistributing spare width into early
+  columns and leaving gaps before Type/File. The copy-row
+  column has explicit room for its icon button, and compact
+  time/numeric cells clip with an ellipsis instead of painting
+  over neighbouring columns. The table's summed column width
+  is enforced as its actual width, so wide tables (Extended
+  history especially) scroll horizontally inside their wrapper
+  instead of compressing columns into each other; File,
+  path, and Process columns stay flexible with generous
+  minimums, Last Seen/Time Unix get accurate widths, and
+  clipped cells carry the full value as a tooltip. Source,
+  Sources, and Client columns are compact (16-17rem) so
+  short values like "shfs (share)" do not claim File/Dir
+  width; long SMB client values wrap with the full value
+  in the tooltip. Boolean Dir columns in reads/writes/
+  metadata are compact (7rem), while overflow Dir remains
+  a flexible directory-path column; Type is compact too.
+- Extended history (opt-in, cache pool required):
+  samples flow from the daemon's RAM aggregation window into
+  a bounded RAM batch, then to append-only JSONL segments in
+  the pool's hidden .io-lens/history directory. The batch
+  flushes every 15 seconds or at 256 KiB, whichever comes
+  first. fsync runs every 60 seconds and on segment rotation,
+  purge, and clean daemon stop, so a crash or power loss can
+  lose roughly the last minute of extended-history samples. Cache
+  pressure prunes oldest segments down to the guaranteed
+  minimum and pauses growth above that floor. Size caps are
+  percent of pool per day of depth (defaults 0.005%/day
+  guaranteed, 0.01%/day opportunistic, stops to 0.1%/day);
+  total cap scales with selected depth. Pressure Point
+  slider (default 2% of pool, stops 0-10%; 0 disables
+  pressure yielding): when free space on the cache pool is
+  less than this, I/O Lens pauses increases and culls its
+  oldest entries instead, reducing competition with other
+  cache pool requests for remaining space.
+- Retention size estimate persists while disabled: a tiny
+  aggregate estimate.json on flash beside the config (hourly
+  would-be extended-history bytes, observed window seconds, first/last
+  seen, no filenames),
+  written atomically at most hourly and on clean daemon stop,
+  loaded at startup with or without a cache pool. It is the
+  second persistent file, shown in Accumulated data; purge
+  deletes it. Legacy pool estimate files merge without
+  double-counting (newer/larger copy wins, buckets never sum).
+  The average uses actual observed tick-window time, and
+  estimated days stay suppressed until 24 hours of usage has
+  been observed; labels show the
+  observed duration instead of a partial-day extrapolation.
+- Extended-history records carry full process and SMB open-file lists
+  (live view still caps at 200 rows each), bounded at 5,000
+  rows each per tick with explicit truncated counts in the
+  record; aggregate retained records are built from the
+  full lists before scrubbing. Pool
+  picker: Auto (prefer cache) or a named logical pool; a
+  missing selected pool is unavailable and never silently
+  falls back to another pool.
+- Missing selected pool now shows a visible warning in
+  Settings and Extended history explaining historical capture
+  is disabled, with "Select a new pool to resume capturing
+  historical data" after interrupted capture ("begin" only
+  for first-time setup). A guided Set up extended history
+  wizard walks pool, depth, filename-detail policy (Step 3:
+  three cards with synthetic excerpts for Aggregates
+  everywhere, Full detail live with aggregate extended
+  history, and Full detail everywhere; Step 3.b on any
+  reduction in detail), per-day caps, and Pressure Point.
+  Summary is step 6 of 7; Apply and enable saves the settings, advances
+  to step 7, restarts the daemon, and verifies extended
+  history is enabled/available before showing success with
+  pool/depth/caps and Close only. Restart or verification
+  failure shows the error with Back, Retry restart, and Close.
+- Extended history settings now carry a detailed plain-English
+  tooltip and accessible description on each sub-setting
+  (enable, setup wizard, pool, depth, guaranteed minimum,
+  opportunistic maximum, Pressure Point, and Retain
+  filenames), as does the primary Capture filenames in live
+  history control, instead of one shared section tooltip.
+  The Extended history and Accumulated data row labels are top-justified against
+  their multi-line controls. EXPORT SNAPSHOT now matches the
+  PAUSE button height and all-caps toolbar styling. SET UP
+  EXTENDED HISTORY and pager buttons (COPY VIEW, EXPORT TABLE,
+  EXPORT RANGE, QUERY, PREV/NEXT) use the same normalized
+  all-caps button height/padding.
+- History (renamed from Extended history; Settings and
+  Accumulated keep Extended History storage terminology) sits
+  below Diagnostics and above Support, with Support last, set
+  off as the page footer by a subtle horizontal rule above
+  it. Dashboard-tile footer links follow the same order.
+  Default 1H is the always-available RAM ring; 24H/3D/7D
+  light up only after Extended History storage has persisted
+  more than 1H/24H/3D, dimmed with a reason tooltip until
+  then, with fallback to 1H if a selected preset becomes
+  unavailable. CUSTOM covers manual ranges and Snapshots
+  selections. The generic disk-activity graph is above the
+  time/filter/search controls and table, and the table
+  dropdown shows per-table counts in the current range from
+  the same bounded scan, and the History header sums those
+  counts across all tables (≥ on a partial scan). Exact Correlation focus queries the
+  store the clicked row came from and clears leftover
+  search/disk filters so the scoped record shows; Snapshots
+  marks an exact capture with a high-contrast line, while
+  range selections show only the overlay/edges (no midpoint
+  line), its hover
+  tooltip is a compact three lines with full detail in the
+  status line, and the filter flyover is nudged up with
+  theme-foreground funnel/X. Ctrl/Cmd+Click any data cell
+  pivots all views to that element (Time, Correlation,
+  Client, User, Share, Access, File, Disk, Source, Process,
+  Type, …; Ctrl+Click File then Correlation pivots from
+  file to exact capture), Shift+Ctrl/Cmd+Click ANDs a
+  dimension, Alt+Ctrl/Cmd+Click ORs across dimensions, and
+  same-dimension values always OR (Share media OR nfk).
+  Flyover chips show the left-to-right parenthesized
+  expression, e.g. `(((Share: media OR nfk) AND
+  (Client: 192.0.2.25)) OR (Access: RW))`, and dismiss
+  individually; plain click copies, keyboard equivalent
+  included, backend exact field filters respect counts.
+  A non-time pivot adds no implicit time range; an explicit
+  Snapshots range or exact capture is a separate Range/
+  Capture chip ANDed with the elements, so dismissing an
+  element leaves the range and dismissing the range leaves
+  the elements (flyover × clears all). Element-only filters
+  live-update on the View refresh cadence over the sliding
+  available domain (Disks graph/tables/counts/History
+  advance as matching records arrive; Pause freezes them),
+  while explicit Range/Capture terms stay fixed.
+  Handled Shift+Click gestures do not select page text;
+  ordinary selection elsewhere is preserved. Time cells
+  pivot to their exact capture. Section headers show
+  `(x in range)` counts (zero dimmed, still expandable;
+  Diagnostics excluded and always lit), and
+  Disks honors range/element filters before disk selection,
+  with rates labelled measured disk totals rather than
+  element-attributed bytes; its graph domain matches the
+  exact capture/range (clock labels, domain-sized bins,
+  live span selector disabled, visible bars/lines,
+  filtered legend files; graph dots are hover/tap/keyboard
+  inspection-only, not persistent markers). Cell pivots preserve scroll
+  position/section, with the flyover showing the filter.
+  Heaviest reads/writes and By-disk rows now carry a Windows
+  column counting distinct capture windows aggregated into
+  each row (live: 1); section text and Windows/event
+  tooltips explain that their event counts are selected-range
+  totals, while History Reads/Writes show raw per-capture
+  rows with per-capture counts.
+- History explorer with server-side pagination,
+  time/disk/search filters, copy view, and bounded export by time
+  range. Explorer columns use one normalized schema:
+  Correlation then one Time column in the display zone
+  (compact zone abbreviation; no Time Utc/Capture window/
+  Record Time/Time Unix duplicates, capture provenance in
+  tooltip/export), unified Disk and Sources columns with
+  Share identity populated from stored aggregates (or hidden
+  when every row's identity is unknown), no Aggregate column
+  (all-aggregate badge, mixed-only compact Detail column),
+  all-empty/duplicate/internal columns hidden, and compact
+  Reads/Writes/Direction/Detail/count widths. config.php
+  normalizes full, aggregate, and legacy row shapes
+  (share/sources/disks/detail/direction) and returns
+  dataset-wide detail counts; legacy saved sorts migrate to
+  the displayed columns. Copy view and CSV export match the
+  displayed columns exactly. Columns are sortable across the full matching range
+  (click to sort, click again to invert, aria-sort, remembered
+  per table); sorting more than 250,000 matching rows reports
+  sort-truncated with exact totals instead of silently sorting a
+  prefix, and scan-capped totals are labelled partial. Every
+  table footer, History included, shows Rows per page
+  (persisted), the row range, and Page X / Y with an editable
+  page number: Enter jumps, invalid or out-of-range input
+  cancels and restores the current page. The explorer auto-queries once when the section first
+  becomes visible with data (preset From/To refreshed to now at
+  query time; preset clicks query immediately), so the default
+  1H RAM view is never empty until another window is picked.
+  Disk activity in range draws for the selected range and disk
+  filter regardless of the table below, from a bounded
+  server-side time-bucket aggregate (240 buckets, complete
+  versus partial scan labelled). Legend chips use the exact
+  per-disk read/write colors and solid/dashed styles drawn in
+  the graph; hover, tap, or arrow-key inspection snaps to a
+  bucket and shows its time range plus only non-zero per-disk
+  read/write MB/s directions (No activity when idle; the
+  per-disk graph tooltip omits zero directions too). Dragging
+  horizontally on the graph selects a time slice with an overlay
+  and range label; releasing snaps to whole buckets, sets Custom
+  From/To, and re-queries table and graph for that slice (a small
+  click still inspects a bucket, Escape cancels, Shift+arrows
+  plus Enter is the keyboard path). The graph type selector offers Lines, Lines (smoothed),
+  Stacked bars, and Stacked area, sharing the persisted
+  graph_type preference with the per-disk graph. With no data
+  the graph block collapses to its title, selector, and status
+  instead of reserving blank canvas height. Aggregation overflow past the 20,000-entry cap is aggregated
+  by disk/process/directory in full-detail live mode (disk/process/source only when live capture is off)
+  and shown in Diagnostics/extended-history records.
+  Extended-history metadata is per-tick new-event deltas with sequence ranges
+  and explicit truncation counts.
+- Pagination for all full-page tables (page sizes persist in flash;
+  By-disk tables share size), copy view, table export, and snapshot
+  export (zip or tar.gz; optional WinZip AES-256 password for zip,
+  password stays in the browser, archive filenames remain visible).
+  Purge accumulated data deletes RAM history, live metadata,
+  fid cache, extended-history segments, and estimate statistics;
+  PURGE EXTENDED HISTORY deletes only extended-history segments
+  and buffered records. Settings remain either way.
+- View refresh sits directly after Daemon collection interval
+  in the left Settings column. The Extended history ON/OFF
+  badge uses neutral theme foreground (white in dark mode,
+  black in light mode), not the user's read/write colors.
+  File-viewer REFRESH/COPY and tabs use the same normalized
+  all-caps button height/padding; its close button is a
+  matching 34px square.
+- Extended history checkboxes are grouped: Retain filenames
+  sits directly under Keep extended history, enabled only
+  when extended history is enabled with a pool available and
+  live capture is on, disabled with an explanation when
+  capture is off. Turning Keep off
+  when extended-history data exists asks Keep history, Clear
+  history, or Cancel; Cancel leaves capture enabled, Keep
+  disables capture after daemon restart while preserving the
+  gathered segments, and Clear disables and purges only them
+  (RAM history, live metadata, fid cache, and estimate remain).
+  Accumulated data uses one Extended history block: manifest
+  path/copy first, then usage meter, summary, and PURGE
+  EXTENDED HISTORY. The file-viewer tab and manifest heading
+  also say Extended history. The collapsed Extended history
+  settings header shows an ON/OFF badge. Purge accumulated
+  data is clarified as clearing RAM history/metadata/fid
+  cache, Extended history segments, and the flash estimate;
+  settings remain.
+  Settings is two columns on wide screens: general settings
+  and Accumulated data left, Extended history top-right, and
+  the file viewer below it aligned with Accumulated data and
+  sticky while scrolling there. Narrow screens stack general,
+  Extended history, Accumulated data, viewer, then refresh.
+  Extended history and Accumulated data are collapsible
+  subsections with whole-header chevron toggles, persisted in
+  section_states and open by default.
+- Section pop-outs: an external-link button at the right of
+  every section title except Support opens that section alone
+  in a new minimal-chrome window (?popout=<section>) for
+  passive monitoring on a second monitor or in tiled windows.
+  The popout keeps live polling and the shared pause and stays
+  expanded. Popout windows lose the UNRAID banner, nav, title
+  strip, and footer (body-class-scoped CSS over the known
+  Dynamix chrome ids, fail-open if they are renamed), and no
+  section inside a popout carries a pop-out button; an OPEN
+  FULL PAGE link in the pause bar leads back instead.
+  Support is the page footer and has no pop-out;
+  ?popout=support falls back to the full page at Support.
+
 ### 2026.12.24e - 2026-12-23
 - Release notes are grouped by version, newest first,
   so it is clear which release contains which change.
