@@ -2143,9 +2143,9 @@ if (isset($_POST['action'])) {
             $_POST['action'] === 'aggregate_extended_history';
         $sig = $aggregate
             ? (defined('SIGWINCH') ? SIGWINCH : 28)
-            : $extendedOnly
-            ? (defined('SIGUSR2') ? SIGUSR2 : 12)
-            : (defined('SIGUSR1') ? SIGUSR1 : 10);
+            : ($extendedOnly
+                ? (defined('SIGUSR2') ? SIGUSR2 : 12)
+                : (defined('SIGUSR1') ? SIGUSR1 : 10));
         $sent = function_exists('posix_kill')
             ? @posix_kill($pid, $sig)
             : false;
