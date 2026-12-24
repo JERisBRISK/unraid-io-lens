@@ -1,4 +1,9 @@
 ### Unreleased - feature/extended-history
+- Wizard Step 3 filename example cards are clickable and
+  keyboard selectable, syncing the radio buttons and selected
+  highlight without preventing text selection in the excerpts.
+  Step 6 summary labels and values no longer overlap; the
+  definition list stacks on narrow screens.
 - Privacy switch aggregates existing extended history in
   place: wizard Step 3.b (and the direct Settings toggle)
   offers a download first through the usual export dialog

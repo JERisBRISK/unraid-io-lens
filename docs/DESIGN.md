@@ -1067,7 +1067,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   The filenames step shows two synthetic record excerpts from
   the same window (full share/path/client detail versus
   disk/process/source aggregates) so the privacy tradeoff is
-  concrete. Switching Retain filenames -> Aggregates only with
+  concrete. Either excerpt card is clickable and keyboard
+  selectable, staying in sync with its radio button and
+  highlight; dragging to select excerpt text does not change
+  the choice. Switching Retain filenames -> Aggregates only with
   existing data inserts Step 3.b: existing history will be
   aggregated in place (filenames/share/user/IP removed;
   timestamps, disks, process aggregates, metadata counts, SMB

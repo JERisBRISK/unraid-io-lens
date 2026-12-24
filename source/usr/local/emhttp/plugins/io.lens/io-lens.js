@@ -6559,6 +6559,7 @@
             'only.');
           body.appendChild(q); body.appendChild(p);
           var exampleCards = {};
+          var filenameRadios = {};
           function paintExampleSelection() {
             exampleCards.full.classList.toggle(
               'iol-retained-wizard-example-selected',
@@ -6566,17 +6567,33 @@
             exampleCards.aggregate.classList.toggle(
               'iol-retained-wizard-example-selected',
               !state.filenames);
+            exampleCards.full.setAttribute('aria-pressed',
+              state.filenames ? 'true' : 'false');
+            exampleCards.aggregate.setAttribute('aria-pressed',
+              state.filenames ? 'false' : 'true');
           }
-          body.appendChild(radio('iol-wiz-files', 'yes',
+          function selectFilenames(retain) {
+            state.filenames = retain;
+            filenameRadios.full.checked = retain;
+            filenameRadios.aggregate.checked = !retain;
+            paintExampleSelection();
+          }
+          var fullChoice = radio('iol-wiz-files', 'yes',
             'Retain filenames (full audit detail)',
             state.filenames, function () {
-              state.filenames = true; paintExampleSelection();
-            }));
-          body.appendChild(radio('iol-wiz-files', 'no',
+              selectFilenames(true);
+            });
+          filenameRadios.full =
+            fullChoice.querySelector('input');
+          body.appendChild(fullChoice);
+          var aggregateChoice = radio('iol-wiz-files', 'no',
             'Aggregates only (no filenames)',
             !state.filenames, function () {
-              state.filenames = false; paintExampleSelection();
-            }));
+              selectFilenames(false);
+            });
+          filenameRadios.aggregate =
+            aggregateChoice.querySelector('input');
+          body.appendChild(aggregateChoice);
           body.appendChild(el('p',
             'iol-retained-wizard-example-note',
             'Synthetic example — the same 2-second window, ' +
@@ -6584,19 +6601,36 @@
             'Other record fields are omitted from both.'));
           var examples = el('div',
             'iol-retained-wizard-examples');
-          function exampleCard(key, title, record) {
+          function exampleCard(key, title, retain, record) {
             var card = el('section',
               'iol-retained-wizard-example');
-            card.setAttribute('aria-label', title);
+            card.setAttribute('role', 'button');
+            card.setAttribute('tabindex', '0');
+            card.setAttribute('aria-label',
+              'Select ' + title.toLowerCase());
+            card.title = 'Select ' + title.toLowerCase();
             card.appendChild(el('h5', '', title));
             var pre = el('pre', '');
             pre.textContent = JSON.stringify(record, null, 2);
             card.appendChild(pre);
+            card.addEventListener('click', function () {
+              var selection = window.getSelection &&
+                window.getSelection();
+              if (selection && !selection.isCollapsed &&
+                  selection.toString()) return;
+              selectFilenames(retain);
+            });
+            card.addEventListener('keydown', function (ev) {
+              if (ev.key !== 'Enter' && ev.key !== ' ' &&
+                  ev.key !== 'Spacebar') return;
+              ev.preventDefault();
+              selectFilenames(retain);
+            });
             exampleCards[key] = card;
             return card;
           }
           examples.appendChild(exampleCard('full',
-            'With filenames', {
+            'With filenames', true, {
               time: '2026-01-15T20:30:00-08:00',
               window_sec: 2,
               reads: [{
@@ -6616,7 +6650,7 @@
               }]
             }));
           examples.appendChild(exampleCard('aggregate',
-            'Aggregates only', {
+            'Aggregates only', false, {
               time: '2026-01-15T20:30:00-08:00',
               window_sec: 2,
               file_agg: [{
