@@ -154,7 +154,7 @@ async function makePage(scenario) {
             : { reads: 12, writes: 0, metadata: 3,
                 processes: 44, smb: 1365, overflow: 0,
                 disks: 16 },
-          table_counts_complete: true });
+          table_counts_complete: !scenario.partialCounts });
       }
       return respond({ ok: true, cfg: {} });
     }
@@ -235,7 +235,8 @@ function series(calls) {
     assert.ok(options.includes('SMB (1365 in range)'),
       'dropdown count: ' + options);
     assert.strictEqual(sectionCount(document, 'iol-history'),
-      '(12 in range)', 'History header count = selected table');
+      '(1440 in range)',
+      'History header count sums all table_counts');
     assert.strictEqual(sectionCount(document, 'iol-reads'),
       '(0 in range)', 'live Reads header count');
     assert.ok(document.getElementById('iol-reads')
@@ -264,6 +265,22 @@ function series(calls) {
     assert.ok(controls.compareDocumentPosition(tableWrap) &
       FOLLOWING, 'table below controls');
     console.log('ok default 1H RAM + dimmed longer presets');
+  }
+
+  /* Partial table-count scan: History header sum is a
+   * lower bound. */
+  {
+    const { document } = await makePage(
+      { span: 1800, partialCounts: true });
+    assert.strictEqual(sectionCount(document, 'iol-history'),
+      '(≥1440 in range)',
+      'History header partial sum lower bound');
+    const options = Array.from(document.querySelectorAll(
+      '[aria-label="History table"] option'))
+      .map((o) => o.textContent);
+    assert.ok(options.includes('SMB (≥1365 in range)'),
+      'dropdown partial count: ' + options);
+    console.log('ok History header partial count sum');
   }
 
   /* Strict > thresholds. */
@@ -428,7 +445,8 @@ function series(calls) {
       '.iol-snap-sel').style.display, 'none',
       'selection overlay visible');
     assert.strictEqual(sectionCount(page.document, 'iol-history'),
-      '(1 in range)', 'History header count follows focus');
+      '(7 in range)',
+      'History header count sums focused table_counts');
     assert.strictEqual(sectionCount(page.document, 'iol-reads'),
       '(1 in range)', 'Reads header count follows focus');
     assert.strictEqual(sectionCount(page.document, 'iol-smb'),
@@ -464,10 +482,20 @@ function series(calls) {
       '.iol-filter-flyover').textContent, /Capture/);
     for (const id of ['iol-disks', 'iol-reads', 'iol-writes',
         'iol-by-disk', 'iol-metadata', 'iol-processes',
-        'iol-smb', 'iol-diagnostics', 'iol-history']) {
+        'iol-smb', 'iol-history']) {
       assert.match(sectionCount(page.document, id) || '',
         /^\(≥?\d+ in range\)$/, id + ' header count');
     }
+    assert.strictEqual(
+      sectionCount(page.document, 'iol-diagnostics'), null,
+      'Diagnostics has no in-range count');
+    assert.ok(!page.document.getElementById('iol-diagnostics')
+      .classList.contains('iol-section-empty'),
+      'Diagnostics header always lit');
+    assert.doesNotMatch(page.document.querySelector(
+      '#iol-diagnostics .iol-section-toggle')
+      .getAttribute('aria-label'), /in range/,
+      'Diagnostics toggle label has no count');
     const readsBtn = page.document.querySelector(
       '#iol-reads .iol-section-toggle');
     assert.match(readsBtn.getAttribute('aria-label'),

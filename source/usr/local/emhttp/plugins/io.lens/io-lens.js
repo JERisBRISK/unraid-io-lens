@@ -3874,14 +3874,17 @@
     }
     /* Section header counts (Jer): "(x in range)" beside
        Disks/Reads/Writes/By disk/Metadata/Processes/SMB/
-       Diagnostics/History so a collapsed section still says
-       whether anything inside is worth opening. Counts follow
-       the active selection/filter, or the live window. */
+       History so a collapsed section still says whether
+       anything inside is worth opening. Counts follow the
+       active selection/filter, or the live window.
+       Diagnostics is deliberately excluded: it always stays
+       lit because it also carries plugin/mount state that is
+       not an event count. */
     var SECTION_COUNT_IDS = {
       'iol-disks': true, 'iol-reads': true,
       'iol-writes': true, 'iol-by-disk': true,
       'iol-metadata': true, 'iol-processes': true,
-      'iol-smb': true, 'iol-diagnostics': true,
+      'iol-smb': true,
       'iol-history': true
     };
     function setSectionCount(id, count, complete) {
@@ -4639,11 +4642,18 @@
           (retainedExplorer.tableCountsComplete
             ? '' : ' (partial scan: lower bounds)')
         : 'History table';
-      var selectedCount = counts &&
-          typeof counts[retainedTableSel.value] === 'number'
-        ? counts[retainedTableSel.value]
+      /* History header count is the sum across every table,
+         not just the selected one, so a collapsed History
+         section says whether anything at all is in range.
+         Partial scans keep the ≥ lower-bound marker. */
+      var historyCount = counts
+        ? Object.keys(retainedTableLabels).reduce(
+            function (sum, name) {
+              return sum + (typeof counts[name] === 'number'
+                ? Math.max(0, counts[name]) : 0);
+            }, 0)
         : retainedExplorer.totalRows;
-      setSectionCount('iol-history', selectedCount,
+      setSectionCount('iol-history', historyCount,
         retainedExplorer.tableCountsComplete &&
           retainedExplorer.complete !== false);
     }
@@ -8612,7 +8622,7 @@
               .join('|');
           },
           'No SMB files open in the selected range.');
-        var diagCount = renderDiagnostics(clone);
+        renderDiagnostics(clone);
         updateSectionCounts({
           'iol-disks': arr(clone.disks).length,
           'iol-reads': reads.length,
@@ -8620,8 +8630,7 @@
           'iol-by-disk': byDiskCount,
           'iol-metadata': meta.length,
           'iol-processes': procRows.length,
-          'iol-smb': smbRows.length,
-          'iol-diagnostics': diagCount
+          'iol-smb': smbRows.length
         });
         /* History explorer follows the selection as CUSTOM,
            querying the same source the selection used. */
@@ -13811,7 +13820,7 @@
             f.aggregate ? 'aggregate' : ''].join('|');
         },
         'No SMB files open.');
-      var liveDiagCount = renderDiagnostics(snap);
+      renderDiagnostics(snap);
       updateSectionCounts({
         'iol-disks': arr(snap.disks).length,
         'iol-reads': arr(snap.reads).length,
@@ -13819,8 +13828,7 @@
         'iol-by-disk': liveByDiskCount,
         'iol-metadata': metaRows.length,
         'iol-processes': liveProcRows.length,
-        'iol-smb': liveSmbRows.length,
-        'iol-diagnostics': liveDiagCount
+        'iol-smb': liveSmbRows.length
       });
       if (!firstSnapshotAnchorDone) {
         firstSnapshotAnchorDone = true;

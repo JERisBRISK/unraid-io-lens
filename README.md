@@ -92,9 +92,13 @@ filename-detail choice:
   Correlation or Time cell (or Ctrl/Cmd+Enter when focused) to
   focus every view on that exact capture; plain click still
   copies. Disks, Heaviest reads/writes, By disk, Metadata,
-  Processes, SMB, Diagnostics, and History headers show
-  `(x in range)` for the live window or active filter, with
-  zero-count headers dimmed but still expandable. Under a
+  Processes, and SMB headers show `(x in range)` for the
+  live window or active filter; the History header sums
+  the counts across all its tables (≥ on a partial scan).
+  Zero-count
+  headers dimmed but still expandable. Diagnostics has no
+  count and always stays lit because it also carries
+  plugin/mount state, not just event data. Under a
   filter, Disks first narrows to disks the filtered rows
   touched, then disk selection applies to graph/cards/legend/
   files; card/graph rates are labelled measured disk totals
@@ -167,8 +171,9 @@ filename-detail choice:
     unavailable falls back to 1H), and CUSTOM represents a
     manual range or a Snapshots selection, querying RAM inside
     the last hour and Extended History beyond it. The table
-    dropdown and section headers show counts in the current
-    range.
+    dropdown shows per-table counts in the current range
+    and the History header sums them across all tables
+    (≥ on a partial scan; Diagnostics excluded, always lit).
     Ctrl/Cmd+Click any data cell (Time, Correlation, Client,
     User, Share, Access, File, Disk, Source, Process, Type,
     and other identity/count cells) pivots every view to that

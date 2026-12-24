@@ -304,7 +304,8 @@
   selections. The generic disk-activity graph is above the
   time/filter/search controls and table, and the table
   dropdown shows per-table counts in the current range from
-  the same bounded scan. Exact Correlation focus queries the
+  the same bounded scan, and the History header sums those
+  counts across all tables (≥ on a partial scan). Exact Correlation focus queries the
   store the clicked row came from and clears leftover
   search/disk filters so the scoped record shows; Snapshots
   marks it with a high-contrast line/overlay, its hover
@@ -323,7 +324,8 @@
   individually; plain click copies, keyboard equivalent
   included, backend exact field filters respect counts. Time cells
   pivot to their exact capture. Section headers show
-  `(x in range)` counts (zero dimmed, still expandable), and
+  `(x in range)` counts (zero dimmed, still expandable;
+  Diagnostics excluded and always lit), and
   Disks honors range/element filters before disk selection,
   with rates labelled measured disk totals rather than
   element-attributed bytes.

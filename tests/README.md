@@ -51,7 +51,9 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
 - `history-presets.test.js` drives History preset
   availability (default RAM 1H, strict >1H/>24H/>3D persisted
   gates, dimmed reasons, fallback to 1H, CUSTOM source),
-  the History rename, dropdown/section-header counts (zero dimmed),
+  the History rename, dropdown/section-header counts (zero dimmed;
+  Diagnostics count-free and always lit; History header
+  sums all table counts, ≥ when partial),
   Time-cell exact-capture pivot, filtered Disks set/rates,
   controls-below-
   graph layout, the compact Snapshots tooltip, and flyover CSS.

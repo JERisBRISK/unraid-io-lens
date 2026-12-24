@@ -1452,7 +1452,10 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   dropdown carries per-table counts in the current range
   from the same bounded paged scan (range/disk/search/
   correlation/source respected, metadata by event time with
-  lookahead; partial scans show ≥ lower bounds). Snapshots
+  lookahead; partial scans show ≥ lower bounds). The
+  History section header sums all table_counts rather than
+  showing only the selected table, with ≥ when either the
+  table-count scan or the paged scan is partial. Snapshots
   hover is a compact ≤3-line translucent tooltip (time/source,
   R/W, short correlation) with full UTC/window/bucket detail
   in the status line below; dragging shows the range summary
@@ -1476,11 +1479,14 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   keyboard form; cell tooltips spell the modifiers out.
   Time cells carry their row Correlation ID so Time pivots
   to the exact capture. Section headers for Disks, Reads,
-  Writes, By disk, Metadata, Processes, SMB, Diagnostics,
-  and History show `(x in range)` (≥ on partial History
-  scans), update on live polls/selection queries, include
-  the count in the toggle aria-label, and dim title/icon at
-  zero while keeping count readable and section expandable.
+  Writes, By disk, Metadata, Processes, SMB, and History
+  show `(x in range)` (≥ on partial History scans), update
+  on live polls/selection queries, include the count in the
+  toggle aria-label, and dim title/icon at zero while
+  keeping count readable and section expandable.
+  Diagnostics deliberately has no count and never dims:
+  it also carries plugin/mount state unrelated to the
+  filtered events.
   Disks under a selection/filter: filtered rows define the
   disk set first, selected disks intersect that set (busiest
   filtered disk if none survive, pre-filter selection restored
