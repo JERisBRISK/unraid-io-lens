@@ -1,4 +1,10 @@
 ### Unreleased - feature/extended-history
+- Table columns use fixed layout with explicit colgroups:
+  compact time/type/source/disk/numeric columns keep one
+  best-fit width across sorts and pages, file/path columns
+  absorb the remaining width, and narrow screens scroll the
+  table instead of redistributing spare width into early
+  columns and leaving gaps before Type/File.
 - Extended history (opt-in, cache pool required):
   samples flow from the daemon's RAM aggregation window into
   a bounded RAM batch, then to append-only JSONL segments in

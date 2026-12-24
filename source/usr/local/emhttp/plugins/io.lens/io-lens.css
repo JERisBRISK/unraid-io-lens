@@ -125,10 +125,28 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
   transition: width .4s; }
 .iolens .iol-spark { margin-top: 2px; }
 .iolens .iol-spark svg { display: block; width: 100%; height: 30px; }
-.iolens table.iol-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+/* Fixed table layout + explicit colgroups (Jer, sorting gaps):
+   auto layout redistributed spare width into whichever early
+   columns the current sort/page made widest, leaving huge gaps
+   before Type/File and shifting columns between sorts. Compact
+   columns now keep one best-fit width across sorts/pages; only
+   file/path columns (no colgroup width) absorb the remainder.
+   JS sets a table min-width from the colgroup so narrow screens
+   scroll inside .iol-table-scroll instead of squeezing columns
+   back into the old unstable layout. */
+.iolens table.iol-table { width: 100%; table-layout: fixed;
+  border-collapse: collapse; margin-bottom: 6px; }
 .iolens table.iol-table th, .iolens table.iol-table td {
+  box-sizing: border-box;
   border-bottom: 1px solid var(--iol-border); padding: 4px 6px; text-align: left;
   vertical-align: top; }
+.iolens table.iol-table th.iol-col-corner,
+.iolens table.iol-table td.iol-col-corner { text-align: center; }
+.iolens table.iol-table th.iol-col-compact,
+.iolens table.iol-table td.iol-col-compact { white-space: nowrap; }
+.iolens table.iol-table td.iol-col-wrap { overflow-wrap: anywhere; }
+.iolens table.iol-table th .iol-sortbtn > span:first-child {
+  min-width: 0; overflow-wrap: anywhere; }
 .iolens table.iol-table td.iol-num, .iolens table.iol-table th.iol-num {
   text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .iolens td[data-copy] { cursor: copy; }
@@ -150,7 +168,7 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .iolens .iol-sortbtn:hover { text-decoration: underline dotted; }
 .iolens .iol-sortbtn:focus-visible { outline: 2px solid var(--iol-accent);
   outline-offset: 2px; }
-.iolens .iol-sort-arrow { font-size: 10px; opacity: .35; }
+.iolens .iol-sort-arrow { flex: none; font-size: 10px; opacity: .35; }
 .iolens th.iol-sorted .iol-sort-arrow { opacity: 1; }
 .iolens .iol-empty { opacity: .65; font-style: italic; padding: 4px 6px; }
 .iolens .iol-group { border: 1px solid var(--iol-border); border-radius: 6px;

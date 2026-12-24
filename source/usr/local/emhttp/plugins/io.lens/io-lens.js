@@ -1534,17 +1534,50 @@
         }
       });
   }
+  /* Stable column widths: each column descriptor may carry a
+     fixed `width` (compact best-fit: time/type/source/disk/
+     numeric) or omit it to flex (file/path absorbs the table's
+     remaining width), with `minWidth` as its floor in the
+     table min-width sum. The colgroup is rebuilt only when the
+     column set changes, never on sort/page/render, so columns
+     cannot shift because a sort surfaced longer values. */
+  function tableColgroup(columns) {
+    var group = el('colgroup');
+    var corner = el('col');
+    corner.style.width = '3.6rem';
+    corner.setAttribute('data-iol-col', 'copy');
+    group.appendChild(corner);
+    columns.forEach(function (c) {
+      var col = el('col');
+      if (c.width) col.style.width = c.width;
+      col.setAttribute('data-iol-col', c.id);
+      group.appendChild(col);
+    });
+    return group;
+  }
+  function applyTableLayout(table, columns) {
+    var old = table.querySelector('colgroup');
+    var group = tableColgroup(columns);
+    if (old) table.replaceChild(group, old);
+    else table.insertBefore(group, table.firstChild);
+    var total = 3.6;
+    columns.forEach(function (c) {
+      total += parseFloat(c.width || c.minWidth || '10rem') || 10;
+    });
+    table.style.minWidth = total + 'rem';
+  }
   function buildTableHead(table) {
     var columns = table._iolColumns, tableId = table._iolTableId;
     var thead = el('thead'), htr = el('tr');
-    var corner = el('th'); corner.setAttribute('data-nocopy', '');
+    var corner = el('th', 'iol-col-corner');
+    corner.setAttribute('data-nocopy', '');
     var cb = el('button', 'iol-copybtn', '⧉');
     cb.type = 'button'; cb.title = 'Copy view: current page (TSV)';
     cb.setAttribute('aria-label', 'Copy current page as TSV');
     cb.setAttribute('data-iol-copy', 'table');
     corner.appendChild(cb); htr.appendChild(corner);
     columns.forEach(function (c) {
-      var th = el('th', c.num ? 'iol-num' : '');
+      var th = el('th', (c.num ? 'iol-num ' : '') + (c.cls || ''));
       th.scope = 'col';
       th.setAttribute('data-iol-label', c.label);
       th.setAttribute('data-iol-col', c.id);
@@ -1596,6 +1629,7 @@
     }
     table._iolSort = tableSortState[tableId];
     allSortTables.push(table);
+    applyTableLayout(table, columns);
     table.appendChild(buildTableHead(table));
     table.appendChild(el('tbody'));
     paintSortHeaders(table);
@@ -1626,6 +1660,7 @@
       });
     if (same) return;
     table._iolColumns = columns;
+    applyTableLayout(table, columns);
     var oldHead = table.querySelector('thead');
     table.replaceChild(buildTableHead(table), oldHead);
     table.querySelector('tbody').textContent = '';
@@ -1676,7 +1711,8 @@
       var tr = existing[key];
       if (!tr) {
         tr = el('tr'); tr.setAttribute('data-iol-key', key);
-        var c0 = el('td'); c0.setAttribute('data-nocopy', '');
+        var c0 = el('td', 'iol-col-corner');
+        c0.setAttribute('data-nocopy', '');
         var b = el('button', 'iol-copybtn', '⧉');
         b.type = 'button'; b.title = 'Copy row (TSV)';
         b.setAttribute('aria-label', 'Copy row as TSV');
@@ -1705,28 +1741,28 @@
   /* ---------- shared column sets ---------- */
   function fileColumns(dir) {
     return [
-      { id: 'file', label: 'File', cls: 'iol-path',
+      { id: 'file', label: 'File', cls: 'iol-path', minWidth: '25rem',
         value: function (r) { return (r.dir ? '📁 ' : '') + shortPath(r.rel); },
         copy: function (r) { return r.rel; },
         title: function (r) { return r.rel; },
         sort: function (r) { return r.rel || ''; } },
-      { id: 'disks', label: 'Disk(s)',
+      { id: 'disks', label: 'Disk(s)', cls: 'iol-col-wrap', width: '15.5rem',
         value: function (r) { return arr(r.disks).join(', ') || '—'; },
         sort: function (r) { return arr(r.disks).join(', '); } },
-      { id: 'source', label: 'Source',
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '18rem',
         value: function (r) { return arr(r.sources).join(', ') || '—'; },
         sort: function (r) { return arr(r.sources).join(', '); } },
-      { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true,
+      { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true, width: '10.5rem',
         value: function (r) { return r.mover ? '—'
           : String(dir === 'read' ? r.reads : r.writes); },
         sort: function (r) {
           return (dir === 'read' ? r.reads : r.writes) || 0; } },
-      { id: 'other', label: 'Other dir', num: true,
+      { id: 'other', label: 'Other dir', num: true, width: '9rem',
         value: function (r) { return r.mover ? '—'
           : String(dir === 'read' ? r.writes : r.reads); },
         sort: function (r) {
           return (dir === 'read' ? r.writes : r.reads) || 0; } },
-      { id: 'last_seen', label: 'Last seen', num: true, sortType: 'date',
+      { id: 'last_seen', label: 'Last seen', num: true, width: '10rem', sortType: 'date',
         value: function (r) {
           return r.last_seen ? fmtTime(new Date(r.last_seen)) : '—';
         },
@@ -1734,22 +1770,22 @@
     ];
   }
   var procColumns = [
-    { id: 'process', label: 'Process',
+    { id: 'process', label: 'Process', cls: 'iol-col-wrap', minWidth: '15.5rem',
       value: function (p) { return p.comm || ('pid ' + p.pid); },
       sort: function (p) { return p.comm || ''; } },
-    { id: 'pid', label: 'PID', num: true,
+    { id: 'pid', label: 'PID', num: true, width: '7rem',
       value: function (p) { return String(p.pid); },
       sort: function (p) { return p.pid || 0; } },
-    { id: 'read_mbs', label: 'Read MB/s', num: true,
+    { id: 'read_mbs', label: 'Read MB/s', num: true, width: '11rem',
       value: function (p) { return fmtMBs(p.read_mbs); },
       sort: function (p) { return p.read_mbs || 0; } },
-    { id: 'write_mbs', label: 'Write MB/s', num: true,
+    { id: 'write_mbs', label: 'Write MB/s', num: true, width: '11rem',
       value: function (p) { return fmtMBs(p.write_mbs); },
       sort: function (p) { return p.write_mbs || 0; } },
-    { id: 'block_read', label: 'Block R MB/s', num: true,
+    { id: 'block_read', label: 'Block R MB/s', num: true, width: '12.5rem',
       value: function (p) { return fmtMBs(p.block_read_mbs); },
       sort: function (p) { return p.block_read_mbs || 0; } },
-    { id: 'block_write', label: 'Block W MB/s', num: true,
+    { id: 'block_write', label: 'Block W MB/s', num: true, width: '12.5rem',
       value: function (p) { return fmtMBs(p.block_write_mbs); },
       sort: function (p) { return p.block_write_mbs || 0; } }
   ];
@@ -1769,22 +1805,22 @@
   }
   function metaColumns(hasRename) {
     var cols = [
-      { id: 'time_local', label: 'Time (local)', cls: 'iol-meta-time', sortType: 'date',
+      { id: 'time_local', label: 'Time (local)', cls: 'iol-meta-time iol-col-compact', width: '29.5rem', sortType: 'date',
         value: function (m) {
           return m.time ? fmtDateTime(new Date(m.time), false) : '—';
         },
         sort: function (m) { return Date.parse(m.time) || 0; } },
-      { id: 'time_utc', label: 'Time (UTC)', cls: 'iol-meta-time', sortType: 'date',
+      { id: 'time_utc', label: 'Time (UTC)', cls: 'iol-meta-time iol-col-compact', width: '18rem', sortType: 'date',
         value: function (m) {
           return m.time ? fmtDateTime(new Date(m.time), true) : '—';
         },
         sort: function (m) { return Date.parse(m.time) || 0; } },
-      { id: 'type', label: 'Type', cls: 'iol-meta-type',
+      { id: 'type', label: 'Type', cls: 'iol-meta-type iol-col-compact', width: '10rem',
         value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); },
         sort: function (m) { return m.type || ''; } }
     ];
     if (hasRename) {
-      cols.push({ id: 'file_old', label: 'File (old name)', cls: 'iol-path',
+      cols.push({ id: 'file_old', label: 'File (old name)', cls: 'iol-path', minWidth: '21rem',
         value: function (m) {
           var p = metaOld(m); return p ? shortPath(p) : '';
         },
@@ -1793,37 +1829,37 @@
         sort: function (m) { return metaOld(m); } });
     }
     cols.push(
-      { id: 'file_new', label: 'File (new name)', cls: 'iol-path',
+      { id: 'file_new', label: 'File (new name)', cls: 'iol-path', minWidth: '21rem',
         value: function (m) {
           var p = metaNew(m); return p ? shortPath(p) : '';
         },
         copy: function (m) { return metaNew(m); },
         title: function (m) { return metaNew(m); },
         sort: function (m) { return metaNew(m); } },
-      { id: 'disk', label: 'Disk', value: function (m) { return m.disk || '—'; },
+      { id: 'disk', label: 'Disk', cls: 'iol-col-compact', width: '10rem', value: function (m) { return m.disk || '—'; },
         sort: function (m) { return m.disk || ''; } },
-      { id: 'source', label: 'Source', value: function (m) { return m.source || '—'; },
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '15.5rem', value: function (m) { return m.source || '—'; },
         sort: function (m) { return m.source || ''; } },
-      { id: 'count', label: 'Count', num: true,
+      { id: 'count', label: 'Count', num: true, width: '7.5rem',
         value: function (m) { return String(m.count || 1); },
         sort: function (m) { return m.count || 1; } });
     return cols;
   }
   var smbColumns = [
-    { id: 'client', label: 'Client', value: function (f) { return f.client || '—'; },
+    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '15.5rem', value: function (f) { return f.client || '—'; },
       sort: function (f) { return f.client || ''; } },
-    { id: 'user', label: 'User', value: function (f) { return f.user || '—'; },
+    { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '12.5rem', value: function (f) { return f.user || '—'; },
       sort: function (f) { return f.user || ''; } },
-    { id: 'share', label: 'Share', value: function (f) { return f.share || '—'; },
+    { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.share || '—'; },
       sort: function (f) { return f.share || ''; } },
-    { id: 'file', label: 'File', cls: 'iol-path',
+    { id: 'file', label: 'File', cls: 'iol-path', minWidth: '25rem',
       value: function (f) { return shortPath(f.rel); },
       copy: function (f) { return f.rel; },
       title: function (f) { return f.rel; },
       sort: function (f) { return f.rel || ''; } },
-    { id: 'access', label: 'Access', value: function (f) { return f.access || '—'; },
+    { id: 'access', label: 'Access', cls: 'iol-col-compact', width: '10rem', value: function (f) { return f.access || '—'; },
       sort: function (f) { return f.access || ''; } },
-    { id: 'pid', label: 'PID', num: true, value: function (f) { return String(f.pid); },
+    { id: 'pid', label: 'PID', num: true, width: '7rem', value: function (f) { return String(f.pid); },
       sort: function (f) { return f.pid || 0; } }
   ];
 
@@ -3186,15 +3222,62 @@
       }).replace('Mbs', 'MB/s').replace('Iops', 'IOPS')
         .replace('Rel', 'File').replace('Comm', 'Process');
     }
+    /* Extended-history columns get the same fixed-layout
+       treatment as live tables: known compact keys keep one
+       best-fit width across sorts/pages, file/path keys flex
+       into the remaining width, unknown keys get a stable
+       default instead of sizing to the current page. */
+    function retainedColumnLayout(key) {
+      if (/^(time|timestamp|ts|record_time)$/.test(key))
+        return { id: key, width: '29.5rem',
+          cls: 'iol-meta-time iol-col-compact' };
+      if (/^(file|rel|path|old|new|dir|directory)$/.test(key))
+        return { id: key, minWidth: '22.5rem', cls: 'iol-path' };
+      if (key === 'disks' || key === 'sources')
+        return { id: key, width: '17rem', cls: 'iol-col-wrap' };
+      if (/^(disk|device|logical|pool|share)$/.test(key))
+        return { id: key, width: '12.5rem', cls: 'iol-col-wrap' };
+      if (/^(type|access)$/.test(key))
+        return { id: key, width: '10rem', cls: 'iol-col-compact' };
+      if (/^(process|comm|source|client)$/.test(key))
+        return { id: key, width: '15.5rem', cls: 'iol-col-wrap' };
+      if (key === 'user')
+        return { id: key, width: '12.5rem', cls: 'iol-col-wrap' };
+      if (key === 'pid')
+        return { id: key, width: '7.5rem', cls: 'iol-num' };
+      if (/(_mbs|_iops|rate_mbs)$/.test(key))
+        return { id: key, width: '12rem', cls: 'iol-num' };
+      if (/^(window_sec|reads|writes|opens|events|count|util|distinct_refused|distinct_lower_bound)$/.test(key))
+        return { id: key, width: '10.5rem', cls: 'iol-num' };
+      return { id: key, width: '14rem', cls: 'iol-col-wrap' };
+    }
     function renderRetainedRows() {
       var x = retainedExplorer;
-      x.columns = retainedColumns(x.rows);
+      /* Union the column set per table across sorts/pages: a
+         page whose rows happen to omit an optional key must not
+         drop its column and shift every column after it. The
+         set resets only when the table itself changes. */
+      var fresh = retainedColumns(x.rows);
+      if (x.columnsTable === retainedTableSel.value &&
+          x.columns.length) {
+        var union = {};
+        x.columns.concat(fresh).forEach(function (k) {
+          union[k] = true;
+        });
+        x.columns = retainedColumns([union]);
+      } else {
+        x.columns = fresh;
+        x.columnsTable = retainedTableSel.value;
+      }
       retainedTableEl.textContent = '';
+      applyTableLayout(retainedTableEl,
+        x.columns.map(retainedColumnLayout));
       var thead = el('thead'), htr = el('tr');
-      var corner = el('th'); corner.setAttribute('data-nocopy', '');
+      var corner = el('th', 'iol-col-corner');
+      corner.setAttribute('data-nocopy', '');
       htr.appendChild(corner);
       x.columns.forEach(function (key) {
-        var th = el('th');
+        var th = el('th', retainedColumnLayout(key).cls);
         th.scope = 'col';
         th.setAttribute('data-iol-label', retainedLabel(key));
         th.setAttribute('data-iol-col', key);
@@ -3233,14 +3316,16 @@
       }
       x.rows.forEach(function (row) {
         var tr = el('tr');
-        var c0 = el('td'); c0.setAttribute('data-nocopy', '');
+        var c0 = el('td', 'iol-col-corner');
+        c0.setAttribute('data-nocopy', '');
         var b = el('button', 'iol-copybtn', '⧉');
         b.type = 'button'; b.title = 'Copy row (TSV)';
         b.setAttribute('aria-label', 'Copy extended-history row as TSV');
         b.setAttribute('data-iol-copy', 'row');
         c0.appendChild(b); tr.appendChild(c0);
         x.columns.forEach(function (key) {
-          var td = el('td', '', retainedDisplayValue(row, key));
+          var td = el('td', retainedColumnLayout(key).cls,
+            retainedDisplayValue(row, key));
           td.setAttribute('data-copy', retainedRawValue(row, key));
           td.title = retainedRawValue(row, key);
           makeCopyable(td, 'Copy ' + retainedLabel(key));
