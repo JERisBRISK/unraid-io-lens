@@ -6,9 +6,10 @@ public release on `main`: 2026.12.24e) and the
 application was approved on 2026-12-24 at 1:06 PM PST; as of
 1:32 PM PST it was not yet visible in the Apps store, so manual
 install from the raw `.plg` URL remains the install route until
-the listing is verified.
-The `feature/extended-history` branch (extended history,
-filename-detail policy, section pop-outs, diagnostics graphs) is
+the listing is verified. Submission record: https://ca.unraid.net/submissions/repository?url=https://github.com/JERisBRISK/unraid-io-lens
+The `feature/extended-history` branch (extended history, History
+and Snapshots, correlation/filter pivots, filename-detail policy,
+section pop-outs, diagnostics graphs, new color presets) is
 unreleased: not merged, not tagged, and not in the public
 2026.12.24e package.**
 
@@ -66,8 +67,10 @@ Key CA rules that shape this repo:
       `docs/screenshots/by-disk.png`,
       `docs/screenshots/smb-open-files.png`,
       `docs/screenshots/diagnostics.png` (diagnostics graphs),
-      `docs/screenshots/full-page.png` — plus new
+      `docs/screenshots/full-page.png`,
+      `docs/screenshots/snapshots.png`,
       `docs/screenshots/history.png`,
+      `docs/screenshots/filters.png` (filter pivot flyover),
       `docs/screenshots/extended-history-settings.png`, and
       `docs/screenshots/extended-history-wizard.png`.
       Shots are reproducible with
@@ -136,8 +139,8 @@ Key CA rules that shape this repo:
         approves merge/release (see `docs/BRANCHING.md`); tests and
         vet pass; preview/harness checks pass.
       - Screenshot inventory above is complete in-branch (new
-        extended-history/settings/wizard shots plus regenerated
-        dashboard/disks/by-disk/SMB/diagnostics/full-page), all
+        Snapshots/History/filters/settings/wizard shots plus
+        regenerated dashboard/disks/by-disk/SMB/diagnostics/full-page), all
         synthetic; README embeds/captions match the files.
       - README, CA wrapper (`plugins/io-lens.xml`), and forum claims
         match shipped behavior, including pop-outs, diagnostics
@@ -151,6 +154,48 @@ Key CA rules that shape this repo:
       - AUDIT and privacy wording updated for the new writes/data
         retention; no public `.plg` points at an unreleased asset
         before the CI release sequence runs.
+
+## Merge readiness (feature/extended-history, prepared 2026-12-24)
+
+Proposed next version: **2026.12.24f** if merged and released on
+2026-12-24 (sorts lexically after public 2026.12.24e). If the
+release slips to a later date, use that date instead
+(`YYYY.MM.DD`, no letter needed) so the version still sorts after
+2026.12.24e. Do not reuse 2026.12.24e: Erebor's feature build and
+the public release already share that string, and CA appears to
+truncate the letter in its update banner.
+
+Community Applications: approved 2026-12-24 at 1:06 PM PST, not
+yet visible in the Apps store as of 1:32 PM PST. Submission
+record: https://ca.unraid.net/submissions/repository?url=https://github.com/JERisBRISK/unraid-io-lens
+
+Ready now:
+
+- [x] Docs scrubbed against current behavior (README, DESIGN,
+      AUDIT, PUBLISHING, CHANGES Unreleased, plugin README short
+      description, CA wrapper, preview/tests docs, forum draft).
+- [x] Synthetic screenshots regenerated and inspected, including
+      Snapshots, History, and the new filters flyover shot; no
+      real filenames, users, or LAN addresses.
+- [x] Local links/images verified; CA wrapper, ca_profile, and
+      public .plg XML parse.
+- [x] All six Node test suites pass; Go vet/test pass.
+
+Still gated on Jer / merge day:
+
+- [ ] Jer hard-refresh visual pass on Erebor and explicit
+      merge/release go (branching rule).
+- [ ] Move CHANGES Unreleased to the release version section;
+      bump version; regenerate .plg via the release sequence.
+- [ ] Merge feature/extended-history to main pull-request style;
+      only then do the new CA screenshot main URLs resolve.
+- [ ] Remove README unreleased-branch note; update public
+      version and CA listing status only once verified in Apps.
+- [ ] Tag/release only on Jer's explicit go; verify CI asset,
+      raw .plg hashes, and manual install after release.
+- [ ] Fill [VERSION] in the forum update draft; Jer posts it.
+- [ ] Open checks that approval does not close: plugin-id
+      collision check and clean-server manual install/uninstall.
 
 ### Maia can do on request
 

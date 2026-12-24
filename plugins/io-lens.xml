@@ -14,7 +14,7 @@
   <Overview>I/O Lens answers "why are my disks active?" by showing live and historical file read/write activity per disk: which files, at what rate, and which process, SMB client, or Mover is responsible. It adds a dashboard tile, Main tab summary, and a full page under Settings - User Utilities, with optional extended history on a cache pool and opt-in Main READS/WRITES links (off by default). Its root daemon never reads or writes user files, sends no telemetry, and leaves sleeping disks asleep.</Overview>
   <License>MIT</License>
   <ReadMe>https://github.com/JERisBRISK/unraid-io-lens#readme</ReadMe>
-  <ExtraSearchTerms>disk activity file activity io monitor fanotify reads writes mover smb extended history cache pool export popout diagnostics graphs filename aggregates privacy</ExtraSearchTerms>
+  <ExtraSearchTerms>disk activity file activity io monitor fanotify reads writes mover smb extended history cache pool export popout diagnostics graphs filename aggregates privacy snapshots correlation filters</ExtraSearchTerms>
   <Category>Tools:System Tools:Utilities</Category>
   <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/source/usr/local/emhttp/plugins/io.lens/io-lens-icon.png</Icon>
   <!-- Screenshots (synthetic sample data). CA prefers approved image
@@ -26,7 +26,9 @@
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/by-disk.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/smb-open-files.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/diagnostics.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/snapshots.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/history.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/filters.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/extended-history-settings.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/extended-history-wizard.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/full-page.png</Screenshot>

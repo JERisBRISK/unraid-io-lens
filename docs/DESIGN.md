@@ -9,8 +9,10 @@
 > In particular, these early plans are superseded or unresolved:
 >
 > - **Extended history is implemented on this branch** (opt-in
->   retained history, explorer, wizard, contextual filename
->   policy), built locally and installed/live-tested iteratively
+>   retained history, History explorer, Snapshots timeline,
+>   correlation/time and element filter pivots with AND/OR chips,
+>   wizard, contextual filename policy), built locally and
+>   installed/live-tested iteratively
 >   on Erebor by Jer. It is **unmerged and unreleased**; nothing
 >   below should be read as claiming it shipped publicly.
 > - **Docker/VM/NFS source enrichment was not built** beyond
@@ -26,7 +28,7 @@
 >   user files and never writes to shares or array disks (see
 >   `docs/AUDIT.md`).
 > - **Not shipped:** the live recent-events/first-touch list,
->   live filter box, exclusions, and the original
+>   exclusions, and the original
 >   10 s/60 s/5 min/60 min window selector. (Metadata events,
 >   table pagination/sort, graph span, collection interval, and
 >   view refresh are separate, shipped controls.)

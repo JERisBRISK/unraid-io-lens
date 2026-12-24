@@ -18,8 +18,10 @@ server.*
 > 2026-12-24 at 1:06 PM PST; as of 1:32 PM PST it was not yet
 > visible in the Apps store, so manual install below remains the
 > install route until the listing is verified. This README is on the unreleased
-> `feature/extended-history` branch: extended history, filename-detail
-> policy, section pop-outs, and diagnostics graphs described below
+> `feature/extended-history` branch: extended history, History and
+> Snapshots, correlation/filter pivots, filename-detail policy,
+> section pop-outs, diagnostics graphs, and the new color presets
+> described below
 > are not in the public 2026.12.24e release yet.
 
 ## Action shots
@@ -65,6 +67,13 @@ across reads, writes, metadata, processes, SMB, overflow, and
 disks, with per-disk activity graphed for the selected range:
 
 ![I/O Lens History with synthetic data](docs/screenshots/history.png)
+
+Filter pivots: Ctrl/Cmd+Click a File cell, then
+Shift+Ctrl/Cmd+Click its Source cell to AND a second dimension.
+The flyover shows the expression; element-only filters
+live-update as matching records arrive:
+
+![I/O Lens filter flyover with synthetic data](docs/screenshots/filters.png)
 
 Extended history settings — pool, depth, filename-detail choice,
 per-day size caps, and Pressure Point:

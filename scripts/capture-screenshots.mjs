@@ -553,6 +553,59 @@ async function main() {
     await capture('history.png',
       sectionRect('iol-history'));
 
+    /* 6b. Filter pivot flyover: Ctrl+Click a File cell in
+       History, then Shift+Ctrl+Click its Source cell to AND a
+       second dimension. Synthetic rows only. */
+    const pivoted = await evaluate(`(() => {
+      const file = document.querySelector(
+        '.iol-retained-table td[data-filter-field="file"]');
+      if (!file) return false;
+      file.dispatchEvent(new MouseEvent('click',
+        { bubbles: true, ctrlKey: true }));
+      return true;
+    })()`);
+    if (!pivoted) throw new Error('filter pivot file cell not found');
+    await waitFor(
+      `document.querySelector('.iol-filter-flyover') &&
+       document.querySelector('.iol-filter-flyover')
+         .textContent.includes('File:')`,
+      'filter flyover after File pivot');
+    await sleep(900);
+    const anded = await evaluate(`(() => {
+      const cells = [...document.querySelectorAll(
+        '.iol-retained-table td[data-filter-field]')];
+      const source = cells.find((c) =>
+        ['source','sources','client'].includes(
+          c.getAttribute('data-filter-field')));
+      if (!source) return false;
+      source.dispatchEvent(new MouseEvent('click',
+        { bubbles: true, ctrlKey: true, shiftKey: true }));
+      return true;
+    })()`);
+    if (!anded) throw new Error('filter AND source cell not found');
+    await waitFor(
+      `document.querySelector('.iol-filter-flyover') &&
+       document.querySelector('.iol-filter-flyover')
+         .textContent.includes('AND')`,
+      'filter flyover AND chip');
+    await sleep(900);
+    await scrollTo('#iol-history');
+    await sleep(350);
+    await capture('filters.png', `(() => {
+      const app = document.querySelector('#iolens-app');
+      const r = app.getBoundingClientRect();
+      return { x: r.x + window.scrollX - 6,
+        y: window.scrollY,
+        width: r.width + 12, height: 900 };
+    })()`);
+    await evaluate(`(() => {
+      const clear = document.querySelector(
+        '.iol-filter-flyover-clear');
+      if (clear) clear.click();
+      return !!clear;
+    })()`);
+    await sleep(900);
+
     /* 7. Extended history settings subsection */
     await scrollTo('#iol-settings-extended');
     await waitFor(

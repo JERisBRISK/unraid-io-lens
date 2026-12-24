@@ -79,8 +79,9 @@ synthetic `http://iolens.preview/` origin, so no local web server
 or network listener is needed. It freezes the clock
 (2026-12-23 08:46 America/Los_Angeles) and pins the timezone so
 timestamps, ranges, and graphs are reproducible, waits for the
-tile, disk graph, by-disk, SMB, diagnostics graphs,
-extended-history query rows and disk graph, and settings text
+tile, disk graph, by-disk, SMB, diagnostics graphs, Snapshots
+timeline, History query rows and disk graph, a File+Source
+filter-pivot flyover, and settings text
 before clipping each section (the settings shot is the whole
 Settings section; `full-page.png` is the title bar plus the first
 viewport of the app, not the entire multi-screen page), opens the
@@ -106,7 +107,9 @@ Output (default `docs/screenshots/`):
 - `by-disk.png`
 - `smb-open-files.png`
 - `diagnostics.png`
+- `snapshots.png` (Snapshots timeline)
 - `history.png` (History, default RAM 1H)
+- `filters.png` (File AND Source filter flyover over History)
 - `extended-history-settings.png`
 - `extended-history-wizard.png` (Step 3)
 - `full-page.png`
