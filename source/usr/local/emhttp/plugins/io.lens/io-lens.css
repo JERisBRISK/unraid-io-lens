@@ -692,6 +692,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
    instead of a mix of native and small variants. */
 .iolens .iol-pause-bar .iol-pause-btn,
 .iolens .iol-pause-bar .iol-export-snap-btn,
+.iolens .iol-pause-bar .iol-popout-full-link,
 .iolens .iol-pager-btn,
 .iolens .iol-retained-setup,
 .iolens .iol-saveas-btn,
@@ -982,6 +983,42 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
    banner hide here. Daemon-down and paused banners stay:
    they are state, not chrome. */
 .iolens.iol-popout .iol-top-toolbar { display: none; }
+/* Dynamix chrome (Jer): popout windows also lose the UNRAID
+   banner, nav, title strip, and footer, scoped by the body
+   class initFull adds only in popout mode, so the full page
+   is untouched. Selectors are the known Dynamix 7.2 chrome
+   ids (#header banner, #nav-block/#menu nav, #title/div.title
+   page strip, #footer status bar) plus the consolidated
+   <unraid-header> / header.tilebar / nav.tabs variants; all
+   fail-open — a renamed element simply keeps showing and
+   the popout still works. Our own markup uses none of these
+   ids/classes, so nothing of I/O Lens can match. */
+body.iol-popout-page #header,
+body.iol-popout-page #nav-block,
+body.iol-popout-page #menu,
+body.iol-popout-page #footer,
+body.iol-popout-page #title,
+body.iol-popout-page div.title,
+body.iol-popout-page unraid-header,
+body.iol-popout-page header.tilebar,
+body.iol-popout-page nav.tabs { display: none !important; }
+/* Layout compensation for the hidden chrome: drop offsets
+   that reserved room for a fixed/sticky header or a sidebar
+   menu, and let the page itself scroll instead of a content
+   box sized to the viewport minus chrome. Only offsets are
+   reset; content padding and table scroll wrappers keep
+   their own rules. */
+body.iol-popout-page { padding-top: 0 !important; }
+body.iol-popout-page #template,
+body.iol-popout-page div.content,
+body.iol-popout-page #content {
+  margin-top: 0 !important; margin-left: 0 !important; }
+body.iol-popout-page div.content,
+body.iol-popout-page #content {
+  height: auto !important; max-height: none !important;
+  overflow: visible !important; padding-top: 6px; }
+.iolens .iol-popout-full-link { text-decoration: none;
+  color: inherit; }
 .iolens.iol-popout .iol-section-chevron { display: none; }
 .iolens.iol-popout .iol-section-toggle { cursor: default; }
 .iolens.iol-popout:not([data-popout="disks"]) .iol-mover-banner {

@@ -211,8 +211,18 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   per section; browsers may retain an address bar for
   security). Popout mode shows only that section, always
   expanded, plus the pause/status bar; polling and the shared
-  view pause behave as on the full page, and the button inside
-  a popout opens the full page instead. `disk`/`dir` ride
+  view pause behave as on the full page. Popout windows also
+  lose the Dynamix chrome (Jer, 2026-12-23): initFull adds an
+  `iol-popout-page` body class only in popout mode and the CSS
+  hides the known Dynamix 7.2 chrome ids (#header banner,
+  #nav-block/#menu nav, #title/div.title strip, #footer) plus
+  consolidated-header variants, resetting header/sidebar
+  offsets so the page scrolls normally; selectors fail open
+  if Dynamix renames its chrome. No section inside a popout
+  carries a pop-out button (a popped-out section cannot be
+  popped out again); the pause bar carries an OPEN FULL PAGE
+  link back to the full page at that section, and the version
+  rides there instead of the hidden title strip. `disk`/`dir` ride
   along for disks/reads/writes/by-disk. Unknown popout values
   fall back to the full page; ?popout=support falls back to
   the full page anchored at Support.

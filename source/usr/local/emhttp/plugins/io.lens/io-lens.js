@@ -2073,6 +2073,10 @@
   function showVersionInBanner(root) {
     var v = pluginVersion();
     if (!v) return;
+    /* Popout windows hide the Dynamix title strip, so the
+       version rides in the popout pause bar instead. */
+    if (document.body &&
+        document.body.classList.contains('iol-popout-page')) return;
     try {
       var node = root, title = null;
       while (node && !title) {
@@ -2150,6 +2154,15 @@
     if (popoutId) {
       root.classList.add('iol-popout');
       root.setAttribute('data-popout', popoutSlug);
+      /* Body class scopes the Dynamix-chrome hiding CSS
+         (UNRAID banner/nav/footer) to popout windows only;
+         the full page never carries it. Fail-open: if the
+         body is unreachable or Dynamix renames its chrome,
+         the popout simply keeps the stock frame. */
+      try {
+        document.body.classList.add('iol-popout-page');
+        document.documentElement.classList.add('iol-popout-page');
+      } catch (e) { /* chrome stays; popout still works */ }
     }
     var lastSnap = null, scrolled = false;
     var expanded = {};
@@ -2586,12 +2599,15 @@
       }
       /* Pop-out button at the right of the title, a sibling of
          the collapse toggle (never nested) so activating it
-         cannot toggle the section. Inside a popout window it
-         becomes "open full page" instead of spawning another
-         popout of the same section. */
+         cannot toggle the section. Inside a popout window no
+         section carries one (Jer): a popped-out section cannot
+         be popped out again, and the way back is the OPEN
+         FULL PAGE link in the popout pause bar. */
       var popBtn = null;
-      if (id && popout !== false) {
-        var isPopTarget = popoutId === id;
+      if (id && popoutId === id) {
+        document.title = 'I/O Lens — ' + title;
+      }
+      if (id && popout !== false && !popoutId) {
         popBtn = el('button', 'iol-section-popout');
         popBtn.type = 'button';
         popBtn.innerHTML =
@@ -2602,24 +2618,15 @@
           '<path d="M14 4h6v6"/><path d="M20 4 11 13"/>' +
           '<path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6' +
           'a1 1 0 0 1 1-1h6"/></svg>';
-        var popLabel = isPopTarget
-          ? 'Open full I/O Lens page'
-          : 'Open ' + title + ' in new window';
+        var popLabel = 'Open ' + title + ' in new window';
         popBtn.setAttribute('aria-label', popLabel);
         popBtn.title = popLabel;
         popBtn.addEventListener('click', function (ev) {
           ev.preventDefault();
           ev.stopPropagation();
-          if (isPopTarget) {
-            location.href = fullPageUrl(id);
-          } else {
-            openPopout(id, title);
-          }
+          openPopout(id, title);
         });
         h.appendChild(popBtn);
-        if (isPopTarget) {
-          document.title = 'I/O Lens — ' + title;
-        }
       }
       root.appendChild(h);
       var provEl = prov ? el('p', 'iol-prov', prov) : null;
@@ -6652,6 +6659,19 @@
          the full page. */
       exportSnapBtn.style.display = 'none';
       pauseBar.classList.add('iol-popout-bar');
+      var fullLink = el('a', 'iol-popout-full-link',
+        'OPEN FULL PAGE');
+      fullLink.href = fullPageUrl(popoutId);
+      fullLink.title = 'Open the full I/O Lens page at ' +
+        'this section';
+      pauseBar.appendChild(fullLink);
+      var pv = pluginVersion();
+      if (pv) {
+        var vSpan = el('span', 'iol-version', 'v' + pv);
+        vSpan.title = 'I/O Lens version ' + pv;
+        vSpan.style.marginLeft = 'auto';
+        pauseBar.appendChild(vSpan);
+      }
     }
     root.insertBefore(pauseBar, disksH3);
 

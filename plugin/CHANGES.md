@@ -165,8 +165,12 @@
   every section title except Support opens that section alone
   in a new minimal-chrome window (?popout=<section>) for
   passive monitoring on a second monitor or in tiled windows.
-  The popout keeps live polling and the shared pause, stays
-  expanded, and its button opens the full page instead.
+  The popout keeps live polling and the shared pause and stays
+  expanded. Popout windows lose the UNRAID banner, nav, title
+  strip, and footer (body-class-scoped CSS over the known
+  Dynamix chrome ids, fail-open if they are renamed), and no
+  section inside a popout carries a pop-out button; an OPEN
+  FULL PAGE link in the pause bar leads back instead.
   Support is the page footer and has no pop-out;
   ?popout=support falls back to the full page at Support.
 
