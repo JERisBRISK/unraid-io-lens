@@ -1493,6 +1493,16 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   store; the flyover × clears all terms to Live. Dragging
   a Snapshots range while element filters are active adds
   the time term without discarding the elements.
+  Element-only filters live-update: each unpaused View
+  refresh poll whose available domain (RAM ring or Extended
+  History newest/oldest) has advanced re-queries the
+  selection tables and History over the sliding scope, one
+  refresh in flight at a time, preserving History
+  page/search/disk choices and an all-filtered-disks
+  selection as new disks match. Explicit Range/Capture
+  terms are fixed absolute time and never re-query; Pause
+  freezes element-only filters like the live views, and
+  Resume catches up on the next poll.
   Plain click copies; Ctrl/Cmd+Enter (+Shift/Alt) is the
   keyboard form; cell tooltips spell the modifiers out.
   Handled Shift+Click controls (disk cards, filter cells,
@@ -1526,7 +1536,11 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   filtered disk if none survive, pre-filter selection restored
   on CLEAR/LIVE), graph points/legend files come from the
   filtered captures, and rates are measured disk totals over
-  the range labelled not element-attributed bytes; disks with
+  the range labelled not element-attributed bytes. Clicking
+  the only selected disk card again (or ctrl/cmd-toggling it
+  off) expands selection to every disk in the current set —
+  all live disks unfiltered, only filtered disks under a
+  filter — rather than leaving an empty graph. Disks with
   attributed rows but no measured rows say attributed only. Disk activity in range is independent of
   the selected table: POST action=retained_disk_series streams
   the segments under the same dual-CSRF and validated-directory

@@ -27,16 +27,23 @@ const CORR = (NOW - 60) + '000000000-abcd-000000000042';
 
 function snapshot(scenario) {
   const span = scenario.span || 0;
+  const now = NOW + (scenario.nowOffset || 0);
   return {
-    time: new Date(NOW * 1000).toISOString(), window_sec: 2,
-    mounts: [], disks: [], other_disks: [], processes: [],
+    time: new Date(now * 1000).toISOString(), window_sec: 2,
+    mounts: [], other_disks: [], processes: [],
+    disks: (scenario.disks || []).map((device, i) => ({
+      device, read_mbs: 12 - i * 3, write_mbs: 3,
+      read_iops: 40 - i * 10, write_iops: 10, util_pct: 5 })),
     reads: [], writes: [], smb_open: [], metadata: [],
     metadata_counts: {}, metadata_mounts: [],
     history: [{ time: new Date((NOW - 60) * 1000).toISOString(),
       window_sec: 2, correlation_id: CORR,
       window_start: new Date((NOW - 62) * 1000).toISOString(),
       window_end: new Date((NOW - 60) * 1000).toISOString(),
-      disks: { disk1: [12, 3], disk3: [12, 3] } }],
+      disks: { disk1: [12, 3], disk3: [9, 3],
+        disk5: [6, 3] },
+      iops: { disk1: [40, 10], disk3: [30, 10],
+        disk5: [20, 10] } }],
     extended_series: span > 3600 ? [{ t: NOW - span, r: 4, w: 1,
       bucket_sec: 3600, disks: {} }] : [],
     events_by_mount: {}, system_noise: 0, overflows: 0,
@@ -47,15 +54,15 @@ function snapshot(scenario) {
       metadata_count: 0, fid_cache_count: 0 },
     capture_filenames: true,
     ram_history: { bytes: 1024, segments: 1,
-      oldest: new Date((NOW - 3600) * 1000).toISOString(),
-      newest: new Date(NOW * 1000).toISOString() },
+      oldest: new Date((now - 3600) * 1000).toISOString(),
+      newest: new Date(now * 1000).toISOString() },
     retained: { available: scenario.available !== false,
       enabled: scenario.enabled !== false, pool: 'cache',
       bytes: span ? 4096 : 0, segments: span ? 2 : 0,
-      span_sec: span,
+      span_sec: span + (scenario.nowOffset || 0),
       oldest: span ? new Date((NOW - span) * 1000).toISOString()
         : null,
-      newest: span ? new Date(NOW * 1000).toISOString() : null,
+      newest: span ? new Date(now * 1000).toISOString() : null,
       filenames: true, stored_detail: 'full',
       pools: [{ logical: 'cache' }] }
   };
@@ -141,11 +148,28 @@ async function makePage(scenario) {
         const shareMediaOnly = params.limit === '500' && params.filters &&
           params.filters.includes('"media"') &&
           !params.filters.includes('"nfk"');
+        const advanced = +params.to >= NOW + 30 && rows.length;
+        const mediaRows = rows.slice(0, 1).concat(advanced ? [
+          Object.assign({}, rows[0], {
+            time: new Date((NOW + 30) * 1000).toISOString(),
+            time_utc: new Date((NOW + 30) * 1000).toISOString(),
+            correlation_id: CORR.replace(/42$/, '44'),
+            window_start_utc:
+              new Date((NOW + 28) * 1000).toISOString(),
+            window_end_utc:
+              new Date((NOW + 30) * 1000).toISOString(),
+            capture_time_utc:
+              new Date((NOW + 30) * 1000).toISOString(),
+            reads: 5, events: 5 })] : []);
         const outRows = params.table === 'disks'
-          ? [Object.assign({}, rows[0], {
-              read_mbs: 12, write_mbs: 3,
-              read_iops: 40, write_iops: 10, util_pct: 5 })]
-          : shareMediaOnly ? rows.slice(0, 1) : rows;
+          ? (shareMediaOnly ? mediaRows : rows)
+              .map((row) => Object.assign({}, row, {
+                read_mbs: 12, write_mbs: 3,
+                read_iops: 40, write_iops: 10, util_pct: 5 }))
+          : shareMediaOnly ? mediaRows
+            : advanced && params.filters &&
+                params.filters.includes('"media"')
+              ? mediaRows : rows;
         return respond({ ok: true, rows: outRows,
           total_rows: outRows.length,
           total_pages: 1, page: 1, complete: true,
@@ -155,9 +179,9 @@ async function makePage(scenario) {
           table_counts: scoped
             ? { reads: 1, writes: 1, metadata: 1, processes: 1,
                 smb: 1, overflow: 1, disks: 1 }
-            : { reads: 12, writes: 0, metadata: 3,
-                processes: 44, smb: 1365, overflow: 0,
-                disks: 16 },
+            : { reads: advanced ? 13 : 12, writes: 0, metadata: 3,
+                processes: 44, smb: advanced ? 1366 : 1365,
+                overflow: 0, disks: 16 },
           table_counts_complete: !scenario.partialCounts });
       }
       return respond({ ok: true, cfg: {} });
@@ -306,6 +330,52 @@ function series(calls) {
     assert.ok(options.includes('SMB (≥1365 in range)'),
       'dropdown partial count: ' + options);
     console.log('ok History header partial count sum');
+  }
+
+  /* Clicking the only selected disk deselects to all disks
+   * in the current set; ctrl/cmd toggling it off does too. */
+  {
+    const page = await makePage({
+      span: 1800, disks: ['disk1', 'disk3', 'disk5'] });
+    const card = (name) => Array.from(
+      page.document.querySelectorAll('.iol-disk')).find(
+        (c) => c.querySelector('.iol-disk-name')
+          .textContent === name);
+    const pressed = () => Array.from(
+      page.document.querySelectorAll('.iol-disk'))
+      .filter((c) => c.getAttribute('aria-pressed') === 'true')
+      .map((c) => c.querySelector('.iol-disk-name').textContent);
+    const legendDisks = () => Array.from(
+      page.document.querySelectorAll(
+        '.iol-graph-key-group')).map(
+          (g) => g.getAttribute('data-disk'));
+    card('disk3').click();
+    assert.deepStrictEqual(pressed(), ['disk3']);
+    assert.match(card('disk3').title,
+      /graph all 3 disks in the current set/);
+    card('disk3').click();
+    assert.deepStrictEqual(pressed(),
+      ['disk1', 'disk3', 'disk5'],
+      'click only selected disk selects all cards');
+    assert.strictEqual(page.document.querySelector(
+      '.iol-graph-title').textContent, 'All disks (3)');
+    assert.deepStrictEqual(legendDisks(),
+      ['disk1', 'disk3', 'disk5'],
+      'all disks render in graph legend');
+    assert.deepStrictEqual(JSON.parse(
+      page.window.localStorage.getItem(
+        'iolens.diskGraphSelection')),
+      ['disk1', 'disk3', 'disk5'],
+      'all-disks selection persists');
+    card('disk3').click();
+    assert.deepStrictEqual(pressed(), ['disk3'],
+      'plain click from all returns to single disk');
+    card('disk3').dispatchEvent(new page.window.MouseEvent(
+      'click', { bubbles: true, ctrlKey: true }));
+    assert.deepStrictEqual(pressed(),
+      ['disk1', 'disk3', 'disk5'],
+      'ctrl toggle off last disk selects all');
+    console.log('ok only-selected disk click -> all disks');
   }
 
   /* Strict > thresholds. */
@@ -752,6 +822,32 @@ function series(calls) {
     assert.match(page.document.querySelector(
       '.iol-filter-flyover-chips').textContent,
       /\(Share: media OR nfk\)/);
+    // Clicking the only selected filtered disk expands to
+    // all disks the filter touched, and no further.
+    const filteredCard = (name) => Array.from(
+      page.document.querySelectorAll('.iol-disk')).find(
+        (c) => c.querySelector('.iol-disk-name')
+          .textContent === name);
+    assert.deepStrictEqual(Array.from(
+      page.document.querySelectorAll(
+        '.iol-disk .iol-disk-name')).map(
+          (e) => e.textContent),
+      ['disk1', 'disk3'], 'filtered disk set');
+    filteredCard('disk1').click();
+    filteredCard('disk1').click();
+    assert.deepStrictEqual(Array.from(
+      page.document.querySelectorAll('.iol-disk'))
+      .filter((c) => c.getAttribute('aria-pressed') === 'true')
+      .map((c) => c.querySelector('.iol-disk-name').textContent),
+      ['disk1', 'disk3'],
+      'only-selected click selects all filtered disks');
+    assert.strictEqual(page.document.querySelector(
+      '.iol-graph-title').textContent, 'All disks (2)');
+    assert.deepStrictEqual(Array.from(
+      page.document.querySelectorAll('.iol-graph-key-group'))
+      .map((g) => g.getAttribute('data-disk')),
+      ['disk1', 'disk3'],
+      'filtered all-disks legend stays in filter');
     // Shift+Ctrl+Enter ANDs Disk=disk3 as another dimension.
     cell('disk', 'disk3').dispatchEvent(
       new page.window.KeyboardEvent('keydown',
@@ -907,6 +1003,115 @@ function series(calls) {
     assert.match(chips, /\(Share: media\)/,
       'dismissing capture leaves element filter');
     console.log('ok explicit range/element chip dismissal');
+  }
+
+  /* Element-only filters live-update on the View refresh
+   * cadence: Pause freezes them, Resume re-queries over the
+   * sliding domain, and tables/counts/History advance.
+   * Explicit capture/range terms stay fixed. */
+  {
+    const page = await makePage({ span: 90000, focusRow: true });
+    preset(page.document, '24h').click();
+    await settle();
+    const shareCell = page.document.querySelector(
+      '.iol-retained-table td[data-filter-field="share"]' +
+      '[data-filter-value="media"]');
+    shareCell.dispatchEvent(new page.window.MouseEvent(
+      'click', { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    const elementQueries = () => queries(page.calls).filter(
+      (p) => p.limit === '500' && p.filters &&
+        p.filters.includes('"media"'));
+    const historyQueries = () => queries(page.calls).filter(
+      (p) => p.limit !== '500' && p.filters &&
+        p.filters.includes('"media"'));
+    const pauseBtn = () => Array.from(
+      page.document.querySelectorAll('button')).find(
+        (b) => /Pause|Resume/.test(b.textContent));
+    assert.strictEqual(elementQueries().at(-1).to,
+      String(NOW + 1));
+    assert.strictEqual(sectionCount(page.document, 'iol-history'),
+      '(1440 in range)');
+    assert.match(page.document.querySelector(
+      '.iol-snap-readout').textContent, /live-updates/);
+    // Resume with no domain advance: no requery.
+    let before = elementQueries().length;
+    pauseBtn().click(); // Resume
+    await settle(); await settle();
+    assert.strictEqual(elementQueries().length, before,
+      'no requery while domain unchanged');
+    // Pause, advance time: frozen, no requery.
+    pauseBtn().click(); // Pause
+    page.scenario.nowOffset = 60;
+    await settle(); await settle();
+    assert.strictEqual(elementQueries().length, before,
+      'Pause freezes element-only filter');
+    assert.strictEqual(sectionCount(page.document, 'iol-history'),
+      '(1440 in range)', 'counts frozen while paused');
+    // Resume: sliding domain requery, everything advances.
+    const historyBefore = historyQueries().length;
+    pauseBtn().click(); // Resume
+    await settle(); await settle(); await settle();
+    assert.ok(elementQueries().length > before,
+      'Resume requeries element filter');
+    assert.strictEqual(elementQueries().at(-1).from,
+      String(NOW - 90001));
+    assert.strictEqual(elementQueries().at(-1).to,
+      String(NOW + 61), 'domain slides to newest data');
+    assert.ok(historyQueries().length > historyBefore,
+      'History requeries on live element refresh');
+    assert.strictEqual(historyQueries().at(-1).to,
+      String(NOW + 61));
+    assert.strictEqual(sectionCount(page.document, 'iol-history'),
+      '(1442 in range)', 'History counts advance');
+    assert.match(page.document.querySelector(
+      'table[data-iol-title="Heaviest reads"]').textContent, /15/,
+      'filtered table aggregates new matching records');
+    assert.match(page.document.querySelector(
+      '.iol-graph-range').textContent, /filtered history/,
+      'Disks graph stays on filtered domain');
+    // Explicit capture stays fixed across Pause/Resume.
+    const corrCell = page.document.querySelector(
+      '.iol-retained-table td[data-correlation-id="' + CORR + '"]');
+    corrCell.dispatchEvent(new page.window.MouseEvent(
+      'click', { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    before = queries(page.calls)
+      .filter((p) => p.limit === '500').length;
+    pauseBtn().click(); // Pause
+    page.scenario.nowOffset = 180;
+    pauseBtn().click(); // Resume
+    await settle(); await settle();
+    assert.strictEqual(queries(page.calls)
+      .filter((p) => p.limit === '500').length, before,
+      'exact capture does not live-requery');
+    assert.match(page.document.querySelector(
+      '.iol-filter-range-chip').textContent, /\(Capture:/);
+    // Explicit range stays fixed too.
+    page.document.querySelector(
+      '.iol-filter-flyover-clear').click();
+    await settle(); await settle();
+    const graph = page.document.querySelector('.iol-snap-graph');
+    graph.dispatchEvent(new page.window.MouseEvent(
+      'mousedown', { bubbles: true, cancelable: true,
+        clientX: 500 }));
+    graph.dispatchEvent(new page.window.MouseEvent(
+      'mousemove', { bubbles: true, clientX: 700 }));
+    page.document.dispatchEvent(new page.window.MouseEvent(
+      'mouseup', { bubbles: true }));
+    await settle(); await settle();
+    assert.match(page.document.querySelector(
+      '.iol-filter-range-chip').textContent, /\(Range:/);
+    before = queries(page.calls)
+      .filter((p) => p.limit === '500').length;
+    pauseBtn().click(); // Pause
+    page.scenario.nowOffset = 300;
+    pauseBtn().click(); // Resume
+    await settle(); await settle();
+    assert.strictEqual(queries(page.calls)
+      .filter((p) => p.limit === '500').length, before,
+      'explicit range does not live-requery');
+    console.log('ok element-only live update + Pause freeze');
   }
 
   /* Flyover CSS: nudged up, theme-foreground funnel/X,

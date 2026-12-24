@@ -121,8 +121,10 @@ filename-detail choice:
   files. Idle disks collapse out of the way instead of churning rows.
 - **Full page** under Settings → User Utilities → I/O Lens:
   - Disk cards beside a large graph — time × IOPS (MB/s toggle),
-    60 minutes of history. Click a card to graph one disk,
-    ctrl/cmd+click to toggle disks, or shift+click to select a range.
+    60 minutes of history. Click a card to graph one disk;
+    click the only selected card again to graph all disks in
+    the current (possibly filtered) set. Ctrl/cmd+click toggles
+    disks, or shift+click to select a range.
     Additional disks get complementary hue-shifted variants of your
     read/write colors, matched in the grouped per-disk legend, card
     sparklines, and file dots; disks with no attributed files at the
@@ -192,7 +194,10 @@ filename-detail choice:
     in the same dimension always OR together, whichever
     modifier added them. A non-time element pivot adds only
     that element filter — no implicit time range from the
-    History preset or the clicked row's capture window. An
+    History preset or the clicked row's capture window — and
+    live-updates on the View refresh cadence over the sliding
+    available domain as new matching records arrive (Disks
+    graph/tables/counts/History advance; Pause freezes it). An
     explicit Snapshots drag range (or an exact Time/
     Correlation capture) is a separate time term with its
     own Range/Capture chip, ANDed with the element

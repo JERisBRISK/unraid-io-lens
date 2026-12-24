@@ -1,4 +1,10 @@
 ### Unreleased - feature/extended-history
+- Clicking the only selected Disk card again now deselects
+  back to all disks in the current set, so the graph, cards,
+  and legend render every disk; under a filter that means
+  every disk the filtered rows touched, never disks outside
+  the filter. Ctrl/cmd+click toggling off the last disk does
+  the same.
 - New built-in read/write color presets: Christmas green/red
   and reversed; University of Washington purple/gold and
   reversed; Seattle Seahawks variants pairing Action Green,
@@ -330,7 +336,11 @@
   Snapshots range or exact capture is a separate Range/
   Capture chip ANDed with the elements, so dismissing an
   element leaves the range and dismissing the range leaves
-  the elements (flyover × clears all).
+  the elements (flyover × clears all). Element-only filters
+  live-update on the View refresh cadence over the sliding
+  available domain (Disks graph/tables/counts/History
+  advance as matching records arrive; Pause freezes them),
+  while explicit Range/Capture terms stay fixed.
   Handled Shift+Click gestures do not select page text;
   ordinary selection elsewhere is preserved. Time cells
   pivot to their exact capture. Section headers show

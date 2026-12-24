@@ -55,11 +55,16 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   Diagnostics count-free and always lit; History header
   sums all table counts, ≥ when partial),
   Time-cell exact-capture pivot, filtered Disks set/rates,
+  only-selected disk click expanding to all disks in the
+  current live or filtered set,
   controls-below-
   graph layout, the compact Snapshots tooltip, flyover CSS,
   and separate explicit-range/element filter terms (non-time
   pivots add no implicit range; Range/Capture and element
-  chips dismiss independently; flyover × clears all).
+  chips dismiss independently; flyover × clears all;
+  element-only filters live-requery over the sliding domain
+  with Pause freezing them, while explicit capture/range
+  terms stay fixed).
 - `color-presets.test.js` pins the built-in preset ids and
   exact read/write colors (including Christmas, UW,
   Seahawks, WWU, and Evergreen variants) and asserts the

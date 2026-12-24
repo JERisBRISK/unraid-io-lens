@@ -4361,7 +4361,8 @@
     };
     var diskHolder = section('Disks',
       'Measured — /proc/diskstats deltas. Time is the capture window. Click a card to graph it; ' +
-      'ctrl/cmd+click toggles disks, shift+click selects a range. ' +
+      'click the only selected card again to graph all disks in the current set. ' +
+      'Ctrl/cmd+click toggles disks, shift+click selects a range. ' +
       'Read / write over the daemon history ring (Settings colors, ' +
       'hue-shifted per additional disk so lines stay distinct).',
       'iol-disks', ICONS.disks);
@@ -6646,7 +6647,7 @@
         ctx.globalAlpha = 1;
       }
     }
-    function runRetainedGraph(force) {
+    function runRetainedGraph(force, preserve) {
       var x = retainedExplorer;
       if (!x.canQuery) {
         x.graphSeq++;
@@ -6674,7 +6675,10 @@
       x.graphKey = key;
       x.graphLoading = true;
       x.graphError = '';
-      x.graphSeries = []; x.graphMeta = null;
+      /* Live element-filter refresh keeps the last series on
+         screen until the sliding-domain series lands, so the
+         graph advances instead of blinking empty each poll. */
+      if (!preserve) { x.graphSeries = []; x.graphMeta = null; }
       var seq = ++x.graphSeq;
       drawRetainedGraph();
       var diskParams = retainedDiskParams();
@@ -6696,7 +6700,7 @@
         x.graphSeries = out.res.series;
       }).catch(function (err) {
         if (seq !== x.graphSeq) return;
-        x.graphSeries = []; x.graphMeta = null;
+        if (!preserve) { x.graphSeries = []; x.graphMeta = null; }
         var msg = err && err.message ? err.message : String(err);
         x.graphError = msg === 'bad_range'
           ? 'range too large for the graph (31 days max)'
@@ -6732,7 +6736,7 @@
       saveTableSorts(retainedTableEl);
       runRetainedQuery(1, false);
     }
-    function runRetainedQuery(page, freshGraph, clampRetry) {
+    function runRetainedQuery(page, freshGraph, clampRetry, quiet) {
       var x = retainedExplorer;
       if (!x.canQuery || x.loading || x.exporting) return;
       if (!retainedRange().valid) {
@@ -6742,11 +6746,13 @@
       x.autoQueried = true;
       x.purgedAwaitingEmpty = false;
       clearPurgeGate();
-      if (freshGraph) runRetainedGraph(true);
+      if (freshGraph) runRetainedGraph(true, quiet);
       x.loading = true; x.queried = true;
       var seq = ++x.seq;
-      retainedStatus.textContent = 'Querying History (' +
-        retainedSourceLabel() + ')…';
+      if (!quiet) {
+        retainedStatus.textContent = 'Querying History (' +
+          retainedSourceLabel() + ')…';
+      }
       paintRetainedPager();
       retainedPagedQuery(page, parseInt(retainedPageSize.value, 10))
         .then(function (res) {
@@ -6763,7 +6769,7 @@
               page > x.totalPages) {
             /* Data shrank under us: land on the last page. */
             x.loading = false;
-            runRetainedQuery(x.totalPages, false, true);
+            runRetainedQuery(x.totalPages, false, true, quiet);
             return;
           }
           x.page = Math.min(page, x.totalPages);
@@ -8562,11 +8568,14 @@
         snapReadout.textContent = 'Filtered to ' +
           filterExpressionText(sel.filters) +
           (sel.truncated ? ' · ⚠️ row cap reached' : '') +
-          ' · capture continues live';
+          ' · live-updates as matching records arrive; ' +
+          'Pause freezes it';
         snapReadout.title = 'All views are filtered to ' +
           filterExpressionText(sel.filters) +
-          '. No time-range filter is active; drag on the ' +
-          'Snapshots timeline to add one.';
+          '. No time-range filter is active, so this filter ' +
+          're-queries on the View refresh cadence over the ' +
+          'sliding available domain; Pause freezes it. Drag ' +
+          'on the Snapshots timeline to add a fixed range.';
         filterFlyoverText.textContent = '';
         filterFlyover.title = snapReadout.title;
         paintFilterChips(sel);
@@ -8647,18 +8656,42 @@
           !!options.correlationId,
         elementOnly: !options.rangeExplicit &&
           !options.correlationId,
+        liveRefresh: !!options.liveRefresh,
+        priorFilteredDiskNames:
+          options.priorFilteredDiskNames || null,
+        filteredDiskNames: null,
+        queryInFlight: true,
         records: 0, truncated: false };
       activeElementFilters = sel.filters.slice();
       snapshotSelection = sel;
       snapDrag = null;
       paintSnapReadout();
       drawSnapGraph(lastSnap);
+      if (sel.liveRefresh) {
+        /* Advance History in parallel with the selection
+           tables, preserving page/search/disk choices. */
+        retainedFrom.value = inputValueInZone(sel.from);
+        retainedTo.value = inputValueInZone(sel.to);
+        retainedCorrelation.value = '';
+        retainedExplorer.preset = 'custom';
+        retainedExplorer.presetSeconds = 0;
+        retainedExplorer.source = sel.source;
+        if (retainedExplorer.canQuery &&
+            !retainedExplorer.loading &&
+            !retainedExplorer.exporting) {
+          sel.historyLiveStarted = true;
+          runRetainedQuery(retainedExplorer.page || 1,
+            true, false, true);
+        }
+      }
       restorePivotScrollAnchor(options.scrollAnchor);
-      snapReadout.textContent = sel.correlationId
-        ? 'Querying focused capture…'
-        : sel.elementOnly
-          ? 'Querying element filter…'
-          : 'Querying selected range…';
+      if (!sel.liveRefresh) {
+        snapReadout.textContent = sel.correlationId
+          ? 'Querying focused capture…'
+          : sel.elementOnly
+            ? 'Querying element filter…'
+            : 'Querying selected range…';
+      }
       var tables = ['reads', 'writes', 'metadata',
         'processes', 'smb', 'disks', 'overflow'];
       var measuredSel = Object.assign({}, sel,
@@ -8673,6 +8706,7 @@
         }).catch(function () {
           return ['measuredDisks', []];
         })])).then(function (pairs) {
+        sel.queryInFlight = false;
         if (snapshotSelection !== sel) return;
         var byTable = {};
         pairs.forEach(function (pair) {
@@ -8719,9 +8753,19 @@
         }
         var filteredNames = arr(clone.disks).map(
           function (d) { return d.device; });
-        selectedDisks = selectedDisks.filter(function (d) {
-          return filteredNames.indexOf(d) >= 0;
-        });
+        sel.filteredDiskNames = filteredNames.slice();
+        var priorNames = sel.priorFilteredDiskNames;
+        var wasAllFiltered = sel.liveRefresh && priorNames &&
+          priorNames.length &&
+          selectedDisks.length === priorNames.length &&
+          priorNames.every(function (d) {
+            return selectedDisks.indexOf(d) >= 0;
+          });
+        selectedDisks = wasAllFiltered
+          ? filteredNames.slice()
+          : selectedDisks.filter(function (d) {
+              return filteredNames.indexOf(d) >= 0;
+            });
         if (!selectedDisks.length && clone.disks.length) {
           selectedDisks = [clone.disks.slice().sort(
             function (a, b) {
@@ -8779,10 +8823,13 @@
         retainedFrom.value = inputValueInZone(sel.from);
         retainedTo.value = inputValueInZone(sel.to);
         retainedCorrelation.value = sel.correlationId || '';
-        if (sel.correlationId || sel.filters.length) {
+        if (!sel.liveRefresh &&
+            (sel.correlationId || sel.filters.length)) {
           /* Focus/pivot must show the scoped records: leftover
              search/disk filters from browsing must not hide
-             them (counts then reflect the active filters). */
+             them (counts then reflect the active filters).
+             Live element refresh preserves the user's History
+             search/disk/page choices instead. */
           retainedSearch.value = '';
           retainedDiskSelection = [];
           paintRetainedDiskBtn();
@@ -8795,9 +8842,12 @@
           retainedPresetBtns[k].setAttribute('aria-pressed',
             k === 'custom' ? 'true' : 'false');
         });
-        resetRetainedPage();
-        if (retainedExplorer.canQuery) {
-          runRetainedQuery(1, true);
+        if (!sel.liveRefresh) resetRetainedPage();
+        if (retainedExplorer.canQuery &&
+            !(sel.liveRefresh && sel.historyLiveStarted)) {
+          runRetainedQuery(
+            sel.liveRefresh ? retainedExplorer.page || 1 : 1,
+            true, false, sel.liveRefresh);
         }
         paintSnapReadout();
         drawSnapGraph(lastSnap);
@@ -8911,6 +8961,30 @@
         }
       }
       return { from: now - 3600, to: now, source: 'ram' };
+    }
+    /* Element-only filters are live (Jer): no time term was
+       chosen, so each View-refresh poll whose available
+       domain has advanced re-queries over the sliding scope
+       and every filtered view advances with new matching
+       records. Explicit ranges and exact captures are fixed
+       absolute terms and never re-query. Pause freezes this
+       exactly like the live views. One refresh in flight at
+       a time; a slow query simply skips polls. */
+    function maybeLiveRefreshElementSelection() {
+      var sel = snapshotSelection;
+      if (!sel || !sel.elementOnly || sel.queryInFlight ||
+          isPaused()) return;
+      var scope = elementQueryScope(sel.source);
+      if (scope.source !== sel.source) return;
+      if (scope.from === sel.from && scope.to === sel.to) return;
+      if (scope.to < sel.to && scope.from >= sel.from) return;
+      applySnapshotSelection(scope.from, scope.to, {
+        filters: sel.filters.slice(),
+        source: scope.source,
+        liveRefresh: true,
+        priorFilteredDiskNames: sel.filteredDiskNames
+          ? sel.filteredDiskNames.slice() : null
+      });
     }
     function applyExplicitRangeSelection(from, to) {
       var sel = snapshotSelection;
@@ -12270,9 +12344,11 @@
     diskHolder.appendChild(diskLayout);
 
     /* Multi-select (2026.12.23t): plain click = single disk,
-       ctrl/cmd+click toggles, shift+click selects the range from
-       the anchor disk, ctrl+shift+click adds the range. Selection
-       persists in localStorage; ?disk= deep link wins as single. */
+       clicking the only selected disk again = every disk in the
+       current (possibly filtered) set, ctrl/cmd+click toggles,
+       shift+click selects the range from the anchor disk,
+       ctrl+shift+click adds the range. Selection persists in
+       localStorage; ?disk= deep link wins as single. */
     var selectedDisks = [];
     var anchorDisk = null;
     var diskOrder = [];
@@ -12294,6 +12370,12 @@
     function selectionTitle() {
       if (!selectedDisks.length) return '—';
       if (selectedDisks.length === 1) return selectedDisks[0];
+      if (diskOrder.length > 1 &&
+          selectedDisks.length === diskOrder.length &&
+          diskOrder.every(function (d) {
+            return selectedDisks.indexOf(d) >= 0;
+          }))
+        return 'All disks (' + selectedDisks.length + ')';
       var idx = selectedDisks.map(function (d) {
         return diskOrder.indexOf(d); });
       var contiguous = idx.every(function (v, i) {
@@ -12407,7 +12489,11 @@
       } else if (toggle) {
         var i = selectedDisks.indexOf(name);
         if (i >= 0) {
+          /* Deselecting the last disk means "all disks", not an
+             empty graph. diskOrder is the current filtered set
+             under a selection, so this never escapes the filter. */
           if (selectedDisks.length > 1) selectedDisks.splice(i, 1);
+          else selectedDisks = diskOrder.slice();
         } else {
           selectedDisks.push(name);
           selectedDisks.sort(function (x, y) {
@@ -12415,7 +12501,9 @@
         }
         anchorDisk = name;
       } else {
-        selectedDisks = [name];
+        selectedDisks = selectedDisks.length === 1 &&
+            selectedDisks[0] === name
+          ? diskOrder.slice() : [name];
         anchorDisk = name;
       }
       if (!snapshotSelection) persistSelection();
@@ -13248,6 +13336,12 @@
         var rates = card.querySelector('.iol-disk-rates');
         rates.textContent = '';
         var selIdx = selectedDisks.indexOf(d.device);
+        card.title = selectedDisks.length === 1 &&
+            selectedDisks[0] === d.device && diskOrder.length > 1
+          ? 'Click to graph all ' + diskOrder.length +
+            ' disks in the current set'
+          : 'Graph ' + d.device +
+            ' (ctrl/cmd+click toggles, shift+click selects a range)';
         var r = el('span', 'iol-r', '▲ ' + fmtMBs(d.read_mbs));
         r.title = 'Read: data coming up off the disk';
         var w = el('span', 'iol-w', '▼ ' + fmtMBs(d.write_mbs));
@@ -13265,7 +13359,7 @@
           rates.appendChild(el('div',
             'iol-disk-sub iol-disk-filter-note',
             d._filter_note));
-          card.title = d.device + ': ' + d._filter_note;
+          card.title += ' · ' + d.device + ': ' + d._filter_note;
         }
         var utilBar = card.querySelector('.iol-util > div');
         utilBar.style.width = Math.min(100, d.util_pct || 0) + '%';
@@ -14055,12 +14149,15 @@
       maybeFetchSnapExtended(snap);
       drawSnapGraph(snap);
       if (snapshotSelection) {
-        /* Capture continues live; restricted views keep the
-         * fixed selected range until CLEAR / LIVE. The
-         * selection overlay slides left as the domain
-         * advances. */
+        /* Capture continues live. Explicit ranges/captures
+         * keep their fixed absolute term until CLEAR / LIVE,
+         * sliding left as the domain advances. Element-only
+         * filters have no time term, so they re-query over
+         * the sliding available domain on this poll cadence
+         * (Pause freezes them). */
         paintData(snap);
         updateRetainedExplorerState(snap);
+        maybeLiveRefreshElementSelection();
         return;
       }
       renderDisks(snap);
