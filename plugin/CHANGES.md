@@ -1,4 +1,13 @@
 ### Unreleased - feature/extended-history
+- New built-in read/write color presets: Christmas green/red
+  and reversed; University of Washington purple/gold and
+  reversed; Seattle Seahawks variants pairing Action Green,
+  College Navy, and Wolf Gray in every direction; Western
+  Washington University variants pairing Viking Blue, Viking
+  Light Blue, Viking Gray, and White; and Evergreen State
+  College green/white and reversed. Exact colors are used
+  for fills and lines, while small text keeps the existing
+  light/dark contrast adjustment.
 - Timestamps and correlation: every snapshot, RAM history
   point, extended record, and metadata event now carries one
   stored UTC RFC3339Nano instant. A new Display time zone

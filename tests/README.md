@@ -24,6 +24,7 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   node tests/table-columns.test.js
 TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   node tests/history-presets.test.js
+  node tests/color-presets.test.js
 ```
 
 - `retained-explorer.test.js` drives the real `io-lens.js`
@@ -52,6 +53,10 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   gates, dimmed reasons, fallback to 1H, CUSTOM source),
   the History rename, dropdown table counts, controls-below-
   graph layout, the compact Snapshots tooltip, and flyover CSS.
+- `color-presets.test.js` pins the built-in preset ids and
+  exact read/write colors (including Christmas, UW,
+  Seahawks, WWU, and Evergreen variants) and asserts the
+  io-lens.js dropdown data and config.php whitelist agree.
 - `retained-schema-php.test.js` parses `config.php` with
   php-parser (no PHP binary assumed), checks for
   unparenthesized nested ternaries in the retained code, and

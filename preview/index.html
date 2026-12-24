@@ -169,6 +169,10 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     previewCfg.color_preset = 'mono';
     previewCfg.color_read = '#e8e8e8';
     previewCfg.color_write = '#8a8a8a';
+  } else if (presetHook === 'christmas') {
+    previewCfg.color_preset = 'christmas';
+    previewCfg.color_read = '#159947';
+    previewCfg.color_write = '#d62828';
   }
   if (new URLSearchParams(location.search).get('savedpreset') === '1') {
     previewCfg.custom_presets = [{ name: 'Night Owl',

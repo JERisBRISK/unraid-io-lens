@@ -236,7 +236,16 @@ filename-detail choice:
 Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is data going down onto it.
 
 - **Color presets and custom colors** for read/write accents, stored in
-  plugin config on flash. Save As stores your own named presets
+  plugin config on flash. Built-ins include Christmas (green/red and
+  reversed), University of Washington (purple `#4B2E83` / gold
+  `#B7A57A`, both directions), Seattle Seahawks variants from Action
+  Green `#69BE28`, College Navy `#002244`, and Wolf Gray `#A5ACAF`,
+  Western Washington University variants from Viking Blue `#00285E`,
+  Viking Light Blue `#5387BD`, Viking Gray `#C2C4C6`, and White, and
+  Evergreen State College green `#006838` / White in both directions.
+  Exact colors drive fills and lines; small read/write text is
+  contrast-adjusted against the page background for light and dark
+  themes. Save As stores your own named presets
   beside the built-ins; Delete removes a saved preset and keeps its
   colors as Custom.
 - **Filename detail is contextual, with three choices**:

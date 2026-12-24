@@ -561,6 +561,21 @@ async function main() {
        document.querySelector('#iol-settings-extended-body')
          .textContent.includes('Pressure Point')`,
       'extended-history settings');
+    /* Show a seasonal built-in in the closed preset dropdown
+       and its Preview swatches. */
+    await evaluate(`(() => {
+      const sel = [...document.querySelectorAll('#iol-settings-body select')]
+        .find((s) => [...s.options].some((o) => o.value === 'christmas'));
+      if (!sel) return false;
+      sel.value = 'christmas';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(
+      `[...document.querySelectorAll('#iol-settings-body select')]
+         .some((s) => s.value === 'christmas')`,
+      'Christmas color preset selected');
+    await sleep(1600); /* let the Colors saved toast clear */
     await scrollTo('#iol-settings');
     await capture('extended-history-settings.png',
       sectionRect('iol-settings'));

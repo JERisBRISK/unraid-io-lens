@@ -363,7 +363,16 @@ NFS/Plex/Jellyfin client enrichment not built.)*
 - Read/write colors configurable (Jer, 2026-12-22): presets
   Classic `#4caf7d`/`#e8a33d` (default), Colorblind-safe
   `#56b4e9`/`#e69f00`, Unraid `#1abc9c`/`#f15a29`, Purple/teal
-  `#2dd4bf`/`#a78bfa`, Monochrome `#e8e8e8`/`#8a8a8a`, plus Custom
+  `#2dd4bf`/`#a78bfa`, Monochrome `#e8e8e8`/`#8a8a8a`, Christmas
+  green `#159947`/red `#d62828` and reversed, University of
+  Washington purple `#4b2e83`/gold `#b7a57a` and reversed, all six
+  ordered Seattle Seahawks pairs from Action Green `#69be28`,
+  College Navy `#002244`, and Wolf Gray `#a5acaf`, eight Western
+  Washington University pairs from Viking Blue `#00285e`, Viking
+  Light Blue `#5387bd`, Viking Gray `#c2c4c6`, and White
+  (light/blue, gray/blue, white/blue, and light/gray, each in both
+  directions), and Evergreen State College green `#006838`/White
+  and reversed, plus Custom
   via color picker + hex field (kept in sync; picking switches
   preset to Custom). Config keys `color_preset`/`color_read`/
   `color_write`; `config.php` whitelists the preset enum and
