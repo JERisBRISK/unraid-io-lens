@@ -654,12 +654,13 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 10px; }
 .iolens .iol-diag-group { border: 1px solid var(--iol-border);
-  border-radius: 6px; padding: 8px 10px; min-width: 0; }
+  border-radius: 6px; padding: 8px 10px; min-width: 0;
+  display: flex; flex-direction: column; height: 100%; }
 .iolens .iol-diag-group-head { font-weight: 700; font-size: 12px;
   text-transform: uppercase; letter-spacing: .04em; opacity: .85;
-  margin-bottom: 6px; }
+  margin-bottom: 6px; flex: none; }
 .iolens .iol-diag-group-body { display: flex; flex-wrap: wrap;
-  gap: 4px 8px; align-items: baseline; }
+  gap: 4px 8px; align-items: baseline; align-content: flex-start; }
 .iolens .iol-diag-row { display: flex; justify-content: space-between;
   gap: 12px; width: 100%; padding: 2px 0; }
 .iolens .iol-diag-label { opacity: .8; min-width: 0; }
@@ -674,7 +675,12 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-diag-chip:hover { text-decoration: underline dotted; }
 .iolens .iol-diag-none { opacity: .65; font-style: italic;
   font-size: 12px; }
-.iolens .iol-diag-graph { width: 100%; margin-top: 8px; }
+/* Graph settles at the bottom of its diagnostics box; the
+   text rows stay justified to the top and any negative space
+   collects between them. Padding (not margin) keeps the
+   minimum gap when the box is exactly content-height. */
+.iolens .iol-diag-graph { width: 100%; margin-top: auto;
+  padding-top: 8px; }
 .iolens .iol-diag-graph-head { font-size: 11px; font-weight: 700;
   text-transform: uppercase; letter-spacing: .04em; opacity: .75;
   margin-bottom: 4px; }

@@ -214,6 +214,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   section, each counter, events by mount, metadata counts, and
   mounts watched/degraded (filesystem vs mount marks, metadata
   marks, degraded fallback, share-layer metadata=n/a).
+  Each diagnostics box is a full-height flex column: text
+  rows/chips stay justified to the top and the graph block
+  settles at the bottom (`margin-top: auto`), so negative
+  space collects between text and graph instead of below it.
 - Section pop-outs (Jer, 2026-12-23): every full-page section
   title except Support (the page footer, no pop-out) carries
   an external-link button at its right edge

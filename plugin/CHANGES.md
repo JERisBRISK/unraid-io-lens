@@ -6,7 +6,9 @@
   respecting the shared graph type, with peak legends and
   non-zero-only inspection tooltips. Plain-English tooltips
   explain the Fanotify section, each counter, events by mount,
-  metadata counts, and mounts watched/degraded.
+  metadata counts, and mounts watched/degraded. Graphs settle
+  at the bottom of their diagnostics box with text rows
+  justified to the top.
 - Table columns use fixed layout with explicit colgroups:
   compact time/type/source/disk/numeric columns keep one
   best-fit width across sorts and pages, file/path columns

@@ -8437,7 +8437,10 @@
         'Process rows truncated', snap.processes_truncated);
       if (snap.smb_truncated) diagRow(fan._body,
         'SMB rows truncated', snap.smb_truncated);
-      fan._body.appendChild(diagGraph('Fanotify counters',
+      /* Graph is a direct flex child of the group (not the
+         wrapping text body) so margin-top:auto settles it at
+         the bottom of the box. */
+      fan.appendChild(diagGraph('Fanotify counters',
         snap.history, [
           { label: 'Overflows', color: colors.write,
             values: diagValues(snap.history, function (d) {
@@ -8504,7 +8507,7 @@
           function (k) { mountKeys[k] = true; });
       });
       evKeys.forEach(function (k) { mountKeys[k] = true; });
-      evGroup._body.appendChild(diagGraph('Events by mount',
+      evGroup.appendChild(diagGraph('Events by mount',
         snap.history,
         Object.keys(mountKeys).sort(naturalCmp).map(
           function (k, i) {
@@ -8532,7 +8535,7 @@
           function (k) { typeKeys[k] = true; });
       });
       mcKeys.forEach(function (k) { typeKeys[k] = true; });
-      meta._body.appendChild(diagGraph('Metadata events',
+      meta.appendChild(diagGraph('Metadata events',
         snap.history,
         Object.keys(typeKeys).sort(naturalCmp).map(
           function (k, i) {
