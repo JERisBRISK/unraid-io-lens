@@ -74,7 +74,8 @@ async writes produce no accessor event:
     behind the numbers above.
   - **Extended history explorer** (below Diagnostics, above
     Support) for opt-in extended history (below):
-    time presets or a custom range, server-side pagination over
+    time presets or a custom range, a checkbox disk filter
+    (All disks or any subset), server-side pagination over
     reads, writes, metadata deltas, processes, SMB, overflow, and disks
     with sortable columns (sorted across the full matching range,
     remembered per table), Page X / Y with type-to-jump, a footer

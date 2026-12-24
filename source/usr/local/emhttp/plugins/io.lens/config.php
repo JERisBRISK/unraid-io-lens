@@ -448,11 +448,15 @@ function iolens_normalize_interval($v) {
  *   from   optional unix seconds, inclusive (record time)
  *   to     optional unix seconds, inclusive (record time)
  *   cursor optional opaque cursor from a previous response;
- *          bound to table/from/to/disk/q, not to limit
+ *          bound to table/from/to/disks/q, not to limit
  *   limit  optional 10|25|50|100|500, default 25 (500 export walk)
- *   disk   optional exact logical disk/device filter
+ *   disks  optional comma list of exact logical disk/device
+ *          filters (at most 64, deduplicated); a row matches
+ *          when any of its disks is in the list
+ *   disk   legacy single-disk form of disks; when both are
+ *          sent the validated union applies
  *   q      optional case-insensitive substring over the row JSON
- * Response: {ok, table, limit, from, to, disk, q, rows,
+ * Response: {ok, table, limit, from, to, disk, disks, q, rows,
  *   next_cursor, scanned_records, scanned_bytes, truncated_scan,
  *   malformed_records, retained:{available,path,pool,segments,
  *   bytes,segment_bytes,oldest,newest,span_sec}}
@@ -567,15 +571,20 @@ function iolens_retained_rows($rec, $table) {
     if ($table === 'overflow') return $list('overflow');
     return $list('disks');
 }
-function iolens_retained_disk_match($row, $disk) {
-    if ($disk === null) return true;
+function iolens_retained_disk_match($row, $disks) {
+    if ($disks === null) return true;
     if (!is_array($row)) return false;
     if (isset($row['disks']) && is_array($row['disks'])) {
-        return in_array($disk, $row['disks'], true);
+        foreach ($row['disks'] as $name) {
+            if (is_string($name) && isset($disks[$name])) {
+                return true;
+            }
+        }
+        return false;
     }
     foreach (['disk', 'device'] as $key) {
         if (isset($row[$key]) && is_string($row[$key])) {
-            return $row[$key] === $disk;
+            return isset($disks[$row[$key]]);
         }
     }
     return false;
@@ -603,15 +612,44 @@ function iolens_retained_range_params($required) {
     }
     return $range;
 }
-function iolens_retained_disk_param() {
-    $disk = $_POST['disk'] ?? '';
-    if ($disk === '' || $disk === null) return null;
-    if (!is_string($disk)
-        || !preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/', $disk)
-        || strpos($disk, '..') !== false) {
-        iolens_retained_error(400, 'bad_disk');
+/* Disk filter params: `disks` comma list and/or legacy single
+ * `disk`. Returns null for no filter (all disks), else a set
+ * (name => true) of at most 64 validated, deduplicated names.
+ * Every name is shape-checked exactly like the old single-disk
+ * param; empty list entries, overlong input, and a list past
+ * the cap are bad_disk, never silently trimmed. */
+const IOLENS_RETAINED_MAX_DISK_FILTER = 64;
+function iolens_retained_disks_param() {
+    $names = [];
+    foreach (['disks', 'disk'] as $key) {
+        $raw = $_POST[$key] ?? '';
+        if ($raw === '' || $raw === null) continue;
+        if (!is_string($raw) || strlen($raw) > 4223) {
+            iolens_retained_error(400, 'bad_disk');
+        }
+        foreach (explode(',', $raw) as $name) {
+            if (!preg_match(
+                    '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/', $name)
+                || strpos($name, '..') !== false) {
+                iolens_retained_error(400, 'bad_disk');
+            }
+            $names[$name] = true;
+            if (count($names)
+                    > IOLENS_RETAINED_MAX_DISK_FILTER) {
+                iolens_retained_error(400, 'bad_disk');
+            }
+        }
     }
-    return $disk;
+    return $names ? $names : null;
+}
+/* Response echo for the disk filter: `disks` is the sorted
+ * list (null = all disks); legacy `disk` carries the name only
+ * when exactly one disk is selected, else null. */
+function iolens_retained_disks_echo($disks) {
+    if ($disks === null) return [null, null];
+    $list = array_keys($disks);
+    sort($list, SORT_NATURAL | SORT_STRING);
+    return [count($list) === 1 ? $list[0] : null, $list];
 }
 /* Retained directory context shared by the cursor query and the
  * disk-series aggregate: state.json only, strict path shape, no
@@ -721,7 +759,8 @@ function iolens_retained_query() {
     }
     $limit = intval($limitRaw);
     $range = iolens_retained_range_params(false);
-    $disk = iolens_retained_disk_param();
+    $disks = iolens_retained_disks_param();
+    list($disk, $diskList) = iolens_retained_disks_echo($disks);
     $q = $_POST['q'] ?? '';
     if ($q === null) $q = '';
     if (!is_string($q) || strlen($q) > 200
@@ -729,8 +768,12 @@ function iolens_retained_query() {
         || preg_match('/[\x00-\x1F\x7F]/', $q)) {
         iolens_retained_error(400, 'bad_q');
     }
+    /* A single selected disk fingerprints as the bare name, so
+     * cursors issued before multi-disk support stay valid. */
     $fingerprint = substr(hash('sha256', json_encode(
-        [$table, $range['from'], $range['to'], $disk, $q])), 0, 16);
+        [$table, $range['from'], $range['to'],
+         $diskList === null || count($diskList) === 1
+             ? $disk : $diskList, $q])), 0, 16);
     $cursor = null;
     if (isset($_POST['cursor']) && $_POST['cursor'] !== ''
         && $_POST['cursor'] !== null) {
@@ -745,11 +788,13 @@ function iolens_retained_query() {
         iolens_retained_context();
     $respond = function ($rows, $nextCursor, $scannedRecords,
                          $scannedBytes, $truncated, $malformed)
-            use ($table, $limit, $range, $disk, $q, $retainedInfo) {
+            use ($table, $limit, $range, $disk, $diskList, $q,
+                 $retainedInfo) {
         echo json_encode([
             'ok' => true, 'table' => $table, 'limit' => $limit,
             'from' => $range['from'], 'to' => $range['to'],
-            'disk' => $disk, 'q' => $q, 'rows' => $rows,
+            'disk' => $disk, 'disks' => $diskList,
+            'q' => $q, 'rows' => $rows,
             'next_cursor' => $nextCursor,
             'scanned_records' => $scannedRecords,
             'scanned_bytes' => $scannedBytes,
@@ -926,7 +971,7 @@ function iolens_retained_query() {
                 }
                 $row = $rawRows[$ri];
                 if (!is_array($row)) continue;
-                if (!iolens_retained_disk_match($row, $disk)) {
+                if (!iolens_retained_disk_match($row, $disks)) {
                     continue;
                 }
                 if ($table === 'metadata'
@@ -986,7 +1031,7 @@ function iolens_retained_query() {
  * POST action=retained_query with page (1..1000000), sort (column
  * key), dir (asc|desc), count=1, limit (10|25|50|100|500, or
  * 50000 for a one-shot sorted export), plus the same table/from/
- * to/disk/q params as the cursor query. Response adds page,
+ * to/disks/disk/q params as the cursor query. Response adds page,
  * total_rows, total_pages, sort, dir, complete, sort_truncated
  * to the cursor-query shape (next_cursor is always null).
  *
@@ -1083,7 +1128,8 @@ function iolens_retained_query_paged() {
         iolens_retained_error(400, 'bad_sort');
     }
     $range = iolens_retained_range_params(false);
-    $disk = iolens_retained_disk_param();
+    $disks = iolens_retained_disks_param();
+    list($disk, $diskList) = iolens_retained_disks_echo($disks);
     $q = $_POST['q'] ?? '';
     if ($q === null) $q = '';
     if (!is_string($q) || strlen($q) > 200
@@ -1214,7 +1260,7 @@ function iolens_retained_query_paged() {
                 $rawRows = iolens_retained_rows($rec, $table);
                 foreach ($rawRows as $ri => $row) {
                     if (!is_array($row)) continue;
-                    if (!iolens_retained_disk_match($row, $disk)) {
+                    if (!iolens_retained_disk_match($row, $disks)) {
                         continue;
                     }
                     if ($q !== '') {
@@ -1347,7 +1393,8 @@ function iolens_retained_query_paged() {
         'complete' => !$truncated && !$ioError,
         'sort_truncated' => $sortTruncated,
         'from' => $range['from'], 'to' => $range['to'],
-        'disk' => $disk, 'q' => $q, 'rows' => $rows,
+        'disk' => $disk, 'disks' => $diskList,
+        'q' => $q, 'rows' => $rows,
         'next_cursor' => null,
         'scanned_records' => $scannedRecords,
         'scanned_bytes' => $scannedBytes,
@@ -1362,9 +1409,11 @@ function iolens_retained_query_paged() {
  *
  * POST action=retained_disk_series, dual CSRF as every POST here.
  * Params: from/to required unix seconds (inclusive, max 31 days),
- * disk optional exact logical disk/device filter, buckets optional
- * 60|120|240|360 (default 240).
- * Response: {ok, from, to, disk, bucket_sec, buckets, complete,
+ * disks optional comma list of exact logical disk/device filters
+ * (legacy single `disk` also accepted; union applies), buckets
+ * optional 60|120|240|360 (default 240).
+ * Response: {ok, from, to, disk, disks, bucket_sec, buckets,
+ *   complete,
  *   truncated_scan, disks_truncated, scanned_records,
  *   scanned_bytes, records_in_range, malformed_records,
  *   scanned_through, series:[{disk, points:[[bucket_start,
@@ -1386,7 +1435,8 @@ function iolens_retained_disk_series() {
     if ($to - $from > 31 * 86400) {
         iolens_retained_error(400, 'bad_range');
     }
-    $disk = iolens_retained_disk_param();
+    $disks = iolens_retained_disks_param();
+    list($disk, $diskList) = iolens_retained_disks_echo($disks);
     $bucketsRaw = $_POST['buckets'] ?? '240';
     if (!is_string($bucketsRaw)
         || !in_array($bucketsRaw, ['60', '120', '240', '360'], true)) {
@@ -1527,7 +1577,7 @@ function iolens_retained_disk_series() {
                         || strpos($name, '..') !== false) {
                         continue;
                     }
-                    if ($disk !== null && $name !== $disk) continue;
+                    if ($disks !== null && !isset($disks[$name])) continue;
                     $read = isset($row['read_mbs'])
                         && is_numeric($row['read_mbs'])
                         ? floatval($row['read_mbs']) : 0.0;
@@ -1600,7 +1650,8 @@ function iolens_retained_disk_series() {
     }
     echo json_encode([
         'ok' => true,
-        'from' => $from, 'to' => $to, 'disk' => $disk,
+        'from' => $from, 'to' => $to,
+        'disk' => $disk, 'disks' => $diskList,
         'bucket_sec' => $bucketSec, 'buckets' => $bucketCount,
         'complete' => !$truncated && !$disksTruncated && !$ioError,
         'truncated_scan' => $truncated,

@@ -910,7 +910,36 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-control { display: inline-flex; flex-direction: column; gap: 3px; font-size: 12px; margin: 0; }
 .iolens .iol-retained-control input,
 .iolens .iol-retained-control select { margin: 0; padding: 4px 6px; font-size: 12px; color: inherit; background: none; border: 1px solid var(--iol-border); border-radius: 4px; min-width: 0; height: 34px; box-sizing: border-box; }
-.iolens .iol-retained-disk { min-width: 130px; cursor: pointer; }
+.iolens .iol-retained-disk { min-width: 130px; cursor: pointer;
+  height: 34px; box-sizing: border-box; margin: 0; padding: 4px 8px;
+  font-size: 12px; color: inherit; background: none;
+  background-image: none; border: 1px solid var(--iol-border);
+  border-radius: 4px; text-align: left; white-space: nowrap; }
+.iolens .iol-retained-disk-wrap { position: relative; }
+.iolens .iol-retained-disk-pop { position: absolute; top: 100%;
+  left: 0; z-index: 60; margin-top: 4px; min-width: 180px;
+  max-width: min(280px, 90vw); padding: 8px;
+  background: var(--background-color, Canvas); color: inherit;
+  border: 1px solid var(--iol-border); border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.iolens .iol-retained-disk-list { display: flex;
+  flex-direction: column; max-height: 240px; overflow-y: auto; }
+.iolens .iol-retained-disk-row { display: flex; align-items: center;
+  gap: 8px; padding: 5px 6px; margin: 0; font-size: 12px;
+  cursor: pointer; border-radius: 4px; }
+.iolens .iol-retained-disk-row:hover {
+  background: rgba(128, 128, 128, .16); }
+.iolens .iol-retained-disk-row:first-child {
+  border-bottom: 1px solid var(--iol-border); margin-bottom: 4px;
+  font-weight: 700; }
+.iolens .iol-retained-disk-row input[type="checkbox"] {
+  margin: 0; flex: none; }
+.iolens .iol-retained-disk-foot { display: flex; gap: 8px;
+  margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid var(--iol-border); }
+.iolens .iol-retained-disk-pop button:focus-visible,
+.iolens .iol-retained-disk-row input:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 1px; }
 .iolens .iol-retained-control input[type="search"] { min-width: 180px; }
 .iolens .iol-retained-controls input:focus-visible,
 .iolens .iol-retained-controls select:focus-visible,
@@ -974,7 +1003,8 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 @media (max-width: 700px) {
   .iolens .iol-retained-control { flex: 1 1 140px; }
   .iolens .iol-retained-control input,
-  .iolens .iol-retained-control select { width: 100%; box-sizing: border-box; }
+  .iolens .iol-retained-control select,
+  .iolens .iol-retained-disk { width: 100%; box-sizing: border-box; }
 }
 
 /* Retained pool warning + setup wizard. */

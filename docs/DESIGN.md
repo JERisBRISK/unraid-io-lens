@@ -1131,15 +1131,31 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   unchanged; the dashboard-tile footer links follow the
   same order.
 
-  The explorer disk filter is a native select (all disks plus
-  known disks from the snapshot and retained pools), not a
-  datalist text input: the datalist popup would not stay open
-  reliably and clicking its text was unreliable (Jer,
-  2026-12-23). Options rebuild only when the known-disk set
-  changes and a selected disk that disappears stays selectable
-  (it may still exist in the retained range), so polls never
-  clobber the selection; changing it re-queries table and
-  graph. Controls share the 34px peer height.
+  The explorer disk filter is a checkbox-list popover (All
+  disks plus each known disk from the snapshot and retained
+  pools), not a datalist text input: the datalist popup would
+  not stay open reliably and clicking its text was unreliable
+  (Jer, 2026-12-23), and one disk at a time cannot answer
+  "these three disks". The button summarizes the committed
+  selection (all disks / names / N disks); the popover edits
+  a pending copy, APPLY commits and re-queries table and
+  graph from page 1, and Cancel, Escape, or an outside click
+  closes and reverts. Checking every known disk normalizes
+  to all disks, so historical disks missing from the
+  snapshot are not silently excluded. The checkbox list
+  rebuilds only when the known-disk set changes, selected
+  disks that disappear stay listed (they may still exist in
+  the retained range), and a pending edit is never clobbered
+  by a poll, so the selection survives polling. Backend:
+  retained_query (cursor, paged, and therefore export) and
+  retained_disk_series accept a `disks` comma list of at
+  most 64 shape-validated, deduplicated names; a row matches
+  when any of its disks is selected. The legacy single
+  `disk` param is still accepted and unioned when both are
+  sent, responses echo `disks` plus legacy `disk` (the name
+  only for a single selection), and a single-disk cursor
+  fingerprint is unchanged so pre-multi-disk cursors stay
+  valid. Controls share the 34px peer height.
 
   Explorer auto-query and disk graph (Jer, 2026-12-23): the
   Extended history explorer auto-runs its default 24H query once

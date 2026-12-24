@@ -2964,14 +2964,179 @@
       retainedTableSel.appendChild(o);
     });
     retainedControl('Table', retainedTableSel);
-    var retainedDisk = document.createElement('select');
-    retainedDisk.className = 'iol-retained-disk';
-    retainedDisk.setAttribute('aria-label', 'Extended history disk filter');
-    var retainedDiskAll = el('option', '', 'all disks');
-    retainedDiskAll.value = '';
-    retainedDisk.appendChild(retainedDiskAll);
-    retainedControl('Disk', retainedDisk);
+    /* Multi-disk filter (Jer): a checkbox-list popover, since
+       one disk at a time cannot answer "these three disks".
+       Committed selection is a name list; empty means all
+       disks. The popover edits a pending copy: APPLY commits
+       and re-queries page 1 (table + graph), while Cancel,
+       Escape, or an outside click closes and reverts. Not
+       wrapped in a <label>: nested labels would forward
+       checkbox clicks to the toggle button. */
+    var retainedDiskSelection = [];
+    var retainedDiskNames = [];
     var retainedDiskOptionsKey = '';
+    var retainedDiskWrap = el('div',
+      'iol-retained-control iol-retained-disk-wrap');
+    retainedDiskWrap.appendChild(el('span', '', 'Disks'));
+    var retainedDiskBtn = el('button', 'iol-retained-disk',
+      'all disks \u25be');
+    retainedDiskBtn.type = 'button';
+    retainedDiskBtn.setAttribute('aria-label',
+      'Extended history disk filter');
+    retainedDiskBtn.setAttribute('aria-haspopup', 'true');
+    retainedDiskBtn.setAttribute('aria-expanded', 'false');
+    retainedDiskBtn.setAttribute('aria-controls',
+      'iol-retained-disk-pop');
+    retainedDiskBtn.title =
+      'Choose which disks Extended history queries';
+    var retainedDiskPop = el('div', 'iol-retained-disk-pop');
+    retainedDiskPop.id = 'iol-retained-disk-pop';
+    retainedDiskPop.setAttribute('role', 'group');
+    retainedDiskPop.setAttribute('aria-label',
+      'Extended history disks');
+    retainedDiskPop.style.display = 'none';
+    var retainedDiskList = el('div', 'iol-retained-disk-list');
+    var retainedDiskFoot = el('div', 'iol-retained-disk-foot');
+    var retainedDiskApply = el('button', 'iol-pager-btn', 'APPLY');
+    retainedDiskApply.type = 'button';
+    var retainedDiskCancel = el('button', 'iol-pager-btn', 'CANCEL');
+    retainedDiskCancel.type = 'button';
+    retainedDiskFoot.appendChild(retainedDiskApply);
+    retainedDiskFoot.appendChild(retainedDiskCancel);
+    retainedDiskPop.appendChild(retainedDiskList);
+    retainedDiskPop.appendChild(retainedDiskFoot);
+    retainedDiskWrap.appendChild(retainedDiskBtn);
+    retainedDiskWrap.appendChild(retainedDiskPop);
+    retainedControls.appendChild(retainedDiskWrap);
+    function retainedDiskSummary() {
+      var sel = retainedDiskSelection;
+      if (!sel.length) return 'all disks';
+      if (sel.length <= 2) return sel.join(', ');
+      return sel.length + ' disks';
+    }
+    function paintRetainedDiskBtn() {
+      retainedDiskBtn.textContent =
+        retainedDiskSummary() + ' \u25be';
+      retainedDiskBtn.title = retainedDiskSelection.length
+        ? 'Extended history disks: ' +
+          retainedDiskSelection.join(', ')
+        : 'Choose which disks Extended history queries';
+    }
+    function retainedDiskPending() {
+      var out = [];
+      Array.prototype.forEach.call(
+        retainedDiskList.querySelectorAll(
+          'input[type="checkbox"][data-disk]'),
+        function (box) {
+          if (box.checked) out.push(box.getAttribute('data-disk'));
+        });
+      return out;
+    }
+    function syncRetainedDiskAll() {
+      var all = retainedDiskList.querySelector(
+        'input[type="checkbox"][data-all]');
+      if (all) all.checked = retainedDiskPending().length === 0;
+    }
+    function buildRetainedDiskList(checked) {
+      retainedDiskList.textContent = '';
+      function diskRow(name, isAll) {
+        var row = el('label', 'iol-retained-disk-row');
+        var box = document.createElement('input');
+        box.type = 'checkbox';
+        if (isAll) box.setAttribute('data-all', '1');
+        else box.setAttribute('data-disk', name);
+        box.checked = isAll
+          ? checked.length === 0
+          : checked.indexOf(name) >= 0;
+        box.addEventListener('change', function () {
+          if (isAll) {
+            /* All disks is the empty selection; unchecking it
+               with nothing else selected is a no-op. */
+            Array.prototype.forEach.call(
+              retainedDiskList.querySelectorAll(
+                'input[type="checkbox"][data-disk]'),
+              function (b) { b.checked = false; });
+            box.checked = true;
+          } else {
+            syncRetainedDiskAll();
+          }
+        });
+        row.appendChild(box);
+        row.appendChild(el('span', '', isAll ? 'All disks' : name));
+        retainedDiskList.appendChild(row);
+      }
+      diskRow('', true);
+      retainedDiskNames.forEach(function (name) {
+        diskRow(name, false);
+      });
+    }
+    function retainedDiskPopOpen() {
+      return retainedDiskPop.style.display !== 'none';
+    }
+    function closeRetainedDiskPop(refocus) {
+      if (!retainedDiskPopOpen()) return;
+      retainedDiskPop.style.display = 'none';
+      retainedDiskBtn.setAttribute('aria-expanded', 'false');
+      if (refocus) retainedDiskBtn.focus();
+    }
+    function openRetainedDiskPop() {
+      buildRetainedDiskList(retainedDiskSelection);
+      retainedDiskPop.style.display = '';
+      retainedDiskBtn.setAttribute('aria-expanded', 'true');
+      var first = retainedDiskList.querySelector(
+        'input[type="checkbox"]:checked') ||
+        retainedDiskList.querySelector('input[type="checkbox"]');
+      if (first) first.focus();
+    }
+    retainedDiskBtn.addEventListener('click', function () {
+      if (retainedDiskPopOpen()) closeRetainedDiskPop(false);
+      else openRetainedDiskPop();
+    });
+    retainedDiskCancel.addEventListener('click', function () {
+      closeRetainedDiskPop(true);
+    });
+    retainedDiskApply.addEventListener('click', function () {
+      var pending = retainedDiskPending();
+      /* Every known disk checked means all disks, including
+         any historical disk no longer in the snapshot. */
+      if (retainedDiskNames.length &&
+          pending.length >= retainedDiskNames.length) {
+        pending = [];
+      }
+      var changed = pending.join('\n') !==
+        retainedDiskSelection.join('\n');
+      retainedDiskSelection = pending;
+      paintRetainedDiskBtn();
+      closeRetainedDiskPop(true);
+      if (changed) {
+        resetRetainedPage();
+        if (retainedExplorer.canQuery) {
+          runRetainedQuery(1, true);
+        }
+      }
+    });
+    retainedDiskWrap.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && retainedDiskPopOpen()) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeRetainedDiskPop(true);
+      }
+    });
+    document.addEventListener('click', function (ev) {
+      if (retainedDiskPopOpen() &&
+          !retainedDiskWrap.contains(ev.target)) {
+        closeRetainedDiskPop(false);
+      }
+    });
+    /* Backend params: `disks` comma list, plus legacy `disk`
+       when exactly one is selected. */
+    function retainedDiskParams() {
+      return {
+        disk: retainedDiskSelection.length === 1
+          ? retainedDiskSelection[0] : '',
+        disks: retainedDiskSelection.join(',')
+      };
+    }
     var retainedSearch = document.createElement('input');
     retainedSearch.type = 'search';
     retainedSearch.placeholder = 'file, process, client…';
@@ -3140,12 +3305,14 @@
     }
     function retainedBaseParams(limit) {
       var range = retainedRange();
+      var diskParams = retainedDiskParams();
       return {
         action: 'retained_query',
         table: retainedTableSel.value,
         from: String(range.from), to: String(range.to),
         limit: String(limit),
-        disk: retainedDisk.value.trim(), q: retainedSearch.value.trim()
+        disk: diskParams.disk, disks: diskParams.disks,
+        q: retainedSearch.value.trim()
       };
     }
     function retainedParams(cursor, limit) {
@@ -4203,7 +4370,7 @@
         return;
       }
       var key = range.from + '|' + range.to + '|' +
-        retainedDisk.value.trim();
+        retainedDiskSelection.join(',');
       if (!force && key === x.graphKey &&
           (x.graphLoading || x.graphMeta)) return;
       x.graphKey = key;
@@ -4212,10 +4379,12 @@
       x.graphSeries = []; x.graphMeta = null;
       var seq = ++x.graphSeq;
       drawRetainedGraph();
+      var diskParams = retainedDiskParams();
       postConfig({
         action: 'retained_disk_series',
         from: String(range.from), to: String(range.to),
-        disk: retainedDisk.value.trim(), buckets: '240'
+        disk: diskParams.disk, disks: diskParams.disks,
+        buckets: '240'
       }).then(function (out) {
         if (seq !== x.graphSeq) return;
         if (!out.res || out.res.error ||
@@ -4491,10 +4660,6 @@
       }
       retainedFilterChanged(true, false);
     });
-    retainedDisk.addEventListener('change', function () {
-      resetRetainedPage();
-      if (retainedExplorer.canQuery) runRetainedQuery(1, true);
-    });
     retainedSearch.addEventListener('input', function () {
       resetRetainedPage();
       clearTimeout(retainedSearchTimer);
@@ -4541,25 +4706,36 @@
       arr(r && r.pools).forEach(function (pool) {
         if (pool.logical) disks[pool.logical] = true;
       });
-      /* Preserve the current selection across polls: rebuild only
-         when the known-disk set changes, and keep a selected disk
-         that has since disappeared (it may still exist in the
-         retained range being queried). */
-      var selectedDisk = retainedDisk.value;
-      if (selectedDisk) disks[selectedDisk] = true;
+      /* Preserve the selection across polls: rebuild the
+         checkbox list only when the known-disk set changes,
+         keep selected disks that have since disappeared (they
+         may still exist in the retained range), and never
+         clobber a pending edit while the popover is open. */
+      retainedDiskSelection.forEach(function (name) {
+        disks[name] = true;
+      });
       var diskNames = Object.keys(disks).sort(naturalCmp);
       var diskKey = diskNames.join('\n');
       if (diskKey !== retainedDiskOptionsKey) {
+        var pending = retainedDiskPopOpen()
+          ? retainedDiskPending() : retainedDiskSelection;
         retainedDiskOptionsKey = diskKey;
-        retainedDisk.textContent = '';
-        var allOpt = el('option', '', 'all disks');
-        allOpt.value = '';
-        retainedDisk.appendChild(allOpt);
-        diskNames.forEach(function (name) {
-          var o = el('option', '', name); o.value = name;
-          retainedDisk.appendChild(o);
-        });
-        retainedDisk.value = selectedDisk;
+        retainedDiskNames = diskNames;
+        if (retainedDiskPopOpen()) {
+          var active = document.activeElement;
+          var activeKey = active && retainedDiskList.contains(active)
+            ? (active.getAttribute('data-disk') || '') : null;
+          buildRetainedDiskList(pending);
+          if (activeKey !== null) {
+            Array.prototype.forEach.call(
+              retainedDiskList.querySelectorAll(
+                'input[type="checkbox"]'),
+              function (box) {
+                if ((box.getAttribute('data-disk') || '') ===
+                    activeKey) box.focus();
+              });
+          }
+        }
       }
       paintRetainedWarning(retainedExplorerWarning, r);
       x.hasData = !!(r && (r.bytes > 0 || r.segments > 0));
@@ -4585,10 +4761,11 @@
           : 'Collection is off; querying existing extended history on ' +
             (r.pool || 'cache pool') + ' · ' + fmtBytes(r.bytes || 0) + '.';
       }
-      [retainedFrom, retainedTo, retainedTableSel, retainedDisk,
+      [retainedFrom, retainedTo, retainedTableSel, retainedDiskBtn,
        retainedSearch, retainedPageSize].forEach(function (input) {
         input.disabled = !x.canQuery;
       });
+      if (!x.canQuery) closeRetainedDiskPop(false);
       Object.keys(retainedPresetBtns).forEach(function (k) {
         retainedPresetBtns[k].disabled = !x.canQuery;
       });
