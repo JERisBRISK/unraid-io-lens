@@ -453,10 +453,7 @@ function iolens_retained_error($status, $error) {
     echo json_encode(['ok' => false, 'error' => $error]);
     exit;
 }
-function iolens_b64url_encode($raw) {
-    return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
-}
-function iolens_b64url_decode($v) {
+function iolens_retained_b64url_decode($v) {
     if (!is_string($v) || $v === '' || strlen($v) > 512
         || !preg_match('/^[A-Za-z0-9_-]+$/', $v)) return null;
     $b64 = strtr($v, '-_', '+/');
@@ -474,7 +471,7 @@ function iolens_retained_cursor_encode($segment, $offset, $row,
     ]));
 }
 function iolens_retained_cursor_decode($v, $fingerprint) {
-    $raw = iolens_b64url_decode($v);
+    $raw = iolens_retained_b64url_decode($v);
     if ($raw === null) return null;
     $c = json_decode($raw, true);
     if (!is_array($c) || count($c) !== 5
