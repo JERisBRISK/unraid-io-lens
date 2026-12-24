@@ -96,20 +96,13 @@ cat > plugin/io.lens.plg <<EOF
         launch="Settings/IOLens" icon="io-lens-icon.png"
         support="https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/">
 <DESCRIPTION>
-I/O Lens - why are my disks active? Live file read/write activity
-per disk: which files, at what rate, and where the requests come
-from (process or SMB client, plus Mover and rename/create/delete
-events). Dashboard tile, full page under Settings - User
-Utilities, Main tab summary, paginated tables, pause, copy and
-export. Disclosure: installs a root daemon (fanotify + /proc +
-smbstatus) that never reads or writes user files and sends no
-telemetry. Default history is RAM-only; optional extended retained
-history (off by default, cache pool required) writes segments only
-to its hidden pool directory. A tiny aggregate estimate file and
-settings persist on flash. Pause stores a frozen snapshot in your
-browser localStorage until Resume.
-Optional Main tab READS/WRITES link injection is opt-in and OFF
-by default.
+I/O Lens answers "why are my disks active?" by showing live and
+historical file read/write activity per disk: which files, at what rate,
+and which process, SMB client, or Mover is responsible. It adds a
+dashboard tile, Main tab summary, and a full page under Settings - User
+Utilities, with optional extended history on a cache pool and opt-in
+Main READS/WRITES links (off by default). Its root daemon never reads or
+writes user files, sends no telemetry, and leaves sleeping disks asleep.
 </DESCRIPTION>
 <CHANGES>
 ${CHANGES_XML}
