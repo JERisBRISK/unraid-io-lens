@@ -190,11 +190,18 @@ filename-detail choice:
     Shift+Ctrl/Cmd+Click ANDs another dimension and
     Alt+Ctrl/Cmd+Click ORs across dimensions; multiple values
     in the same dimension always OR together, whichever
-    modifier added them. The flyover chips show the
-    parenthesized expression, evaluated strictly
-    left-to-right with no operator precedence; each chip
-    dismisses individually and the flyover × returns to
-    Live. Pivoting preserves the clicked section's scroll
+    modifier added them. A non-time element pivot adds only
+    that element filter — no implicit time range from the
+    History preset or the clicked row's capture window. An
+    explicit Snapshots drag range (or an exact Time/
+    Correlation capture) is a separate time term with its
+    own Range/Capture chip, ANDed with the element
+    expression. The flyover chips show the parenthesized
+    expression, evaluated strictly left-to-right with no
+    operator precedence; dismissing an element chip leaves
+    an explicit range standing, dismissing the Range/
+    Capture chip leaves the element expression, and the
+    flyover × clears everything back to Live. Pivoting preserves the clicked section's scroll
     position. Plain click still copies, and Ctrl/Cmd+Enter is the
     keyboard equivalent (Shift/Alt variants included).
     Handled Shift+Click gestures (disk-card ranges, filter

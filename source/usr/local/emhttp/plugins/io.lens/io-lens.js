@@ -984,10 +984,6 @@
         td.setAttribute('data-history-source',
           row._history_source);
       }
-      if (row._scope_from) {
-        td.setAttribute('data-scope-from', row._scope_from);
-        td.setAttribute('data-scope-to', row._scope_to);
-      }
       /* Time pivots to its exact capture, so the cell must
          carry the row Correlation ID too — without it the
          focus handler had a window but no capture to query
@@ -1044,8 +1040,6 @@
               cell.getAttribute('data-correlation-legacy') ===
                 'true',
             source: cell.getAttribute('data-history-source') || '',
-            scopeFrom: cell.getAttribute('data-scope-from'),
-            scopeTo: cell.getAttribute('data-scope-to'),
             add: !!ev.shiftKey,
             or: !!ev.altKey,
             anchorSectionId: sectionEl
@@ -1101,8 +1095,6 @@
               cell.getAttribute('data-correlation-legacy') ===
                 'true',
             source: cell.getAttribute('data-history-source') || '',
-            scopeFrom: cell.getAttribute('data-scope-from'),
-            scopeTo: cell.getAttribute('data-scope-to'),
             add: !!ev.shiftKey,
             or: !!ev.altKey,
             anchorSectionId: sectionEl
@@ -5821,11 +5813,6 @@
       x.rows.forEach(function (row) {
         decorateRetainedRowClient(row, retainedTableSel.value);
         row._history_source = retainedSource();
-        var scopeRange = retainedRange();
-        if (scopeRange.valid) {
-          row._scope_from = scopeRange.from;
-          row._scope_to = scopeRange.to;
-        }
         var tr = el('tr');
         tr._iolRow = row;
         tr._iolRetainedColumns = x.columns;
@@ -7781,7 +7768,10 @@
       var sel = snapDrag
         ? { from: Math.min(snapDrag.from, snapDrag.to),
             to: Math.max(snapDrag.from, snapDrag.to) }
-        : snapshotSelection;
+        : (snapshotSelection &&
+           (snapshotSelection.rangeExplicit ||
+            snapshotSelection.correlationId)
+          ? snapshotSelection : null);
       if (!sel) {
         snapSelOverlay.style.display = 'none';
         snapFocusLine.style.display = 'none';
@@ -7894,7 +7884,9 @@
           ' → ' + fmtInstantUTC(new Date(
             (near.t + near.bucket_sec) * 1000).toISOString()));
       }
-      if (snapshotSelection) {
+      if (snapshotSelection &&
+          (snapshotSelection.rangeExplicit ||
+           snapshotSelection.correlationId)) {
         detail.push('Selected: ' +
           fmtInstantUTC(new Date(
             snapshotSelection.from * 1000).toISOString()) +
@@ -7978,7 +7970,7 @@
       var from = Math.floor(Math.min(snapDrag.from, snapDrag.to));
       var to = Math.ceil(Math.max(snapDrag.from, snapDrag.to));
       snapDrag = null;
-      if (to - from >= 2) applySnapshotSelection(from, to);
+      if (to - from >= 2) applyExplicitRangeSelection(from, to);
       else paintSnapOverlay();
     });
     snapGraph.addEventListener('keydown', function (ev) {
@@ -8000,7 +7992,7 @@
           snapKeyboard.anchor, snapKeyboard.cursor));
         var to = Math.ceil(Math.max(
           snapKeyboard.anchor, snapKeyboard.cursor));
-        if (to - from >= 2) applySnapshotSelection(from, to);
+        if (to - from >= 2) applyExplicitRangeSelection(from, to);
         return;
       }
       if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' &&
@@ -8389,6 +8381,8 @@
       snap._selection_domain = {
         from: sel.from, to: sel.to,
         correlationId: sel.correlationId || '',
+        rangeExplicit: !!sel.rangeExplicit,
+        elementOnly: !!sel.elementOnly,
         records: points.length };
       /* Diagnostics counters summed over selected history
        * points (RAM) — honest totals for the range. */
@@ -8430,9 +8424,61 @@
       snap.other_disks = [];
       return snap;
     }
+    function filterExpressionText(filters) {
+      return (filters || []).reduce(function (expr, f, i) {
+        var term = '(' + (f.label || f.field) + ': ' +
+          f.values.join(' OR ') + ')';
+        return i === 0 ? term
+          : '(' + expr + ' ' + (f.op || 'AND') + ' ' +
+            term + ')';
+      }, '');
+    }
     function paintFilterChips(sel) {
       filterFlyoverChips.textContent = '';
       var filters = (sel && sel.filters) || [];
+      var hasTimeFilter = !!(sel &&
+        (sel.rangeExplicit || sel.correlationId));
+      if (hasTimeFilter) {
+        var rangeChip = el('span',
+          'iol-filter-chip iol-filter-range-chip');
+        var rangeLabel = sel.correlationId
+          ? '(Capture: ' +
+            compactCorrelation(sel.correlationId, sel.legacy) +
+            ' · ' +
+            fmtInstant(new Date(sel.from * 1000).toISOString()) +
+            ' → ' +
+            fmtInstant(new Date(sel.to * 1000).toISOString()) +
+            ')'
+          : '(Range: ' +
+            fmtInstant(new Date(sel.from * 1000).toISOString()) +
+            ' → ' +
+            fmtInstant(new Date(sel.to * 1000).toISOString()) +
+            (sel.records
+              ? ' · ' + sel.records + ' capture windows' : '') +
+            ')';
+        rangeChip.title = sel.correlationId
+          ? 'Exact capture filter: Correlation ID ' +
+            sel.correlationId + '. Remove it to keep only ' +
+            'the element filters.'
+          : 'Explicit time-range filter. Remove it to keep ' +
+            'only the element filters.';
+        rangeChip.appendChild(el('span',
+          'iol-filter-chip-text', rangeLabel));
+        var rangeX = el('button', 'iol-filter-chip-x', '×');
+        rangeX.type = 'button';
+        rangeX.title = sel.correlationId
+          ? 'Remove capture filter' : 'Remove time-range filter';
+        rangeX.setAttribute('aria-label', rangeX.title);
+        rangeX.addEventListener('click', function () {
+          dismissRangeFilter();
+        });
+        rangeChip.appendChild(rangeX);
+        filterFlyoverChips.appendChild(rangeChip);
+        if (filters.length) {
+          filterFlyoverChips.appendChild(el('span',
+            'iol-filter-chip-and', 'AND'));
+        }
+      }
       if (filters.length > 1) {
         filterFlyoverChips.appendChild(el('span',
           'iol-filter-chip-and',
@@ -8494,17 +8540,35 @@
           ' · 1 capture window (' + sel.source + ')' +
           (sel.truncated ? ' · ⚠️ row cap reached' : '') +
           ' · capture continues live';
+        if (sel.filters && sel.filters.length) {
+          snapReadout.textContent += ' · filters: ' +
+            filterExpressionText(sel.filters);
+        }
         snapReadout.title = 'All views are filtered to ' +
           'Correlation ID: ' + sel.correlationId +
           '\nCLEAR / LIVE exits this focus.';
-        filterFlyoverText.textContent = 'Capture ' +
-          compactCorrelation(sel.correlationId, sel.legacy) +
-          ' · ' +
-          fmtInstant(new Date(sel.from * 1000).toISOString()) +
-          ' → ' +
-          fmtInstant(new Date(sel.to * 1000).toISOString());
+        filterFlyoverText.textContent = '';
         filterFlyover.title = 'All views are filtered to ' +
           'Correlation ID: ' + sel.correlationId;
+        paintFilterChips(sel);
+        filterFlyover.style.display = '';
+        return;
+      }
+      if (sel.elementOnly) {
+        /* A non-time element pivot is not a time-range
+           filter (Jer): from/to are only the internal query
+           scope over the available store, so neither the
+           readout nor the flyover presents a range. */
+        snapReadout.textContent = 'Filtered to ' +
+          filterExpressionText(sel.filters) +
+          (sel.truncated ? ' · ⚠️ row cap reached' : '') +
+          ' · capture continues live';
+        snapReadout.title = 'All views are filtered to ' +
+          filterExpressionText(sel.filters) +
+          '. No time-range filter is active; drag on the ' +
+          'Snapshots timeline to add one.';
+        filterFlyoverText.textContent = '';
+        filterFlyover.title = snapReadout.title;
         paintFilterChips(sel);
         filterFlyover.style.display = '';
         return;
@@ -8524,24 +8588,14 @@
         'range. Correlation range: ' +
         (sel.fromCorrelation || '—') + ' → ' +
         (sel.toCorrelation || '—');
-      filterFlyoverText.textContent =
-        fmtInstant(new Date(sel.from * 1000).toISOString()) +
-        ' → ' +
-        fmtInstant(new Date(sel.to * 1000).toISOString()) +
-        ' · ' + (sel.records || 0) + ' capture windows';
+      filterFlyoverText.textContent = '';
       filterFlyover.title = 'All views are filtered to ' +
         'this range. Correlation range: ' +
         (sel.fromCorrelation || '—') + ' → ' +
         (sel.toCorrelation || '—');
       if (sel.filters && sel.filters.length) {
         snapReadout.textContent += ' · filters: ' +
-          sel.filters.reduce(function (expr, f, i) {
-            var term = '(' + (f.label || f.field) + ': ' +
-              f.values.join(' OR ') + ')';
-            return i === 0 ? term
-              : '(' + expr + ' ' + (f.op || 'AND') + ' ' +
-                term + ')';
-          }, '');
+          filterExpressionText(sel.filters);
       }
       paintFilterChips(sel);
       filterFlyover.style.display = '';
@@ -8589,7 +8643,10 @@
         correlationId: options.correlationId || '',
         legacy: !!options.legacy,
         filters: options.filters || [],
-        elementOnly: !!options.elementOnly,
+        rangeExplicit: !!options.rangeExplicit ||
+          !!options.correlationId,
+        elementOnly: !options.rangeExplicit &&
+          !options.correlationId,
         records: 0, truncated: false };
       activeElementFilters = sel.filters.slice();
       snapshotSelection = sel;
@@ -8599,7 +8656,9 @@
       restorePivotScrollAnchor(options.scrollAnchor);
       snapReadout.textContent = sel.correlationId
         ? 'Querying focused capture…'
-        : 'Querying selected range…';
+        : sel.elementOnly
+          ? 'Querying element filter…'
+          : 'Querying selected range…';
       var tables = ['reads', 'writes', 'metadata',
         'processes', 'smb', 'disks', 'overflow'];
       var measuredSel = Object.assign({}, sel,
@@ -8638,10 +8697,14 @@
         var writes = aggregateFileRows(byTable.writes, 'writes');
         renderRows(readsTable, reads,
           function (r) { return fileRowKey(r, 'read'); },
-          'No reads attributed in the selected range.');
+          sel.elementOnly
+            ? 'No reads attributed for this filter.'
+            : 'No reads attributed in the selected range.');
         renderRows(writesTable, writes,
           function (r) { return fileRowKey(r, 'write'); },
-          'No writes attributed in the selected range.');
+          sel.elementOnly
+            ? 'No writes attributed for this filter.'
+            : 'No writes attributed in the selected range.');
         var clone = selectionSnapClone(sel, byTable.disks,
           byTable.overflow, byTable,
           byTable.measuredDisks);
@@ -8680,13 +8743,17 @@
               (m.new || '') + '|' + (m.path || '') + '|' +
               (m.disk || '') + '|' + (m.source || '');
           },
-          'No metadata events in the selected range.');
+          sel.elementOnly
+            ? 'No metadata events for this filter.'
+            : 'No metadata events in the selected range.');
         var procRows = aggregateProcessRows(byTable.processes);
         renderRows(procTable, procRows,
           function (p) {
             return (p.comm || '') + '|pid' + p.pid;
           },
-          'No process activity in the selected range.');
+          sel.elementOnly
+            ? 'No process activity for this filter.'
+            : 'No process activity in the selected range.');
         var smbRows = aggregateSMBRows(byTable.smb);
         renderRows(smbTable, smbRows,
           function (f) {
@@ -8694,7 +8761,9 @@
               f.user || '', f.pid || 0, f.access || '']
               .join('|');
           },
-          'No SMB files open in the selected range.');
+          sel.elementOnly
+            ? 'No SMB files open for this filter.'
+            : 'No SMB files open in the selected range.');
         renderDiagnostics(clone);
         updateSectionCounts({
           'iol-disks': arr(clone.disks).length,
@@ -8782,6 +8851,7 @@
       var now = Math.floor(Date.now() / 1000);
       applySnapshotSelection(from, to, {
         correlationId: facts.correlationId,
+        rangeExplicit: true,
         legacy: !!facts.legacy,
         /* Pivot (Ctrl) replaces element filters with this
            capture; Shift+Ctrl adds the capture dimension to
@@ -8794,6 +8864,67 @@
           ? facts.source
           : (from >= now - 3900 ? 'ram' : 'extended'),
         scrollAnchor: capturePivotScrollAnchor(facts)
+      });
+    }
+    /* Internal query scope for an element-only filter: the
+       full available span of the store the clicked row came
+       from. This is deliberately not a time-range filter —
+       no range chip, overlay, or readout range is shown —
+       it only bounds the backend query to data that exists.
+       An explicit Snapshots range or exact capture is a
+       separate filter term with its own chip. */
+    function elementQueryScope(source) {
+      var now = Math.floor(Date.now() / 1000);
+      var snap = lastSnap || {};
+      if (source === 'extended') {
+        var retained = snap.retained || {};
+        var oldest = parseInstant(retained.oldest);
+        var newest = parseInstant(retained.newest);
+        if (oldest && newest && newest.ms > oldest.ms) {
+          return { from: Math.floor(oldest.ms / 1000) - 1,
+            to: Math.ceil(newest.ms / 1000) + 1,
+            source: 'extended' };
+        }
+        return { from: now - 7 * 86400, to: now,
+          source: 'extended' };
+      }
+      var ram = snap.ram_history || {};
+      var ramOldest = parseInstant(ram.oldest);
+      var ramNewest = parseInstant(ram.newest);
+      if (ramOldest && ramNewest &&
+          ramNewest.ms > ramOldest.ms) {
+        return { from: Math.floor(ramOldest.ms / 1000) - 1,
+          to: Math.ceil(ramNewest.ms / 1000) + 1,
+          source: 'ram' };
+      }
+      var history = arr(snap.history);
+      if (history.length) {
+        var first = parseInstant(history[0].window_start ||
+          history[0].time);
+        var last = parseInstant(
+          history[history.length - 1].window_end ||
+          history[history.length - 1].time);
+        if (first && last && last.ms > first.ms) {
+          return { from: Math.floor(first.ms / 1000) - 1,
+            to: Math.ceil(last.ms / 1000) + 1,
+            source: 'ram' };
+        }
+      }
+      return { from: now - 3600, to: now, source: 'ram' };
+    }
+    function applyExplicitRangeSelection(from, to) {
+      var sel = snapshotSelection;
+      var now = Math.floor(Date.now() / 1000);
+      var source = sel && sel.filters && sel.filters.length &&
+          sel.source === 'extended'
+        ? 'extended'
+        : (from >= now - 3900 ? 'ram' : 'extended');
+      applySnapshotSelection(from, to, {
+        rangeExplicit: true,
+        /* Dragging a range adds a time term; it does not
+           discard element filters already active. */
+        filters: activeElementFilters.slice(),
+        source: source
       });
     }
     function applyElementFilter(facts) {
@@ -8820,30 +8951,39 @@
         });
         if (!merged) filters.push(filter);
       } else {
-        /* Pivot: this element becomes the filter. */
+        /* Pivot: this element becomes the element filter. */
         filters = [filter];
       }
       var sel = snapshotSelection;
-      var now = Math.floor(Date.now() / 1000);
-      var from, to, source, correlationId = '', legacy = false;
-      if (sel) {
-        from = sel.from; to = sel.to; source = sel.source;
-        correlationId = (facts.add || facts.or)
-          ? sel.correlationId : '';
-        legacy = (facts.add || facts.or) ? sel.legacy : false;
-      } else if (facts.scopeFrom && facts.scopeTo) {
-        from = +facts.scopeFrom; to = +facts.scopeTo;
-        source = facts.source === 'ram' ||
-            facts.source === 'extended'
-          ? facts.source : 'extended';
-      } else {
-        from = now - 3600; to = now; source = 'ram';
+      var adding = !!(facts.add || facts.or);
+      /* An explicit drag range is its own filter term and
+         survives an element pivot/add. An exact capture is
+         inherently a time filter: Shift/Alt adds the element
+         to it, while a plain Ctrl pivot to a non-time
+         element replaces the capture instead of silently
+         keeping its window as an implicit range (Jer). */
+      if (sel && sel.rangeExplicit &&
+          (!sel.correlationId || adding)) {
+        applySnapshotSelection(sel.from, sel.to, {
+          correlationId: sel.correlationId,
+          rangeExplicit: true,
+          legacy: sel.legacy,
+          filters: filters,
+          source: sel.source,
+          scrollAnchor: capturePivotScrollAnchor(facts)
+        });
+        return;
       }
-      applySnapshotSelection(from, to, {
-        correlationId: correlationId, legacy: legacy,
+      var preferredSource = facts.source === 'ram' ||
+          facts.source === 'extended'
+        ? facts.source
+        : (sel && sel.elementOnly ? sel.source : 'ram');
+      var scope = sel && sel.elementOnly && adding
+        ? { from: sel.from, to: sel.to, source: sel.source }
+        : elementQueryScope(preferredSource);
+      applySnapshotSelection(scope.from, scope.to, {
         filters: filters,
-        elementOnly: !correlationId,
-        source: source,
+        source: scope.source,
         scrollAnchor: capturePivotScrollAnchor(facts)
       });
     }
@@ -8852,15 +8992,36 @@
       if (!sel) return;
       var filters = (sel.filters || []).slice();
       filters.splice(index, 1);
-      if (!filters.length && sel.elementOnly &&
-          !sel.correlationId) {
+      if (!filters.length && sel.elementOnly) {
         clearSnapshotSelection();
         return;
       }
+      /* Removing the last element chip leaves an explicit
+         range / exact capture standing on its own. */
       applySnapshotSelection(sel.from, sel.to, {
-        correlationId: sel.correlationId, legacy: sel.legacy,
-        filters: filters, elementOnly: sel.elementOnly,
+        correlationId: sel.correlationId,
+        rangeExplicit: sel.rangeExplicit,
+        legacy: sel.legacy,
+        filters: filters,
         source: sel.source
+      });
+    }
+    function dismissRangeFilter() {
+      var sel = snapshotSelection;
+      if (!sel || !(sel.rangeExplicit || sel.correlationId)) {
+        return;
+      }
+      if (!sel.filters || !sel.filters.length) {
+        clearSnapshotSelection();
+        return;
+      }
+      /* Removing the range/capture chip leaves the element
+         expression, re-scoped to the full available store
+         rather than the dismissed window. */
+      var scope = elementQueryScope(sel.source);
+      applySnapshotSelection(scope.from, scope.to, {
+        filters: sel.filters.slice(),
+        source: scope.source
       });
     }
     /* Every successful purge ends in a page reload (Jer).
@@ -12640,7 +12801,9 @@
         graphRange.textContent =
           (selectionDomain.correlationId
             ? 'exact capture · '
-            : 'selected range · ') +
+            : selectionDomain.elementOnly
+              ? 'filtered history · '
+              : 'selected range · ') +
           fmtInstant(new Date(t0).toISOString()) + ' → ' +
           fmtInstant(new Date(t1).toISOString()) + ' · ' +
           fmtSpan(spanSec) + ' · ' + pts.length +

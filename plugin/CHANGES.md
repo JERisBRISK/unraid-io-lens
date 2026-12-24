@@ -326,6 +326,11 @@
   (Client: 192.0.2.25)) OR (Access: RW))`, and dismiss
   individually; plain click copies, keyboard equivalent
   included, backend exact field filters respect counts.
+  A non-time pivot adds no implicit time range; an explicit
+  Snapshots range or exact capture is a separate Range/
+  Capture chip ANDed with the elements, so dismissing an
+  element leaves the range and dismissing the range leaves
+  the elements (flyover × clears all).
   Handled Shift+Click gestures do not select page text;
   ordinary selection elsewhere is preserved. Time cells
   pivot to their exact capture. Section headers show

@@ -1476,6 +1476,23 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   the parenthesized expression, e.g.
   `(((Share: media OR nfk) AND (Client: 192.0.2.25)) OR
   (Access: RW))`, each chip dismissible, × clears to Live.
+  Time is a separate term, never an implicit side effect
+  of a non-time pivot (Jer): Ctrl+Click File/Share/etc.
+  adds only the element filter, internally querying the
+  full available span of the clicked row's store with no
+  range chip, overlay, or readout range. An explicit
+  Snapshots drag range keeps its own Range chip ANDed with
+  the element expression; an exact Time/Correlation
+  capture is inherently a time term with a Capture chip
+  (Shift/Alt adds an element to it, while a plain Ctrl
+  pivot from the capture to a non-time element replaces
+  the capture rather than keeping its window). Dismissing
+  an element chip leaves an explicit range/capture
+  standing; dismissing the Range/Capture chip leaves the
+  element expression re-scoped to the full available
+  store; the flyover × clears all terms to Live. Dragging
+  a Snapshots range while element filters are active adds
+  the time term without discarding the elements.
   Plain click copies; Ctrl/Cmd+Enter (+Shift/Alt) is the
   keyboard form; cell tooltips spell the modifiers out.
   Handled Shift+Click controls (disk cards, filter cells,

@@ -681,6 +681,25 @@ function series(calls) {
     assert.match(page.document.querySelector(
       '.iol-filter-flyover-chips').textContent,
       /\(Share: media\)/);
+    assert.doesNotMatch(page.document.querySelector(
+      '.iol-filter-flyover').textContent,
+      /Range:|Capture:|capture windows/,
+      'non-time pivot adds no implicit time range');
+    assert.strictEqual(page.document.querySelector(
+      '.iol-filter-range-chip'), null,
+      'element-only filter has no range chip');
+    assert.strictEqual(page.document.querySelector(
+      '.iol-snap-sel').style.display, 'none',
+      'element-only filter has no Snapshots range overlay');
+    const elementQueries = queries(page.calls)
+      .filter((p) => p.limit === '500' && p.filters &&
+        p.filters.includes('"share"'));
+    assert.ok(elementQueries.length >= 1);
+    assert.strictEqual(elementQueries.at(-1).from,
+      String(NOW - 90001),
+      'element query scope is full available Extended span');
+    assert.strictEqual(elementQueries.at(-1).to,
+      String(NOW + 1));
     const diskCards = Array.from(page.document.querySelectorAll(
       '.iol-disk .iol-disk-name')).map((e) => e.textContent);
     assert.deepStrictEqual(diskCards, ['disk3'],
@@ -709,8 +728,8 @@ function series(calls) {
       '.iol-graph-rate-label').textContent,
       /not element-attributed bytes/);
     assert.match(page.document.querySelector(
-      '.iol-graph-range').textContent, /selected range/,
-      'Disks graph domain follows element filter range');
+      '.iol-graph-range').textContent, /filtered history/,
+      'Disks graph labels element-only domain honestly');
     assert.ok(page.document.querySelectorAll(
       '.iol-graph-bar, .iol-graph-line')
       .length >= 1, 'filtered range draws bars/lines');
@@ -774,6 +793,10 @@ function series(calls) {
       new page.window.MouseEvent('click',
         { bubbles: true, ctrlKey: true }));
     await settle(); await settle();
+    assert.doesNotMatch(page.document.querySelector(
+      '.iol-filter-flyover').textContent,
+      /Range:|Capture:|capture windows/,
+      'pivoting from exact capture to Share drops the capture window');
     const chipX = page.document.querySelector(
       '.iol-filter-chip-x');
     assert.ok(chipX, 'chip dismiss button');
@@ -783,6 +806,107 @@ function series(calls) {
       '.iol-filter-flyover').style.display, 'none',
       'last chip dismiss returns to Live');
     console.log('ok element pivot/add/OR/chips');
+  }
+
+  /* Explicit range and element filters are separate terms:
+   * X on the element leaves the range, X on the range leaves
+   * the element, flyover X clears both. Exact capture behaves
+   * as the time term when an element is ANDed onto it. */
+  {
+    const page = await makePage({ span: 90000, focusRow: true });
+    preset(page.document, '24h').click();
+    await settle();
+    const graph = page.document.querySelector('.iol-snap-graph');
+    graph.dispatchEvent(new page.window.MouseEvent('mousedown',
+      { bubbles: true, cancelable: true, clientX: 500 }));
+    graph.dispatchEvent(new page.window.MouseEvent('mousemove',
+      { bubbles: true, clientX: 700 }));
+    page.document.dispatchEvent(new page.window.MouseEvent(
+      'mouseup', { bubbles: true }));
+    await settle(); await settle();
+    assert.ok(page.document.querySelector(
+      '.iol-filter-range-chip'), 'explicit range chip');
+    assert.match(page.document.querySelector(
+      '.iol-filter-range-chip').textContent, /\(Range:/);
+    const shareCell = () => page.document.querySelector(
+      '.iol-retained-table td[data-filter-field="share"]' +
+      '[data-filter-value="media"]');
+    assert.ok(shareCell(), 'share cell under explicit range');
+    shareCell().dispatchEvent(new page.window.MouseEvent(
+      'click', { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    let chips = page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent;
+    assert.match(chips, /\(Range:/);
+    assert.match(chips, /AND\(Share: media\)/);
+    // X element leaves explicit range.
+    page.document.querySelector(
+      '.iol-filter-chip:not(.iol-filter-range-chip) ' +
+      '.iol-filter-chip-x').click();
+    await settle(); await settle();
+    chips = page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent;
+    assert.match(chips, /\(Range:/,
+      'dismissing element leaves explicit range');
+    assert.doesNotMatch(chips, /Share: media/);
+    assert.notStrictEqual(page.document.querySelector(
+      '.iol-filter-flyover').style.display, 'none');
+    // Re-add element, then X range leaves element only.
+    shareCell().dispatchEvent(new page.window.MouseEvent(
+      'click', { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    page.document.querySelector(
+      '.iol-filter-range-chip .iol-filter-chip-x').click();
+    await settle(); await settle();
+    chips = page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent;
+    assert.doesNotMatch(chips, /Range:|capture windows/,
+      'dismissing range leaves no time term');
+    assert.match(chips, /\(Share: media\)/,
+      'dismissing range leaves element filter');
+    assert.strictEqual(page.document.querySelector(
+      '.iol-snap-sel').style.display, 'none',
+      'range overlay gone after range dismiss');
+    let last = queries(page.calls)
+      .filter((p) => p.limit === '500').at(-1);
+    assert.strictEqual(last.from, String(NOW - 90001),
+      'element re-scoped to full available store');
+    // Flyover X clears everything to Live.
+    page.document.querySelector(
+      '.iol-filter-flyover-clear').click();
+    await settle(); await settle();
+    assert.strictEqual(page.document.querySelector(
+      '.iol-filter-flyover').style.display, 'none',
+      'flyover X clears range and element filters');
+
+    // Exact capture + Shift+Ctrl element: capture chip X
+    // leaves the element filter.
+    preset(page.document, '24h').click();
+    await settle();
+    const corrCell = page.document.querySelector(
+      '.iol-retained-table td[data-correlation-id="' + CORR + '"]');
+    corrCell.dispatchEvent(new page.window.MouseEvent('click',
+      { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    assert.match(page.document.querySelector(
+      '.iol-filter-range-chip').textContent, /\(Capture:/);
+    shareCell().dispatchEvent(new page.window.MouseEvent(
+      'click', { bubbles: true, ctrlKey: true, shiftKey: true }));
+    await settle(); await settle();
+    chips = page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent;
+    assert.match(chips, /\(Capture:/);
+    assert.match(chips, /AND\(Share: media\)/);
+    page.document.querySelector(
+      '.iol-filter-range-chip .iol-filter-chip-x').click();
+    await settle(); await settle();
+    chips = page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent;
+    assert.doesNotMatch(chips, /Capture:|Range:/,
+      'dismissing capture leaves no time term');
+    assert.match(chips, /\(Share: media\)/,
+      'dismissing capture leaves element filter');
+    console.log('ok explicit range/element chip dismissal');
   }
 
   /* Flyover CSS: nudged up, theme-foreground funnel/X,

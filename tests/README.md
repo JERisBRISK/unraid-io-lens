@@ -56,7 +56,10 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   sums all table counts, ≥ when partial),
   Time-cell exact-capture pivot, filtered Disks set/rates,
   controls-below-
-  graph layout, the compact Snapshots tooltip, and flyover CSS.
+  graph layout, the compact Snapshots tooltip, flyover CSS,
+  and separate explicit-range/element filter terms (non-time
+  pivots add no implicit range; Range/Capture and element
+  chips dismiss independently; flyover × clears all).
 - `color-presets.test.js` pins the built-in preset ids and
   exact read/write colors (including Christmas, UW,
   Seahawks, WWU, and Evergreen variants) and asserts the
