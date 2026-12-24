@@ -1,4 +1,11 @@
 ### Unreleased - feature/extended-history
+- Purging Extended history (or accumulated data, or
+  disable-and-clear) now clears the explorer immediately:
+  rows, graph, series, status, and cursors are dropped, the
+  accumulated meter zeroes, and auto-query stays gated until
+  a daemon snapshot confirms the segments are gone, so the
+  signal-async purge cannot leave a stale full graph/table
+  or resurrect purged history from a pre-purge snapshot.
 - The Extended history disk filter is a checkbox-list popover
   (All disks plus each known disk) instead of a datalist text
   input whose popup would not stay open, so several disks can

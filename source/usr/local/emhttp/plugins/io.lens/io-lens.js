@@ -2827,7 +2827,8 @@
     var retainedExplorer = {
       rows: [], columns: [],
       stack: [], loading: false, queried: false, canQuery: false,
-      seq: 0, exporting: false, exportCancel: false,
+      seq: 0, exporting: false, exportCancel: false, exportSeq: 0,
+      purgedAwaitingEmpty: false,
       scannedRecords: 0, scannedBytes: 0, truncated: false,
       preset: '24h', presetSeconds: 86400, autoQueried: false,
       page: 1, totalRows: 0, totalPages: 1,
@@ -4434,6 +4435,7 @@
         return;
       }
       x.autoQueried = true;
+      x.purgedAwaitingEmpty = false;
       if (freshGraph) runRetainedGraph(true);
       x.loading = true; x.queried = true;
       var seq = ++x.seq;
@@ -4558,12 +4560,14 @@
         return;
       }
       x.exporting = true; x.exportCancel = false;
+      var exportSeq = ++x.exportSeq;
       retainedProgress.value = 0;
       paintRetainedPager();
       var rows = [], cursor = '', pages = 0, approxBytes = 0;
       var sortedExport = !(x.sort.col === 'time' && x.sort.dir > 0);
       var truncated = false, boundHit = false, cancelled = false;
       function finish(err) {
+        if (exportSeq !== x.exportSeq) return; // purged mid-export
         x.exporting = false;
         paintRetainedPager();
         if (err) {
@@ -4615,6 +4619,7 @@
         return;
       }
       (function nextPage() {
+        if (exportSeq !== x.exportSeq) return; // purged mid-export
         if (x.exportCancel) { cancelled = true; finish(); return; }
         if (pages >= 200 || rows.length >= 50000 ||
             approxBytes >= 25 * 1024 * 1024) {
@@ -4679,6 +4684,54 @@
         if (retainedExplorer.canQuery) runRetainedGraph(true);
       });
     });
+    /* Purge is signal-async: config.php returns once SIGUSR1/2 is
+       sent, before the daemon deletes segments. Clear the explorer
+       locally at once and gate auto-query until a snapshot confirms
+       segments are gone, so neither the stale rows/graph nor a
+       pre-purge snapshot poll (or an immediate re-query racing the
+       deletion) can resurrect purged history (Jer). Manual QUERY
+       remains available and reads post-purge server truth. */
+    function clearRetainedExplorerAfterPurge() {
+      var x = retainedExplorer;
+      x.seq++; x.graphSeq++; x.exportSeq++;
+      x.loading = false; x.exporting = false; x.exportCancel = true;
+      x.rows = []; x.columns = []; x.columnsTable = null;
+      x.stack = []; x.page = 1; x.totalRows = 0; x.totalPages = 1;
+      x.scannedRecords = 0; x.scannedBytes = 0; x.truncated = false;
+      x.complete = true; x.sortTruncated = false;
+      x.queried = true; x.autoQueried = true;
+      x.purgedAwaitingEmpty = true; x.hasData = false;
+      x.graphSeries = []; x.graphMeta = null;
+      x.graphLoading = false; x.graphError = ''; x.graphKey = '';
+      x.graphHover = -1; x.graphGeom = null;
+      x.graphDrag = null; x.graphSelection = null;
+      retainedProgress.value = 0;
+      retainedStatus.textContent =
+        'Extended history purged — no rows in this range.';
+      renderRetainedRows();
+      drawRetainedGraph();
+      paintRetainedPager();
+      /* Zero the accumulated meter/state line immediately; the
+         purgedAwaitingEmpty gate in paintData keeps a pre-purge
+         snapshot poll from repainting the old totals. */
+      if (lastSnap) {
+        var zeroed = JSON.parse(JSON.stringify(lastSnap));
+        if (zeroed.retained) {
+          zeroed.retained.bytes = 0;
+          zeroed.retained.segments = 0;
+          zeroed.retained.span_sec = 0;
+          zeroed.retained.buffered_bytes = 0;
+          zeroed.retained.buffered_records = 0;
+          zeroed.retained.dropped_records = 0;
+          zeroed.retained.dropped_bytes = 0;
+        }
+        render(zeroed);
+        /* The synthetic zeroed snapshot is not daemon confirmation;
+           keep the gate until a real snapshot reports no segments. */
+        x.purgedAwaitingEmpty = true;
+        x.autoQueried = true;
+      }
+    }
     function maybeAutoRetainedQuery() {
       var x = retainedExplorer;
       if (x.autoQueried || x.loading || x.exporting ||
@@ -4736,6 +4789,17 @@
               });
           }
         }
+      }
+      if (x.purgedAwaitingEmpty && r && !(r.segments > 0)) {
+        /* Daemon confirmed the purge: auto-query may resume when
+           new history accumulates. */
+        x.purgedAwaitingEmpty = false;
+        x.autoQueried = false;
+      }
+      if (x.purgedAwaitingEmpty && r) {
+        r = JSON.parse(JSON.stringify(r));
+        r.bytes = 0; r.segments = 0; r.span_sec = 0;
+        r.buffered_bytes = 0; r.buffered_records = 0;
       }
       paintRetainedWarning(retainedExplorerWarning, r);
       x.hasData = !!(r && (r.bytes > 0 || r.segments > 0));
@@ -5379,6 +5443,7 @@
         if (!clearHistory) return;
         saveConfig(root, { action:'purge_extended_history' },
           function (purgeOk, purgeErr) {
+            if (purgeOk) clearRetainedExplorerAfterPurge();
             toast(root, purgeOk
               ? 'Extended history disabled and cleared — ' +
                 'restart daemon to apply'
@@ -6244,6 +6309,7 @@
           'estimate, and settings remain.')) return;
       saveConfig(root, { action:'purge_extended_history' },
         function (ok, err) {
+        if (ok) clearRetainedExplorerAfterPurge();
         toast(root, ok ? 'Extended history purged'
           : 'Purge failed: ' + err, ok ? 3000 : 4000);
       });
@@ -6269,6 +6335,19 @@
         f.pid ? 'pid ' + f.pid : 'daemon not running';
     }
     function paintData(snap) {
+      if (snap && snap.retained &&
+          retainedExplorer.purgedAwaitingEmpty &&
+          snap.retained.segments > 0) {
+        /* Pre-purge snapshot poll: do not repaint old totals. */
+        snap = JSON.parse(JSON.stringify(snap));
+        snap.retained.bytes = 0;
+        snap.retained.segments = 0;
+        snap.retained.span_sec = 0;
+        snap.retained.buffered_bytes = 0;
+        snap.retained.buffered_records = 0;
+        snap.retained.dropped_records = 0;
+        snap.retained.dropped_bytes = 0;
+      }
       if (snap && snap.retained) {
         retainedSnap = snap.retained;
         paintRetained();
@@ -6357,6 +6436,7 @@
           return;
         }
         paintDaemonState();
+        clearRetainedExplorerAfterPurge();
         toast(root, 'Purged — RAM, Extended history and estimate cleared');
         /* Zero the view immediately; the next poll brings the
            daemon's post-purge snapshot (fresh ring). */
@@ -6387,6 +6467,8 @@
         } else {
           paintData({ data: { history_points: 0 } });
         }
+        retainedExplorer.purgedAwaitingEmpty = true;
+        retainedExplorer.autoQueried = true;
       });
     });
     /* View refresh: directly after Daemon collection interval

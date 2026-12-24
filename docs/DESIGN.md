@@ -1103,6 +1103,13 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   clears RAM history/metadata/fid cache, Extended history
   segments, and the flash estimate, with settings remaining;
   PURGE EXTENDED HISTORY copy states the narrower scope.
+  All three purge paths clear the explorer in the browser the
+  moment the purge is signalled (rows, graph/series, status,
+  cursors, meter), because the signal is asynchronous and the
+  daemon deletes segments after config.php returns; auto-query
+  stays gated until a snapshot confirms no segments remain, so
+  neither a stale view nor a pre-purge snapshot poll resurrects
+  purged history. Manual QUERY reads post-purge server truth.
   Wide Settings layout is a two-column grid: general settings
   (with View refresh directly after Daemon collection interval)
   and Accumulated data left, Extended history top-right, file
