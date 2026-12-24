@@ -226,6 +226,19 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   block — no orphan title/legend (Jer, 2026-12-23); the
   Extended-history graph compact state likewise hides title,
   type selector, and legend, leaving only its status line.
+  Diagnostics inspection is a floating tooltip overlay
+  (absolute inside a relative graph box, crosshair at the
+  inspected point, legend stable above the graph with two
+  reserved lines), never an in-flow readout below the graph:
+  the bottom-settled block must not grow on hover or as
+  values tick beneath a stationary pointer, or the graph
+  pops vertically (Jer, 2026-12-23). Inspection state
+  survives the per-tick diagnostics rebuild when the pointer
+  is still over the graph or keyboard focus was lost to the
+  rebuild; keyboard tooltips anchor deterministically at the
+  inspected point. Extended-history and per-disk graphs
+  already use absolute tooltips in relative boxes, so they
+  have no equivalent layout shift.
 - Section pop-outs (Jer, 2026-12-23): every full-page section
   title except Support (the page footer, no pop-out) carries
   an external-link button at its right edge

@@ -8189,6 +8189,10 @@
        bars/stacked area); tooltip shows only non-zero series
        at the inspected point. Older history points without
        diag fields read as zeroes. */
+    /* Inspection state survives the per-tick diagnostics
+       rebuild, so a stationary pointer (or keyboard focus)
+       keeps its tooltip instead of blinking on every poll. */
+    var diagGraphInspect = {};
     function diagGraph(title, history, series, helpText) {
       var wrap = el('div', 'iol-diag-graph');
       var pts = arr(history);
@@ -8333,52 +8337,161 @@
           svg.appendChild(line);
         });
       }
+      /* Floating tooltip overlay (Jer 2026-12-23): the old
+         in-flow readout below the graph grew the bottom-settled
+         graph block on hover, popping the graph up, and again
+         as values changed under a stationary pointer. The tip
+         is absolutely positioned inside a relative box around
+         the svg, so showing/hiding/resizing it can never move
+         the graph or the legend above it. */
+      var box = el('div', 'iol-diag-graph-box');
+      var cross = document.createElementNS(
+        'http://www.w3.org/2000/svg', 'line');
+      cross.setAttribute('y1', 0); cross.setAttribute('y2', H);
+      cross.setAttribute('class', 'iol-diag-graph-cross');
+      cross.style.display = 'none';
+      svg.appendChild(cross);
       var tip = el('div', 'iol-diag-graph-tip');
+      tip.id = 'iol-diag-tip-' +
+        title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      tip.setAttribute('role', 'status');
       tip.style.display = 'none';
+      svg.setAttribute('aria-describedby', tip.id);
       var inspect = -1;
-      function showTip(i) {
-        if (i < 0 || i >= n) { tip.style.display = 'none'; return; }
+      function hideTip(clearState) {
+        tip.style.display = 'none';
+        cross.style.display = 'none';
+        if (clearState) delete diagGraphInspect[title];
+      }
+      function showTip(i, anchor) {
+        if (i < 0 || i >= n) { hideTip(true); return; }
         inspect = i;
+        anchor = anchor || {};
+        diagGraphInspect[title] = { index: i,
+          clientX: anchor.clientX, clientY: anchor.clientY,
+          keyboard: !!anchor.keyboard };
         var when = pts[bins[i]] && pts[bins[i]].time
           ? fmtTime(new Date(pts[bins[i]].time)) : '';
         var lines = series.map(function (s, si) {
-          return { label: s.label, v: binVals[si][i] || 0 };
+          return { label: s.label, v: binVals[si][i] || 0,
+            color: s.color, opacity: s.opacity };
         }).filter(function (r) { return r.v > 0; });
-        tip.textContent = when + (lines.length
-          ? ' · ' + lines.map(function (r) {
-              return r.label + ' ' + r.v;
-            }).join(' · ')
-          : ' · No activity');
-        tip.style.display = '';
+        tip.textContent = '';
+        tip.appendChild(el('div', 'iol-diag-graph-tip-head',
+          when || title));
+        if (lines.length) {
+          lines.forEach(function (r) {
+            var row = el('div', 'iol-diag-graph-tip-row');
+            var dot = el('span', 'iol-diag-graph-tip-dot');
+            dot.style.background = r.color;
+            if (r.opacity != null) dot.style.opacity = r.opacity;
+            row.appendChild(dot);
+            row.appendChild(document.createTextNode(
+              r.label + ' ' + r.v));
+            tip.appendChild(row);
+          });
+        } else {
+          tip.appendChild(el('div', 'iol-diag-graph-tip-row',
+            'No activity'));
+        }
+        cross.setAttribute('x1', X(i).toFixed(1));
+        cross.setAttribute('x2', X(i).toFixed(1));
+        cross.style.display = '';
+        tip.style.display = 'block';
+        /* Anchor near the cursor/inspected point, clamped
+           inside the box; keyboard inspection has no cursor,
+           so it anchors deterministically at the point's x
+           and the top of the graph. */
+        var rect = box.getBoundingClientRect();
+        var boxW = rect.width || 300, boxH = rect.height || H;
+        var px = n < 2 ? 0 : (i / (n - 1)) * boxW;
+        var tipW = tip.offsetWidth || 180;
+        var tipH = tip.offsetHeight || 40;
+        var left = px + 10;
+        if (left + tipW > boxW - 4) left = px - tipW - 10;
+        left = Math.max(4, Math.min(left,
+          Math.max(4, boxW - tipW - 4)));
+        var top = 4;
+        if (!anchor.keyboard && anchor.clientY != null) {
+          var py = anchor.clientY - rect.top;
+          top = py - tipH - 10;
+          if (top < 4) top = py + 14;
+          top = Math.max(4, Math.min(top,
+            Math.max(4, boxH - tipH - 4)));
+        }
+        tip.style.left = left.toFixed(0) + 'px';
+        tip.style.top = top.toFixed(0) + 'px';
       }
-      function pick(clientX) {
+      function pick(clientX, clientY) {
         var rect = svg.getBoundingClientRect();
         if (!rect.width) return;
         var frac = (clientX - rect.left) / rect.width;
         showTip(Math.max(0, Math.min(n - 1,
-          Math.round(frac * (n - 1)))));
+          Math.round(frac * (n - 1)))),
+          { clientX: clientX, clientY: clientY });
       }
       svg.addEventListener('mousemove', function (e) {
-        pick(e.clientX);
+        pick(e.clientX, e.clientY);
       });
       svg.addEventListener('mouseleave', function () {
-        tip.style.display = 'none';
+        hideTip(true);
       });
       svg.addEventListener('touchstart', function (e) {
-        if (e.touches && e.touches[0]) pick(e.touches[0].clientX);
+        if (e.touches && e.touches[0])
+          pick(e.touches[0].clientX, e.touches[0].clientY);
       }, { passive: true });
+      svg.addEventListener('touchmove', function (e) {
+        if (e.touches && e.touches[0])
+          pick(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      svg.addEventListener('blur', function () {
+        var saved = diagGraphInspect[title];
+        if (saved && saved.keyboard) hideTip(true);
+      });
       svg.addEventListener('keydown', function (e) {
+        var kb = { keyboard: true };
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
           e.preventDefault();
           showTip(Math.max(0, Math.min(n - 1,
             (inspect < 0 ? n - 1 : inspect) +
-            (e.key === 'ArrowRight' ? 1 : -1))));
-        } else if (e.key === 'Home') { e.preventDefault(); showTip(0); }
-        else if (e.key === 'End') { e.preventDefault(); showTip(n - 1); }
-        else if (e.key === 'Escape') tip.style.display = 'none';
+            (e.key === 'ArrowRight' ? 1 : -1))), kb);
+        } else if (e.key === 'Home') {
+          e.preventDefault(); showTip(0, kb);
+        } else if (e.key === 'End') {
+          e.preventDefault(); showTip(n - 1, kb);
+        } else if (e.key === 'Escape') hideTip(true);
       });
-      wrap.appendChild(svg);
-      wrap.appendChild(tip);
+      box.appendChild(svg);
+      box.appendChild(tip);
+      wrap.appendChild(box);
+      /* Restore inspection across the per-tick rebuild only
+         if the pointer is still over this graph (or keyboard
+         focus was lost to the rebuild), so the tooltip tracks
+         changing data in place instead of vanishing/popping. */
+      var savedInspect = diagGraphInspect[title];
+      if (savedInspect) {
+        inspect = Math.max(0, Math.min(n - 1, savedInspect.index));
+        var restore = function () {
+          if (!wrap.isConnected) return;
+          if (savedInspect.keyboard) {
+            if (document.activeElement === document.body ||
+                document.activeElement === svg) {
+              try { svg.focus({ preventScroll: true }); }
+              catch (e) { svg.focus(); }
+              showTip(inspect, { keyboard: true });
+            } else delete diagGraphInspect[title];
+          } else if (savedInspect.clientX != null &&
+              document.elementFromPoint &&
+              box.contains(document.elementFromPoint(
+                savedInspect.clientX, savedInspect.clientY))) {
+            showTip(inspect, { clientX: savedInspect.clientX,
+              clientY: savedInspect.clientY });
+          } else delete diagGraphInspect[title];
+        };
+        if (window.requestAnimationFrame)
+          window.requestAnimationFrame(restore);
+        else setTimeout(restore, 0);
+      }
       return wrap;
     }
     function diagValues(history, pickFn) {

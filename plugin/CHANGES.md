@@ -14,7 +14,11 @@
   nothing to draw yet shows no title or legend: diagnostics
   graph blocks hide entirely while collecting history, and
   the Extended-history graph compact state leaves only its
-  status line.
+  status line. Diagnostics graph inspection is a floating
+  tooltip overlay anchored at the inspected point (legend
+  stable above the graph), so hovering or data ticking
+  beneath a stationary pointer no longer makes the graph
+  pop vertically.
 - Table columns use fixed layout with explicit colgroups:
   compact time/type/source/disk/numeric columns keep one
   best-fit width across sorts and pages, file/path columns
