@@ -73,6 +73,22 @@
   password stays in the browser, archive filenames remain visible).
   Purge deletes retained segments and estimate statistics; settings
   remain.
+- Extended history checkboxes are grouped: Retain filenames
+  sits directly under Keep extended history. Turning Keep off
+  when extended-history data exists asks Keep history, Clear
+  history, or Cancel; Cancel leaves capture enabled, Keep
+  disables capture after daemon restart while preserving the
+  gathered segments, and Clear disables and purges them.
+  Accumulated data calls the segment manifest entry and file
+  viewer tab Extended history for consistent terminology.
+  Settings is two columns on wide screens: general settings
+  and Accumulated data left, Extended history top-right, and
+  the file viewer below it aligned with Accumulated data and
+  sticky while scrolling there. Narrow screens stack general,
+  Extended history, Accumulated data, viewer, then refresh.
+  Extended history and Accumulated data are collapsible
+  subsections with whole-header chevron toggles, persisted in
+  section_states and open by default.
 - Section pop-outs: an external-link button at the right of
   every section title opens that section alone in a new
   minimal-chrome window (?popout=<section>) for passive

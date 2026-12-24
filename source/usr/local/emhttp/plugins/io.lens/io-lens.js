@@ -3684,6 +3684,17 @@
     retainedBox.appendChild(setRetainedHelp(retainedToggle,
       retainedToggleLabel, 'iol-retained-enable-help',
       RETAINED_HELP.enable));
+    var retainedFilesLabel = el('label', 'iol-retained-toggle');
+    var retainedFiles = document.createElement('input');
+    retainedFiles.type = 'checkbox'; retainedFiles.disabled = true;
+    retainedFilesLabel.appendChild(retainedFiles);
+    retainedFilesLabel.appendChild(document.createTextNode(
+      ' Retain filenames (off keeps aggregates only)'));
+    retainedFiles.setAttribute('aria-label', 'Retain filenames');
+    retainedBox.appendChild(retainedFilesLabel);
+    retainedBox.appendChild(setRetainedHelp(retainedFiles,
+      retainedFilesLabel, 'iol-retained-filenames-help',
+      RETAINED_HELP.filenames));
     var retainedSetupBtn = el('button', 'iol-pager-btn iol-retained-setup',
       'SET UP EXTENDED HISTORY');
     retainedSetupBtn.type = 'button';
@@ -3796,17 +3807,6 @@
     var retainedPressureNote = el('div', 'iol-retained-note',
       'Changes apply after daemon restart. Under cache pressure, ' +
       'history yields down to the guaranteed minimum.');
-    var retainedFilesLabel = el('label', 'iol-retained-toggle');
-    var retainedFiles = document.createElement('input');
-    retainedFiles.type = 'checkbox'; retainedFiles.disabled = true;
-    retainedFilesLabel.appendChild(retainedFiles);
-    retainedFilesLabel.appendChild(document.createTextNode(
-      ' Retain filenames (off keeps aggregates only)'));
-    retainedFiles.setAttribute('aria-label', 'Retain filenames');
-    retainedBox.appendChild(retainedFilesLabel);
-    retainedBox.appendChild(setRetainedHelp(retainedFiles,
-      retainedFilesLabel, 'iol-retained-filenames-help',
-      RETAINED_HELP.filenames));
     retainedBox.appendChild(retainedPressureNote);
     retainedControl.appendChild(retainedBox);
     function fmtPoolBytes(n) {
@@ -3913,7 +3913,118 @@
         if (done) done(ok, err);
       });
     }
-    retainedToggle.addEventListener('change', saveRetained);
+    function retainedDataExists() {
+      var r = retainedSnap || {};
+      return (r.bytes || 0) > 0 || (r.segments || 0) > 0 ||
+        (r.buffered_bytes || 0) > 0;
+    }
+    function disableRetained(clearHistory) {
+      retainedToggle.checked = false;
+      saveRetained(function (ok, err) {
+        if (!ok) {
+          retainedToggle.checked = true;
+          paintRetained();
+          return;
+        }
+        if (!clearHistory) return;
+        saveConfig(root, { action:'purge_data' },
+          function (purgeOk, purgeErr) {
+            toast(root, purgeOk
+              ? 'Extended history disabled and cleared — ' +
+                'restart daemon to apply'
+              : 'Extended history disabled, but clearing ' +
+                'history failed: ' + purgeErr,
+              purgeOk ? 4000 : 5000);
+          });
+      }, clearHistory);
+    }
+    function confirmDisableRetained() {
+      var r = retainedSnap || {};
+      var overlay = el('div', 'iol-dialog-overlay');
+      var box = el('div', 'iol-dialog');
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby',
+        'iol-retained-disable-title');
+      box.setAttribute('aria-describedby',
+        'iol-retained-disable-body');
+      var title = el('div', 'iol-dialog-title',
+        'Turn off extended history?');
+      title.id = 'iol-retained-disable-title';
+      var body = el('p', 'iol-dialog-body',
+        fmtBytes(r.bytes || 0) + ' of extended history across ' +
+        (r.segments || 0) + ' segments has been gathered. ' +
+        'Keep it for later viewing, or clear it now? Either ' +
+        'way, capture stops after the daemon restarts.');
+      body.id = 'iol-retained-disable-body';
+      var row = el('div', 'iol-dialog-row');
+      var cancelBtn = el('button', 'iol-dialog-cancel', 'Cancel');
+      cancelBtn.type = 'button';
+      var keepBtn = el('button', 'iol-dialog-keep',
+        'Keep history');
+      keepBtn.type = 'button';
+      var clearBtn = el('button', 'iol-dialog-stop',
+        'Clear history');
+      clearBtn.type = 'button';
+      row.appendChild(cancelBtn);
+      row.appendChild(keepBtn);
+      row.appendChild(clearBtn);
+      box.appendChild(title);
+      box.appendChild(body);
+      box.appendChild(row);
+      overlay.appendChild(box);
+      var buttons = [cancelBtn, keepBtn, clearBtn];
+      function close(choice) {
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        if (choice === 'keep') disableRetained(false);
+        else if (choice === 'clear') disableRetained(true);
+        else {
+          retainedToggle.checked = true;
+          paintRetained();
+          retainedToggle.focus();
+        }
+      }
+      function onKey(ev) {
+        if (ev.key === 'Escape') {
+          ev.preventDefault(); close('cancel');
+        }
+        if (ev.key === 'Tab') {
+          ev.preventDefault();
+          var i = buttons.indexOf(document.activeElement);
+          i = ev.shiftKey
+            ? (i <= 0 ? buttons.length - 1 : i - 1)
+            : (i < 0 || i === buttons.length - 1 ? 0 : i + 1);
+          buttons[i].focus();
+        }
+      }
+      cancelBtn.addEventListener('click', function () {
+        close('cancel');
+      });
+      keepBtn.addEventListener('click', function () {
+        close('keep');
+      });
+      clearBtn.addEventListener('click', function () {
+        close('clear');
+      });
+      overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay) close('cancel');
+      });
+      document.addEventListener('keydown', onKey, true);
+      root.appendChild(overlay);
+      cancelBtn.focus();
+    }
+    retainedToggle.addEventListener('change', function () {
+      if (!retainedToggle.checked && retainedDataExists()) {
+        /* Hold the enabled state until Jer chooses; Cancel
+           must leave config and capture untouched. */
+        retainedToggle.checked = true;
+        paintRetained();
+        confirmDisableRetained();
+        return;
+      }
+      saveRetained();
+    });
     retainedFiles.addEventListener('change', saveRetained);
     retainedDepth.input.addEventListener('input', function () {
       retainedCfg.retained_depth_hours =
@@ -3953,6 +4064,10 @@
       if (sectionStates['iol-settings'] === 'closed') {
         sectionStates['iol-settings'] = 'open';
         paintSection('iol-settings');
+      }
+      if (sectionStates['iol-settings-extended'] === 'closed') {
+        sectionStates['iol-settings-extended'] = 'open';
+        paintSection('iol-settings-extended');
       }
       retainedPoolSel.scrollIntoView({ behavior:'smooth',
         block:'center' });
@@ -4597,8 +4712,8 @@
        'RAM daemon log.'],
       ['pidfile', 'Pidfile', '/var/run/io-lensd.pid',
        'RAM; holds the running daemon pid.'],
-      ['retained', 'Retained', '.io-lens/history',
-       'Cache-pool retained history segment manifest.']
+      ['retained', 'Extended history', '.io-lens/history',
+       'Cache-pool extended history segment manifest.']
     ];
     dataSections = {};
     DATA_FILES.forEach(function (spec) {
@@ -4804,16 +4919,15 @@
       'tab summary. 0 = paused. View refresh only; the daemon ' +
       'keeps collecting at its own interval either way.');
     refreshControl.appendChild(refreshLabel);
-    /* Settings two columns (2026.12.22x, Jer): rows left, file
-       viewer right in the empty space, sticky; narrow screens
-       stack the viewer below. Viewer reads our own four files
+    /* Settings two columns (Jer): general settings and
+       Accumulated data left; Extended history top-right with
+       the file viewer below it, aligned with Accumulated data.
+       Narrow screens stack in DOM order. Viewer reads our files
        via config.php action=get_file (enum -> fixed path, dual
        CSRF, 2 MiB cap, log tail). Contents render via
        textContent only — a hostile filename in state.json
        cannot inject markup. */
     var settingsLayout = el('div', 'iol-settings-layout');
-    var settingsCol = el('div', 'iol-settings-col');
-    settingsCol.appendChild(setForm);
     var viewer = el('div', 'iol-viewer');
     viewer.setAttribute('aria-label', 'I/O Lens file viewer');
     var viewerHead = el('div', 'iol-viewer-head');
@@ -4867,8 +4981,58 @@
        while a file is being viewed. It opens by clicking an
        Accumulated-data file/path and closes with the ‹ button;
        open/file are still persisted. */
-    settingsLayout.appendChild(settingsCol);
+    /* Larger Settings subsections collapse like section
+       headers: whole-header native button, chevron,
+       aria-expanded/controls, persisted in section_states
+       under their own keys, default open. */
+    function makeSettingsSubsection(control, id, title) {
+      var row = control.parentNode;
+      row.classList.add('iol-settings-subsection');
+      var oldLabel = row.firstChild;
+      var btn = el('button', 'iol-subsection-toggle');
+      btn.type = 'button';
+      btn.setAttribute('aria-expanded', 'true');
+      btn.setAttribute('aria-controls', id + '-body');
+      btn.setAttribute('aria-label', 'Collapse ' + title);
+      btn.appendChild(el('span', 'iol-subsection-title', title));
+      var chevron = el('span', 'iol-section-chevron', '▾');
+      chevron.setAttribute('aria-hidden', 'true');
+      btn.appendChild(chevron);
+      row.replaceChild(btn, oldLabel);
+      control.id = id + '-body';
+      control.classList.add('iol-subsection-body');
+      sectionEls[id] = {
+        btn: btn, chevron: chevron, prov: null, h: null,
+        holder: control, title: title, popBtn: null,
+        collapsible: true, subsection: true
+      };
+      btn.addEventListener('click', function () {
+        sectionStates[id] =
+          sectionStates[id] === 'closed' ? 'open' : 'closed';
+        paintSection(id);
+        saveSectionStates();
+      });
+      paintSection(id);
+      return row;
+    }
+    var retainedRow = makeSettingsSubsection(retainedControl,
+      'iol-settings-extended', 'Extended history');
+    var dataRow = makeSettingsSubsection(dataControl,
+      'iol-settings-data', 'Accumulated data');
+    var refreshRow = refreshControl.parentNode;
+    refreshRow.classList.add('iol-settings-refresh-row');
+    setForm.classList.add('iol-settings-general');
+    /* DOM order is the narrow single-column order: general,
+       Extended history, Accumulated data, viewer, refresh.
+       Wide grid areas place general/data/refresh left and
+       Extended history/viewer right, with the viewer top on
+       the Accumulated-data row. Collapsing either subsection
+       only changes its own grid row height. */
+    settingsLayout.appendChild(setForm);
+    settingsLayout.appendChild(retainedRow);
+    settingsLayout.appendChild(dataRow);
     settingsLayout.appendChild(viewer);
+    settingsLayout.appendChild(refreshRow);
     settingsHolder.appendChild(settingsLayout);
 
     var viewerFile = 'state';
@@ -5056,7 +5220,7 @@
       '⏳ Update in progress — plugin install/remove is running; ' +
       'Start, Restart and Purge are disabled until it finishes.');
     updateNotice.style.display = 'none';
-    settingsCol.appendChild(updateNotice);
+    setForm.appendChild(updateNotice);
     var restartNotice = el('div', 'iol-restart-notice');
     restartNotice.style.display = 'none';
     var restartText = el('span');
@@ -5069,7 +5233,7 @@
     restartNotice.appendChild(restartText);
     restartNotice.appendChild(document.createTextNode(' '));
     restartNotice.appendChild(restartBtn);
-    settingsCol.appendChild(restartNotice);
+    setForm.appendChild(restartNotice);
     var configuredInterval = null; // from config, once loaded
     var runningWindow = null;      // window_sec of latest snapshot
     var restarting = false;

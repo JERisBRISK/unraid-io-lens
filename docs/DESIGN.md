@@ -1024,6 +1024,25 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   hovering a control explains that control. Extended history
   and Accumulated data labels are top-justified against their
   multi-line controls, while single-line settings stay centered.
+  The Retain filenames checkbox is grouped directly under
+  Keep extended history. Unchecking Keep while retained bytes,
+  segments, or buffered records exist opens a modal with Keep
+  history, Clear history, and Cancel (Cancel focused/default);
+  Cancel reverts the checkbox and saves nothing, Keep saves
+  disabled capture and preserves segments, Clear saves disabled
+  capture then uses the existing purge_data backend. With no
+  retained data, unchecking saves directly without a prompt.
+  Accumulated data labels the segment-manifest entry and its
+  file-viewer tab Extended history. Wide Settings layout is a
+  two-column grid: general settings/Accumulated data/refresh
+  left, Extended history top-right, file viewer below it on
+  the Accumulated-data grid row (tops aligned, viewer sticky).
+  Narrow widths stack in DOM order: general, Extended history,
+  Accumulated data, viewer, refresh. Extended history and
+  Accumulated data headers are whole-header collapse toggles
+  with chevrons and aria-expanded/controls, persisted as
+  iol-settings-extended/iol-settings-data in section_states,
+  default open; collapsing one only hides its body.
 
   Implemented on feature branch (2026-12-23): the planned retained
   history, pagination, copy/export, overflow aggregates, metadata

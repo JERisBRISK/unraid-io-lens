@@ -309,9 +309,10 @@ function iolens_normalize_table_sorts($v) {
 }
 // Daemon collection interval: only these steps are accepted, so a
 // hand-edited or hostile value can never reach the daemon flag.
-const IOLENS_SECTION_IDS = ['iol-settings', 'iol-disks', 'iol-reads',
-    'iol-writes', 'iol-by-disk', 'iol-metadata', 'iol-processes',
-    'iol-smb', 'iol-retained', 'iol-diagnostics'];
+const IOLENS_SECTION_IDS = ['iol-settings', 'iol-settings-extended',
+    'iol-settings-data', 'iol-disks', 'iol-reads', 'iol-writes',
+    'iol-by-disk', 'iol-metadata', 'iol-processes', 'iol-smb',
+    'iol-retained', 'iol-diagnostics'];
 function iolens_validate_section_states($v) {
     if (!is_string($v)) return null;
     $v = trim($v);
