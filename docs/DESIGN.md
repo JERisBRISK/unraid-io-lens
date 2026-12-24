@@ -1071,9 +1071,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   existing data inserts Step 3.b: existing history will be
   aggregated in place (filenames/share/user/IP removed;
   timestamps, disks, process aggregates, metadata counts, SMB
-  access counts preserved), with DOWNLOAD EXISTING HISTORY
-  (raw segment tar + manifest), CONTINUE WITHOUT DOWNLOAD, and
-  Back. The direct Settings toggle gets the same modal. Apply
+  access counts preserved), with DOWNLOAD EXISTING HISTORY,
+  CONTINUE WITHOUT DOWNLOAD, and Back. Download opens the
+  usual export dialog (.zip / .tar.gz, optional ZIP AES-256
+  password, browser compression) over the exact raw segments
+  plus manifest, fetched from config.php and repackaged in
+  the browser with no row/page bounds; closing the dialog
+  returns to Step 3.b. The direct Settings toggle gets the
+  same modal and dialog. Apply
   signals the daemon (SIGWINCH) to rewrite segments + RAM batch:
   all transformed temp segments are fsynced before any rename,
   so parse/write failure leaves originals untouched, removes

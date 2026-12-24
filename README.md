@@ -128,7 +128,9 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   flushing every 15 seconds or 256 KiB, with `fsync` every 60 seconds
   and on rotation, purge, and clean stop; a crash or power loss can
   lose roughly the last minute of retained samples. Switching from
-  Retain filenames to Aggregates only offers a raw download first
+  Retain filenames to Aggregates only offers a download first
+  through the usual export dialog (.zip / .tar.gz, optional ZIP
+  AES-256 password) over the exact raw segments plus manifest
   (wizard Step 3.b or the direct Settings toggle), then aggregates
   existing history in place: filenames, share names, usernames, and
   client IPs are removed while timestamps, disks, process

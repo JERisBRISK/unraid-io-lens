@@ -37,8 +37,10 @@
  * rewriting existing segments + RAM batch to aggregates only
  * (the filenames privacy switch) in the daemon main loop.
  * POST action=retained_download streams the existing segments
- * as a tar archive (manifest + JSONL) so the wizard can offer
- * a download before that switch finalizes. Read-only, dual
+ * as a tar stream (manifest + JSONL) that the browser fetches
+ * and repackages through the usual export dialog (.zip /
+ * .tar.gz / ZIP AES password) before that switch finalizes;
+ * it is not itself the user-facing download. Read-only, dual
  * CSRF, same validated directory as the query.
  *
  * POST action=retained_query (feature/extended-history) streams
@@ -970,9 +972,10 @@ function iolens_retained_download() {
             array_column($segments, 'size')) as $size) {
         $total += 512 + $size + ((512 - ($size % 512)) % 512);
     }
+    /* Internal tar stream for the browser export dialog to
+       repackage; deliberately no Content-Disposition, so this
+       is not a bare .tar download. */
     header('Content-Type: application/x-tar');
-    header('Content-Disposition: attachment; filename="' .
-        'io-lens-extended-history-' . gmdate('Ymd-His') . '.tar"');
     header('Content-Length: ' . $total);
     iolens_tar_write('manifest.json', strlen($manifest), time(),
         function () use ($manifest) {

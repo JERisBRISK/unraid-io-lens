@@ -1,7 +1,9 @@
 ### Unreleased - feature/extended-history
 - Privacy switch aggregates existing extended history in
   place: wizard Step 3.b (and the direct Settings toggle)
-  offers a raw segment download first, then rewrites existing
+  offers a download first through the usual export dialog
+  (.zip / .tar.gz, optional ZIP AES-256 password) over the
+  exact raw segments plus manifest, then rewrites existing
   records to aggregates, removing filenames/share/user/IP
   while preserving timestamps, disks, process aggregates,
   metadata counts, and SMB access counts. Failure leaves
