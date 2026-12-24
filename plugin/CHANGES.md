@@ -96,8 +96,9 @@
   versus partial scan labelled). Legend chips use the exact
   per-disk read/write colors and solid/dashed styles drawn in
   the graph; hover, tap, or arrow-key inspection snaps to a
-  bucket and shows its time range plus per-disk read/write
-  MB/s. The graph type selector offers Lines, Lines (smoothed),
+  bucket and shows its time range plus only non-zero per-disk
+  read/write MB/s directions (No activity when idle; the
+  per-disk graph tooltip omits zero directions too). The graph type selector offers Lines, Lines (smoothed),
   Stacked bars, and Stacked area, sharing the persisted
   graph_type preference with the per-disk graph. With no data
   the graph block collapses to its title, selector, and status

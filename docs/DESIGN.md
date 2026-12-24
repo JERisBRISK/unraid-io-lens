@@ -1091,11 +1091,13 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   (Lines jagged/smoothed monotone-cubic, Stacked bars with
   side-by-side read/write stacks, Stacked area per direction;
   stacked y-max is the combined bucket total). Sparse buckets
-  stay missing (line gaps; tooltip says no sample) rather than
-  fabricated zeroes. Hover/tap and keyboard inspection
+  stay missing (line gaps) rather than fabricated zeroes.
+  Hover/tap and keyboard inspection
   (arrows/Home/End/Escape on the focusable canvas) snap to a
   bucket with crosshair, dots, and a tooltip giving the bucket
-  time range and per-disk read/write average MB/s. X-domain is
+  time range plus only the non-zero per-disk read/write average
+  MB/s directions; an idle bucket reads No activity. The
+  per-disk graph tooltip likewise omits zero directions. X-domain is
   the selected range. With no series data (loading, error,
   empty, off) the graph block collapses to title, selector, and
   status; canvas height is only reserved when data draws.

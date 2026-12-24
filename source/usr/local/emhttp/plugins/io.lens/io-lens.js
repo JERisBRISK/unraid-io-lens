@@ -3485,26 +3485,32 @@
         fmtBucketRange(bucket.start,
           bucket.start + geom.bucketSec) +
         ' · bucket averages'));
+      var tipRows = 0;
       x.graphSeries.forEach(function (entry, i) {
         var att = retainedGraphAtt(i);
         var v = bucket.values[i];
+        if (!v) return; // no sample: omit, never fabricate zero
+        var active = [['read', '↑', att.read, +v.r || 0],
+                      ['write', '↓', att.write, +v.w || 0]]
+          .filter(function (pair) { return pair[3] > 0; });
+        if (!active.length) return;
+        tipRows++;
         var row = el('div', 'iol-retained-graph-tip-row');
-        [['read', '↑', att.read], ['write', '↓', att.write]]
-          .forEach(function (pair) {
-            var dot = el('span', 'iol-retained-graph-tip-dot');
-            dot.style.background = pair[2].color;
-            dot.style.opacity = String(pair[2].opacity);
-            row.appendChild(dot);
-            row.appendChild(el('span', '',
-              (pair[0] === 'read'
-                ? entry.disk + ' ' + pair[1] + ' '
-                : pair[1] + ' ') +
-              (v ? fmtMBs(v[pair[0] === 'read' ? 'r' : 'w']) +
-                   ' MB/s'
-                 : 'no sample')));
-          });
+        active.forEach(function (pair, ai) {
+          var dot = el('span', 'iol-retained-graph-tip-dot');
+          dot.style.background = pair[2].color;
+          dot.style.opacity = String(pair[2].opacity);
+          row.appendChild(dot);
+          row.appendChild(el('span', '',
+            (ai === 0 ? entry.disk + ' ' : '') +
+            pair[1] + ' ' + fmtMBs(pair[3]) + ' MB/s'));
+        });
         retainedGraphTip.appendChild(row);
       });
+      if (!tipRows) {
+        retainedGraphTip.appendChild(el('div',
+          'iol-retained-graph-tip-row', 'No activity'));
+      }
       retainedGraphTip.style.display = 'block';
       var boxW = retainedGraphBox.clientWidth ||
         retainedGraph.clientWidth || geom.width;
@@ -7480,6 +7486,14 @@
       var overlay = svgEl('rect', { x: L, y: T, width: iw, height: ih,
         fill: 'transparent' });
       var inspectIndex = -1;
+      function graphTipDirs(r, w) {
+        var parts = [];
+        if (+r > 0) parts.push('read ' + fmtAxis(r));
+        if (+w > 0) parts.push('write ' + fmtAxis(w));
+        if (!parts.length) return ' · No activity';
+        return ' · ' + parts.join(' · ') + ' ' + unit +
+          (selectedDisks.length > 1 ? ' (combined)' : '');
+      }
       function inspectAt(clientX, clientY, forcedIndex) {
         if (pts.length < 2) return;
         var rect = svg.getBoundingClientRect();
@@ -7514,9 +7528,7 @@
           });
           tipText = fmtTime(new Date(bin.start)) + '–' +
             fmtTime(new Date(bin.end)) +
-            ' · read ' + fmtAxis(bin.totalR) + ' · write ' +
-            fmtAxis(bin.totalW) + ' ' + unit +
-            (selectedDisks.length > 1 ? ' (combined)' : '');
+            graphTipDirs(bin.totalR, bin.totalW);
         } else {
           /* Lines/smoothed/area: snap to the exact history
              point; dots on the point (cumulative for area). */
@@ -7542,9 +7554,7 @@
             hd.node.setAttribute('visibility', 'visible');
           });
           tipText = fmtTime(new Date(best.t)) +
-            ' · read ' + fmtAxis(best.r) + ' · write ' +
-            fmtAxis(best.w) + ' ' + unit +
-            (selectedDisks.length > 1 ? ' (combined)' : '');
+            graphTipDirs(best.r, best.w);
         }
         hoverLine.setAttribute('x1', snapX);
         hoverLine.setAttribute('x2', snapX);
