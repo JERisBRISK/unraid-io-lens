@@ -1106,8 +1106,9 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   restart_daemon backend, and polls state until retained
   history reports enabled/available with the chosen settings
   (30-second timeout). Success shows pool/depth/caps and
-  Close; failure shows the error with Retry restart (or Retry
-  apply if saving failed) and Close. Direct sliders remain.
+  Close only, with no Back button; failure shows the error
+  with Back to the summary, Retry restart (or Retry apply if
+  saving failed), and Close. Direct sliders remain.
   Each direct Extended history sub-setting (enable, setup
   wizard, pool, depth, guaranteed minimum, opportunistic
   maximum, Pressure Point, filenames) has its own detailed

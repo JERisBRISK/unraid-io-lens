@@ -1,4 +1,7 @@
 ### Unreleased - feature/extended-history
+- Wizard Step 7 success shows Close only, without a disabled
+  Back button. Failure keeps Back to the summary alongside
+  Retry and Close.
 - Wizard Step 3 filename example cards are clickable and
   keyboard selectable, syncing the radio buttons and selected
   highlight without preventing text selection in the excerpts.
@@ -141,8 +144,8 @@
   step 6 of 7; Apply and enable saves the settings, advances
   to step 7, restarts the daemon, and verifies extended
   history is enabled/available before showing success with
-  pool/depth/caps and Close. Restart or verification failure
-  shows the error with Retry restart and Close.
+  pool/depth/caps and Close only. Restart or verification
+  failure shows the error with Back, Retry restart, and Close.
 - Extended history settings now carry a detailed plain-English
   tooltip and accessible description on each sub-setting
   (enable, setup wizard, pool, depth, guaranteed minimum,

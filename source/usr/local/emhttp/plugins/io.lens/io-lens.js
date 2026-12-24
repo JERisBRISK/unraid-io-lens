@@ -6464,8 +6464,11 @@
           (applyState === 'aggregating' ||
            applyState === 'saving' || applyState === 'restarting' ||
            applyState === 'polling');
+        backBtn.style.display = step === 6 &&
+          applyState === 'success' ? 'none' : '';
         backBtn.disabled = step3b ? false
-          : step === 0 || step === 6;
+          : step === 0 ||
+            (step === 6 && applyState !== 'error');
         cancelBtn.textContent = step === 6 ? 'CLOSE' : 'CANCEL';
         nextBtn.style.display = step === 6 &&
           applyState !== 'error' ? 'none' : '';
@@ -6860,6 +6863,8 @@
         var first = body.querySelector(
           'input:not([disabled]), button:not([disabled])');
         if (first) first.focus();
+        else if (step === 6 && applyState !== 'error')
+          cancelBtn.focus();
         else nextBtn.focus();
       }
       function close() {
@@ -6894,6 +6899,10 @@
       cancelBtn.addEventListener('click', close);
       backBtn.addEventListener('click', function () {
         if (step3b) { step3b = false; step = 2; renderStep(); return; }
+        if (step === 6 && applyState === 'error') {
+          applyState = 'idle';
+          applyError = '';
+        }
         if (step > 0) { step--; renderStep(); }
       });
       nextBtn.addEventListener('click', function () {
