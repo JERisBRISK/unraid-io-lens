@@ -1081,12 +1081,24 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   and totals. Scan caps (400,000 records, 1 GiB, 12s, 64 disks)
   are sized for a full 7-day depth at a 2s interval; hitting a
   cap returns complete=false with scanned_through, and the
-  legend labels the graph a partial scan rather than presenting
-  a prefix as the whole range. Read lines are solid, write
-  dashed, one color per disk, x-domain is the selected range.
-  With no series data (loading, error, empty, off) the graph
-  block collapses to title plus one-line legend; the 120px
-  canvas is only reserved when data draws.
+  status labels the graph a partial scan rather than presenting
+  a prefix as the whole range. Colors are the per-disk graph's
+  diskColor variants over the user's read/write colors, so the
+  legend chips, lines/fills, crosshair dots, and tooltip dots
+  all carry the exact drawn color and opacity; read is solid,
+  write dashed in line modes. The graph type selector shares
+  the persisted graph_type preference with the per-disk graph
+  (Lines jagged/smoothed monotone-cubic, Stacked bars with
+  side-by-side read/write stacks, Stacked area per direction;
+  stacked y-max is the combined bucket total). Sparse buckets
+  stay missing (line gaps; tooltip says no sample) rather than
+  fabricated zeroes. Hover/tap and keyboard inspection
+  (arrows/Home/End/Escape on the focusable canvas) snap to a
+  bucket with crosshair, dots, and a tooltip giving the bucket
+  time range and per-disk read/write average MB/s. X-domain is
+  the selected range. With no series data (loading, error,
+  empty, off) the graph block collapses to title, selector, and
+  status; canvas height is only reserved when data draws.
 
   Implemented on feature branch (2026-12-23): the planned retained
   history, pagination, copy/export, overflow aggregates, metadata

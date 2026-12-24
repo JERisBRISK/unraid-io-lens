@@ -2736,6 +2736,18 @@
        action=retained_query. The browser only ever holds one
        page for viewing; export walks cursor pages under explicit
        row/byte/page bounds and warns on truncated scans. */
+    /* Graph type is shared by the per-disk graph and Extended
+       history (flash config graph_type): one preference, two
+       selectors kept in sync by setGraphType below. Declared
+       here because the Extended history selector is built
+       before the per-disk graph panel. */
+    var GRAPH_TYPES = [
+      ['lines', 'Lines (jagged)'],
+      ['smooth', 'Lines (smoothed)'],
+      ['bars', 'Stacked bars'],
+      ['area', 'Stacked area']
+    ];
+    var graphType = 'lines';
     var retainedExplorer = {
       rows: [], columns: [],
       stack: [], loading: false, queried: false, canQuery: false,
@@ -2747,7 +2759,8 @@
       sortTruncated: false,
       hasData: false, graphSeries: [], graphMeta: null,
       graphLoading: false, graphError: '', graphSeq: 0,
-      graphKey: ''
+      graphKey: '', graphHover: -1, graphGeom: null,
+      graphColorKey: '', graphFocused: false
     };
     /* Auto-query once when the section first becomes visible
        with data (Jer): the default 24H preset must not sit empty
@@ -2893,18 +2906,47 @@
     retainedControls.appendChild(retainedQueryBtn);
     var retainedGraphWrap = el('div',
       'iol-retained-graph-wrap iol-graph-compact');
+    var retainedGraphHead = el('div', 'iol-retained-graph-head');
     var retainedGraphTitle = el('div', 'iol-retained-graph-title',
       'Disk activity in range');
+    var retainedGraphTypeSel = el('select',
+      'iol-graph-type iol-retained-graph-type');
+    retainedGraphTypeSel.title = 'Extended history graph type';
+    retainedGraphTypeSel.setAttribute('aria-label',
+      'Extended history graph type');
+    GRAPH_TYPES.forEach(function (pair) {
+      var o = el('option', '', pair[1]);
+      o.value = pair[0];
+      retainedGraphTypeSel.appendChild(o);
+    });
+    retainedGraphTypeSel.value = graphType;
+    retainedGraphHead.appendChild(retainedGraphTitle);
+    retainedGraphHead.appendChild(retainedGraphTypeSel);
+    var retainedGraphBox = el('div', 'iol-retained-graph-box');
     var retainedGraph = document.createElement('canvas');
     retainedGraph.className = 'iol-retained-graph';
     retainedGraph.setAttribute('role', 'img');
+    retainedGraph.tabIndex = 0;
     retainedGraph.setAttribute('aria-label',
-      'Extended-history disk activity sparkline for the selected range');
-    var retainedGraphLegend = el('div', 'iol-retained-graph-legend',
+      'Extended-history disk activity graph for the selected ' +
+      'range. Hover, tap, or use left and right arrow keys to ' +
+      'inspect buckets; Home and End jump to the ends.');
+    retainedGraph.setAttribute('aria-describedby',
+      'iol-retained-graph-tip');
+    var retainedGraphTip = el('div', 'iol-retained-graph-tip');
+    retainedGraphTip.id = 'iol-retained-graph-tip';
+    retainedGraphTip.setAttribute('role', 'status');
+    retainedGraphTip.style.display = 'none';
+    retainedGraphBox.appendChild(retainedGraph);
+    retainedGraphBox.appendChild(retainedGraphTip);
+    var retainedGraphLegend = el('div', 'iol-retained-graph-legend');
+    var retainedGraphStatus = el('div',
+      'iol-retained-graph-status',
       'Disk activity for the selected range will draw here.');
-    retainedGraphWrap.appendChild(retainedGraphTitle);
-    retainedGraphWrap.appendChild(retainedGraph);
+    retainedGraphWrap.appendChild(retainedGraphHead);
+    retainedGraphWrap.appendChild(retainedGraphBox);
     retainedGraphWrap.appendChild(retainedGraphLegend);
+    retainedGraphWrap.appendChild(retainedGraphStatus);
     retainedHolder.appendChild(retainedGraphWrap);
     var retainedTableWrap = el('div', 'iol-table-scroll');
     var retainedTableEl = el('table', 'iol-table iol-retained-table');
@@ -3223,47 +3265,298 @@
     }
     /* Disk activity in range: server-side time-bucketed aggregate
        (action=retained_disk_series) for the selected range and
-       disk filter, regardless of the table below. Read is a solid
-       line, write dashed, one color per disk. The canvas only
-       reserves its 120px when there is data to draw; otherwise
-       the block collapses to title + one-line legend so the table
-       is not pushed down by blank space (Jer). */
+       disk filter, regardless of the table below. Colors are the
+       same per-disk read/write variants as the per-disk graph
+       (diskColor over the user's read/write colors): read solid,
+       write dashed in line modes, and the legend swatches carry
+       the exact stroke/fill color and dash style drawn. Graph
+       type is the shared graph_type preference (lines, smoothed,
+       stacked bars, stacked area). Hover/tap/keyboard inspection
+       snaps to a bucket with a crosshair and a tooltip of bucket
+       range plus per-disk read/write MB/s. The canvas only
+       reserves height when there is data to draw; otherwise the
+       block collapses to title + status (Jer). */
+    function retainedGraphAtt(i) {
+      return {
+        read: diskColor(colors.read, i),
+        write: diskColor(colors.write, i)
+      };
+    }
+    function retainedGraphCompact(statusText) {
+      var x = retainedExplorer;
+      x.graphGeom = null;
+      x.graphHover = -1;
+      retainedGraphWrap.classList.add('iol-graph-compact');
+      retainedGraphLegend.textContent = '';
+      retainedGraphStatus.textContent = statusText;
+      retainedGraphTip.style.display = 'none';
+    }
+    function paintRetainedGraphLegend(statusText) {
+      var x = retainedExplorer;
+      retainedGraphLegend.textContent = '';
+      x.graphSeries.forEach(function (entry, i) {
+        var att = retainedGraphAtt(i);
+        var group = el('span', 'iol-graph-key-group');
+        group.setAttribute('data-disk', entry.disk);
+        group.title = entry.disk + ': read ' +
+          fmtBytes((+entry.read_total_mb || 0) * 1000000) +
+          ', write ' +
+          fmtBytes((+entry.write_total_mb || 0) * 1000000) +
+          ' over ' + (+entry.samples || 0) + ' samples';
+        [['read', '↑ Read', att.read, 'solid'],
+         ['write', '↓ Write', att.write,
+          graphType === 'bars' || graphType === 'area'
+            ? 'solid' : 'dashed']]
+          .forEach(function (pair) {
+            var key = el('span', 'iol-retained-graph-key');
+            key.setAttribute('data-disk', entry.disk);
+            key.setAttribute('data-dir', pair[0]);
+            var swatch = el('span',
+              'iol-retained-graph-swatch');
+            swatch.style.borderTopColor = pair[2].color;
+            swatch.style.borderTopStyle = pair[3];
+            swatch.style.opacity = String(pair[2].opacity);
+            var label = el('span', '',
+              entry.disk + ' ' + pair[1]);
+            label.style.color = textColor(pair[2].color, root);
+            label.style.opacity = String(pair[2].opacity);
+            key.appendChild(swatch);
+            key.appendChild(label);
+            group.appendChild(key);
+          });
+        retainedGraphLegend.appendChild(group);
+      });
+      retainedGraphStatus.textContent = statusText;
+    }
+    function fmtBucketRange(startSec, endSec) {
+      var start = new Date(startSec * 1000);
+      var end = new Date(endSec * 1000);
+      function day(d) {
+        return d.toLocaleDateString(undefined,
+          { month: 'short', day: 'numeric' });
+      }
+      if (start.toDateString() === end.toDateString()) {
+        return day(start) + ' ' + fmtTime(start) + '–' +
+          fmtTime(end);
+      }
+      return day(start) + ' ' + fmtTime(start) + '–' +
+        day(end) + ' ' + fmtTime(end);
+    }
+    function hideRetainedGraphTip(redraw) {
+      retainedExplorer.graphHover = -1;
+      retainedGraphTip.style.display = 'none';
+      if (redraw) drawRetainedGraph();
+    }
+    function inspectRetainedGraph(index) {
+      var x = retainedExplorer;
+      var geom = x.graphGeom;
+      if (!geom || !geom.buckets.length) return;
+      index = Math.max(0, Math.min(geom.buckets.length - 1,
+        Math.round(index)));
+      x.graphHover = index;
+      drawRetainedGraph();
+      geom = x.graphGeom;
+      if (!geom) return;
+      var bucket = geom.buckets[index];
+      retainedGraphTip.textContent = '';
+      retainedGraphTip.appendChild(el('div',
+        'iol-retained-graph-tip-head',
+        fmtBucketRange(bucket.start,
+          bucket.start + geom.bucketSec) +
+        ' · bucket averages'));
+      x.graphSeries.forEach(function (entry, i) {
+        var att = retainedGraphAtt(i);
+        var v = bucket.values[i];
+        var row = el('div', 'iol-retained-graph-tip-row');
+        [['read', '↑', att.read], ['write', '↓', att.write]]
+          .forEach(function (pair) {
+            var dot = el('span', 'iol-retained-graph-tip-dot');
+            dot.style.background = pair[2].color;
+            dot.style.opacity = String(pair[2].opacity);
+            row.appendChild(dot);
+            row.appendChild(el('span', '',
+              (pair[0] === 'read'
+                ? entry.disk + ' ' + pair[1] + ' '
+                : pair[1] + ' ') +
+              (v ? fmtMBs(v[pair[0] === 'read' ? 'r' : 'w']) +
+                   ' MB/s'
+                 : 'no sample')));
+          });
+        retainedGraphTip.appendChild(row);
+      });
+      retainedGraphTip.style.display = 'block';
+      var boxW = retainedGraphBox.clientWidth ||
+        retainedGraph.clientWidth || geom.width;
+      var scale = boxW / geom.width;
+      var px = (geom.padL + geom.slot * (index + 0.5)) * scale;
+      var tipW = retainedGraphTip.offsetWidth || 220;
+      var left = px + 12;
+      if (left + tipW > boxW - 4) left = px - tipW - 12;
+      retainedGraphTip.style.left =
+        Math.max(0, Math.min(boxW - tipW - 4, left)) + 'px';
+      retainedGraphTip.style.top = '8px';
+    }
+    function setGraphType(next, save) {
+      if (!GRAPH_TYPES.some(function (pair) {
+            return pair[0] === next; })) return;
+      var prev = graphType;
+      graphType = next;
+      retainedGraphTypeSel.value = next;
+      if (typeof graphTypeSel !== 'undefined' && graphTypeSel) {
+        graphTypeSel.value = next;
+      }
+      drawRetainedGraph();
+      if (lastSnap) renderDiskGraph(lastSnap);
+      if (!save || next === prev) return;
+      saveConfig(root, { graph_type: next }, function (ok, err) {
+        if (!ok) {
+          graphType = prev;
+          retainedGraphTypeSel.value = prev;
+          if (typeof graphTypeSel !== 'undefined' &&
+              graphTypeSel) graphTypeSel.value = prev;
+          drawRetainedGraph();
+          if (lastSnap) renderDiskGraph(lastSnap);
+          toast(root, 'Graph type save failed: ' + err, 4000);
+        }
+      });
+    }
+    retainedGraphTypeSel.addEventListener('change', function () {
+      setGraphType(retainedGraphTypeSel.value, true);
+    });
+    retainedGraph.addEventListener('pointermove', function (ev) {
+      var geom = retainedExplorer.graphGeom;
+      if (!geom) return;
+      var rect = retainedGraph.getBoundingClientRect();
+      if (!rect.width) return;
+      var gx = (ev.clientX - rect.left) / rect.width *
+        geom.width;
+      inspectRetainedGraph(
+        Math.floor((gx - geom.padL) / geom.slot));
+    });
+    retainedGraph.addEventListener('pointerdown', function (ev) {
+      var geom = retainedExplorer.graphGeom;
+      if (!geom) return;
+      var rect = retainedGraph.getBoundingClientRect();
+      if (!rect.width) return;
+      var gx = (ev.clientX - rect.left) / rect.width *
+        geom.width;
+      inspectRetainedGraph(
+        Math.floor((gx - geom.padL) / geom.slot));
+    });
+    retainedGraph.addEventListener('pointerleave', function () {
+      if (!retainedExplorer.graphFocused) {
+        hideRetainedGraphTip(true);
+      }
+    });
+    retainedGraph.addEventListener('focus', function () {
+      retainedExplorer.graphFocused = true;
+      var geom = retainedExplorer.graphGeom;
+      if (geom && retainedExplorer.graphHover < 0) {
+        inspectRetainedGraph(geom.buckets.length - 1);
+      }
+    });
+    retainedGraph.addEventListener('blur', function () {
+      retainedExplorer.graphFocused = false;
+      hideRetainedGraphTip(true);
+    });
+    retainedGraph.addEventListener('keydown', function (ev) {
+      var geom = retainedExplorer.graphGeom;
+      if (!geom || !geom.buckets.length) return;
+      var idx = retainedExplorer.graphHover < 0
+        ? geom.buckets.length - 1
+        : retainedExplorer.graphHover;
+      if (ev.key === 'ArrowLeft') idx--;
+      else if (ev.key === 'ArrowRight') idx++;
+      else if (ev.key === 'Home') idx = 0;
+      else if (ev.key === 'End') idx = geom.buckets.length - 1;
+      else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        hideRetainedGraphTip(true);
+        return;
+      } else return;
+      ev.preventDefault();
+      inspectRetainedGraph(idx);
+    });
     function drawRetainedGraph() {
       var x = retainedExplorer;
       var meta = x.graphMeta;
+      x.graphColorKey = colors.read + '|' + colors.write + '|' +
+        colors.preset;
       if (x.graphLoading && !retainedGraphHasData()) {
-        retainedGraphWrap.classList.add('iol-graph-compact');
-        retainedGraphLegend.textContent =
-          'Loading disk activity for the selected range…';
+        retainedGraphCompact(
+          'Loading disk activity for the selected range…');
         return;
       }
       if (x.graphError) {
-        retainedGraphWrap.classList.add('iol-graph-compact');
-        retainedGraphLegend.textContent =
-          'Disk activity unavailable: ' + x.graphError;
+        retainedGraphCompact(
+          'Disk activity unavailable: ' + x.graphError);
         return;
       }
       if (!meta || !retainedGraphHasData()) {
-        retainedGraphWrap.classList.add('iol-graph-compact');
-        retainedGraphLegend.textContent = meta
+        retainedGraphCompact(meta
           ? 'No disk activity samples in this range.'
-          : 'Disk activity for the selected range will draw here.';
+          : 'Disk activity for the selected range will draw here.');
         return;
       }
       retainedGraphWrap.classList.remove('iol-graph-compact');
       var canvas = retainedGraph;
       var width = Math.max(320, canvas.clientWidth || 720);
-      var height = 120;
+      var height = 140;
       var dpr = window.devicePixelRatio || 1;
       canvas.width = width * dpr; canvas.height = height * dpr;
       canvas.style.height = height + 'px';
       var from = +meta.from, to = +meta.to;
-      var bucketSec = +meta.bucket_sec || 1;
-      var maxV = 0;
-      x.graphSeries.forEach(function (entry) {
-        entry.points.forEach(function (pt) {
-          maxV = Math.max(maxV, +pt[1] || 0, +pt[2] || 0);
+      var bucketSec = Math.max(1, +meta.bucket_sec || 1);
+      var bucketCount = Math.max(1, Math.min(1000,
+        +meta.buckets ||
+        Math.floor((to - from) / bucketSec) + 1));
+      /* Normalize sparse server points into fixed buckets.
+         Missing bucket/disk stays null (no sample), never a
+         fabricated zero in the tooltip; stacked geometry treats
+         a missing disk in a sampled bucket as contributing 0. */
+      var buckets = [];
+      for (var bi = 0; bi < bucketCount; bi++) {
+        buckets.push({
+          start: from + bi * bucketSec,
+          values: x.graphSeries.map(function () { return null; }),
+          cum: x.graphSeries.map(function () {
+            return { r: 0, w: 0 }; }),
+          totalR: 0, totalW: 0, sampled: false
         });
+      }
+      x.graphSeries.forEach(function (entry, di) {
+        (entry.points || []).forEach(function (pt) {
+          var idx = Math.floor(((+pt[0] || from) - from) /
+            bucketSec);
+          if (idx < 0 || idx >= bucketCount) return;
+          buckets[idx].values[di] = {
+            r: Math.max(0, +pt[1] || 0),
+            w: Math.max(0, +pt[2] || 0),
+            samples: +pt[5] || 0
+          };
+          buckets[idx].sampled = true;
+        });
+      });
+      buckets.forEach(function (bucket) {
+        var cumR = 0, cumW = 0;
+        bucket.values.forEach(function (v, di) {
+          cumR += v ? v.r : 0;
+          cumW += v ? v.w : 0;
+          bucket.cum[di] = { r: cumR, w: cumW };
+        });
+        bucket.totalR = cumR;
+        bucket.totalW = cumW;
+      });
+      var stacked = graphType === 'bars' || graphType === 'area';
+      var maxV = 0;
+      buckets.forEach(function (bucket) {
+        if (stacked) {
+          maxV = Math.max(maxV, bucket.totalR, bucket.totalW);
+        } else {
+          bucket.values.forEach(function (v) {
+            if (v) maxV = Math.max(maxV, v.r, v.w);
+          });
+        }
       });
       if (!(maxV > 0)) maxV = 1;
       var names = x.graphSeries.map(function (entry) {
@@ -3275,29 +3568,38 @@
             ? ' through ' +
               fmtTime(new Date(meta.scanned_through * 1000))
             : '') + ' (scan cap reached)';
-      retainedGraphLegend.textContent =
-        names.map(function (name) { return '■ ' + name; })
-          .join('  ') +
-        ' · ↑ read solid / ↓ write dashed · bucket ' +
+      paintRetainedGraphLegend(
+        (stacked ? '↑ read stack / ↓ write stack · bucket '
+                 : '↑ read solid / ↓ write dashed · bucket ') +
         fmtBucketSec(bucketSec) + ' averages · ' + status +
-        ' · ' + (+meta.scanned_records || 0) + ' records scanned';
-      retainedGraphLegend.title = x.graphSeries.map(function (e) {
-        return e.disk + ': read ' + fmtBytes((+e.read_total_mb || 0) *
-          1000000) + ', write ' +
-          fmtBytes((+e.write_total_mb || 0) * 1000000) +
-          ' over ' + (+e.samples || 0) + ' samples';
-      }).join('\n');
+        ' · ' + (+meta.scanned_records || 0) +
+        ' records scanned');
       canvas.setAttribute('aria-label',
         'Extended-history disk activity for ' + names.join(', ') +
-        ', read and write average MB/s per ' +
-        fmtBucketSec(bucketSec) + ' bucket, ' + status);
+        ', ' + graphType + ' graph, read and write average MB/s ' +
+        'per ' + fmtBucketSec(bucketSec) + ' bucket, ' + status +
+        '. Hover, tap, or use left and right arrow keys to ' +
+        'inspect buckets; Home and End jump to the ends.');
+      var padL = 44, padR = 8, padT = 8, padB = 22;
+      var plotW = width - padL - padR;
+      var plotH = height - padT - padB;
+      var slot = plotW / bucketCount;
+      x.graphGeom = {
+        width: width, height: height, padL: padL, padR: padR,
+        padT: padT, padB: padB, plotW: plotW, plotH: plotH,
+        slot: slot, bucketSec: bucketSec, buckets: buckets,
+        from: from, to: to, maxV: maxV
+      };
       var ctx = canvas.getContext && canvas.getContext('2d');
       if (!ctx) return;
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, width, height);
-      var padL = 44, padR = 8, padT = 8, padB = 22;
-      var plotW = width - padL - padR;
-      var plotH = height - padT - padB;
+      function xCenter(idx) {
+        return padL + slot * (idx + 0.5);
+      }
+      function yOf(v) {
+        return padT + plotH - v / maxV * plotH;
+      }
       ctx.strokeStyle = 'rgba(128,128,128,.45)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -3314,41 +3616,179 @@
       ctx.fillText(endLabel,
         Math.max(padL, width - padR -
           ctx.measureText(endLabel).width), height - 6);
-      var palette = [colors.read, colors.write, '#56b4e9',
-        '#e69f00', '#a78bfa', '#2dd4bf', '#f15a29', '#8a8a8a',
-        '#4caf7d', '#e8a33d'];
-      function plot(entry, idx, color, dashed) {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.8;
-        ctx.setLineDash(dashed ? [5, 4] : []);
-        ctx.beginPath();
-        var prevT = null;
-        entry.points.forEach(function (pt) {
-          var t = +pt[0] + bucketSec / 2;
-          var px = padL + (t - from) / Math.max(1, to - from) *
-            plotW;
-          var py = padT + plotH -
-            (+pt[idx] || 0) / maxV * plotH;
-          if (prevT === null ||
-              t - prevT > bucketSec * 1.5) {
-            ctx.moveTo(px, py);
-            if (entry.points.length === 1) {
-              ctx.moveTo(px - 2, py);
-              ctx.lineTo(px + 2, py);
-            }
-          } else {
-            ctx.lineTo(px, py);
+      function smoothSegment(xy) {
+        /* Monotone cubic (Fritsch-Carlson), as the per-disk
+           graph: never overshoots neighbouring bucket values. */
+        var n = xy.length;
+        if (n < 3) {
+          ctx.moveTo(xy[0][0], xy[0][1]);
+          xy.slice(1).forEach(function (q) {
+            ctx.lineTo(q[0], q[1]); });
+          return;
+        }
+        var dx = [], slope = [], m = [];
+        for (var i = 0; i < n - 1; i++) {
+          dx[i] = xy[i + 1][0] - xy[i][0] || 1;
+          slope[i] = (xy[i + 1][1] - xy[i][1]) / dx[i];
+        }
+        m[0] = slope[0]; m[n - 1] = slope[n - 2];
+        for (var j = 1; j < n - 1; j++) {
+          m[j] = slope[j - 1] * slope[j] <= 0 ? 0
+            : (slope[j - 1] + slope[j]) / 2;
+        }
+        for (var k = 0; k < n - 1; k++) {
+          if (slope[k] === 0) { m[k] = 0; m[k + 1] = 0; continue; }
+          var a = m[k] / slope[k], b = m[k + 1] / slope[k];
+          var h = Math.hypot(a, b);
+          if (h > 3) {
+            m[k] = 3 * a / h * slope[k];
+            m[k + 1] = 3 * b / h * slope[k];
           }
-          prevT = t;
+        }
+        ctx.moveTo(xy[0][0], xy[0][1]);
+        for (var q = 0; q < n - 1; q++) {
+          ctx.bezierCurveTo(
+            xy[q][0] + dx[q] / 3, xy[q][1] + m[q] * dx[q] / 3,
+            xy[q + 1][0] - dx[q] / 3,
+            xy[q + 1][1] - m[q + 1] * dx[q] / 3,
+            xy[q + 1][0], xy[q + 1][1]);
+        }
+      }
+      if (graphType === 'bars') {
+        var barW = Math.max(1, slot * 0.42);
+        buckets.forEach(function (bucket, idx) {
+          if (!bucket.sampled) return;
+          var bx = padL + slot * idx;
+          [['r', 'read', 0], ['w', 'write', 1]]
+            .forEach(function (dir) {
+              var cum = 0;
+              bucket.values.forEach(function (v, di) {
+                var val = v ? v[dir[0]] : 0;
+                if (val > 0) {
+                  var att = retainedGraphAtt(di)[dir[1]];
+                  ctx.globalAlpha = 0.85 * att.opacity;
+                  ctx.fillStyle = att.color;
+                  ctx.fillRect(
+                    bx + dir[2] * slot / 2 + slot * 0.04,
+                    yOf(cum + val), barW,
+                    Math.max(0.6, yOf(cum) - yOf(cum + val)));
+                }
+                cum += val;
+              });
+            });
+          ctx.globalAlpha = 1;
         });
+      } else if (graphType === 'area') {
+        [['r', 'read'], ['w', 'write']].forEach(function (dir) {
+          x.graphSeries.forEach(function (entry, di) {
+            var att = retainedGraphAtt(di)[dir[1]];
+            var run = [];
+            function flushRun() {
+              if (!run.length) return;
+              ctx.beginPath();
+              run.forEach(function (idx, n) {
+                var px = xCenter(idx);
+                var py = yOf(buckets[idx].cum[di][dir[0]]);
+                if (n === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              });
+              run.slice().reverse().forEach(function (idx) {
+                var below = buckets[idx].cum[di][dir[0]] -
+                  (buckets[idx].values[di]
+                    ? buckets[idx].values[di][dir[0]] : 0);
+                ctx.lineTo(xCenter(idx), yOf(below));
+              });
+              ctx.closePath();
+              ctx.globalAlpha = 0.45 * att.opacity;
+              ctx.fillStyle = att.color;
+              ctx.fill();
+              ctx.globalAlpha = att.opacity;
+              ctx.strokeStyle = att.color;
+              ctx.lineWidth = 1;
+              ctx.setLineDash([]);
+              ctx.stroke();
+              ctx.globalAlpha = 1;
+              run = [];
+            }
+            buckets.forEach(function (bucket, idx) {
+              if (bucket.sampled) run.push(idx);
+              else flushRun();
+            });
+            flushRun();
+          });
+        });
+      } else {
+        x.graphSeries.forEach(function (entry, di) {
+          [['r', 'read', false], ['w', 'write', true]]
+            .forEach(function (dir) {
+              var att = retainedGraphAtt(di)[dir[1]];
+              ctx.strokeStyle = att.color;
+              ctx.globalAlpha = att.opacity;
+              ctx.lineWidth = di === 0 ? 1.8 : 1.5;
+              ctx.setLineDash(dir[2] ? [5, 4] : []);
+              var run = [];
+              function flushRun() {
+                if (!run.length) return;
+                ctx.beginPath();
+                if (run.length === 1) {
+                  ctx.moveTo(run[0][0] - 2, run[0][1]);
+                  ctx.lineTo(run[0][0] + 2, run[0][1]);
+                } else if (graphType === 'smooth') {
+                  smoothSegment(run);
+                } else {
+                  run.forEach(function (q, n) {
+                    if (n === 0) ctx.moveTo(q[0], q[1]);
+                    else ctx.lineTo(q[0], q[1]);
+                  });
+                }
+                ctx.stroke();
+                run = [];
+              }
+              buckets.forEach(function (bucket, idx) {
+                var v = bucket.values[di];
+                if (v) {
+                  run.push([xCenter(idx), yOf(v[dir[0]])]);
+                } else flushRun();
+              });
+              flushRun();
+              ctx.setLineDash([]);
+              ctx.globalAlpha = 1;
+            });
+        });
+      }
+      if (x.graphHover >= 0 && x.graphHover < bucketCount) {
+        var hoverIdx = x.graphHover;
+        var hoverBucket = buckets[hoverIdx];
+        var hx = xCenter(hoverIdx);
+        ctx.strokeStyle = 'rgba(128,128,128,.75)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(hx, padT);
+        ctx.lineTo(hx, padT + plotH);
         ctx.stroke();
         ctx.setLineDash([]);
+        hoverBucket.values.forEach(function (v, di) {
+          if (!v && !stacked) return;
+          [['r', 'read', -1], ['w', 'write', 1]]
+            .forEach(function (dir) {
+              var att = retainedGraphAtt(di)[dir[1]];
+              var val = stacked
+                ? hoverBucket.cum[di][dir[0]]
+                : v[dir[0]];
+              var dotX = graphType === 'bars'
+                ? padL + slot * hoverIdx +
+                  (dir[0] === 'r' ? slot * 0.25 : slot * 0.75)
+                : hx;
+              ctx.globalAlpha = att.opacity;
+              ctx.fillStyle = att.color;
+              ctx.beginPath();
+              ctx.arc(dotX, yOf(val), 3.5, 0, Math.PI * 2);
+              ctx.fill();
+            });
+        });
+        ctx.globalAlpha = 1;
       }
-      x.graphSeries.forEach(function (entry, i) {
-        var color = palette[i % palette.length];
-        plot(entry, 1, color, false); // read average
-        plot(entry, 2, color, true);  // write average
-      });
     }
     function runRetainedGraph(force) {
       var x = retainedExplorer;
@@ -6056,6 +6496,8 @@
               return pair[0] === cfg.graph_type; })) {
           graphType = cfg.graph_type;
           graphTypeSel.value = graphType;
+          retainedGraphTypeSel.value = graphType;
+          drawRetainedGraph();
         }
         if (GRAPH_SPANS.some(function (pair) {
               return pair[0] === String(cfg.graph_span); })) {
@@ -6159,13 +6601,6 @@
        lines, stacked bars, stacked area. Persisted to flash
        config graph_type (validated server-side), restored on
        load like table sorts. */
-    var GRAPH_TYPES = [
-      ['lines', 'Lines (jagged)'],
-      ['smooth', 'Lines (smoothed)'],
-      ['bars', 'Stacked bars'],
-      ['area', 'Stacked area']
-    ];
-    var graphType = 'lines';
     var graphTypeSel = el('select', 'iol-graph-type');
     graphTypeSel.title = 'Graph type';
     graphTypeSel.setAttribute('aria-label', 'Graph type');
@@ -6176,18 +6611,7 @@
     });
     graphTypeSel.value = graphType;
     graphTypeSel.addEventListener('change', function () {
-      var prev = graphType;
-      graphType = graphTypeSel.value;
-      if (lastSnap) renderDiskGraph(lastSnap);
-      saveConfig(root, { graph_type: graphType },
-        function (ok, err) {
-          if (!ok) {
-            graphType = prev;
-            graphTypeSel.value = prev;
-            if (lastSnap) renderDiskGraph(lastSnap);
-            toast(root, 'Graph type save failed: ' + err, 4000);
-          }
-        });
+      setGraphType(graphTypeSel.value, true);
     });
     /* Graph span (2026.12.24b, Jer): advertised 60-minute
        history, but the axis auto-picked the available span, so
@@ -7449,6 +7873,10 @@
       status.classList.toggle('iol-warn', stale);
       if (stale) status.textContent += ' — stale, is the daemon running?';
       renderDisks(snap);
+      if (retainedExplorer.graphColorKey !==
+          colors.read + '|' + colors.write + '|' + colors.preset) {
+        drawRetainedGraph();
+      }
       paintData(snap);
       updateRetainedExplorerState(snap);
       var mText = moverText(snap);

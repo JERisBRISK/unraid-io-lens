@@ -77,10 +77,16 @@
   24H view is never empty until another window is picked.
   Disk activity in range draws for the selected range and disk
   filter regardless of the table below, from a bounded
-  server-side time-bucket aggregate (240 buckets, read solid /
-  write dashed per disk, complete versus partial scan labelled);
-  with no data the graph block collapses to its title and a
-  one-line legend instead of reserving blank canvas height. Aggregation overflow past the 20,000-entry cap is aggregated
+  server-side time-bucket aggregate (240 buckets, complete
+  versus partial scan labelled). Legend chips use the exact
+  per-disk read/write colors and solid/dashed styles drawn in
+  the graph; hover, tap, or arrow-key inspection snaps to a
+  bucket and shows its time range plus per-disk read/write
+  MB/s. The graph type selector offers Lines, Lines (smoothed),
+  Stacked bars, and Stacked area, sharing the persisted
+  graph_type preference with the per-disk graph. With no data
+  the graph block collapses to its title, selector, and status
+  instead of reserving blank canvas height. Aggregation overflow past the 20,000-entry cap is aggregated
   by disk/process/directory and shown in Diagnostics/extended-history records.
   Extended-history metadata is per-tick new-event deltas with sequence ranges
   and explicit truncation counts.
