@@ -12,17 +12,12 @@ TEST-NET client address, and media/sync/backups shares — not a real
 server.*
 
 > Status: public releases are published on GitHub (latest public
-> release on `main`: 2026.12.24e) and the
+> release on `main`: 2026.12.24f) and the
 > [Unraid forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/)
 > is live. Community Applications approved the submission on
 > 2026-12-24 at 1:06 PM PST; as of 1:32 PM PST it was not yet
 > visible in the Apps store, so manual install below remains the
-> install route until the listing is verified. This README is on the unreleased
-> `feature/extended-history` branch: extended history, History and
-> Snapshots, correlation/filter pivots, filename-detail policy,
-> section pop-outs, diagnostics graphs, and the new color presets
-> described below
-> are not in the public 2026.12.24e release yet.
+> install route until the listing is verified.
 
 ## Action shots
 

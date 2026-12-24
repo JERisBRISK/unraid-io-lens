@@ -1,17 +1,13 @@
 # Publishing I/O Lens: release + Community Applications checklist
 
 Status as of 2026-12-24: **public GitHub releases are live (latest
-public release on `main`: 2026.12.24e) and the
+public release on `main`: 2026.12.24f) and the
 [forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/) is live. The Community Applications
 application was approved on 2026-12-24 at 1:06 PM PST; as of
 1:32 PM PST it was not yet visible in the Apps store, so manual
 install from the raw `.plg` URL remains the install route until
 the listing is verified. Submission record: https://ca.unraid.net/submissions/repository?url=https://github.com/JERisBRISK/unraid-io-lens
-The `feature/extended-history` branch (extended history, History
-and Snapshots, correlation/filter pivots, filename-detail policy,
-section pop-outs, diagnostics graphs, new color presets) is
-unreleased: not merged, not tagged, and not in the public
-2026.12.24e package.**
+Extended history, History and Snapshots, correlation/filter pivots, filename-detail policy, section pop-outs, diagnostics graphs, and new color presets shipped in 2026.12.24f.**
 
 Official CA references (verified 2026-12-22):
 

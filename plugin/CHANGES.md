@@ -1,4 +1,4 @@
-### Unreleased - feature/extended-history
+### 2026.12.24f - 2026-12-24
 - Clicking the only selected Disk card again now deselects
   back to all disks in the current set, so the graph, cards,
   and legend render every disk; under a filter that means
