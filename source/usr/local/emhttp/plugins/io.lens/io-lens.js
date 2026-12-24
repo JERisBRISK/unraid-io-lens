@@ -3345,8 +3345,11 @@
        history. Settings save to flash; daemon applies on restart. */
     var RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
     var RETAINED_PCTS = [0,0.0025,0.005,0.01,0.025,0.05,0.1]; // %/day
+    var RETAINED_PRESSURE_PCTS = [0,0.5,1,2,5,10]; // % of pool
+    var RETAINED_PRESSURE_HELP = 'When free space on the cache pool is less than this, I/O Lens will pause increases and instead begin culling its oldest entries to make room for new ones. This reduces the chance that I/O Lens data storage will compete with other cache pool requests for remaining space.';
     var retainedCfg = { retained_enabled:'no', retained_depth_hours:'24',
-      retained_min_pct:'0.005', retained_max_pct:'0.01', retained_filenames:'yes' };
+      retained_min_pct:'0.005', retained_max_pct:'0.01',
+      retained_pressure_pct:'2', retained_filenames:'yes' };
     var retainedSnap = null;
     var retainedControl = settingRow('Extended history',
       'Opt-in retained history on a cache pool, in a hidden ' +
@@ -3363,8 +3366,9 @@
     var retainedNote = el('div', 'iol-retained-note',
       'Without this, I/O Lens keeps 60 minutes in RAM only.');
     retainedBox.appendChild(retainedNote);
-    function retainedSlider(label, aria) {
+    function retainedSlider(label, aria, title) {
       var row = el('label', 'iol-retained-slider-row');
+      if (title) row.title = title;
       row.appendChild(el('span', 'iol-retained-slider-label', label));
       var input = document.createElement('input');
       input.type = 'range'; input.step = '1'; input.disabled = true;
@@ -3384,6 +3388,15 @@
       'Opportunistic maximum retained history, percent of cache pool per day');
     retainedMin.input.max = retainedMax.input.max =
       String(RETAINED_PCTS.length - 1);
+    var retainedPressure = retainedSlider('Pressure Point',
+      'Pressure Point, percent of cache pool free space. ' +
+        RETAINED_PRESSURE_HELP,
+      RETAINED_PRESSURE_HELP);
+    retainedPressure.input.max =
+      String(RETAINED_PRESSURE_PCTS.length - 1);
+    var retainedPressureHelp = el('div', 'iol-retained-note',
+      RETAINED_PRESSURE_HELP);
+    retainedBox.appendChild(retainedPressureHelp);
     var retainedFilesLabel = el('label', 'iol-retained-toggle');
     var retainedFiles = document.createElement('input');
     retainedFiles.type = 'checkbox'; retainedFiles.disabled = true;
@@ -3425,7 +3438,7 @@
       retainedToggle.disabled = !available;
       retainedFiles.checked = retainedCfg.retained_filenames !== 'no';
       var on = retainedToggle.checked && available;
-      [retainedDepth, retainedMin, retainedMax].forEach(function (x) {
+      [retainedDepth, retainedMin, retainedMax, retainedPressure].forEach(function (x) {
         x.input.disabled = !on;
       });
       retainedFiles.disabled = !on;
@@ -3442,6 +3455,19 @@
         RETAINED_PCTS[+retainedMin.input.value], dh);
       retainedMax.value.textContent = retainedPctLabel(
         RETAINED_PCTS[+retainedMax.input.value], dh, true);
+      var pressureIdx = RETAINED_PRESSURE_PCTS.indexOf(
+        parseFloat(retainedCfg.retained_pressure_pct));
+      retainedPressure.input.value = String(
+        pressureIdx < 0 ? RETAINED_PRESSURE_PCTS.indexOf(2) : pressureIdx);
+      var pressurePct =
+        RETAINED_PRESSURE_PCTS[+retainedPressure.input.value];
+      var poolTotal = retainedSnap && retainedSnap.pool_total_bytes;
+      retainedPressure.value.textContent = pressurePct === 0
+        ? '0% (pressure yielding off)'
+        : pressurePct + '% of pool' + (poolTotal
+            ? ' (about ' + fmtBytes(poolTotal * pressurePct / 100) +
+              ' free)'
+            : '');
       retainedNote.textContent = !available
         ? 'Extended history requires a cache pool. Sliders show ' +
           'percentages of cache-pool size per day.'
@@ -3458,6 +3484,8 @@
         String(RETAINED_PCTS[+retainedMin.input.value]);
       retainedCfg.retained_max_pct =
         String(RETAINED_PCTS[+retainedMax.input.value]);
+      retainedCfg.retained_pressure_pct =
+        String(RETAINED_PRESSURE_PCTS[+retainedPressure.input.value]);
       paintRetained();
       saveConfig(root, retainedCfg, function (ok, err) {
         toast(root, ok ? 'Extended history saved — restart daemon to apply'
@@ -3492,6 +3520,12 @@
     });
     retainedMin.input.addEventListener('change', saveRetained);
     retainedMax.input.addEventListener('change', saveRetained);
+    retainedPressure.input.addEventListener('input', function () {
+      retainedCfg.retained_pressure_pct =
+        String(RETAINED_PRESSURE_PCTS[+retainedPressure.input.value]);
+      paintRetained();
+    });
+    retainedPressure.input.addEventListener('change', saveRetained);
     paintRetained();
     /* Accumulated data (2026.12.22u): what the daemon retains,
        where it lives, and a purge that clears it without a
@@ -4315,7 +4349,8 @@
         mainLinksBox.disabled = false;
         mainSummaryBox.checked = cfg.main_summary !== 'no';
         ['retained_enabled','retained_depth_hours','retained_min_pct',
-         'retained_max_pct','retained_filenames'].forEach(function (k) {
+         'retained_max_pct','retained_pressure_pct',
+         'retained_filenames'].forEach(function (k) {
           if (cfg[k] != null) retainedCfg[k] = String(cfg[k]);
         });
         paintRetained();

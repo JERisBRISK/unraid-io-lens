@@ -11,7 +11,12 @@
   minimum and pauses growth above that floor. Size caps are
   percent of pool per day of depth (defaults 0.005%/day
   guaranteed, 0.01%/day opportunistic, stops to 0.1%/day);
-  total cap scales with selected depth.
+  total cap scales with selected depth. Pressure Point
+  slider (default 2% of pool, stops 0-10%; 0 disables
+  pressure yielding): when free space on the cache pool is
+  less than this, I/O Lens pauses increases and culls its
+  oldest entries instead, reducing competition with other
+  cache pool requests for remaining space.
 - Pagination, copy view, table export, and snapshot export
   (zip or tar.gz; optional WinZip AES-256 password for zip).
 

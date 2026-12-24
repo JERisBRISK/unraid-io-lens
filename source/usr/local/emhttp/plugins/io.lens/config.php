@@ -373,6 +373,13 @@ const IOLENS_RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
 // to the new 0.1%/day top stop.
 const IOLENS_RETAINED_PCTS = ['0','0.0025','0.005','0.01','0.025','0.05','0.1'];
 const IOLENS_RETAINED_PCTS_LEGACY = ['0.25'=>'0.1','0.5'=>'0.1'];
+// Pressure Point: percent of pool total free space below which
+// retained history yields. 0 disables pressure yielding.
+const IOLENS_RETAINED_PRESSURE_PCTS = ['0','0.5','1','2','5','10'];
+function iolens_normalize_retained_pressure($v) {
+    $v = (string)($v ?? '2');
+    return in_array($v, IOLENS_RETAINED_PRESSURE_PCTS, true) ? $v : '2';
+}
 function iolens_normalize_retained_pct($v, $def) {
     $v = (string)$v;
     if (isset(IOLENS_RETAINED_PCTS_LEGACY[$v]))
@@ -389,6 +396,8 @@ function iolens_normalize_retained($cfg) {
     }
     if (floatval($cfg['retained_min_pct']) > floatval($cfg['retained_max_pct']))
         $cfg['retained_min_pct'] = $cfg['retained_max_pct'];
+    $cfg['retained_pressure_pct'] =
+        iolens_normalize_retained_pressure($cfg['retained_pressure_pct'] ?? '2');
     return $cfg;
 }
 function iolens_normalize_interval($v) {
@@ -1252,6 +1261,16 @@ foreach (['retained_min_pct','retained_max_pct'] as $k) {
         $cfg[$k] = iolens_normalize_retained_pct($_POST[$k], $k === 'retained_min_pct' ? '0.005' : '0.01');
     }
 }
+if (isset($_POST['retained_pressure_pct'])) {
+    if (!is_string($_POST['retained_pressure_pct'])
+        || !in_array($_POST['retained_pressure_pct'],
+                     IOLENS_RETAINED_PRESSURE_PCTS, true)) {
+        http_response_code(400);
+        echo json_encode(['ok'=>false,'error'=>'bad_retained_pressure_pct']);
+        exit;
+    }
+    $cfg['retained_pressure_pct'] = $_POST['retained_pressure_pct'];
+}
 $cfg = iolens_normalize_retained($cfg);
 if (isset($_POST['top'])) {
     $n = intval($_POST['top']);
@@ -1338,7 +1357,8 @@ foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'custom_presets_b64', 'table_sorts', 'page_sizes', 'graph_type',
           'graph_span',
           'section_states', 'retained_enabled', 'retained_depth_hours',
-          'retained_min_pct', 'retained_max_pct', 'retained_filenames'] as $k) {
+          'retained_min_pct', 'retained_max_pct', 'retained_pressure_pct',
+          'retained_filenames'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';

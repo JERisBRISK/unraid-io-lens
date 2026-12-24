@@ -940,5 +940,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   0.005/0.01%/day. Total cap = pct/day * depth days
   (depth hours/24). No byte ceiling; max total floored at
   50 MiB. Legacy whole-set 0.25/0.5 values migrate to
-  0.1%/day. Reserve unchanged: greater of 5% or 10 GiB.
+  0.1%/day.
+  Pressure Point (Jer, 2026-12-23): user slider, percent of
+  pool total free space, stops 0, 0.5, 1, 2, 5, 10%, default
+  2%. Reserve bytes = pressure percent * pool total, no GiB
+  floor; 0 disables pressure yielding (caps still apply).
+  Help text: "When free space on the cache pool is less than this, I/O Lens will pause increases and instead begin culling its oldest entries to make room for new ones. This reduces the chance that I/O Lens data storage will compete with other cache pool requests for remaining space."
+  This supersedes the earlier greater-of-5%-or-10-GiB reserve.
   This supersedes earlier whole-set percentage/500 MB text.

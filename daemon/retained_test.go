@@ -16,7 +16,6 @@ func testRetained(t *testing.T, cfg retainedConfig, total, free int64) (*retaine
 	m.rootOverride = dir
 	m.minCapFloor = 1000
 	m.segmentMax = 600
-	m.reserveFloor = 1000
 	m.statfs = func(string) (int64, int64, error) { return total, free, nil }
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m.now = func() time.Time { return now }
@@ -44,7 +43,7 @@ func testSnap(now time.Time) Snapshot {
 }
 
 func TestRetainedConfigValidate(t *testing.T) {
-	good := retainedConfig{DepthHours: 24, MinPercent: 0.005, MaxPercent: 0.01}
+	good := retainedConfig{DepthHours: 24, MinPercent: 0.005, MaxPercent: 0.01, PressurePercent: 2}
 	if err := good.validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +52,8 @@ func TestRetainedConfigValidate(t *testing.T) {
 		{DepthHours: 24, MinPercent: 0.02, MaxPercent: 0.01},
 		{DepthHours: 24, MinPercent: -1},
 		{DepthHours: 24, MaxPercent: 0.25},
+		{DepthHours: 24, PressurePercent: 3},
+		{DepthHours: 24, PressurePercent: -1},
 	} {
 		if err := bad.validate(); err == nil {
 			t.Errorf("expected error for %+v", bad)
@@ -97,11 +98,22 @@ func TestRetainedCapsClamp(t *testing.T) {
 	if minCap != 7_000_000_000 || maxCap != 7_000_000_000 {
 		t.Errorf("no-ceiling caps = %d/%d", minCap, maxCap)
 	}
-	if reserveBytes(1_000_000_000_000) != 50_000_000_000 {
-		t.Error("reserve should be 5% of 1TB")
+	for _, tc := range []struct {
+		pct  float64
+		want int64
+	}{
+		{0, 0}, {0.5, 5_000_000_000}, {2, 20_000_000_000},
+		{10, 100_000_000_000},
+	} {
+		rm := newRetainedManager(retainedConfig{PressurePercent: tc.pct})
+		if got := rm.reserve(1_000_000_000_000); got != tc.want {
+			t.Errorf("pressure %v%% reserve = %d, want %d", tc.pct, got, tc.want)
+		}
 	}
-	if reserveBytes(100_000_000_000) != retainedReserveMin {
-		t.Error("reserve should floor at 10GiB")
+	// No GiB floor: 2% of 100 GB is 2 GB, not 10 GiB.
+	rm := newRetainedManager(retainedConfig{PressurePercent: 2})
+	if got := rm.reserve(100_000_000_000); got != 2_000_000_000 {
+		t.Errorf("small-pool reserve = %d, want 2GB (no floor)", got)
 	}
 }
 
@@ -191,7 +203,7 @@ func TestRetainedPressureYieldsToFloorAndPauses(t *testing.T) {
 	// total 1e9, 24h: max total cap 100000.
 	// Use percents giving min=1200, max=100000 via overrides below.
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.00009, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+		MinPercent: 0.00009, MaxPercent: 0.01, PressurePercent: 2, Filenames: true}, 1_000_000_000, 500_000_000)
 	// Write several segments under no pressure.
 	for i := 0; i < 8; i++ {
 		m.now = func() time.Time { return now.Add(time.Duration(i) * time.Minute) }
@@ -205,8 +217,8 @@ func TestRetainedPressureYieldsToFloorAndPauses(t *testing.T) {
 	if before <= 900 {
 		t.Fatalf("setup: only %d bytes, need > floor", before)
 	}
-	// Pressure: free below reserve (max(5% of 1e9, 10GiB) = 10GiB,
-	// so any free < 10GiB is pressure with this fake total).
+	// Pressure: free below Pressure Point reserve (2% of 1e9
+	// = 20,000,000; free 1000 is well below it).
 	m.statfs = func(string) (int64, int64, error) { return 1_000_000_000, 1000, nil }
 	m.now = func() time.Time { return now.Add(time.Hour) }
 	m.tick(testSnap(now), nil) // joins batch; age triggers next tick
@@ -389,5 +401,37 @@ func TestCapRetainedRowsTruncation(t *testing.T) {
 	if retainedRowCap != aggregatorCap {
 		t.Errorf("retainedRowCap %d != aggregatorCap %d",
 			retainedRowCap, aggregatorCap)
+	}
+}
+
+func TestRetainedPressurePointZeroDisablesYielding(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	// Pool nearly full, but Pressure Point 0: no pressure,
+	// no yielding; only the ordinary max cap applies.
+	m, _ := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01, PressurePercent: 0,
+		Filenames: true}, 1_000_000_000, 1000)
+	st := m.tick(testSnap(now), nil)
+	if st.Pressure || st.Reserve != 0 || st.PressurePercent != 0 {
+		t.Errorf("pressure point 0 must disable pressure: %+v", st)
+	}
+	if err := m.close(nil); err != nil {
+		t.Fatal(err)
+	}
+	// Same pool at default 2%: pressure, reserve exposed.
+	m2, _ := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01, PressurePercent: 2,
+		Filenames: true}, 1_000_000_000, 1000)
+	st2 := m2.tick(testSnap(now), nil)
+	if !st2.Pressure || st2.Reserve != 20_000_000 || st2.PressurePercent != 2 {
+		t.Errorf("pressure point 2%% stats wrong: %+v", st2)
+	}
+	// Exactly at reserve is not pressure (free space is not
+	// less than the Pressure Point).
+	m3, _ := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01, PressurePercent: 2,
+		Filenames: true}, 1_000_000_000, 20_000_000)
+	if st3 := m3.tick(testSnap(now), nil); st3.Pressure {
+		t.Errorf("free == reserve must not be pressure: %+v", st3)
 	}
 }

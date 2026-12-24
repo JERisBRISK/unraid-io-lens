@@ -39,7 +39,6 @@ const (
 	retainedSubdir     = "history"
 	retainedEstimateFn = "estimate.json"
 	retainedMinCap     = 50 << 20  // 50 MiB floor for the max total cap
-	retainedReserveMin = 10 << 30  // 10 GiB free-space reserve floor
 	retainedFlushBytes = 256 << 10 // RAM batch size threshold
 	retainedBufferCap  = 4 << 20   // hard RAM batch bound on errors
 )
@@ -56,7 +55,11 @@ type retainedConfig struct {
 	// Total cap = percent/day * depth days; see caps().
 	MinPercent float64
 	MaxPercent float64
-	Filenames  bool
+	// PressurePercent is the Pressure Point: percent of pool
+	// total free space below which pressure yielding begins.
+	// 0 disables pressure yielding (caps still apply).
+	PressurePercent float64
+	Filenames       bool
 }
 
 func (c retainedConfig) validate() error {
@@ -70,6 +73,11 @@ func (c retainedConfig) validate() error {
 	}
 	if c.MinPercent > c.MaxPercent {
 		return fmt.Errorf("retained min percent must not exceed max percent")
+	}
+	switch c.PressurePercent {
+	case 0, 0.5, 1, 2, 5, 10:
+	default:
+		return fmt.Errorf("retained pressure percent must be 0,0.5,1,2,5 or 10")
 	}
 	return nil
 }
@@ -99,7 +107,8 @@ type RetainedStats struct {
 	MaxCapBytes      int64   `json:"max_cap_bytes"` // total for depth
 	PoolTotal        int64   `json:"pool_total_bytes,omitempty"`
 	PoolFree         int64   `json:"pool_free_bytes,omitempty"`
-	Reserve          int64   `json:"reserve_bytes,omitempty"`
+	PressurePercent  float64 `json:"pressure_percent"`
+	Reserve          int64   `json:"reserve_bytes"`
 	Pressure         bool    `json:"pressure"`
 	Paused           bool    `json:"paused"`
 	// Bytes is total retained bytes: on-disk segments plus the
@@ -415,7 +424,6 @@ type retainedManager struct {
 	// Test/override hooks; zero values use production defaults.
 	rootOverride string // exact history dir, bypasses pool discovery
 	minCapFloor  int64
-	reserveFloor int64
 	segmentMax   int64
 	seq          int
 	stats        RetainedStats
@@ -511,23 +519,13 @@ func (m *retainedManager) perDayBytes(total int64) (minPerDay, maxPerDay int64) 
 		int64(float64(total) * m.cfg.MaxPercent / 100)
 }
 
-func reserveBytes(total int64) int64 {
-	r := total / 20 // 5%
-	if r < retainedReserveMin {
-		r = retainedReserveMin
-	}
-	return r
-}
-
+// reserve is the Pressure Point in bytes: PressurePercent of
+// pool total, with no GiB floor. 0 disables pressure yielding.
 func (m *retainedManager) reserve(total int64) int64 {
-	if m.reserveFloor > 0 {
-		r := total / 20
-		if r < m.reserveFloor {
-			r = m.reserveFloor
-		}
-		return r
+	if total <= 0 || m.cfg.PressurePercent <= 0 {
+		return 0
 	}
-	return reserveBytes(total)
+	return int64(float64(total) * m.cfg.PressurePercent / 100)
 }
 
 func (m *retainedManager) segmentCap(maxCap int64) int64 {
@@ -689,6 +687,7 @@ func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string
 		MinPercentPerDay: m.cfg.MinPercent,
 		MaxPercentPerDay: m.cfg.MaxPercent,
 		DepthDays:        m.depthDays(),
+		PressurePercent:  m.cfg.PressurePercent,
 		BufferedBytes:    m.bufferedBytes, BufferedRecords: len(m.buffer),
 		DroppedRecords: m.droppedRecords, DroppedBytes: m.droppedBytes,
 		LastFlush: m.lastFlush, LastSync: m.lastSync,
@@ -707,7 +706,7 @@ func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string
 		st.MinCapBytes, st.MaxCapBytes = m.caps(st.PoolTotal)
 		st.MinPerDayBytes, st.MaxPerDayBytes = m.perDayBytes(st.PoolTotal)
 		st.Reserve = m.reserve(st.PoolTotal)
-		st.Pressure = st.PoolTotal > 0 && st.PoolFree <= st.Reserve
+		st.Pressure = st.Reserve > 0 && st.PoolFree < st.Reserve
 	}
 	return st, dir, hasPool
 }

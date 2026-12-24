@@ -179,8 +179,9 @@ inside a user share, so Mover does not move it to array disks.
 Caps are percent-of-pool per day of depth (stops to 0.1%/day,
 total = pct/day * depth days, max total floored at 50 MiB,
 no byte ceiling); under
-cache pressure it prunes oldest segments down to the guaranteed
-floor and pauses above it. Purge deletes retained segments.
+cache pressure (free space below the user-set Pressure
+Point, default 2% of pool, 0 disables) it prunes oldest
+segments down to the guaranteed floor and pauses above it. Purge deletes retained segments.
 Filenames-off stores aggregates only. Export archives are
 generated in the browser; export passwords never leave the tab.
 This branch is not released until Jer verifies and approves merge.
