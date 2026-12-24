@@ -6,8 +6,11 @@
   exact raw segments plus manifest, then rewrites existing
   records to aggregates, removing filenames/share/user/IP
   while preserving timestamps, disks, process aggregates,
-  metadata counts, and SMB access counts. Failure leaves
-  originals unchanged and blocks the switch. Switching back
+  metadata counts, and SMB access counts. After a successful
+  download the forward button reads CONTINUE and notes the
+  download; cancelling or failing keeps CONTINUE WITHOUT
+  DOWNLOAD. Aggregation failure leaves originals unchanged
+  and blocks the switch. Switching back
   to Retain filenames cannot recover existing aggregates;
   mixed aggregate/full rows are labelled in explorer, search,
   sort, and export.

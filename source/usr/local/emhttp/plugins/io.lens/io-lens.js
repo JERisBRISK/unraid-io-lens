@@ -1525,6 +1525,7 @@
               '.' + format);
           close();
           toast(root, opts.successToast);
+          if (opts.onSuccess) opts.onSuccess();
         }).catch(function (e) {
           if (closed) return;
           downloadBtn.disabled = false;
@@ -1556,7 +1557,7 @@
   /* Step 3.b / direct-toggle download: same dialog, exact raw
      segments + manifest, so the pre-aggregate copy is complete
      (no row/page bounds) in the format Jer chose. */
-  function openExistingHistoryExport(root, retainedSnap) {
+  function openExistingHistoryExport(root, retainedSnap, onSuccess) {
     var size = retainedSnap && retainedSnap.bytes
       ? ' (' + fmtBytes(retainedSnap.bytes) + ' of segments, ' +
         'loaded into this browser tab to repackage)'
@@ -1570,6 +1571,7 @@
         'addresses from the copy on the pool.',
       filenameBase: 'io-lens-extended-history',
       successToast: 'Existing extended history exported',
+      onSuccess: onSuccess,
       prepare: fetchExistingHistoryArchive
     });
   }
@@ -5839,8 +5841,8 @@
        download through the usual export dialog. Failure
        leaves originals and blocks the
        switch; export or purge is the guidance then. */
-    function downloadExistingHistory() {
-      openExistingHistoryExport(root, retainedSnap);
+    function downloadExistingHistory(onSuccess) {
+      openExistingHistoryExport(root, retainedSnap, onSuccess);
     }
     function aggregateExistingHistory(done) {
       var prevAttempts = retainedSnap
@@ -5915,6 +5917,9 @@
       var body = el('p', 'iol-dialog-body',
         aggregateSwitchBody());
       body.id = 'iol-aggregate-switch-body';
+      var downloadStatus = el('p', 'iol-dialog-body');
+      downloadStatus.setAttribute('role', 'status');
+      downloadStatus.style.display = 'none';
       var row = el('div', 'iol-dialog-row');
       var backBtn = el('button', 'iol-dialog-cancel', 'BACK');
       backBtn.type = 'button';
@@ -5929,6 +5934,7 @@
       row.appendChild(continueBtn);
       box.appendChild(title);
       box.appendChild(body);
+      box.appendChild(downloadStatus);
       box.appendChild(row);
       overlay.appendChild(box);
       var buttons = [backBtn, downloadBtn, continueBtn];
@@ -5956,8 +5962,14 @@
       backBtn.addEventListener('click', function () {
         close('back');
       });
-      downloadBtn.addEventListener('click',
-        downloadExistingHistory);
+      downloadBtn.addEventListener('click', function () {
+        downloadExistingHistory(function () {
+          downloadStatus.textContent =
+            'Existing history downloaded.';
+          downloadStatus.style.display = '';
+          continueBtn.textContent = 'CONTINUE';
+        });
+      });
       continueBtn.addEventListener('click', function () {
         close('continue');
       });
@@ -6204,6 +6216,7 @@
       if (state.minIdx > state.maxIdx) state.maxIdx = state.minIdx;
       var step = 0;
       var step3b = false;
+      var existingHistoryDownloaded = false;
       var originalFilenames =
         retainedCfg.retained_filenames !== 'no';
       var applyState = 'idle'; // aggregating|saving|restarting|polling|success|error
@@ -6458,7 +6471,8 @@
           applyState !== 'error' ? 'none' : '';
         nextBtn.disabled = applyBusy;
         nextBtn.textContent = step3b
-          ? 'CONTINUE WITHOUT DOWNLOAD'
+          ? (existingHistoryDownloaded
+             ? 'CONTINUE' : 'CONTINUE WITHOUT DOWNLOAD')
           : step === 5 ? 'APPLY AND ENABLE'
           : step === 6
             ? (applyRetry === 'apply' ? 'RETRY APPLY'
@@ -6472,9 +6486,20 @@
           var downloadBtn = el('button', 'iol-pager-btn',
             'DOWNLOAD EXISTING HISTORY');
           downloadBtn.type = 'button';
-          downloadBtn.addEventListener('click',
-            downloadExistingHistory);
+          downloadBtn.addEventListener('click', function () {
+            downloadExistingHistory(function () {
+              existingHistoryDownloaded = true;
+              if (step3b) renderStep();
+            });
+          });
           body.appendChild(downloadBtn);
+          if (existingHistoryDownloaded) {
+            var downloadStatus = el('p',
+              'iol-retained-wizard-example-note',
+              'Existing history downloaded.');
+            downloadStatus.setAttribute('role', 'status');
+            body.appendChild(downloadStatus);
+          }
           body.appendChild(el('p',
             'iol-retained-wizard-example-note',
             'The download opens the usual export dialog: ' +
