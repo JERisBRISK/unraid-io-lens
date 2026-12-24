@@ -1544,7 +1544,7 @@
   function tableColgroup(columns) {
     var group = el('colgroup');
     var corner = el('col');
-    corner.style.width = '3.6rem';
+    corner.style.width = '4.8rem';
     corner.setAttribute('data-iol-col', 'copy');
     group.appendChild(corner);
     columns.forEach(function (c) {
@@ -1560,7 +1560,7 @@
     var group = tableColgroup(columns);
     if (old) table.replaceChild(group, old);
     else table.insertBefore(group, table.firstChild);
-    var total = 3.6;
+    var total = 4.8;
     columns.forEach(function (c) {
       total += parseFloat(c.width || c.minWidth || '10rem') || 10;
     });
@@ -1805,7 +1805,7 @@
   }
   function metaColumns(hasRename) {
     var cols = [
-      { id: 'time_local', label: 'Time (local)', cls: 'iol-meta-time iol-col-compact', width: '29.5rem', sortType: 'date',
+      { id: 'time_local', label: 'Time (local)', cls: 'iol-meta-time iol-col-compact', width: '32rem', sortType: 'date',
         value: function (m) {
           return m.time ? fmtDateTime(new Date(m.time), false) : '—';
         },
@@ -3229,7 +3229,7 @@
        default instead of sizing to the current page. */
     function retainedColumnLayout(key) {
       if (/^(time|timestamp|ts|record_time)$/.test(key))
-        return { id: key, width: '29.5rem',
+        return { id: key, width: '32rem',
           cls: 'iol-meta-time iol-col-compact' };
       if (/^(file|rel|path|old|new|dir|directory)$/.test(key))
         return { id: key, minWidth: '22.5rem', cls: 'iol-path' };

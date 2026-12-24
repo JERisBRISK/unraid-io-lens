@@ -4,7 +4,10 @@
   best-fit width across sorts and pages, file/path columns
   absorb the remaining width, and narrow screens scroll the
   table instead of redistributing spare width into early
-  columns and leaving gaps before Type/File.
+  columns and leaving gaps before Type/File. The copy-row
+  column has explicit room for its icon button, and compact
+  time/numeric cells clip with an ellipsis instead of painting
+  over neighbouring columns.
 - Extended history (opt-in, cache pool required):
   samples flow from the daemon's RAM aggregation window into
   a bounded RAM batch, then to append-only JSONL segments in

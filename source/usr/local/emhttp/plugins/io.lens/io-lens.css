@@ -139,21 +139,31 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
 .iolens table.iol-table th, .iolens table.iol-table td {
   box-sizing: border-box;
   border-bottom: 1px solid var(--iol-border); padding: 4px 6px; text-align: left;
-  vertical-align: top; }
+  vertical-align: top; overflow: hidden; }
 .iolens table.iol-table th.iol-col-corner,
-.iolens table.iol-table td.iol-col-corner { text-align: center; }
+.iolens table.iol-table td.iol-col-corner {
+  padding-right: 2px; padding-left: 2px; text-align: center;
+  white-space: nowrap; }
 .iolens table.iol-table th.iol-col-compact,
-.iolens table.iol-table td.iol-col-compact { white-space: nowrap; }
+.iolens table.iol-table td.iol-col-compact {
+  white-space: nowrap; text-overflow: ellipsis; }
 .iolens table.iol-table td.iol-col-wrap { overflow-wrap: anywhere; }
 .iolens table.iol-table th .iol-sortbtn > span:first-child {
-  min-width: 0; overflow-wrap: anywhere; }
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
 .iolens table.iol-table td.iol-num, .iolens table.iol-table th.iol-num {
-  text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  text-align: right; font-variant-numeric: tabular-nums;
+  white-space: nowrap; text-overflow: ellipsis; }
 .iolens td[data-copy] { cursor: copy; }
 .iolens td[data-copy]:hover { text-decoration: underline dotted; }
 .iolens .iol-path { word-break: break-all; }
-.iolens .iol-copybtn { border: none; background: none; font-size: 13px; padding: 0 2px;
-  opacity: .6; }
+.iolens .iol-copybtn { display: inline-flex; align-items: center;
+  justify-content: center; box-sizing: border-box; flex: none;
+  width: 28px; height: 28px; min-width: 0; min-height: 0;
+  margin: 0; padding: 0; border: none; background: none;
+  color: inherit; font-size: 13px; line-height: 1;
+  letter-spacing: normal; text-transform: none;
+  vertical-align: middle; opacity: .6; }
 .iolens .iol-copybtn:hover { opacity: 1; }
 /* Sortable headers: a real button (keyboard Enter/Space) reset
    against Dynamix base-button margins/min-width/gradient. The
@@ -694,7 +704,8 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
    lines up with Accumulated data. Groups wrap as units when
    the control column is too narrow for one line. */
 
-.iolens table.iol-table td.iol-meta-time { white-space: nowrap; }
+.iolens table.iol-table td.iol-meta-time {
+  white-space: nowrap; text-overflow: ellipsis; }
 
 /* Save As / Delete saved color presets use the normalized
    peer-action button size above; inline name form wraps to
