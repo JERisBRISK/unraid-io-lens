@@ -588,7 +588,7 @@
     var bar = el('div', 'iol-pager');
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', title + ' pagination and export');
-    var copyBtn = el('button', 'iol-pager-btn', 'Copy view');
+    var copyBtn = el('button', 'iol-pager-btn', 'COPY VIEW');
     copyBtn.type = 'button';
     copyBtn.title = 'Copy the current page of ' + title + ' as TSV';
     copyBtn.setAttribute('aria-label',
@@ -597,7 +597,7 @@
       var root = table.closest('.iolens') || table;
       copyText(root, tableTSV(table, null));
     });
-    var exportBtn = el('button', 'iol-pager-btn', 'Export table');
+    var exportBtn = el('button', 'iol-pager-btn', 'EXPORT TABLE');
     exportBtn.type = 'button';
     exportBtn.title = 'Download all rows of ' + title +
       ' in the current sort order as CSV';
@@ -640,14 +640,14 @@
     sizeLabel.appendChild(select);
     var range = el('span', 'iol-pager-range', '0–0 of 0 rows');
     range.setAttribute('aria-live', 'polite');
-    var prev = el('button', 'iol-pager-btn', '‹ Prev');
+    var prev = el('button', 'iol-pager-btn', '‹ PREV');
     prev.type = 'button';
     prev.setAttribute('aria-label', 'Previous page of ' + title);
     prev.addEventListener('click', function () {
       if (table._iolPage > 1) { table._iolPage--; rerenderTable(table); }
     });
     var page = el('span', 'iol-pager-page', 'Page 1 of 1');
-    var next = el('button', 'iol-pager-btn', 'Next ›');
+    var next = el('button', 'iol-pager-btn', 'NEXT ›');
     next.type = 'button';
     next.setAttribute('aria-label', 'Next page of ' + title);
     next.addEventListener('click', function () {
@@ -2567,13 +2567,14 @@
         'Select a new pool to begin capturing historical data.');
       var actions = el('div', 'iol-retained-warning-actions');
       var selectBtn = el('button', 'iol-pager-btn',
-        'Select a new pool');
+        'SELECT A NEW POOL');
       selectBtn.type = 'button';
       selectBtn.addEventListener('click', function () {
         if (focusRetainedPool) focusRetainedPool();
       });
-      var wizardBtn = el('button', 'iol-pager-btn',
-        'Set up extended history');
+      var wizardBtn = el('button',
+        'iol-pager-btn iol-retained-setup',
+        'SET UP EXTENDED HISTORY');
       wizardBtn.type = 'button';
       wizardBtn.addEventListener('click', function () {
         if (openRetainedWizard) openRetainedWizard();
@@ -2620,7 +2621,7 @@
     [['1h', 3600], ['24h', 86400], ['3d', 259200],
      ['7d', 604800], ['custom', 0]].forEach(function (pair) {
       var b = el('button', 'iol-pager-btn iol-retained-preset',
-        pair[0] === 'custom' ? 'Custom' : pair[0]);
+        pair[0] === 'custom' ? 'CUSTOM' : pair[0]);
       b.type = 'button';
       b.setAttribute('aria-pressed', pair[0] === '24h' ? 'true' : 'false');
       b.addEventListener('click', function () {
@@ -2671,7 +2672,7 @@
     });
     retainedPageSize.value = '25';
     retainedControl('Rows', retainedPageSize);
-    var retainedQueryBtn = el('button', 'iol-pager-btn', 'Query');
+    var retainedQueryBtn = el('button', 'iol-pager-btn', 'QUERY');
     retainedQueryBtn.type = 'button';
     retainedControls.appendChild(retainedQueryBtn);
     var retainedGraphWrap = el('div', 'iol-retained-graph-wrap');
@@ -2694,19 +2695,19 @@
     retainedTableWrap.appendChild(retainedTableEl);
     retainedHolder.appendChild(retainedTableWrap);
     var retainedPager = el('div', 'iol-pager iol-retained-pager');
-    var retainedCopyBtn = el('button', 'iol-pager-btn', 'Copy view');
+    var retainedCopyBtn = el('button', 'iol-pager-btn', 'COPY VIEW');
     retainedCopyBtn.type = 'button';
-    var retainedExportBtn = el('button', 'iol-pager-btn', 'Export range');
+    var retainedExportBtn = el('button', 'iol-pager-btn', 'EXPORT RANGE');
     retainedExportBtn.type = 'button';
     retainedExportBtn.title = 'Download the selected retained range as CSV. ' +
       'Exports can contain filenames, share names, usernames, and client IPs.';
-    var retainedCancelBtn = el('button', 'iol-pager-btn', 'Cancel export');
+    var retainedCancelBtn = el('button', 'iol-pager-btn', 'CANCEL EXPORT');
     retainedCancelBtn.type = 'button';
     retainedCancelBtn.style.display = 'none';
-    var retainedPrevBtn = el('button', 'iol-pager-btn', '‹ Prev');
+    var retainedPrevBtn = el('button', 'iol-pager-btn', '‹ PREV');
     retainedPrevBtn.type = 'button';
     var retainedPageEl = el('span', 'iol-pager-page', 'Page 1');
-    var retainedNextBtn = el('button', 'iol-pager-btn', 'Next ›');
+    var retainedNextBtn = el('button', 'iol-pager-btn', 'NEXT ›');
     retainedNextBtn.type = 'button';
     var retainedStatus = el('span', 'iol-retained-status',
       'Choose a range and Query.');
@@ -3442,15 +3443,73 @@
     var RETAINED_PCTS = [0,0.0025,0.005,0.01,0.025,0.05,0.1]; // %/day
     var RETAINED_PRESSURE_PCTS = [0,0.5,1,2,5,10]; // % of pool
     var RETAINED_PRESSURE_HELP = 'When free space on the cache pool is less than this, I/O Lens will pause increases and instead begin culling its oldest entries to make room for new ones. This reduces the chance that I/O Lens data storage will compete with other cache pool requests for remaining space.';
+    /* Each Extended history sub-setting carries its own detailed
+       plain-English tooltip/help text. Do not put a shared title
+       on the whole settings row: browsers would show that same
+       section tooltip for every control inside it. */
+    var RETAINED_HELP = {
+      enable: 'Turn extended history on or off. Off keeps only ' +
+        'the live 60-minute history in RAM. On also writes ' +
+        'retained samples to a hidden .io-lens/history directory ' +
+        'on the selected cache pool, where Mover does not move ' +
+        'them. A cache pool is required, and changes apply after ' +
+        'the daemon restarts.',
+      setup: 'Open a guided setup that asks about the pool, ' +
+        'history depth, filename privacy, guaranteed and ' +
+        'opportunistic size caps, and Pressure Point, then ' +
+        'applies those choices and enables extended history.',
+      pool: 'Choose which cache pool stores retained history. ' +
+        'Auto prefers the pool named cache. If you name a pool ' +
+        'and it later disappears, capture is disabled with a ' +
+        'warning instead of silently using another pool. ' +
+        'Changes apply after the daemon restarts.',
+      depth: 'How far back extended history tries to keep ' +
+        'samples before the oldest entries are pruned. Longer ' +
+        'depth also increases the total size allowed by the ' +
+        'per-day caps below. Changes apply after the daemon ' +
+        'restarts.',
+      min: 'The defended floor for retained history, as a ' +
+        'percent of pool size per day of selected depth. When ' +
+        'the pool is under pressure, I/O Lens may cull oldest ' +
+        'entries down toward this amount, but it tries not to ' +
+        'shrink below it. Set it to 0 to let pressure yield all ' +
+        'retained history. Changes apply after the daemon ' +
+        'restarts.',
+      max: 'The normal upper limit for retained history when ' +
+        'pool space is plentiful, as a percent of pool size per ' +
+        'day of selected depth. Under pressure, history can ' +
+        'yield from this maximum down toward the guaranteed ' +
+        'minimum. Changes apply after the daemon restarts.',
+      pressure: RETAINED_PRESSURE_HELP,
+      filenames: 'Choose whether retained records include full ' +
+        'file paths, share names, usernames, and client IP ' +
+        'addresses for a detailed audit trail. Turn this off to ' +
+        'keep only disk, process, and source aggregates with no ' +
+        'filenames or client identities. Changes apply after ' +
+        'the daemon restarts.'
+    };
+    function retainedHelp(id, text) {
+      var help = el('span', 'iol-sr-only', text);
+      help.id = id;
+      return help;
+    }
+    function setRetainedHelp(control, label, id, text) {
+      if (label) label.title = text;
+      if (control) {
+        control.title = text;
+        control.setAttribute('aria-describedby', id);
+      }
+      return retainedHelp(id, text);
+    }
     var retainedCfg = { retained_enabled:'no', retained_depth_hours:'24',
       retained_min_pct:'0.005', retained_max_pct:'0.01',
       retained_pressure_pct:'2', retained_filenames:'yes',
       retained_pool:'auto' };
     var retainedSnap = null;
-    var retainedControl = settingRow('Extended history',
-      'Opt-in retained history on a cache pool, in a hidden ' +
-      '.io-lens directory Mover does not move. Requires a cache ' +
-      'pool and a daemon restart to apply changes.');
+    var retainedControl = settingRow('Extended history');
+    retainedControl.parentNode.classList.add('iol-setting-retained');
+    retainedControl.parentNode.firstChild.title =
+      RETAINED_HELP.enable;
     var retainedBox = el('div', 'iol-retained');
     var retainedToggleLabel = el('label', 'iol-retained-toggle');
     var retainedToggle = document.createElement('input');
@@ -3458,16 +3517,24 @@
     retainedToggleLabel.appendChild(retainedToggle);
     retainedToggleLabel.appendChild(document.createTextNode(
       ' Keep extended history on cache pool'));
+    retainedToggle.setAttribute('aria-label',
+      'Keep extended history on cache pool');
     retainedBox.appendChild(retainedToggleLabel);
+    retainedBox.appendChild(setRetainedHelp(retainedToggle,
+      retainedToggleLabel, 'iol-retained-enable-help',
+      RETAINED_HELP.enable));
     var retainedSetupBtn = el('button', 'iol-pager-btn iol-retained-setup',
-      'Set up extended history');
+      'SET UP EXTENDED HISTORY');
     retainedSetupBtn.type = 'button';
-    retainedSetupBtn.title = 'Guided setup for pool, depth, privacy, ' +
-      'size caps, and Pressure Point.';
+    retainedSetupBtn.title = RETAINED_HELP.setup;
+    retainedSetupBtn.setAttribute('aria-describedby',
+      'iol-retained-setup-help');
     retainedSetupBtn.addEventListener('click', function () {
       if (openRetainedWizard) openRetainedWizard();
     });
     retainedBox.appendChild(retainedSetupBtn);
+    retainedBox.appendChild(retainedHelp(
+      'iol-retained-setup-help', RETAINED_HELP.setup));
     var retainedSettingsWarning = makeRetainedWarning();
     retainedBox.appendChild(retainedSettingsWarning);
     var retainedNote = el('div', 'iol-retained-note',
@@ -3480,13 +3547,15 @@
     retainedPoolSel.className = 'iol-retained-pool';
     retainedPoolSel.disabled = true;
     retainedPoolSel.setAttribute('aria-label',
-      'Retained history pool; Auto prefers cache. A named pool ' +
-      'that is missing is unavailable, never a fallback to ' +
-      'another pool. Restart daemon to apply.');
+      'Retained history pool');
     retainedPoolRow.appendChild(retainedPoolSel);
     var retainedPoolValue = el('span', 'iol-retained-slider-value', '…');
+    retainedPoolValue.title = RETAINED_HELP.pool;
     retainedPoolRow.appendChild(retainedPoolValue);
     retainedBox.appendChild(retainedPoolRow);
+    retainedBox.appendChild(setRetainedHelp(retainedPoolSel,
+      retainedPoolRow, 'iol-retained-pool-help',
+      RETAINED_HELP.pool));
     var retainedPoolSig = '';
     function paintRetainedPoolOptions() {
       var pools = (retainedSnap && retainedSnap.pools) || [];
@@ -3526,32 +3595,41 @@
           : 'selected pool unavailable';
       retainedPoolSel.disabled = !pools.length && want === 'auto';
     }
-    function retainedSlider(label, aria, title) {
+    function retainedSlider(label, aria, helpId, helpText) {
       var row = el('label', 'iol-retained-slider-row');
-      if (title) row.title = title;
-      row.appendChild(el('span', 'iol-retained-slider-label', label));
+      row.title = helpText;
+      var labelEl = el('span', 'iol-retained-slider-label', label);
+      labelEl.title = helpText;
+      row.appendChild(labelEl);
       var input = document.createElement('input');
       input.type = 'range'; input.step = '1'; input.disabled = true;
       input.className = 'iol-retained-slider';
       input.setAttribute('aria-label', aria);
+      input.title = helpText;
+      input.setAttribute('aria-describedby', helpId);
       row.appendChild(input);
       var value = el('span', 'iol-retained-slider-value', '…');
+      value.title = helpText;
       row.appendChild(value);
       retainedBox.appendChild(row);
+      retainedBox.appendChild(retainedHelp(helpId, helpText));
       return { input:input, value:value };
     }
-    var retainedDepth = retainedSlider('Depth', 'Extended history depth');
+    var retainedDepth = retainedSlider('Depth',
+      'Extended history depth', 'iol-retained-depth-help',
+      RETAINED_HELP.depth);
     retainedDepth.input.max = String(RETAINED_DEPTHS.length - 1);
     var retainedMin = retainedSlider('Guaranteed minimum',
-      'Guaranteed minimum retained history, percent of cache pool per day');
+      'Guaranteed minimum retained history, percent of cache pool per day',
+      'iol-retained-min-help', RETAINED_HELP.min);
     var retainedMax = retainedSlider('Opportunistic maximum',
-      'Opportunistic maximum retained history, percent of cache pool per day');
+      'Opportunistic maximum retained history, percent of cache pool per day',
+      'iol-retained-max-help', RETAINED_HELP.max);
     retainedMin.input.max = retainedMax.input.max =
       String(RETAINED_PCTS.length - 1);
     var retainedPressure = retainedSlider('Pressure Point',
-      'Pressure Point, percent of cache pool free space. ' +
-        RETAINED_PRESSURE_HELP,
-      RETAINED_PRESSURE_HELP);
+      'Pressure Point, percent of cache pool free space',
+      'iol-retained-pressure-help', RETAINED_HELP.pressure);
     retainedPressure.input.max =
       String(RETAINED_PRESSURE_PCTS.length - 1);
     var retainedPressureHelp = el('div', 'iol-retained-note',
@@ -3563,7 +3641,11 @@
     retainedFilesLabel.appendChild(retainedFiles);
     retainedFilesLabel.appendChild(document.createTextNode(
       ' Retain filenames (off keeps aggregates only)'));
+    retainedFiles.setAttribute('aria-label', 'Retain filenames');
     retainedBox.appendChild(retainedFilesLabel);
+    retainedBox.appendChild(setRetainedHelp(retainedFiles,
+      retainedFilesLabel, 'iol-retained-filenames-help',
+      RETAINED_HELP.filenames));
     retainedControl.appendChild(retainedBox);
     function fmtPoolBytes(n) {
       if (!n) return '';
@@ -3743,9 +3825,9 @@
       var row = el('div', 'iol-dialog-row');
       var cancelBtn = el('button', 'iol-dialog-cancel', 'Cancel');
       cancelBtn.type = 'button';
-      var backBtn = el('button', 'iol-pager-btn', 'Back');
+      var backBtn = el('button', 'iol-pager-btn', 'BACK');
       backBtn.type = 'button';
-      var nextBtn = el('button', 'iol-pager-btn', 'Next');
+      var nextBtn = el('button', 'iol-pager-btn', 'NEXT');
       nextBtn.type = 'button';
       row.appendChild(cancelBtn);
       row.appendChild(backBtn);
@@ -4736,7 +4818,7 @@
     var pauseBar = el('div', 'iol-toolbar iol-pause-bar');
     pauseBar.appendChild(pauseBtn);
     var exportSnapBtn = el('button', 'iol-export-snap-btn',
-      'Export snapshot');
+      'EXPORT SNAPSHOT');
     exportSnapBtn.type = 'button';
     exportSnapBtn.title = 'Download every table as CSV files ' +
       'plus a manifest, as .zip or .tar.gz, optionally ' +

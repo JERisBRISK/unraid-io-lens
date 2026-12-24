@@ -454,8 +454,18 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens .iol-graph-files-empty.iol-unattributed {
   border-left: 3px solid var(--iol-accent); padding-left: 8px;
   opacity: .9; }
-.iolens .iol-setting-data { align-items: start; }
-.iolens .iol-setting-data .iol-setting-label { padding-top: 1px; }
+/* Multi-line setting controls (Extended history, Accumulated
+   data) top-justify their row label instead of centering it
+   against the whole control block. Single-line rows keep the
+   centered alignment from .iol-setting above. */
+.iolens .iol-setting-data,
+.iolens .iol-setting-retained { align-items: start; }
+.iolens .iol-setting-data .iol-setting-label,
+.iolens .iol-setting-retained .iol-setting-label {
+  padding-top: 1px; }
+.iolens .iol-sr-only { position: absolute; width: 1px;
+  height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 .iolens .iol-version { opacity: .75; font-size: 12px; font-variant-numeric: tabular-nums; }
 /* Banner version (2026.12.22y): far-right 12px at 65% was easy
@@ -584,6 +594,29 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-section-icon svg { width: 30px; height: 30px; display: block; }
 .iolens .iol-support-body { opacity: .85; font-size: 13px; margin: 4px 0 0; }
 .iolens .iol-pause-bar { margin: 14px 0 2px; }
+/* Peer action buttons share one normalized height/padding and
+   all-caps label style: PAUSE, EXPORT SNAPSHOT, SET UP
+   EXTENDED HISTORY, pager buttons, and settings action buttons
+   align as the same button size instead of a mix of native and
+   small variants. */
+.iolens .iol-pause-bar .iol-pause-btn,
+.iolens .iol-pause-bar .iol-export-snap-btn,
+.iolens .iol-pager-btn,
+.iolens .iol-retained-setup,
+.iolens .iol-saveas-btn,
+.iolens .iol-delete-preset-btn,
+.iolens .iol-saveas-confirm,
+.iolens .iol-saveas-cancel,
+.iolens .iol-setting-control .iol-start-btn,
+.iolens .iol-setting-control .iol-stop-btn,
+.iolens .iol-setting-control .iol-restart-btn,
+.iolens .iol-purge-btn {
+  display: inline-flex; align-items: center;
+  justify-content: center; flex: none; margin: 0;
+  min-width: 86px; height: 34px; padding: 8px;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  text-transform: uppercase; letter-spacing: 1.8px;
+  white-space: nowrap; }
 /* Each Read/Write color group wraps as one unit on narrow
    screens: label + picker + hex never split across lines. */
 .iolens .iol-color-group { display: inline-flex; gap: 6px;
@@ -597,13 +630,9 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 
 .iolens table.iol-table td.iol-meta-time { white-space: nowrap; }
 
-/* Save As / Delete saved color presets (2026.12.23n): small
-   native-ish buttons on the Preview line; inline name form
-   wraps to its own line under the pickers. */
-.iolens .iol-saveas-btn, .iolens .iol-delete-preset-btn,
-.iolens .iol-saveas-confirm, .iolens .iol-saveas-cancel {
-  flex: none; margin: 0; min-width: 0; padding: 3px 10px;
-  font-size: 12px; text-transform: none; letter-spacing: normal; }
+/* Save As / Delete saved color presets use the normalized
+   peer-action button size above; inline name form wraps to
+   its own line under the pickers. */
 .iolens .iol-saveas-form { display: inline-flex; gap: 8px;
   align-items: center; flex-wrap: wrap; flex: 1 1 100%;
   min-width: 0; }
@@ -671,10 +700,12 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-table-scroll { max-width: 100%; overflow-x: auto; }
 .iolens .iol-pager { display: flex; flex-wrap: wrap; gap: 6px 10px;
   align-items: center; margin: 4px 0 10px; font-size: 12px; }
-.iolens .iol-pager-btn, .iolens .iol-export-snap-btn,
 .iolens .iol-export-download {
-  flex: none; margin: 0; min-width: 0; padding: 3px 10px;
-  font-size: 12px; text-transform: none; letter-spacing: normal;
+  display: inline-flex; align-items: center;
+  justify-content: center; flex: none; margin: 0;
+  min-width: 86px; height: 34px; padding: 8px;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  text-transform: uppercase; letter-spacing: 1.8px;
   white-space: nowrap; }
 .iolens .iol-pager-btn:disabled { opacity: .45; cursor: default; }
 .iolens .iol-pager-btn:focus-visible,

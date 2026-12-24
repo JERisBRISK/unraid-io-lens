@@ -996,6 +996,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   disk/process/source aggregates) so the privacy tradeoff is
   concrete. Applying the wizard saves all retained settings
   through the existing path and enables the toggle; direct sliders remain.
+  Each direct Extended history sub-setting (enable, setup
+  wizard, pool, depth, guaranteed minimum, opportunistic
+  maximum, Pressure Point, filenames) has its own detailed
+  plain-English title tooltip plus an aria-describedby help
+  text; the settings row itself carries no shared title, so
+  hovering a control explains that control. Extended history
+  and Accumulated data labels are top-justified against their
+  multi-line controls, while single-line settings stay centered.
 
   Implemented on feature branch (2026-12-23): the planned retained
   history, pagination, copy/export, overflow aggregates, metadata

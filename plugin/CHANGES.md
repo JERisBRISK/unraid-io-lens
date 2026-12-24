@@ -46,6 +46,17 @@
   full-detail versus aggregates-only record examples from the
   same window), per-day caps, and Pressure Point, then applies
   and enables.
+- Extended history settings now carry a detailed plain-English
+  tooltip and accessible description on each sub-setting
+  (enable, setup wizard, pool, depth, guaranteed minimum,
+  opportunistic maximum, Pressure Point, and filenames)
+  instead of one shared section tooltip. The Extended history
+  and Accumulated data row labels are top-justified against
+  their multi-line controls. EXPORT SNAPSHOT now matches the
+  PAUSE button height and all-caps toolbar styling. SET UP
+  EXTENDED HISTORY and pager buttons (COPY VIEW, EXPORT TABLE,
+  EXPORT RANGE, QUERY, PREV/NEXT) use the same normalized
+  all-caps button height/padding.
 - Retained history explorer with server-side cursor pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Aggregation overflow past the 20,000-entry cap is aggregated
