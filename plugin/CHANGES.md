@@ -325,7 +325,9 @@
   expression, e.g. `(((Share: media OR nfk) AND
   (Client: 192.0.2.25)) OR (Access: RW))`, and dismiss
   individually; plain click copies, keyboard equivalent
-  included, backend exact field filters respect counts. Time cells
+  included, backend exact field filters respect counts.
+  Handled Shift+Click gestures do not select page text;
+  ordinary selection elsewhere is preserved. Time cells
   pivot to their exact capture. Section headers show
   `(x in range)` counts (zero dimmed, still expandable;
   Diagnostics excluded and always lit), and
@@ -333,8 +335,9 @@
   with rates labelled measured disk totals rather than
   element-attributed bytes; its graph domain matches the
   exact capture/range (clock labels, domain-sized bins,
-  live span selector disabled, visible bars/points,
-  filtered legend files). Cell pivots preserve scroll
+  live span selector disabled, visible bars/lines,
+  filtered legend files; graph dots are hover/tap/keyboard
+  inspection-only, not persistent markers). Cell pivots preserve scroll
   position/section, with the flyover showing the filter.
 - History explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time

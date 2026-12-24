@@ -36,7 +36,7 @@ function snapshot(scenario) {
       window_sec: 2, correlation_id: CORR,
       window_start: new Date((NOW - 62) * 1000).toISOString(),
       window_end: new Date((NOW - 60) * 1000).toISOString(),
-      disks: { disk1: [12, 3] } }],
+      disks: { disk1: [12, 3], disk3: [12, 3] } }],
     extended_series: span > 3600 ? [{ t: NOW - span, r: 4, w: 1,
       bucket_sec: 3600, disks: {} }] : [],
     events_by_mount: {}, system_noise: 0, overflows: 0,
@@ -141,7 +141,11 @@ async function makePage(scenario) {
         const shareMediaOnly = params.limit === '500' && params.filters &&
           params.filters.includes('"media"') &&
           !params.filters.includes('"nfk"');
-        const outRows = shareMediaOnly ? rows.slice(0, 1) : rows;
+        const outRows = params.table === 'disks'
+          ? [Object.assign({}, rows[0], {
+              read_mbs: 12, write_mbs: 3,
+              read_iops: 40, write_iops: 10, util_pct: 5 })]
+          : shareMediaOnly ? rows.slice(0, 1) : rows;
         return respond({ ok: true, rows: outRows,
           total_rows: outRows.length,
           total_pages: 1, page: 1, complete: true,
@@ -403,8 +407,17 @@ function series(calls) {
     assert.match(page.document.querySelector(
       '.iol-snap-readout').textContent,
       new RegExp('Correlation ID: ' + CORR));
-    graph.dispatchEvent(new page.window.MouseEvent('mousedown',
-      { bubbles: true, clientX: 500 }));
+    page.window.getSelection().selectAllChildren(
+      page.document.body);
+    assert.notStrictEqual(
+      page.window.getSelection().toString(), '');
+    const snapDown = new page.window.MouseEvent('mousedown',
+      { bubbles: true, cancelable: true, clientX: 500 });
+    graph.dispatchEvent(snapDown);
+    assert.strictEqual(snapDown.defaultPrevented, true,
+      'Snapshots graph drag prevents text selection');
+    assert.strictEqual(page.window.getSelection().toString(), '',
+      'Snapshots graph drag clears accidental selection');
     graph.dispatchEvent(new page.window.MouseEvent('mousemove',
       { bubbles: true, clientX: 700 }));
     assert.ok(tip.textContent.split('\n').length <= 2);
@@ -507,8 +520,42 @@ function series(calls) {
       '.iol-graph-span').disabled, true,
       'live span selector disabled for exact capture');
     assert.ok(page.document.querySelectorAll(
-      '.iol-graph-point, .iol-graph-bar').length >= 1,
-      'exact capture draws a visible point/bar');
+      '.iol-graph-bar, .iol-graph-line, .iol-graph-area')
+      .length >= 1, 'exact capture draws its series');
+    assert.strictEqual(page.document.querySelectorAll(
+      '.iol-graph-point').length, 0,
+      'exact capture has no persistent point dots');
+    const diskGraph = page.document.querySelector(
+      '.iol-graph-svg');
+    const hoverDots = () => Array.from(
+      page.document.querySelectorAll('.iol-graph-hover-dot'));
+    assert.ok(hoverDots().length >= 1 &&
+      hoverDots().every((d) =>
+        d.getAttribute('visibility') === 'hidden'),
+      'inspection dots hidden before hover/keyboard');
+    diskGraph.dispatchEvent(new page.window.KeyboardEvent(
+      'keydown', { bubbles: true, key: 'ArrowLeft' }));
+    assert.ok(hoverDots().some((d) =>
+        d.getAttribute('visibility') === 'visible'),
+      'keyboard inspection shows dots');
+    diskGraph.dispatchEvent(new page.window.Event('blur',
+      { bubbles: true }));
+    assert.ok(hoverDots().every((d) =>
+        d.getAttribute('visibility') === 'hidden'),
+      'keyboard blur hides inspection dots');
+    const graphOverlay = diskGraph.querySelector(
+      'rect[fill="transparent"]');
+    graphOverlay.dispatchEvent(new page.window.MouseEvent(
+      'mousemove', { bubbles: true, clientX: 320,
+        clientY: 120 }));
+    assert.ok(hoverDots().some((d) =>
+        d.getAttribute('visibility') === 'visible'),
+      'hover inspection shows dots');
+    graphOverlay.dispatchEvent(new page.window.MouseEvent(
+      'mouseleave', { bubbles: true }));
+    assert.ok(hoverDots().every((d) =>
+        d.getAttribute('visibility') === 'hidden'),
+      'mouseleave hides inspection dots');
     assert.match(page.document.querySelector(
       '.iol-graph-files').textContent, /example\.mkv/,
       'legend shows filtered exact-capture file');
@@ -584,6 +631,29 @@ function series(calls) {
     assert.ok(cell('share', 'nfk'), 'nfk share cell');
     assert.match(cell('share', 'media').title, /pivot filter/);
     assert.match(cell('share', 'media').title, /Alt\+Ctrl\/Cmd\+Click: OR/);
+    page.window.getSelection().selectAllChildren(
+      page.document.body);
+    const cellDown = new page.window.MouseEvent('mousedown',
+      { bubbles: true, cancelable: true, shiftKey: true,
+        ctrlKey: true });
+    cell('share', 'media').dispatchEvent(cellDown);
+    assert.strictEqual(cellDown.defaultPrevented, true,
+      'Shift+Ctrl filter cell prevents text selection');
+    assert.strictEqual(page.window.getSelection().toString(), '',
+      'Shift+Ctrl filter cell clears accidental selection');
+    const ordinary = page.document.querySelector(
+      '.iol-section-title');
+    page.window.getSelection().selectAllChildren(ordinary);
+    const ordinaryDown = new page.window.MouseEvent(
+      'mousedown', { bubbles: true, cancelable: true,
+        shiftKey: true });
+    ordinary.dispatchEvent(ordinaryDown);
+    assert.strictEqual(ordinaryDown.defaultPrevented, false,
+      'ordinary Shift+Click text selection preserved');
+    assert.notStrictEqual(
+      page.window.getSelection().toString(), '',
+      'ordinary selection not cleared');
+    page.window.getSelection().removeAllRanges();
     // Plain click copies, does not filter.
     cell('share', 'media').dispatchEvent(
       new page.window.MouseEvent('click', { bubbles: true }));
@@ -615,6 +685,23 @@ function series(calls) {
       '.iol-disk .iol-disk-name')).map((e) => e.textContent);
     assert.deepStrictEqual(diskCards, ['disk3'],
       'Disks honor element filter before selection');
+    const diskCard = page.document.querySelector('.iol-disk');
+    page.window.getSelection().selectAllChildren(
+      page.document.body);
+    const diskDown = new page.window.MouseEvent('mousedown',
+      { bubbles: true, cancelable: true, shiftKey: true });
+    diskCard.dispatchEvent(diskDown);
+    assert.strictEqual(diskDown.defaultPrevented, true,
+      'Shift+Click disk card prevents text selection');
+    assert.strictEqual(page.window.getSelection().toString(), '',
+      'Shift+Click disk card clears accidental selection');
+    page.window.getSelection().selectAllChildren(diskCard);
+    const diskPlainDown = new page.window.MouseEvent(
+      'mousedown', { bubbles: true, cancelable: true });
+    diskCard.dispatchEvent(diskPlainDown);
+    assert.strictEqual(diskPlainDown.defaultPrevented, false,
+      'plain disk-card mousedown selection preserved');
+    page.window.getSelection().removeAllRanges();
     assert.match(page.document.querySelector(
       '.iol-disk-filter-note').textContent,
       /measured disk total in range/);
@@ -625,8 +712,11 @@ function series(calls) {
       '.iol-graph-range').textContent, /selected range/,
       'Disks graph domain follows element filter range');
     assert.ok(page.document.querySelectorAll(
-      '.iol-graph-point, .iol-graph-bar, .iol-graph-line')
-      .length >= 1, 'filtered range draws bars/points');
+      '.iol-graph-bar, .iol-graph-line')
+      .length >= 1, 'filtered range draws bars/lines');
+    assert.strictEqual(page.document.querySelectorAll(
+      '.iol-graph-point').length, 0,
+      'filtered range has no persistent point dots');
     assert.match(page.document.querySelector(
       '.iol-graph-files').textContent, /example\.mkv/);
     assert.ok(!page.document.querySelector(

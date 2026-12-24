@@ -1155,9 +1155,12 @@ body.iol-popout-page #content {
 .iolens .iol-snap-graph-wrap { margin: 4px 0; }
 .iolens .iol-snap-graph-box { position: relative;
   border: 1px solid rgba(128,128,128,0.35);
-  border-radius: 6px; overflow: hidden; }
+  border-radius: 6px; overflow: hidden;
+  user-select: none; -webkit-user-select: none; }
 .iolens .iol-snap-graph { display: block; width: 100%;
-  cursor: crosshair; touch-action: none; }
+  cursor: crosshair; touch-action: none;
+  user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; }
 .iolens .iol-snap-graph:focus { outline: 2px solid
   var(--iol-read, #4caf7d); outline-offset: -2px; }
 .iolens .iol-snap-sel { position: absolute; z-index: 3;

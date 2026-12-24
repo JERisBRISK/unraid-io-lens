@@ -143,6 +143,20 @@
     if (text !== undefined && text !== null) n.textContent = String(text);
     return n;
   }
+  /* Shift+Click is a handled gesture on disk cards, table
+     filter cells, and graph selection, but browsers treat it
+     as "extend the text selection" starting at mousedown —
+     before the click handler runs. Guard only those handled
+     combinations: preventDefault at mousedown/pointerdown
+     and clear any accidental range. Ordinary text selection
+     everywhere else is untouched. */
+  function preventAccidentalTextSelection(ev) {
+    if (ev) ev.preventDefault();
+    try {
+      var sel = window.getSelection && window.getSelection();
+      if (sel) sel.removeAllRanges();
+    } catch (e) { /* selection API is best-effort */ }
+  }
   function fmtMBs(v) {
     v = +v || 0;
     if (v >= 100) return v.toFixed(0);
@@ -999,6 +1013,14 @@
   }
   function wireCopy(root, getSnapshot, onCorrelationFocus,
                     onElementFilter) {
+    root.addEventListener('mousedown', function (ev) {
+      if (!ev.shiftKey || !(ev.ctrlKey || ev.metaKey) ||
+          !ev.target.closest) return;
+      var cell = ev.target.closest('[data-filter-field]') ||
+        ev.target.closest('[data-correlation-id]');
+      if (cell && (onElementFilter || onCorrelationFocus))
+        preventAccidentalTextSelection(ev);
+    });
     root.addEventListener('click', function (ev) {
       if ((ev.ctrlKey || ev.metaKey) && ev.target.closest) {
         var ftd = ev.target.closest('[data-filter-field]');
@@ -1006,6 +1028,7 @@
         var cell = ftd || corr0;
         if (cell && (onElementFilter || onCorrelationFocus)) {
           ev.preventDefault(); ev.stopPropagation();
+          if (ev.shiftKey) preventAccidentalTextSelection(null);
           var sectionEl = cell.closest('[data-iol-section]');
           var facts = {
             field: cell.getAttribute('data-filter-field') ||
@@ -6198,7 +6221,7 @@
       if (ev.button !== undefined && ev.button !== 0) return;
       var pt = retainedGraphPoint(ev);
       if (!pt) return;
-      ev.preventDefault(); // no text selection / image drag
+      preventAccidentalTextSelection(ev);
       try {
         retainedGraph.focus({ preventScroll: true });
       } catch (e) { retainedGraph.focus(); }
@@ -7946,6 +7969,7 @@
     snapGraph.addEventListener('mousedown', function (ev) {
       var t = snapTimeAt(ev.clientX);
       if (t === null) return;
+      preventAccidentalTextSelection(ev);
       snapDrag = { from: t, to: t };
       paintSnapOverlay();
     });
@@ -12744,13 +12768,14 @@
             centerX: bx + slot / 2,
             readX: bx + slot * 0.04 + barW / 2,
             writeX: bx + slot / 2 + slot * 0.04 + barW / 2,
-            cum: {}, totalR: 0, totalW: 0,
+            cum: {}, val: {}, totalR: 0, totalW: 0,
             rep: slice.reduce(function (a, p) {
               return Math.abs(p.t - (bs + binMs / 2)) <
                 Math.abs(a.t - (bs + binMs / 2)) ? p : a;
             }) };
           selectedDisks.forEach(function (disk) {
             bin.cum[disk] = { r: 0, w: 0 };
+            bin.val[disk] = { r: 0, w: 0 };
           });
           [['r', colors.read, 0], ['w', colors.write, 1]]
             .forEach(function (s) {
@@ -12774,6 +12799,7 @@
                 }
                 cum += v;
                 bin.cum[disk][s[0]] = cum;
+                bin.val[disk][s[0]] = v;
               });
               if (s[0] === 'r') bin.totalR = cum;
               else bin.totalW = cum;
@@ -12828,26 +12854,10 @@
           });
         });
       }
-      if (selectionDomain && pts.length &&
-          pts.length < 3) {
-        pts.forEach(function (p) {
-          selectedDisks.forEach(function (disk, di) {
-            [['r', colors.read], ['w', colors.write]]
-              .forEach(function (s) {
-                var att = diskColor(s[1], di);
-                svgEl('circle', {
-                  cx: Math.max(L, Math.min(W - R, xOf(p)))
-                    .toFixed(1),
-                  cy: yOf(p.per[disk][s[0]]).toFixed(1),
-                  r: 4, fill: att.color,
-                  'fill-opacity': att.opacity,
-                  'data-disk': disk, 'data-dir': s[0],
-                  'clip-path': plotClip,
-                  'class': 'iol-graph-point' });
-              });
-          });
-        });
-      }
+      /* Dots are inspection-only: persistent point markers on a
+         one/two-capture selection read as unexplained data
+         floating beside the bar. Hover/tap/keyboard inspection
+         below draws the dots; leaving hides them again. */
       // Hover: nearest point, crosshair + tooltip with clock + values.
       var hoverLine = svgEl('line', { y1: T, y2: T + ih,
         'class': 'iol-graph-hover', visibility: 'hidden' });
@@ -12903,7 +12913,8 @@
               hd.dir === 'r' ? bin.readX : bin.writeX);
             hd.node.setAttribute('cy',
               yOf(bin.cum[hd.disk][hd.dir]));
-            hd.node.setAttribute('visibility', 'visible');
+            hd.node.setAttribute('visibility',
+              bin.val[hd.disk][hd.dir] > 0 ? 'visible' : 'hidden');
           });
           tipText = fmtTime(new Date(bin.start)) + '–' +
             fmtTime(new Date(bin.end)) +
@@ -12930,7 +12941,8 @@
               graphType === 'area'
                 ? cumOf(best, hd.disk, hd.dir)
                 : best.per[hd.disk][hd.dir]));
-            hd.node.setAttribute('visibility', 'visible');
+            hd.node.setAttribute('visibility',
+              best.per[hd.disk][hd.dir] > 0 ? 'visible' : 'hidden');
           });
           tipText = fmtTime(new Date(best.t)) +
             graphTipDirs(best.r, best.w);
@@ -12957,6 +12969,7 @@
         inspectAt(ev.clientX, ev.clientY);
       });
       overlay.addEventListener('pointerdown', function (ev) {
+        if (ev.shiftKey) preventAccidentalTextSelection(ev);
         inspectAt(ev.clientX, ev.clientY);
       });
       overlay.addEventListener('pointermove', function (ev) {
@@ -12976,14 +12989,22 @@
         ev.preventDefault();
         inspectAt(null, null, idx);
       });
-      overlay.addEventListener('mouseleave', function () {
+      function hideInspection() {
         hoverPoint = null;
+        inspectIndex = -1;
         renderGraphFiles(pts.length ? pts[pts.length - 1] : null);
         hoverLine.setAttribute('visibility', 'hidden');
         hoverDots.forEach(function (hd) {
           hd.node.setAttribute('visibility', 'hidden'); });
         graphTip.style.display = 'none';
+      }
+      overlay.addEventListener('mouseleave', hideInspection);
+      overlay.addEventListener('pointerleave', hideInspection);
+      overlay.addEventListener('pointercancel', hideInspection);
+      overlay.addEventListener('pointerup', function (ev) {
+        if (ev.pointerType !== 'mouse') hideInspection();
       });
+      svg.addEventListener('blur', hideInspection);
       // Swap svg in place (tooltip div stays as sibling on top).
       var old = graphBox.querySelector('svg');
       if (old) old.remove();
@@ -13037,7 +13058,13 @@
           card.setAttribute('aria-pressed',
             selectedDisks.indexOf(d.device) >= 0 ? 'true' : 'false');
           (function (name) {
+            card.addEventListener('mousedown', function (ev) {
+              if (ev.shiftKey)
+                preventAccidentalTextSelection(ev);
+            });
             card.addEventListener('click', function (ev) {
+              if (ev.shiftKey)
+                preventAccidentalTextSelection(null);
               selectDisk(name, ev);
             });
             card.addEventListener('keydown', function (ev) {

@@ -1478,6 +1478,10 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   (Access: RW))`, each chip dismissible, × clears to Live.
   Plain click copies; Ctrl/Cmd+Enter (+Shift/Alt) is the
   keyboard form; cell tooltips spell the modifiers out.
+  Handled Shift+Click controls (disk cards, filter cells,
+  graph selection) preventDefault at mousedown/pointerdown
+  and clear accidental ranges; ordinary text selection
+  elsewhere is untouched.
   Pivots never scroll to Snapshots: the clicked section is
   anchored through the filtered re-render (user scroll
   during the query wins) and the flyover shows the filter.
@@ -1485,8 +1489,11 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   selection (exact capture or range), not the live span
   preference: clock axis labels, bins sized to the domain
   (<=~140, never finer than capture spacing), span selector
-  disabled, single captures drawn as visible bars/points,
+  disabled, single captures drawn as visible bars/lines,
   and legend files only from filtered rows in the domain.
+  Dots are inspection-only (hover/tap/keyboard, nonzero
+  series only) and hide on leave/blur; no persistent point
+  markers.
   Time cells carry their row Correlation ID so Time pivots
   to the exact capture. Section headers for Disks, Reads,
   Writes, By disk, Metadata, Processes, SMB, and History

@@ -109,7 +109,9 @@ filename-detail choice:
   The Disks graph domain is the selection itself (exact
   capture or range, clock-labelled, bins sized to that
   domain, live span selector disabled), with visible
-  bars/points and legend files from the filtered rows. A compact flyover below the Unraid menu strip,
+  bars/lines and legend files from the filtered rows.
+  Graph dots appear only during hover/tap/keyboard
+  inspection, never as persistent markers. A compact flyover below the Unraid menu strip,
   marked with a filter icon, shows the active
   range/capture, and its × or CLEAR / LIVE returns to live.
 
@@ -195,6 +197,9 @@ filename-detail choice:
     Live. Pivoting preserves the clicked section's scroll
     position. Plain click still copies, and Ctrl/Cmd+Enter is the
     keyboard equivalent (Shift/Alt variants included).
+    Handled Shift+Click gestures (disk-card ranges, filter
+    ANDs, graph selection) do not start or extend browser
+    text selection; ordinary selection elsewhere is preserved.
     Backend History filtering is exact per field and the
     counts respect it. Worked example: Ctrl+Click a File cell
     pivots to `(File: media/Movies/harbor-lights.mkv)`; then
