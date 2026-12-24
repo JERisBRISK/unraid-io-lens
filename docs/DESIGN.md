@@ -1003,12 +1003,19 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   setup. Buttons focus the pool picker or open a guided
   "Set up extended history" wizard: pool, depth, filenames
   privacy, guaranteed/opportunistic per-day caps, Pressure
-  Point, summary with total cap/estimate/restart requirement.
+  Point, summary (step 6 of 7) with total cap/estimate, then
+  apply/restart/verify (step 7 of 7).
   The filenames step shows two synthetic record excerpts from
   the same window (full share/path/client detail versus
   disk/process/source aggregates) so the privacy tradeoff is
   concrete. Applying the wizard saves all retained settings
-  through the existing path and enables the toggle; direct sliders remain.
+  through the existing path, enables the toggle, advances to
+  step 7, restarts the daemon through the existing
+  restart_daemon backend, and polls state until retained
+  history reports enabled/available with the chosen settings
+  (30-second timeout). Success shows pool/depth/caps and
+  Close; failure shows the error with Retry restart (or Retry
+  apply if saving failed) and Close. Direct sliders remain.
   Each direct Extended history sub-setting (enable, setup
   wizard, pool, depth, guaranteed minimum, opportunistic
   maximum, Pressure Point, filenames) has its own detailed

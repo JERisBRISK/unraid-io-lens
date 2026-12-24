@@ -44,8 +44,12 @@
   for first-time setup). A guided Set up extended history
   wizard walks pool, depth, filenames privacy (with synthetic
   full-detail versus aggregates-only record examples from the
-  same window), per-day caps, and Pressure Point, then applies
-  and enables.
+  same window), per-day caps, and Pressure Point. Summary is
+  step 6 of 7; Apply and enable saves the settings, advances
+  to step 7, restarts the daemon, and verifies retained
+  history is enabled/available before showing success with
+  pool/depth/caps and Close. Restart or verification failure
+  shows the error with Retry restart and Close.
 - Extended history settings now carry a detailed plain-English
   tooltip and accessible description on each sub-setting
   (enable, setup wizard, pool, depth, guaranteed minimum,

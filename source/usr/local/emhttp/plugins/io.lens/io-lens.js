@@ -142,6 +142,20 @@
     return (v / (1024 * 1024)).toFixed(2).replace(/0$/, '')
       .replace(/\.$/, '') + ' MB';
   }
+  /* Human-facing retained-history numbers: at most two decimal
+     places, trailing zeros trimmed (0.08333... -> 0.08, 5.20 -> 5.2).
+     Exact values remain in copy/export paths. */
+  function fmtNumMax2(v) {
+    return (+v || 0).toFixed(2).replace(/\.?0+$/, '');
+  }
+  /* Depth duration: hours below a day rather than a fraction of
+     a day (2 hours, not 0.08333333333333333 days). */
+  function fmtDepthDuration(hours) {
+    var h = +hours || 24;
+    if (h < 24) return fmtNumMax2(h) + (h === 1 ? ' hour' : ' hours');
+    var d = h / 24;
+    return fmtNumMax2(d) + (d === 1 ? ' day' : ' days');
+  }
   /* Observed-usage duration for the retention estimate:
      seconds/minutes/hours early on, days once it is meaningful.
      Estimated days are suppressed until 24h observed (daemon
@@ -2979,6 +2993,8 @@
       }
       if (typeof v === 'number' && /(_mbs|rate|util)$/.test(key))
         return fmtMBs(v);
+      if (typeof v === 'number' && !Number.isInteger(v))
+        return fmtNumMax2(v);
       return retainedRawValue(row, key) || '—';
     }
     function retainedLabel(key) {
@@ -3806,7 +3822,8 @@
       var days = '';
       if (est && est.avg_bytes_per_day > 0 && totalCap) {
         days = (est.observed_days || 0) >= 1
-          ? ', roughly ' + (totalCap / est.avg_bytes_per_day).toFixed(1) +
+          ? ', roughly ' +
+            fmtNumMax2(totalCap / est.avg_bytes_per_day) +
             ' days based on last ' +
             fmtObservedDuration(est.observed_days) + ' observed'
           : ', estimate available once more usage has been ' +
@@ -3816,7 +3833,7 @@
       if (!total) return pct + '%/day' + days;
       return pct + '%/day (about ' + fmtBytes(perDay) + '/day, ' +
         fmtBytes(totalCap) + ' total for ' +
-        (depthDays === 1 ? '1 day' : depthDays + ' days') + days + ')';
+        fmtDepthDuration(depthHours) + days + ')';
     }
     function retainedPctIndex(v) {
       var n = parseFloat(v);
@@ -3839,8 +3856,7 @@
       retainedDepth.input.value = String(Math.max(0,
         RETAINED_DEPTHS.indexOf(parseInt(retainedCfg.retained_depth_hours,10))));
       var dh = RETAINED_DEPTHS[+retainedDepth.input.value];
-      retainedDepth.value.textContent = dh < 24 ? dh + ' hours'
-        : (dh / 24) + (dh === 24 ? ' day' : ' days');
+      retainedDepth.value.textContent = fmtDepthDuration(dh);
       retainedMin.input.value = String(
         retainedPctIndex(retainedCfg.retained_min_pct));
       retainedMax.input.value = String(
@@ -3876,7 +3892,7 @@
           '. Changes apply after daemon restart. Under cache ' +
           'pressure, history yields down to the guaranteed minimum.';
     }
-    function saveRetained() {
+    function saveRetained(done, quiet) {
       retainedCfg.retained_enabled = retainedToggle.checked ? 'yes' : 'no';
       retainedCfg.retained_filenames = retainedFiles.checked ? 'yes' : 'no';
       retainedCfg.retained_depth_hours =
@@ -3890,8 +3906,10 @@
       retainedCfg.retained_pool = retainedPoolSel.value || 'auto';
       paintRetained();
       saveConfig(root, retainedCfg, function (ok, err) {
-        toast(root, ok ? 'Extended history saved — restart daemon to apply'
+        if (!quiet) toast(root, ok
+          ? 'Extended history saved — restart daemon to apply'
           : 'Save failed: ' + err, ok ? 3000 : 4000);
+        if (done) done(ok, err);
       });
     }
     retainedToggle.addEventListener('change', saveRetained);
@@ -3955,6 +3973,12 @@
       };
       if (state.minIdx > state.maxIdx) state.maxIdx = state.minIdx;
       var step = 0;
+      var applyState = 'idle'; // saving|restarting|polling|success|error
+      var applyError = '';
+      var applyRetry = 'restart'; // apply|restart
+      var applyTimer = null;
+      var applyClosed = false;
+      var successRetained = null;
       var overlay = el('div', 'iol-dialog-overlay');
       var box = el('div', 'iol-dialog iol-retained-wizard');
       box.setAttribute('role', 'dialog');
@@ -3999,8 +4023,7 @@
         return chosen ? (chosen.total_bytes || 0) : 0;
       }
       function depthLabel(h) {
-        return h < 24 ? h + ' hours'
-          : (h / 24) + (h === 24 ? ' day' : ' days');
+        return fmtDepthDuration(h);
       }
       function capLabel(pct, isMax) {
         var total = poolTotal();
@@ -4009,8 +4032,125 @@
         if (isMax && total) cap = Math.max(cap, 50 * 1024 * 1024);
         return pct + '%/day' + (total
           ? ' (about ' + fmtBytes(perDay) + '/day, ' +
-            fmtBytes(cap) + ' total)'
+            fmtBytes(cap) + ' total for ' +
+            fmtDepthDuration(state.depth) + ')'
           : '');
+      }
+      function retainedMatchesWizard(r) {
+        if (!r || !r.enabled || !r.available) return false;
+        function near(a, b) { return Math.abs((+a || 0) - b) < 1e-9; }
+        return (+r.depth_hours || 0) === state.depth &&
+          near(r.min_percent_per_day != null
+            ? r.min_percent_per_day : r.min_percent,
+            RETAINED_PCTS[state.minIdx]) &&
+          near(r.max_percent_per_day != null
+            ? r.max_percent_per_day : r.max_percent,
+            RETAINED_PCTS[state.maxIdx]) &&
+          near(r.pressure_percent,
+            RETAINED_PRESSURE_PCTS[state.pressureIdx]) &&
+          !!r.filenames === state.filenames &&
+          (r.selected_pool || 'auto') === state.pool;
+      }
+      function setApplyError(message, retry) {
+        if (applyClosed) return;
+        applyState = 'error';
+        applyError = message;
+        applyRetry = retry || 'restart';
+        renderStep();
+      }
+      function pollRetained(deadline) {
+        if (applyClosed) return;
+        fetch(STATE_URL, { cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (snap) {
+            if (applyClosed) return;
+            var r = snap && snap.retained;
+            if (retainedMatchesWizard(r)) {
+              successRetained = r;
+              retainedSnap = r;
+              paintRetained();
+              applyState = 'success';
+              applyError = '';
+              renderStep();
+              return;
+            }
+            if (Date.now() >= deadline) {
+              setApplyError('The daemon restarted, but retained ' +
+                'history did not report enabled and available ' +
+                'with these settings within 30 seconds. Check ' +
+                'the selected pool, then retry the restart.',
+                'restart');
+              return;
+            }
+            applyTimer = setTimeout(function () {
+              pollRetained(deadline);
+            }, 1000);
+          })
+          .catch(function () {
+            if (applyClosed) return;
+            if (Date.now() >= deadline) {
+              setApplyError('The daemon did not produce a state ' +
+                'snapshot within 30 seconds after restart. ' +
+                'Retry the restart, or close and check Daemon ' +
+                'status in Settings.', 'restart');
+              return;
+            }
+            applyTimer = setTimeout(function () {
+              pollRetained(deadline);
+            }, 1000);
+          });
+      }
+      function restartDaemonForWizard() {
+        if (applyClosed) return;
+        applyState = 'restarting';
+        applyError = '';
+        renderStep();
+        saveConfig(root, { action: 'restart_daemon' },
+          function (ok, err) {
+            if (applyClosed) return;
+            if (!ok) {
+              setApplyError('Settings were saved, but restarting ' +
+                'the daemon failed: ' + err + '. Retry the ' +
+                'restart to finish setup.', 'restart');
+              return;
+            }
+            applyState = 'polling';
+            renderStep();
+            pollRetained(Date.now() + 30000);
+          });
+      }
+      function applyWizard() {
+        retainedCfg.retained_pool = state.pool;
+        retainedCfg.retained_depth_hours = String(state.depth);
+        retainedCfg.retained_filenames =
+          state.filenames ? 'yes' : 'no';
+        retainedCfg.retained_min_pct =
+          String(RETAINED_PCTS[state.minIdx]);
+        retainedCfg.retained_max_pct =
+          String(RETAINED_PCTS[state.maxIdx]);
+        retainedCfg.retained_pressure_pct =
+          String(RETAINED_PRESSURE_PCTS[state.pressureIdx]);
+        retainedCfg.retained_enabled = 'yes';
+        retainedToggle.checked = true;
+        retainedFiles.checked = state.filenames;
+        paintRetainedPoolOptions();
+        retainedPoolSel.value = state.pool;
+        paintRetained();
+        step = 6;
+        applyState = 'saving';
+        applyError = '';
+        successRetained = null;
+        renderStep();
+        saveRetained(function (ok, err) {
+          if (applyClosed) return;
+          if (!ok) {
+            setApplyError('Saving extended-history settings ' +
+              'failed: ' + err + '. Nothing was restarted. ' +
+              'Retry applying to finish setup.', 'apply');
+            return;
+          }
+          restartDaemonForWizard();
+        }, true);
       }
       function radio(name, value, label, checked, onChange) {
         var lab = el('label', 'iol-retained-wizard-choice');
@@ -4042,10 +4182,21 @@
         return { wrap:wrap, input:input, val:val };
       }
       function renderStep() {
-        progress.textContent = 'Step ' + (step + 1) + ' of 6';
+        progress.textContent = 'Step ' + (step + 1) + ' of 7';
         body.textContent = '';
-        backBtn.disabled = step === 0;
-        nextBtn.textContent = step === 5 ? 'Apply and enable' : 'Next';
+        var applyBusy = step === 6 &&
+          (applyState === 'saving' || applyState === 'restarting' ||
+           applyState === 'polling');
+        backBtn.disabled = step === 0 || step === 6;
+        cancelBtn.textContent = step === 6 ? 'CLOSE' : 'CANCEL';
+        nextBtn.style.display = step === 6 &&
+          applyState !== 'error' ? 'none' : '';
+        nextBtn.disabled = applyBusy;
+        nextBtn.textContent = step === 5 ? 'APPLY AND ENABLE'
+          : step === 6
+            ? (applyRetry === 'apply' ? 'RETRY APPLY'
+               : 'RETRY RESTART')
+            : 'NEXT';
         var q, p;
         if (step === 0) {
           q = el('h4', '', 'Which pool should hold historical data?');
@@ -4224,7 +4375,7 @@
                     : '');
             });
           body.appendChild(pressureS.wrap);
-        } else {
+        } else if (step === 5) {
           q = el('h4', '', 'Summary');
           body.appendChild(q);
           var total = poolTotal();
@@ -4240,7 +4391,7 @@
               fmtBytes(est.avg_bytes_per_day) + '/day over last ' +
               fmtObservedDuration(est.observed_days) +
               ' observed), the maximum cap represents roughly ' +
-              (maxCap / est.avg_bytes_per_day).toFixed(1) + ' days.';
+              fmtNumMax2(maxCap / est.avg_bytes_per_day) + ' days.';
           } else if (est && (est.observed_days || 0) > 0) {
             estText = ' Estimate available once more usage has ' +
               'been observed (collecting\u2026; ' +
@@ -4263,9 +4414,9 @@
             ['Pressure Point',
               RETAINED_PRESSURE_PCTS[state.pressureIdx] + '%'],
             ['Estimate', estText.replace(/^\s+/, '')],
-            ['Apply / restart', 'Applying saves these settings ' +
-              'and enables extended history; restart the daemon ' +
-              'to apply.']
+            ['Apply / restart', 'Applying saves these settings, ' +
+              'enables extended history, restarts the daemon, ' +
+              'and verifies retained history is running.']
           ].forEach(function (row) {
             var item = el('div', 'iol-retained-wizard-summary-row');
             item.appendChild(el('dt',
@@ -4275,6 +4426,70 @@
             summary.appendChild(item);
           });
           body.appendChild(summary);
+        } else {
+          var statusText;
+          if (applyState === 'success') {
+            q = el('h4', '', 'Extended history is set up');
+            statusText = 'The daemon restarted and retained ' +
+              'history is enabled and available.';
+          } else if (applyState === 'error') {
+            q = el('h4', '', 'Setup needs attention');
+            statusText = applyError;
+          } else if (applyState === 'saving') {
+            q = el('h4', '', 'Applying settings');
+            statusText = 'Saving extended-history settings…';
+          } else if (applyState === 'restarting') {
+            q = el('h4', '', 'Restarting daemon');
+            statusText = 'Settings saved. Restarting the ' +
+              'I/O Lens daemon to apply them…';
+          } else {
+            q = el('h4', '', 'Verifying extended history');
+            statusText = 'Daemon restarted. Waiting for retained ' +
+              'history to report enabled and available…';
+          }
+          body.appendChild(q);
+          var status = el('p',
+            applyState === 'error'
+              ? 'iol-retained-warning-callout'
+              : applyState === 'success'
+                ? 'iol-retained-wizard-success'
+                : 'iol-retained-wizard-status', statusText);
+          status.setAttribute('role',
+            applyState === 'error' ? 'alert' : 'status');
+          status.setAttribute('aria-live', 'polite');
+          body.appendChild(status);
+          if (applyState === 'success' && successRetained) {
+            var done = el('dl', 'iol-retained-wizard-summary');
+            [
+              ['Pool', successRetained.pool || state.pool],
+              ['Depth', depthLabel(state.depth)],
+              ['Filenames', state.filenames
+                ? 'retained' : 'aggregates only'],
+              ['Guaranteed minimum',
+                capLabel(RETAINED_PCTS[state.minIdx], false) +
+                (successRetained.min_cap_bytes
+                  ? ' · cap ' +
+                    fmtBytes(successRetained.min_cap_bytes)
+                  : '')],
+              ['Opportunistic maximum',
+                capLabel(RETAINED_PCTS[state.maxIdx], true) +
+                (successRetained.max_cap_bytes
+                  ? ' · cap ' +
+                    fmtBytes(successRetained.max_cap_bytes)
+                  : '')],
+              ['Pressure Point',
+                RETAINED_PRESSURE_PCTS[state.pressureIdx] + '%']
+            ].forEach(function (row) {
+              var item = el('div',
+                'iol-retained-wizard-summary-row');
+              item.appendChild(el('dt',
+                'iol-retained-wizard-summary-label', row[0]));
+              item.appendChild(el('dd',
+                'iol-retained-wizard-summary-value', row[1]));
+              done.appendChild(item);
+            });
+            body.appendChild(done);
+          }
         }
         var first = body.querySelector(
           'input:not([disabled]), button:not([disabled])');
@@ -4282,6 +4497,8 @@
         else nextBtn.focus();
       }
       function close() {
+        applyClosed = true;
+        if (applyTimer) clearTimeout(applyTimer);
         document.removeEventListener('keydown', onKey, true);
         if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
         if (opener && opener.focus) opener.focus();
@@ -4312,24 +4529,11 @@
       });
       nextBtn.addEventListener('click', function () {
         if (step < 5) { step++; renderStep(); return; }
-        retainedCfg.retained_pool = state.pool;
-        retainedCfg.retained_depth_hours = String(state.depth);
-        retainedCfg.retained_filenames =
-          state.filenames ? 'yes' : 'no';
-        retainedCfg.retained_min_pct =
-          String(RETAINED_PCTS[state.minIdx]);
-        retainedCfg.retained_max_pct =
-          String(RETAINED_PCTS[state.maxIdx]);
-        retainedCfg.retained_pressure_pct =
-          String(RETAINED_PRESSURE_PCTS[state.pressureIdx]);
-        retainedCfg.retained_enabled = 'yes';
-        retainedToggle.checked = true;
-        retainedFiles.checked = state.filenames;
-        paintRetainedPoolOptions();
-        retainedPoolSel.value = state.pool;
-        paintRetained();
-        close();
-        saveRetained();
+        if (step === 5) { applyWizard(); return; }
+        if (step === 6 && applyState === 'error') {
+          if (applyRetry === 'apply') applyWizard();
+          else restartDaemonForWizard();
+        }
       });
       overlay.addEventListener('click', function (ev) {
         if (ev.target === overlay) close();
