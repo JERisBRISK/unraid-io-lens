@@ -1131,6 +1131,16 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   unchanged; the dashboard-tile footer links follow the
   same order.
 
+  The explorer disk filter is a native select (all disks plus
+  known disks from the snapshot and retained pools), not a
+  datalist text input: the datalist popup would not stay open
+  reliably and clicking its text was unreliable (Jer,
+  2026-12-23). Options rebuild only when the known-disk set
+  changes and a selected disk that disappears stays selectable
+  (it may still exist in the retained range), so polls never
+  clobber the selection; changing it re-queries table and
+  graph. Controls share the 34px peer height.
+
   Explorer auto-query and disk graph (Jer, 2026-12-23): the
   Extended history explorer auto-runs its default 24H query once
   when the section first becomes visible (IntersectionObserver,

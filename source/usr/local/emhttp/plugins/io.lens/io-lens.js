@@ -2964,15 +2964,14 @@
       retainedTableSel.appendChild(o);
     });
     retainedControl('Table', retainedTableSel);
-    var retainedDisk = document.createElement('input');
-    retainedDisk.type = 'text';
-    retainedDisk.placeholder = 'all disks';
-    retainedDisk.setAttribute('list', 'iol-retained-disks');
+    var retainedDisk = document.createElement('select');
+    retainedDisk.className = 'iol-retained-disk';
     retainedDisk.setAttribute('aria-label', 'Extended history disk filter');
-    var retainedDiskList = document.createElement('datalist');
-    retainedDiskList.id = 'iol-retained-disks';
+    var retainedDiskAll = el('option', '', 'all disks');
+    retainedDiskAll.value = '';
+    retainedDisk.appendChild(retainedDiskAll);
     retainedControl('Disk', retainedDisk);
-    retainedControls.appendChild(retainedDiskList);
+    var retainedDiskOptionsKey = '';
     var retainedSearch = document.createElement('input');
     retainedSearch.type = 'search';
     retainedSearch.placeholder = 'file, process, client…';
@@ -4493,7 +4492,8 @@
       retainedFilterChanged(true, false);
     });
     retainedDisk.addEventListener('change', function () {
-      retainedFilterChanged(true, true);
+      resetRetainedPage();
+      if (retainedExplorer.canQuery) runRetainedQuery(1, true);
     });
     retainedSearch.addEventListener('input', function () {
       resetRetainedPage();
@@ -4533,16 +4533,34 @@
       var r = snap && snap.retained;
       var x = retainedExplorer;
       var disks = {};
-      arr(snap && snap.disks).forEach(function (d) {
-        [d.device, d.name, d.logical].forEach(function (v) {
-          if (v) disks[v] = true;
+      arr(snap && snap.disks).concat(arr(snap && snap.other_disks))
+        .forEach(function (d) {
+          var name = d.logical || d.name || d.device;
+          if (name) disks[name] = true;
         });
+      arr(r && r.pools).forEach(function (pool) {
+        if (pool.logical) disks[pool.logical] = true;
       });
-      retainedDiskList.textContent = '';
-      Object.keys(disks).sort(naturalCmp).forEach(function (name) {
-        var o = document.createElement('option'); o.value = name;
-        retainedDiskList.appendChild(o);
-      });
+      /* Preserve the current selection across polls: rebuild only
+         when the known-disk set changes, and keep a selected disk
+         that has since disappeared (it may still exist in the
+         retained range being queried). */
+      var selectedDisk = retainedDisk.value;
+      if (selectedDisk) disks[selectedDisk] = true;
+      var diskNames = Object.keys(disks).sort(naturalCmp);
+      var diskKey = diskNames.join('\n');
+      if (diskKey !== retainedDiskOptionsKey) {
+        retainedDiskOptionsKey = diskKey;
+        retainedDisk.textContent = '';
+        var allOpt = el('option', '', 'all disks');
+        allOpt.value = '';
+        retainedDisk.appendChild(allOpt);
+        diskNames.forEach(function (name) {
+          var o = el('option', '', name); o.value = name;
+          retainedDisk.appendChild(o);
+        });
+        retainedDisk.value = selectedDisk;
+      }
       paintRetainedWarning(retainedExplorerWarning, r);
       x.hasData = !!(r && (r.bytes > 0 || r.segments > 0));
       if (!r) {

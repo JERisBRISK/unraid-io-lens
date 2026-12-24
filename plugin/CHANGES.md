@@ -1,4 +1,8 @@
 ### Unreleased - feature/extended-history
+- The Extended history disk filter is a reliable native select
+  (all disks plus known disks) instead of a datalist text
+  input whose popup would not stay open; the selection is
+  preserved across polls and changing it re-queries.
 - Diagnostics earns its graph icon: FANOTIFY, EVENTS BY MOUNT,
   and METADATA boxes now carry last-60-minutes sparklines
   (fanotify overflows/dropped/system noise, events per mount,
