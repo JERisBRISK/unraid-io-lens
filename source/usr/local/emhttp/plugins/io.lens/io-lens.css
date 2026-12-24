@@ -799,3 +799,39 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-wizard-example h5 { margin:0 0 8px; font-size:13px; }
 .iolens .iol-retained-wizard-example pre { margin:0; max-height:300px; overflow:auto; white-space:pre; font-size:11px; line-height:1.45; text-align:left; }
 @media(max-width:700px){.iolens .iol-retained-wizard-slider{grid-template-columns:1fr}.iolens .iol-retained-wizard-value{grid-column:1}.iolens .iol-retained-wizard-examples{grid-template-columns:minmax(0,1fr)}}
+
+/* Section pop-out (Jer): external-link button at the right of
+   each section title, sibling of the collapse toggle. The
+   toggle flexes so title + chevron keep the left/center and
+   the pop-out button sits at the far right, chevron-sized. */
+.iolens .iol-section-head { display: flex; align-items: center;
+  gap: 8px; }
+.iolens .iol-section-toggle { flex: 1 1 auto; width: auto; }
+.iolens .iol-section-popout { flex: none; margin: 0 0 0 auto;
+  width: 32px; height: 32px; min-width: 32px; min-height: 32px;
+  padding: 0; display: inline-flex; align-items: center;
+  justify-content: center; background: transparent;
+  background-image: none; box-shadow: none; color: inherit;
+  border: 1px solid var(--iol-border, #555); border-radius: 4px;
+  cursor: pointer; text-transform: none; letter-spacing: normal; }
+.iolens .iol-section-toggle + .iol-section-popout {
+  margin-left: 0; }
+.iolens .iol-section-popout svg { width: 17px; height: 17px;
+  display: block; }
+.iolens .iol-section-popout:hover {
+  border-color: var(--iol-accent); }
+.iolens .iol-section-popout:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 2px; }
+/* Popout mode (?popout=<section>): minimal page chrome inside
+   our root — pause/status bar plus the one section. Other
+   sections are display:none from paintSection; the top
+   toolbar, collapse chevron, and (except on Disks) the Mover
+   banner hide here. Daemon-down and paused banners stay:
+   they are state, not chrome. */
+.iolens.iol-popout .iol-top-toolbar { display: none; }
+.iolens.iol-popout .iol-section-chevron { display: none; }
+.iolens.iol-popout .iol-section-toggle { cursor: default; }
+.iolens.iol-popout:not([data-popout="disks"]) .iol-mover-banner {
+  display: none !important; }
+.iolens.iol-popout .iol-popout-bar { margin: 6px 0 2px; }
+.iolens.iol-popout h3.iol-section-head { margin-top: 8px; }

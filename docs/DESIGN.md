@@ -201,6 +201,19 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   paused-at + seconds behind. Copy: cell / row TSV / whole-table TSV
   with provenance header. Poll 2 s, keyed in-place row updates,
   expanded state and scroll preserved, pauses when tab hidden.
+- Section pop-outs (Jer, 2026-12-23): every full-page section
+  title carries an external-link button at its right edge
+  (sibling of the collapse toggle, never nested) opening the
+  same page as `?popout=<section>` in a new window with
+  minimal browser chrome (`popup=yes,toolbar=no,menubar=no,
+  location=no,status=no,scrollbars=yes,resizable=yes`, sized
+  per section; browsers may retain an address bar for
+  security). Popout mode shows only that section, always
+  expanded, plus the pause/status bar; polling and the shared
+  view pause behave as on the full page, and the button inside
+  a popout opens the full page instead. `disk`/`dir` ride
+  along for disks/reads/writes/by-disk. Unknown popout values
+  fall back to the full page.
 - Dashboard tile uses the 7.2+ `tile-header` structure; plugin
   declares `min="7.2.0"` (no pre-7.2 fallback).
 - Main links: `Menu="Main:9"` summary tab always; READS/WRITES cell

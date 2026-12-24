@@ -69,6 +69,12 @@
   password stays in the browser, archive filenames remain visible).
   Purge deletes retained segments and estimate statistics; settings
   remain.
+- Section pop-outs: an external-link button at the right of
+  every section title opens that section alone in a new
+  minimal-chrome window (?popout=<section>) for passive
+  monitoring on a second monitor or in tiled windows. The
+  popout keeps live polling and the shared pause, stays
+  expanded, and its button opens the full page instead.
 
 ### 2026.12.24e - 2026-12-23
 - Release notes are grouped by version, newest first,

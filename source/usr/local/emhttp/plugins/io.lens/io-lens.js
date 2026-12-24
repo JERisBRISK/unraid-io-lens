@@ -2018,6 +2018,26 @@
     var params = new URLSearchParams(location.search);
     var wantDisk = params.get('disk') || '';
     var wantDir = params.get('dir') || '';
+    /* Section pop-out (Jer): ?popout=<section> shows only that
+       section plus the minimal pause/status bar, for passive
+       monitoring on a second monitor or in tiled windows.
+       Accepts the short slug (disks) or the full anchor id
+       (iol-disks); unknown values fall back to the full page. */
+    var POPOUT_SECTIONS = {
+      settings: 'iol-settings', disks: 'iol-disks',
+      reads: 'iol-reads', writes: 'iol-writes',
+      'by-disk': 'iol-by-disk', retained: 'iol-retained',
+      metadata: 'iol-metadata', processes: 'iol-processes',
+      smb: 'iol-smb', diagnostics: 'iol-diagnostics',
+      support: 'iol-support'
+    };
+    var popoutSlug = (params.get('popout') || '')
+      .replace(/^iol-/, '');
+    var popoutId = POPOUT_SECTIONS[popoutSlug] || '';
+    if (popoutId) {
+      root.classList.add('iol-popout');
+      root.setAttribute('data-popout', popoutSlug);
+    }
     var lastSnap = null, scrolled = false;
     var expanded = {};
     if (wantDisk) expanded[wantDisk] = true;
@@ -2036,7 +2056,7 @@
     function isPaused() { return refreshSec === 0; }
 
     root.textContent = '';
-    var toolbar = el('div', 'iol-toolbar');
+    var toolbar = el('div', 'iol-toolbar iol-top-toolbar');
     var pauseBtn = el('button', 'iol-pause-btn');
     pauseBtn.type = 'button';
     var refreshLabel = el('label', 'iol-refresh');
@@ -2305,18 +2325,87 @@
     function paintSection(id) {
       var rec = sectionEls[id];
       if (!rec) return;
-      var closed = sectionStates[id] === 'closed';
-      rec.btn.setAttribute('aria-expanded', closed ? 'false' : 'true');
-      rec.btn.setAttribute('aria-label',
-        (closed ? 'Expand ' : 'Collapse ') + rec.title);
-      rec.chevron.textContent = closed ? '▸' : '▾';
-      rec.btn.title = (closed ? 'Expand ' : 'Collapse ') + rec.title;
-      if (rec.prov) rec.prov.style.display = closed ? 'none' : '';
-      rec.holder.style.display = closed ? 'none' : '';
+      /* Popout mode: only the target section shows, always
+         expanded; every other section's heading, provenance,
+         and body hide regardless of saved collapse state. */
+      var hiddenByPopout = !!popoutId && popoutId !== id;
+      var closed = !hiddenByPopout && popoutId !== id &&
+        rec.collapsible && sectionStates[id] === 'closed';
+      if (rec.btn) {
+        rec.btn.setAttribute('aria-expanded',
+          closed ? 'false' : 'true');
+        rec.btn.setAttribute('aria-label',
+          (closed ? 'Expand ' : 'Collapse ') + rec.title);
+        rec.btn.title = (closed ? 'Expand ' : 'Collapse ') +
+          rec.title;
+      }
+      if (rec.chevron) {
+        rec.chevron.textContent = closed ? '▸' : '▾';
+      }
+      if (rec.h) {
+        rec.h.style.display = hiddenByPopout ? 'none' : '';
+      }
+      if (rec.prov) {
+        rec.prov.style.display =
+          (hiddenByPopout || closed) ? 'none' : '';
+      }
+      rec.holder.style.display =
+        (hiddenByPopout || closed) ? 'none' : '';
+    }
+    /* Pop-out URL/window: minimal browser chrome like the
+       built-in Terminal window. Browsers may retain an address
+       bar for security; popup=yes plus the toolbar/menubar/
+       location/status switches ask for the smallest chrome
+       allowed. disk/dir ride along only where they steer the
+       section (disks, reads, writes, by-disk). */
+    function popoutUrl(id) {
+      var slug = id.replace(/^iol-/, '');
+      var q = new URLSearchParams();
+      q.set('popout', slug);
+      if (wantDisk && (slug === 'disks' || slug === 'reads' ||
+          slug === 'writes' || slug === 'by-disk')) {
+        q.set('disk', wantDisk);
+        if (wantDir) q.set('dir', wantDir);
+      }
+      return FULL_URL + '?' + q.toString();
+    }
+    function fullPageUrl(id) {
+      var q = new URLSearchParams();
+      if (wantDisk) {
+        q.set('disk', wantDisk);
+        if (wantDir) q.set('dir', wantDir);
+      }
+      var qs = q.toString();
+      return FULL_URL + (qs ? '?' + qs : '') + '#' + id;
+    }
+    var POPOUT_SIZES = {
+      settings: [980, 920], disks: [1240, 880],
+      reads: [1120, 820], writes: [1120, 820],
+      'by-disk': [1120, 860], retained: [1180, 880],
+      metadata: [1120, 820], processes: [1120, 820],
+      smb: [1120, 820], diagnostics: [1040, 860],
+      support: [720, 620]
+    };
+    function openPopout(id, title) {
+      var slug = id.replace(/^iol-/, '');
+      var size = POPOUT_SIZES[slug] || [1100, 820];
+      var availW = (window.screen && screen.availWidth) || size[0];
+      var availH = (window.screen && screen.availHeight) || size[1];
+      var w = Math.min(size[0], availW);
+      var hgt = Math.min(size[1], availH);
+      var features = 'popup=yes,toolbar=no,menubar=no,' +
+        'location=no,status=no,scrollbars=yes,resizable=yes' +
+        ',width=' + w + ',height=' + hgt;
+      var win = window.open(popoutUrl(id),
+        'iolens-popout-' + slug, features);
+      if (win) { win.focus(); return; }
+      toast(root, 'Pop-out blocked by the browser; allow ' +
+        'pop-ups for this site to open ' + title +
+        ' in a new window.', 5000);
     }
     function saveSectionStates() {
       var value = Object.keys(sectionStates).filter(function (k) {
-        return !!sectionEls[k];
+        return !!sectionEls[k] && sectionEls[k].collapsible;
       }).sort().map(function (k) {
         return k + ':' + sectionStates[k];
       }).join(';');
@@ -2333,9 +2422,11 @@
       var hash = decodeURIComponent(location.hash.slice(1));
       if (sectionEls[hash]) sectionStates[hash] = 'open';
       if (wantDisk) sectionStates['iol-by-disk'] = 'open';
+      if (popoutId) sectionStates[popoutId] = 'open';
       Object.keys(sectionEls).forEach(paintSection);
     }
     window.addEventListener('hashchange', function () {
+      if (popoutId) return;
       var hash = decodeURIComponent(location.hash.slice(1));
       if (sectionEls[hash]) {
         sectionStates[hash] = 'open';
@@ -2343,8 +2434,11 @@
       }
     });
     function section(title, prov, id, iconSvg, collapsible) {
-      var h = el('h3', iconSvg ? 'iol-section-h' : '');
-      if (id) h.id = id;
+      var h = el('h3', 'iol-section-h iol-section-head');
+      if (id) {
+        h.id = id;
+        h.setAttribute('data-iol-section', id);
+      }
       var btn = null;
       var chevron = null;
       var head = h;
@@ -2368,21 +2462,72 @@
         chevron.setAttribute('aria-hidden', 'true');
         btn.appendChild(chevron);
       }
+      /* Pop-out button at the right of the title, a sibling of
+         the collapse toggle (never nested) so activating it
+         cannot toggle the section. Inside a popout window it
+         becomes "open full page" instead of spawning another
+         popout of the same section. */
+      var popBtn = null;
+      if (id) {
+        var isPopTarget = popoutId === id;
+        popBtn = el('button', 'iol-section-popout');
+        popBtn.type = 'button';
+        popBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" ' +
+          'stroke="currentColor" stroke-width="2" ' +
+          'stroke-linecap="round" stroke-linejoin="round" ' +
+          'aria-hidden="true">' +
+          '<path d="M14 4h6v6"/><path d="M20 4 11 13"/>' +
+          '<path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6' +
+          'a1 1 0 0 1 1-1h6"/></svg>';
+        var popLabel = isPopTarget
+          ? 'Open full I/O Lens page'
+          : 'Open ' + title + ' in new window';
+        popBtn.setAttribute('aria-label', popLabel);
+        popBtn.title = popLabel;
+        popBtn.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (isPopTarget) {
+            location.href = fullPageUrl(id);
+          } else {
+            openPopout(id, title);
+          }
+        });
+        h.appendChild(popBtn);
+        if (isPopTarget) {
+          document.title = 'I/O Lens — ' + title;
+        }
+      }
       root.appendChild(h);
       var provEl = prov ? el('p', 'iol-prov', prov) : null;
-      if (provEl) root.appendChild(provEl);
+      if (provEl) {
+        if (id) provEl.setAttribute('data-iol-section', id);
+        root.appendChild(provEl);
+      }
       var holder = el('div');
-      if (id) holder.id = id + '-body';
+      if (id) {
+        holder.id = id + '-body';
+        holder.setAttribute('data-iol-section', id);
+      }
       root.appendChild(holder);
-      if (id && btn) {
-        sectionEls[id] = { btn: btn, chevron: chevron, prov: provEl,
-                           holder: holder, title: title };
-        btn.addEventListener('click', function () {
-          sectionStates[id] =
-            sectionStates[id] === 'closed' ? 'open' : 'closed';
-          paintSection(id);
-          saveSectionStates();
-        });
+      if (id) {
+        sectionEls[id] = {
+          btn: btn, chevron: chevron, prov: provEl, h: h,
+          holder: holder, title: title, popBtn: popBtn,
+          collapsible: collapsible !== false
+        };
+        if (btn) {
+          btn.addEventListener('click', function () {
+            /* The popout target stays expanded; collapsing it
+               would also poison the saved full-page state. */
+            if (popoutId === id) return;
+            sectionStates[id] =
+              sectionStates[id] === 'closed' ? 'open' : 'closed';
+            paintSection(id);
+            saveSectionStates();
+          });
+        }
         paintSection(id);
       }
       return holder;
@@ -4830,6 +4975,14 @@
     });
     pauseBar.appendChild(exportSnapBtn);
     pauseBar.appendChild(status);
+    if (popoutId) {
+      /* Minimal popout chrome: pause/resume + snapshot status
+         only. Pause is the shared view pause, so pausing a
+         popout pauses every I/O Lens view, same as pausing
+         the full page. */
+      exportSnapBtn.style.display = 'none';
+      pauseBar.classList.add('iol-popout-bar');
+    }
     root.insertBefore(pauseBar, disksH3);
 
     function syncColorFields(read, write) {
@@ -6424,7 +6577,7 @@
         hashScrolled = true;
         // Section anchor from the dashboard tile links. A ?disk=
         // deep link scrolls to its group instead (renderByDisk).
-        if (!wantDisk && location.hash.length > 1) {
+        if (!popoutId && !wantDisk && location.hash.length > 1) {
           var target = document.getElementById(
             decodeURIComponent(location.hash.slice(1)));
           if (target) setTimeout(function () {
