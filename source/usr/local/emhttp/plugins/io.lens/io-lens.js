@@ -974,6 +974,18 @@
         td.setAttribute('data-scope-from', row._scope_from);
         td.setAttribute('data-scope-to', row._scope_to);
       }
+      /* Time pivots to its exact capture, so the cell must
+         carry the row Correlation ID too — without it the
+         focus handler had a window but no capture to query
+         and silently did nothing (Jer). */
+      var corrId = row._correlation_id || row.correlation_id;
+      if (corrId && (field === 'time' ||
+          field === 'correlation_id')) {
+        td.setAttribute('data-correlation-id', corrId);
+        td.setAttribute('data-correlation-legacy',
+          (row._correlation_legacy || row.correlation_legacy)
+            ? 'true' : 'false');
+      }
     }
     var hint = '\nCtrl/Cmd+Click: pivot filter to this ' +
       (FILTER_LABELS[field] || field) +
@@ -3860,6 +3872,46 @@
       rec.holder.style.display =
         (hiddenByPopout || closed) ? 'none' : '';
     }
+    /* Section header counts (Jer): "(x in range)" beside
+       Disks/Reads/Writes/By disk/Metadata/Processes/SMB/
+       Diagnostics/History so a collapsed section still says
+       whether anything inside is worth opening. Counts follow
+       the active selection/filter, or the live window. */
+    var SECTION_COUNT_IDS = {
+      'iol-disks': true, 'iol-reads': true,
+      'iol-writes': true, 'iol-by-disk': true,
+      'iol-metadata': true, 'iol-processes': true,
+      'iol-smb': true, 'iol-diagnostics': true,
+      'iol-history': true
+    };
+    function setSectionCount(id, count, complete) {
+      var rec = sectionEls[id];
+      if (!rec || !rec.countEl) return;
+      var n = Math.max(0, Math.floor(+count || 0));
+      var text = '(' + (complete === false ? '≥' : '') +
+        n + ' in range)';
+      rec.countEl.textContent = text;
+      rec.countEl.setAttribute('aria-label',
+        text.slice(1, -1));
+      rec.countEl.title = rec.title + ': ' + text.slice(1, -1) +
+        (complete === false
+          ? ' (partial scan: lower bound)' : '');
+      rec.stateText = text.slice(1, -1);
+      if (rec.h) {
+        rec.h.classList.toggle('iol-section-empty', n === 0);
+      }
+      paintSection(id);
+    }
+    function updateSectionCounts(counts) {
+      Object.keys(counts || {}).forEach(function (id) {
+        var v = counts[id];
+        if (v && typeof v === 'object') {
+          setSectionCount(id, v.count, v.complete);
+        } else {
+          setSectionCount(id, v, true);
+        }
+      });
+    }
     /* Deep-link anchor scrolling (Jer: #iol-support landed
        nowhere). The sections are built by JS after the browser
        has already tried its native hash jump, and the page
@@ -4152,6 +4204,14 @@
         head.appendChild(ic);
       }
       head.appendChild(el('span', 'iol-section-title', title));
+      var countEl = null;
+      if (id && SECTION_COUNT_IDS[id]) {
+        countEl = el('span', 'iol-section-count',
+          '(0 in range)');
+        countEl.setAttribute('aria-label', '0 in range');
+        head.appendChild(countEl);
+        h.classList.add('iol-section-empty');
+      }
       if (btn) {
         chevron = el('span', 'iol-section-chevron', '▾');
         chevron.setAttribute('aria-hidden', 'true');
@@ -4204,6 +4264,8 @@
         sectionEls[id] = {
           btn: btn, chevron: chevron, prov: provEl, h: h,
           holder: holder, title: title, popBtn: popBtn,
+          countEl: countEl, stateText: countEl
+            ? '0 in range' : '',
           collapsible: collapsible !== false
         };
         if (btn) {
@@ -4577,6 +4639,13 @@
           (retainedExplorer.tableCountsComplete
             ? '' : ' (partial scan: lower bounds)')
         : 'History table';
+      var selectedCount = counts &&
+          typeof counts[retainedTableSel.value] === 'number'
+        ? counts[retainedTableSel.value]
+        : retainedExplorer.totalRows;
+      setSectionCount('iol-history', selectedCount,
+        retainedExplorer.tableCountsComplete &&
+          retainedExplorer.complete !== false);
     }
     function clearRetainedTableCounts() {
       retainedExplorer.tableCounts = null;
@@ -8115,72 +8184,189 @@
       });
       return Object.keys(by).map(function (k) { return by[k]; });
     }
-    function selectionSnapClone(sel, diskRows, overflowRows) {
+    function selectionSnapClone(sel, diskRows, overflowRows,
+                                byTable, measuredDiskRows) {
       var snap = Object.assign({}, lastSnap || {});
-      var points = arr(snap.history).filter(function (h) {
-        var p = parseInstant(h.time);
-        if (!p || p.ms / 1000 < sel.from ||
-            p.ms / 1000 > sel.to) return false;
-        return !sel.correlationId || !h.correlation_id ||
-          h.correlation_id === sel.correlationId;
-      });
-      snap.history = points;
-      if (diskRows && diskRows.length) {
-        var byDisk = {};
-        diskRows.forEach(function (row) {
-          decorateRetainedRowClient(row, 'disks');
-          var name = arr(row.disks)[0] || row.disk ||
-            row.device || '';
-          if (!name) return;
-          var out = byDisk[name] || (byDisk[name] = {
-            device: name, read_mbs: 0, write_mbs: 0,
-            read_iops: 0, write_iops: 0, util_pct: 0,
-            _n: 0, _time_utc: row.capture_time_utc,
-            _time_kind: 'capture_window',
-            _correlation_id: row.correlation_id,
-            _correlation_legacy: !!row.correlation_legacy,
-            _window_start_utc: row.window_start_utc,
-            _window_end_utc: row.window_end_utc,
-            _window_sec: row.window_sec,
-            _capture_time_utc: row.capture_time_utc });
-          out.read_mbs += +row.read_mbs || 0;
-          out.write_mbs += +row.write_mbs || 0;
-          out.read_iops += +row.read_iops || 0;
-          out.write_iops += +row.write_iops || 0;
-          out.util_pct += +row.util_pct || 0;
-          out._n++;
+      byTable = byTable || {};
+      var rawReads = arr(byTable.reads);
+      var rawWrites = arr(byTable.writes);
+      /* Filter first (Jer): the disk set is only disks the
+         filtered rows touched. Measured disk rows are then
+         fetched for that set over the same range/capture, so
+         rates stay measured disk totals — never presented as
+         bytes attributed to the filtered element. */
+      var nameSet = {};
+      function noteDisk(row) {
+        arr(row.disks).forEach(function (d) {
+          if (d) nameSet[d] = true;
         });
-        snap.disks = Object.keys(byDisk).map(function (k) {
-          var out = byDisk[k];
+        var one = row.disk || row.device;
+        if (one) nameSet[one] = true;
+      }
+      if (sel.filters && sel.filters.length) {
+        ['reads', 'writes', 'metadata', 'processes', 'smb',
+         'disks', 'overflow'].forEach(function (table) {
+          arr(byTable[table]).forEach(noteDisk);
+        });
+      } else {
+        arr(measuredDiskRows).forEach(noteDisk);
+        arr(diskRows).forEach(noteDisk);
+      }
+      var names = Object.keys(nameSet).sort(function (a, b) {
+        return diskSort({ device: a }, { device: b });
+      });
+      var attributed = {};
+      rawReads.concat(rawWrites).forEach(function (row) {
+        arr(row.disks).forEach(function (name) {
+          var a = attributed[name] || (attributed[name] = {
+            events: 0, files: {} });
+          a.events += (+row.reads || 0) + (+row.writes || 0) +
+            (+row.events || 0);
+          if (row.rel) a.files[row.rel] = true;
+        });
+      });
+      var measured = {};
+      arr(measuredDiskRows).forEach(function (row) {
+        decorateRetainedRowClient(row, 'disks');
+        var name = arr(row.disks)[0] || row.disk ||
+          row.device || '';
+        if (!name || !nameSet[name]) return;
+        var out = measured[name] || (measured[name] = {
+          device: name, read_mbs: 0, write_mbs: 0,
+          read_iops: 0, write_iops: 0, util_pct: 0,
+          _weight: 0, _time_utc: row.capture_time_utc,
+          _time_kind: 'capture_window',
+          _correlation_id: row.correlation_id,
+          _correlation_legacy: !!row.correlation_legacy,
+          _window_start_utc: row.window_start_utc,
+          _window_end_utc: row.window_end_utc,
+          _window_sec: row.window_sec,
+          _capture_time_utc: row.capture_time_utc });
+        var w = +row.window_sec || 1;
+        ['read_mbs', 'write_mbs', 'read_iops', 'write_iops',
+         'util_pct'].forEach(function (f) {
+          out[f] += (+row[f] || 0) * w;
+        });
+        out._weight += w;
+      });
+      var hasElementFilter = !!(sel.filters &&
+        sel.filters.length);
+      snap.disks = names.map(function (name) {
+        var out = measured[name] || {
+          device: name, read_mbs: 0, write_mbs: 0,
+          read_iops: 0, write_iops: 0, util_pct: 0,
+          _weight: 0, _attributedOnly: true };
+        if (out._weight) {
           ['read_mbs', 'write_mbs', 'read_iops', 'write_iops',
            'util_pct'].forEach(function (f) {
-            out[f] = out._n ? out[f] / out._n : 0;
+            out[f] /= out._weight;
           });
-          return out;
+        }
+        var a = attributed[name];
+        out._attributed_events = a ? a.events : 0;
+        out._attributed_files = a
+          ? Object.keys(a.files).length : 0;
+        out._filter_note = out._attributedOnly
+          ? 'attributed only · no measured rate in range'
+          : hasElementFilter
+            ? 'measured disk total in range · ' +
+              out._attributed_events + ' attributed events'
+            : 'measured in range';
+        return out;
+      });
+      snap._disk_rate_label = hasElementFilter
+        ? 'Measured disk totals for filtered disks ' +
+          '(not element-attributed bytes)'
+        : 'Measured disk totals in range';
+      /* Graph points from measured rows for the filtered disk
+         set only; legend files are the filtered file rows at
+         each capture. */
+      var pointsByKey = {};
+      arr(measuredDiskRows).forEach(function (row) {
+        var name = arr(row.disks)[0] || row.disk ||
+          row.device || '';
+        if (!name || !nameSet[name]) return;
+        var key = row.correlation_id ||
+          row.capture_time_utc || row.time_utc || row.time;
+        var pt = pointsByKey[key] || (pointsByKey[key] = {
+          time: row.capture_time_utc || row.time_utc ||
+            row.time,
+          window_sec: row.window_sec,
+          correlation_id: row.correlation_id,
+          window_start: row.window_start_utc,
+          window_end: row.window_end_utc,
+          disks: {}, iops: {}, files: {} });
+        pt.disks[name] = [+row.read_mbs || 0,
+          +row.write_mbs || 0];
+        pt.iops[name] = [+row.read_iops || 0,
+          +row.write_iops || 0];
+      });
+      rawReads.concat(rawWrites).forEach(function (row) {
+        var key = row.correlation_id ||
+          row.capture_time_utc || row.time_utc || row.time;
+        var pt = pointsByKey[key];
+        if (!pt) {
+          pt = pointsByKey[key] = {
+            time: row.capture_time_utc || row.time_utc ||
+              row.time,
+            window_sec: row.window_sec,
+            correlation_id: row.correlation_id,
+            window_start: row.window_start_utc,
+            window_end: row.window_end_utc,
+            disks: {}, iops: {}, files: {} };
+        }
+        arr(row.disks).forEach(function (name) {
+          if (!nameSet[name]) return;
+          var list = pt.files[name] || (pt.files[name] = []);
+          list.push({
+            rel: row.rel, source: arr(row.sources).join(', '),
+            dir: rawWrites.indexOf(row) >= 0
+              ? 'write' : 'read',
+            evs: ((+row.reads || 0) + (+row.writes || 0) ||
+              (+row.events || 0)) /
+              Math.max(1, +row.window_sec || 1),
+            aggregate: !!row.aggregate,
+            files: row.files || 0 });
         });
-      }
+      });
+      var points = Object.keys(pointsByKey).map(function (k) {
+        return pointsByKey[k];
+      }).filter(function (pt) {
+        var p = parseInstant(pt.time);
+        return p && p.ms / 1000 >= sel.from - 1 &&
+          p.ms / 1000 <= sel.to + 1;
+      }).sort(function (a, b) {
+        return String(a.time).localeCompare(String(b.time));
+      });
+      snap.history = points;
       /* Diagnostics counters summed over selected history
        * points (RAM) — honest totals for the range. */
       var diag = { overflows: 0, dropped_pid0: 0,
         system_noise: 0, sampled_dropped: 0,
         events_by_mount: {}, metadata_counts: {} };
-      points.forEach(function (h) {
+      arr((lastSnap || {}).history).filter(function (h) {
+        var p = parseInstant(h.time);
+        return p && p.ms / 1000 >= sel.from &&
+          p.ms / 1000 <= sel.to &&
+          (!sel.correlationId || !h.correlation_id ||
+           h.correlation_id === sel.correlationId);
+      }).forEach(function (h) {
         var d = h.diag || {};
         diag.overflows += +d.overflows || 0;
         diag.dropped_pid0 += +d.dropped_pid0 || 0;
         diag.system_noise += +d.system_noise || 0;
         diag.sampled_dropped += +d.sampled_dropped || 0;
-        Object.keys(d.events_by_mount || {}).forEach(
-          function (k) {
+        Object.keys(d.events || d.events_by_mount || {})
+          .forEach(function (k) {
             diag.events_by_mount[k] =
               (diag.events_by_mount[k] || 0) +
-              (+d.events_by_mount[k] || 0);
+              (+(d.events || d.events_by_mount)[k] || 0);
           });
-        Object.keys(d.metadata_counts || {}).forEach(
-          function (k) {
+        Object.keys(d.metadata || d.metadata_counts || {})
+          .forEach(function (k) {
             diag.metadata_counts[k] =
               (diag.metadata_counts[k] || 0) +
-              (+d.metadata_counts[k] || 0);
+              (+(d.metadata || d.metadata_counts)[k] || 0);
           });
       });
       snap.overflows = diag.overflows;
@@ -8190,6 +8376,7 @@
       snap.events_by_mount = diag.events_by_mount;
       snap.metadata_counts = diag.metadata_counts;
       snap.overflow = overflowRows || [];
+      snap.other_disks = [];
       return snap;
     }
     function paintFilterChips(sel) {
@@ -8311,7 +8498,10 @@
     function applySnapshotSelection(from, to, options) {
       options = options || {};
       var now = Math.floor(Date.now() / 1000);
+      var priorSaved = snapshotSelection &&
+        snapshotSelection.savedSelectedDisks;
       var sel = { from: from, to: to,
+        savedSelectedDisks: priorSaved || null,
         source: options.source ||
           (from >= now - 3900 ? 'ram' : 'extended'),
         correlationId: options.correlationId || '',
@@ -8329,11 +8519,18 @@
         : 'Querying selected range…';
       var tables = ['reads', 'writes', 'metadata',
         'processes', 'smb', 'disks', 'overflow'];
+      var measuredSel = Object.assign({}, sel,
+        { filters: [] });
       Promise.all(tables.map(function (table) {
         return selectionQueryTable(table, sel)
           .then(function (rows) { return [table, rows]; })
           .catch(function () { return [table, []]; });
-      })).then(function (pairs) {
+      }).concat([selectionQueryTable('disks', measuredSel)
+        .then(function (rows) {
+          return ['measuredDisks', rows];
+        }).catch(function () {
+          return ['measuredDisks', []];
+        })])).then(function (pairs) {
         if (snapshotSelection !== sel) return;
         var byTable = {};
         pairs.forEach(function (pair) {
@@ -8363,11 +8560,34 @@
           function (r) { return fileRowKey(r, 'write'); },
           'No writes attributed in the selected range.');
         var clone = selectionSnapClone(sel, byTable.disks,
-          byTable.overflow);
+          byTable.overflow, byTable,
+          byTable.measuredDisks);
         clone.reads = reads;
         clone.writes = writes;
+        /* Filter first, then disk selection: keep only
+           selected disks inside the filtered set; if none
+           survive, graph the busiest filtered disk. The
+           pre-filter selection is restored on CLEAR/LIVE. */
+        if (!sel.savedSelectedDisks) {
+          sel.savedSelectedDisks = selectedDisks.slice();
+        }
+        var filteredNames = arr(clone.disks).map(
+          function (d) { return d.device; });
+        selectedDisks = selectedDisks.filter(function (d) {
+          return filteredNames.indexOf(d) >= 0;
+        });
+        if (!selectedDisks.length && clone.disks.length) {
+          selectedDisks = [clone.disks.slice().sort(
+            function (a, b) {
+              return ((b.read_mbs || 0) + (b.write_mbs || 0) +
+                (b._attributed_events || 0)) -
+                ((a.read_mbs || 0) + (a.write_mbs || 0) +
+                 (a._attributed_events || 0));
+            })[0].device];
+        }
+        anchorDisk = selectedDisks[0] || null;
         renderDisks(clone);
-        renderByDisk(clone);
+        var byDiskCount = renderByDisk(clone);
         var meta = aggregateMetadataRows(byTable.metadata);
         setTableColumns(metaTable, metaColumns(meta.some(
           function (m) { return m.type === 'rename'; })));
@@ -8378,20 +8598,31 @@
               (m.disk || '') + '|' + (m.source || '');
           },
           'No metadata events in the selected range.');
-        renderRows(procTable,
-          aggregateProcessRows(byTable.processes),
+        var procRows = aggregateProcessRows(byTable.processes);
+        renderRows(procTable, procRows,
           function (p) {
             return (p.comm || '') + '|pid' + p.pid;
           },
           'No process activity in the selected range.');
-        renderRows(smbTable, aggregateSMBRows(byTable.smb),
+        var smbRows = aggregateSMBRows(byTable.smb);
+        renderRows(smbTable, smbRows,
           function (f) {
             return [f.rel || '', f.share || '', f.client || '',
               f.user || '', f.pid || 0, f.access || '']
               .join('|');
           },
           'No SMB files open in the selected range.');
-        renderDiagnostics(clone);
+        var diagCount = renderDiagnostics(clone);
+        updateSectionCounts({
+          'iol-disks': arr(clone.disks).length,
+          'iol-reads': reads.length,
+          'iol-writes': writes.length,
+          'iol-by-disk': byDiskCount,
+          'iol-metadata': meta.length,
+          'iol-processes': procRows.length,
+          'iol-smb': smbRows.length,
+          'iol-diagnostics': diagCount
+        });
         /* History explorer follows the selection as CUSTOM,
            querying the same source the selection used. */
         retainedFrom.value = inputValueInZone(sel.from);
@@ -8426,10 +8657,15 @@
         paintSnapReadout();
         return;
       }
+      var savedDisks = snapshotSelection.savedSelectedDisks;
       snapshotSelection = null;
       snapDrag = null;
       snapKeyboard = null;
       activeElementFilters = [];
+      if (savedDisks && savedDisks.length) {
+        selectedDisks = savedDisks.slice();
+        anchorDisk = selectedDisks[0] || null;
+      }
       retainedCorrelation.value = '';
       paintSnapReadout();
       drawSnapGraph(lastSnap);
@@ -8444,7 +8680,8 @@
       }
     }
     function focusCorrelationCapture(facts) {
-      if (!facts || !facts.correlationId) return;
+      if (!facts || (!facts.correlationId &&
+          !facts.windowStart && !facts.captureTime)) return;
       var start = parseInstant(facts.windowStart);
       var end = parseInstant(facts.windowEnd);
       var capture = parseInstant(facts.captureTime);
@@ -11946,11 +12183,12 @@
         selectedDisks = [name];
         anchorDisk = name;
       }
-      persistSelection();
+      if (!snapshotSelection) persistSelection();
       paintSelection();
       /* renderDisks repaints card sparklines in the new variant
-         colors and then the graph (2026.12.23v). */
-      if (lastSnap) renderDisks(lastSnap);
+         colors and then the graph (2026.12.23v). During a
+         selection that is the filtered clone, never live. */
+      if (lastDiskSnap) renderDisks(lastDiskSnap);
     }
 
     function niceMax(v) {
@@ -12095,6 +12333,10 @@
       });
       graphTitle.textContent = selectionTitle();
       graphLegend.textContent = '';
+      if (snap._disk_rate_label) {
+        graphLegend.appendChild(el('span',
+          'iol-graph-rate-label', snap._disk_rate_label));
+      }
       selectedDisks.forEach(function (disk, di) {
         /* Read/write keys grouped per disk (2026.12.23v) so the
            pair reads as one disk, matching the file legend. */
@@ -12636,7 +12878,9 @@
       renderGraphFiles(legendPoint);
     }
 
+    var lastDiskSnap = null;
     function renderDisks(snap) {
+      lastDiskSnap = snap;
       var disks = arr(snap.disks).slice().sort(diskSort);
       diskOrder = disks.map(function (d) { return d.device; });
       var seen = {};
@@ -12686,6 +12930,12 @@
         rates.appendChild(el('div', 'iol-disk-sub',
           Math.round((d.read_iops || 0) + (d.write_iops || 0)) + ' IOPS · ' +
           Math.round(d.util_pct || 0) + '% util'));
+        if (d._filter_note) {
+          rates.appendChild(el('div',
+            'iol-disk-sub iol-disk-filter-note',
+            d._filter_note));
+          card.title = d.device + ': ' + d._filter_note;
+        }
         var utilBar = card.querySelector('.iol-util > div');
         utilBar.style.width = Math.min(100, d.util_pct || 0) + '%';
         var tot = (d.read_mbs || 0) + (d.write_mbs || 0);
@@ -12767,6 +13017,7 @@
         return diskSort({ device: a }, { device: b });
       });
       var seen = {};
+      var totalRows = 0;
       names.forEach(function (name) {
         seen[name] = true;
         var g = groups[name];
@@ -12798,6 +13049,7 @@
           return byDisk[name][k];
         }).sort(rowSort);
         g._count = rows.length;
+        totalRows += rows.length;
         g.classList.toggle('iol-open', !!expanded[name]);
         g._head.setAttribute('aria-expanded',
           expanded[name] ? 'true' : 'false');
@@ -12843,6 +13095,7 @@
         var e = byDiskHolder.querySelector(':scope > .iol-empty');
         if (e) e.remove();
       }
+      return totalRows;
     }
     function headText(name, count) {
       return (expanded[name] ? '▾ ' : '▸ ') + name + ' — ' + count +
@@ -13441,6 +13694,8 @@
         'Attribution: disk bytes with no file row above are ' +
         'parity / scrub / metadata / unattributed activity \u2014 the ' +
         'disk strip is the ground truth.'));
+      return diagHolder.querySelectorAll(
+        '.iol-diag-row, .iol-diag-chip').length;
     }
     function render(snap) {
       lastSnap = snap;
@@ -13499,17 +13754,18 @@
       renderRows(readsTable, arr(snap.reads).slice().sort(rowSort),
         function (r) { return fileRowKey(r, 'read'); },
         'No reads attributed in this window.');
-      renderRows(writesTable,
+      var liveWriteRows =
         moverRows(snap).concat(arr(snap.writes).slice().sort(rowSort)
           .filter(function (r) {
             return !moverRows(snap).some(function (m) {
               return fileRowKey(m, 'write') ===
                 fileRowKey(r, 'write');
             });
-          })),
+          }));
+      renderRows(writesTable, liveWriteRows,
         function (r) { return fileRowKey(r, 'write'); },
         'No writes attributed in this window.');
-      renderByDisk(snap);
+      var liveByDiskCount = renderByDisk(snap);
       var metaRows = arr(snap.metadata);
       setTableColumns(metaTable, metaColumns(metaRows.some(
         function (m) { return m.type === 'rename'; })));
@@ -13527,33 +13783,45 @@
             (m.source || '') + '|' + (m.aggregate ? 'aggregate' : '');
         },
         'No renames, creates, or deletes captured yet.');
-      renderRows(procTable, arr(snap.processes).slice().sort(
+      var liveProcRows = arr(snap.processes).slice().sort(
           function (a, b) {
             var d = ((b.read_mbs || 0) + (b.write_mbs || 0)) -
                     ((a.read_mbs || 0) + (a.write_mbs || 0));
             if (d) return d;
             var c = naturalCmp(a.comm || '', b.comm || '');
             return c || ((a.pid || 0) - (b.pid || 0));
-          }),
+          });
+      renderRows(procTable, liveProcRows,
         function (p) {
           return (p.comm || '') + '|pid' + p.pid + '|' +
             (p.aggregate ? 'aggregate' : '');
         },
         'No process byte activity in this window.');
-      renderRows(smbTable, arr(snap.smb_open).slice().sort(
+      var liveSmbRows = arr(snap.smb_open).slice().sort(
           function (a, b) {
             var c = naturalCmp(a.rel || '', b.rel || '');
             if (c) return c;
             return ((a.pid || 0) - (b.pid || 0)) ||
               naturalCmp(a.access || '', b.access || '');
-          }),
+          });
+      renderRows(smbTable, liveSmbRows,
         function (f) {
           return [f.rel || '', f.share || '', f.client || '',
             f.user || '', f.pid || 0, f.access || '',
             f.aggregate ? 'aggregate' : ''].join('|');
         },
         'No SMB files open.');
-      renderDiagnostics(snap);
+      var liveDiagCount = renderDiagnostics(snap);
+      updateSectionCounts({
+        'iol-disks': arr(snap.disks).length,
+        'iol-reads': arr(snap.reads).length,
+        'iol-writes': liveWriteRows.length,
+        'iol-by-disk': liveByDiskCount,
+        'iol-metadata': metaRows.length,
+        'iol-processes': liveProcRows.length,
+        'iol-smb': liveSmbRows.length,
+        'iol-diagnostics': liveDiagCount
+      });
       if (!firstSnapshotAnchorDone) {
         firstSnapshotAnchorDone = true;
         /* Tables/graphs just filled in above any deep-link

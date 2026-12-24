@@ -321,7 +321,12 @@
   expression, e.g. `(((Share: media OR nfk) AND
   (Client: 192.0.2.25)) OR (Access: RW))`, and dismiss
   individually; plain click copies, keyboard equivalent
-  included, backend exact field filters respect counts.
+  included, backend exact field filters respect counts. Time cells
+  pivot to their exact capture. Section headers show
+  `(x in range)` counts (zero dimmed, still expandable), and
+  Disks honors range/element filters before disk selection,
+  with rates labelled measured disk totals rather than
+  element-attributed bytes.
 - History explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Explorer columns use one normalized schema:

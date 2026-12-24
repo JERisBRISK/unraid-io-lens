@@ -1473,7 +1473,21 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   `(((Share: media OR nfk) AND (Client: 192.0.2.25)) OR
   (Access: RW))`, each chip dismissible, × clears to Live.
   Plain click copies; Ctrl/Cmd+Enter (+Shift/Alt) is the
-  keyboard form; cell tooltips spell the modifiers out. Disk activity in range is independent of
+  keyboard form; cell tooltips spell the modifiers out.
+  Time cells carry their row Correlation ID so Time pivots
+  to the exact capture. Section headers for Disks, Reads,
+  Writes, By disk, Metadata, Processes, SMB, Diagnostics,
+  and History show `(x in range)` (≥ on partial History
+  scans), update on live polls/selection queries, include
+  the count in the toggle aria-label, and dim title/icon at
+  zero while keeping count readable and section expandable.
+  Disks under a selection/filter: filtered rows define the
+  disk set first, selected disks intersect that set (busiest
+  filtered disk if none survive, pre-filter selection restored
+  on CLEAR/LIVE), graph points/legend files come from the
+  filtered captures, and rates are measured disk totals over
+  the range labelled not element-attributed bytes; disks with
+  attributed rows but no measured rows say attributed only. Disk activity in range is independent of
   the selected table: POST action=retained_disk_series streams
   the segments under the same dual-CSRF and validated-directory
   rules as retained_query and returns bounded time buckets

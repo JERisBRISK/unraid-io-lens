@@ -89,9 +89,16 @@ filename-detail choice:
 - **Snapshots selection** — drag or keyboard-select a range
   on the overall timeline after Settings; all views restrict
   to it while capture continues live. Ctrl/Cmd+Click any
-  Correlation cell (or Ctrl/Cmd+Enter when focused) to focus
-  every view on that exact capture; plain click still copies
-  the full ID. A compact flyover below the Unraid menu strip,
+  Correlation or Time cell (or Ctrl/Cmd+Enter when focused) to
+  focus every view on that exact capture; plain click still
+  copies. Disks, Heaviest reads/writes, By disk, Metadata,
+  Processes, SMB, Diagnostics, and History headers show
+  `(x in range)` for the live window or active filter, with
+  zero-count headers dimmed but still expandable. Under a
+  filter, Disks first narrows to disks the filtered rows
+  touched, then disk selection applies to graph/cards/legend/
+  files; card/graph rates are labelled measured disk totals
+  in range, not bytes attributed to the filtered element. A compact flyover below the Unraid menu strip,
   marked with a filter icon, shows the active
   range/capture, and its × or CLEAR / LIVE returns to live.
 
@@ -160,7 +167,8 @@ filename-detail choice:
     unavailable falls back to 1H), and CUSTOM represents a
     manual range or a Snapshots selection, querying RAM inside
     the last hour and Extended History beyond it. The table
-    dropdown shows per-table counts in the current range.
+    dropdown and section headers show counts in the current
+    range.
     Ctrl/Cmd+Click any data cell (Time, Correlation, Client,
     User, Share, Access, File, Disk, Source, Process, Type,
     and other identity/count cells) pivots every view to that

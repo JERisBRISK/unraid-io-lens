@@ -824,6 +824,11 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   letter-spacing: inherit; text-transform: none; text-align: left;
   cursor: pointer; }
 .iolens .iol-section-title { min-width: 0; }
+.iolens .iol-section-empty .iol-section-title,
+.iolens .iol-section-empty .iol-section-icon { opacity: .45; }
+.iolens .iol-section-empty .iol-section-count { opacity: .62; }
+.iolens .iol-section-count { flex: none; opacity: .72;
+  font-size: .82em; font-weight: 400; white-space: nowrap; }
 .iolens .iol-section-chevron { margin-left: auto; flex: none;
   min-width: 32px; height: 32px; display: inline-flex;
   align-items: center; justify-content: center;
@@ -1262,3 +1267,6 @@ body.iol-popout-page #content {
 .iolens .iol-col-resize:hover,
 .iolens .iol-col-resize:focus-visible {
   background: var(--iol-accent); opacity: .55; outline: none; }
+
+.iolens .iol-disk-filter-note { opacity: .75; font-size: .85em; }
+.iolens .iol-graph-rate-label { opacity: .75; font-size: .9em; margin-right: 8px; }

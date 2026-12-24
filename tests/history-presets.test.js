@@ -138,8 +138,12 @@ async function makePage(scenario) {
           disks: ['disk1'], sources: ['rsync'],
           direction: 'read', dir: false, reads: 4, writes: 0,
           events: 4 }]) : [];
-        return respond({ ok: true, rows,
-          total_rows: rows.length,
+        const shareMediaOnly = params.limit === '500' && params.filters &&
+          params.filters.includes('"media"') &&
+          !params.filters.includes('"nfk"');
+        const outRows = shareMediaOnly ? rows.slice(0, 1) : rows;
+        return respond({ ok: true, rows: outRows,
+          total_rows: outRows.length,
           total_pages: 1, page: 1, complete: true,
           scanned_records: 1, records_in_range: 0,
           scanned_bytes: 10, truncated_scan: false,
@@ -168,6 +172,11 @@ function preset(document, label) {
   return Array.from(document.querySelectorAll(
     '.iol-retained-preset')).find(
       (b) => b.textContent === label);
+}
+function sectionCount(document, id) {
+  const h = document.getElementById(id);
+  const c = h && h.querySelector('.iol-section-count');
+  return c ? c.textContent : null;
 }
 function queries(calls) {
   return calls.posts.filter(
@@ -225,6 +234,24 @@ function series(calls) {
       'dropdown zero count: ' + options);
     assert.ok(options.includes('SMB (1365 in range)'),
       'dropdown count: ' + options);
+    assert.strictEqual(sectionCount(document, 'iol-history'),
+      '(12 in range)', 'History header count = selected table');
+    assert.strictEqual(sectionCount(document, 'iol-reads'),
+      '(0 in range)', 'live Reads header count');
+    assert.ok(document.getElementById('iol-reads')
+      .classList.contains('iol-section-empty'),
+      'empty section header dimmed');
+    assert.ok(!document.getElementById('iol-history')
+      .classList.contains('iol-section-empty'),
+      'non-empty section header not dimmed');
+    const readsToggle = document.querySelector(
+      '#iol-reads .iol-section-toggle');
+    assert.match(readsToggle.getAttribute('aria-label'),
+      /currently 0 in range/);
+    readsToggle.click();
+    assert.strictEqual(readsToggle.getAttribute('aria-expanded'),
+      'false', 'empty section still expandable/collapsible');
+    readsToggle.click();
     const graph = document.querySelector(
       '.iol-retained-graph-wrap');
     const controls = document.querySelector(
@@ -400,7 +427,52 @@ function series(calls) {
     assert.notStrictEqual(page.document.querySelector(
       '.iol-snap-sel').style.display, 'none',
       'selection overlay visible');
+    assert.strictEqual(sectionCount(page.document, 'iol-history'),
+      '(1 in range)', 'History header count follows focus');
+    assert.strictEqual(sectionCount(page.document, 'iol-reads'),
+      '(1 in range)', 'Reads header count follows focus');
+    assert.strictEqual(sectionCount(page.document, 'iol-smb'),
+      '(1 in range)', 'SMB header count follows focus');
     console.log('ok exact correlation focus from History');
+  }
+
+  /* Time cell Ctrl+Click pivots to the exact capture (Jer
+   * regression: Time cells carried no Correlation ID, so the
+   * focus handler silently returned). */
+  {
+    const page = await makePage({ span: 90000, focusRow: true });
+    preset(page.document, '24h').click();
+    await settle();
+    const timeCell = page.document.querySelector(
+      '.iol-retained-table td[data-filter-field="time"]');
+    assert.ok(timeCell, 'History Time cell');
+    assert.strictEqual(
+      timeCell.getAttribute('data-correlation-id'), CORR,
+      'Time cell carries its capture Correlation ID');
+    const before = queries(page.calls).length;
+    timeCell.dispatchEvent(new page.window.MouseEvent('click',
+      { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    const focusQueries = queries(page.calls).slice(before)
+      .filter((p) => p.correlation_id === CORR);
+    assert.ok(focusQueries.length >= 1,
+      'Time pivot queries the exact capture');
+    assert.ok(page.document.querySelector(
+      '.iol-retained-table td[data-correlation-id="' + CORR + '"]'),
+      'scoped record shows after Time pivot');
+    assert.match(page.document.querySelector(
+      '.iol-filter-flyover').textContent, /Capture/);
+    for (const id of ['iol-disks', 'iol-reads', 'iol-writes',
+        'iol-by-disk', 'iol-metadata', 'iol-processes',
+        'iol-smb', 'iol-diagnostics', 'iol-history']) {
+      assert.match(sectionCount(page.document, id) || '',
+        /^\(≥?\d+ in range\)$/, id + ' header count');
+    }
+    const readsBtn = page.document.querySelector(
+      '#iol-reads .iol-section-toggle');
+    assert.match(readsBtn.getAttribute('aria-label'),
+      /currently 1 in range/);
+    console.log('ok Time cell pivot + section header counts');
   }
 
   /* Element pivot/add/OR semantics + chips + plain copy. */
@@ -434,6 +506,21 @@ function series(calls) {
     assert.match(page.document.querySelector(
       '.iol-filter-flyover-chips').textContent,
       /\(Share: media\)/);
+    const diskCards = Array.from(page.document.querySelectorAll(
+      '.iol-disk .iol-disk-name')).map((e) => e.textContent);
+    assert.deepStrictEqual(diskCards, ['disk3'],
+      'Disks honor element filter before selection');
+    assert.match(page.document.querySelector(
+      '.iol-disk-filter-note').textContent,
+      /measured disk total in range/);
+    assert.match(page.document.querySelector(
+      '.iol-graph-rate-label').textContent,
+      /not element-attributed bytes/);
+    assert.match(page.document.querySelector(
+      '.iol-graph-files').textContent, /example\.mkv/);
+    assert.ok(!page.document.querySelector(
+      '.iol-graph-files').textContent.includes('notes.txt'),
+      'graph legend files filtered');
     // Alt+Ctrl+Click ORs Share=nfk within the dimension.
     cell('share', 'nfk').dispatchEvent(
       new page.window.MouseEvent('click',
