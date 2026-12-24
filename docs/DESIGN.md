@@ -1097,7 +1097,17 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   bucket with crosshair, dots, and a tooltip giving the bucket
   time range plus only the non-zero per-disk read/write average
   MB/s directions; an idle bucket reads No activity. The
-  per-disk graph tooltip likewise omits zero directions. X-domain is
+  per-disk graph tooltip likewise omits zero directions.
+  Click-drag time slicing (Jer, 2026-12-23): dragging
+  horizontally on the graph overlays the selected slice with a
+  range label; release snaps outward to whole buckets, writes
+  the slice into Custom From/To, and re-queries table and
+  graph for it. A sub-threshold click keeps bucket tooltip
+  inspection, Escape cancels a drag without querying, pointer
+  capture tracks mouse/touch drags (touch-action pan-y lets
+  vertical scroll win and cancels via pointercancel), text
+  selection is suppressed, and Shift+arrows/Home/End extends a
+  keyboard selection that Enter applies. X-domain is
   the selected range. With no series data (loading, error,
   empty, off) the graph block collapses to title, selector, and
   status; canvas height is only reserved when data draws.

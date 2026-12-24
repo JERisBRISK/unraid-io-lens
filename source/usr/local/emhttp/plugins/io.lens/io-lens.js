@@ -2812,7 +2812,8 @@
       hasData: false, graphSeries: [], graphMeta: null,
       graphLoading: false, graphError: '', graphSeq: 0,
       graphKey: '', graphHover: -1, graphGeom: null,
-      graphColorKey: '', graphFocused: false
+      graphColorKey: '', graphFocused: false,
+      graphDrag: null, graphSelection: null
     };
     /* Auto-query once when the section first becomes visible
        with data (Jer): the default 24H preset must not sit empty
@@ -2982,14 +2983,27 @@
     retainedGraph.setAttribute('aria-label',
       'Extended-history disk activity graph for the selected ' +
       'range. Hover, tap, or use left and right arrow keys to ' +
-      'inspect buckets; Home and End jump to the ends.');
+      'inspect buckets; Home and End jump to the ends. Drag ' +
+      'horizontally to select a time slice and re-query it; ' +
+      'Shift plus arrow keys extends a selection and Enter ' +
+      'applies it; Escape cancels.');
+    retainedGraph.title = 'Drag to select a time slice';
     retainedGraph.setAttribute('aria-describedby',
       'iol-retained-graph-tip');
+    var retainedGraphSel = el('div', 'iol-retained-graph-sel');
+    retainedGraphSel.style.display = 'none';
+    retainedGraphSel.setAttribute('aria-hidden', 'true');
+    var retainedGraphSelLabel = el('div',
+      'iol-retained-graph-sel-label');
+    retainedGraphSelLabel.style.display = 'none';
+    retainedGraphSelLabel.setAttribute('role', 'status');
     var retainedGraphTip = el('div', 'iol-retained-graph-tip');
     retainedGraphTip.id = 'iol-retained-graph-tip';
     retainedGraphTip.setAttribute('role', 'status');
     retainedGraphTip.style.display = 'none';
     retainedGraphBox.appendChild(retainedGraph);
+    retainedGraphBox.appendChild(retainedGraphSel);
+    retainedGraphBox.appendChild(retainedGraphSelLabel);
     retainedGraphBox.appendChild(retainedGraphTip);
     var retainedGraphLegend = el('div', 'iol-retained-graph-legend');
     var retainedGraphStatus = el('div',
@@ -3430,6 +3444,11 @@
       var x = retainedExplorer;
       x.graphGeom = null;
       x.graphHover = -1;
+      x.graphDrag = null;
+      x.graphSelection = null;
+      retainedGraph.classList.remove('iol-dragging');
+      retainedGraphSel.style.display = 'none';
+      retainedGraphSelLabel.style.display = 'none';
       retainedGraphWrap.classList.add('iol-graph-compact');
       retainedGraphLegend.textContent = '';
       retainedGraphStatus.textContent = statusText;
@@ -3490,6 +3509,112 @@
       retainedExplorer.graphHover = -1;
       retainedGraphTip.style.display = 'none';
       if (redraw) drawRetainedGraph();
+    }
+    /* Click-drag time slicing (Jer): dragging horizontally on
+       the graph selects a time slice (overlay + range label);
+       release snaps the slice to bucket boundaries, writes it
+       into Custom From/To, and re-queries table + graph for
+       that slice. A small click (under the drag threshold)
+       keeps the existing bucket tooltip inspection. Escape
+       cancels a drag or keyboard selection without querying.
+       Keyboard: Shift+arrows extend a selection from the
+       inspected bucket, Enter applies it. Pointer capture
+       keeps touch/mouse drags tracking outside the canvas;
+       touch-action: pan-y still lets vertical page scroll
+       win, which pointercancel then cancels cleanly. */
+    var RETAINED_DRAG_MIN_PX = 6;
+    function retainedGraphPoint(ev) {
+      var geom = retainedExplorer.graphGeom;
+      if (!geom || !geom.buckets.length) return null;
+      var rect = retainedGraph.getBoundingClientRect();
+      if (!rect.width) return null;
+      var gx = (ev.clientX - rect.left) / rect.width *
+        geom.width;
+      var frac = (gx - geom.padL) / geom.plotW;
+      frac = Math.max(0, Math.min(1, frac));
+      return {
+        gx: gx, frac: frac,
+        time: geom.from + frac * (geom.to - geom.from),
+        index: Math.max(0, Math.min(geom.buckets.length - 1,
+          Math.floor((gx - geom.padL) / geom.slot)))
+      };
+    }
+    function paintRetainedGraphSelection() {
+      var x = retainedExplorer;
+      var geom = x.graphGeom;
+      var sel = x.graphSelection;
+      if (!geom || !sel) {
+        retainedGraphSel.style.display = 'none';
+        retainedGraphSelLabel.style.display = 'none';
+        return;
+      }
+      var span = Math.max(1, geom.to - geom.from);
+      function xPct(time) {
+        var frac = Math.max(0, Math.min(1,
+          (time - geom.from) / span));
+        return (geom.padL + frac * geom.plotW) / geom.width * 100;
+      }
+      var leftPct = xPct(Math.min(sel.from, sel.to));
+      var rightPct = xPct(Math.max(sel.from, sel.to));
+      retainedGraphSel.style.display = 'block';
+      retainedGraphSel.style.left = leftPct + '%';
+      retainedGraphSel.style.width =
+        Math.max(0, rightPct - leftPct) + '%';
+      retainedGraphSel.style.top =
+        (geom.padT / geom.height * 100) + '%';
+      retainedGraphSel.style.height =
+        (geom.plotH / geom.height * 100) + '%';
+      retainedGraphSelLabel.textContent =
+        fmtBucketRange(Math.min(sel.from, sel.to),
+          Math.max(sel.from, sel.to)) +
+        (sel.source === 'keyboard'
+          ? ' · Enter to query · Esc cancels'
+          : ' · release to query · Esc cancels');
+      retainedGraphSelLabel.style.display = 'block';
+      var boxW = retainedGraphBox.clientWidth ||
+        retainedGraph.clientWidth || geom.width;
+      var labelW = retainedGraphSelLabel.offsetWidth || 220;
+      var centerPx = (leftPct + rightPct) / 200 * boxW;
+      var labelLeft = Math.max(0,
+        Math.min(boxW - labelW - 4, centerPx - labelW / 2));
+      retainedGraphSelLabel.style.left = labelLeft + 'px';
+      retainedGraphSelLabel.style.top = '2px';
+    }
+    function clearRetainedGraphSelection() {
+      var x = retainedExplorer;
+      x.graphDrag = null;
+      x.graphSelection = null;
+      retainedGraph.classList.remove('iol-dragging');
+      retainedGraphSel.style.display = 'none';
+      retainedGraphSelLabel.style.display = 'none';
+    }
+    function applyRetainedGraphSelection() {
+      var x = retainedExplorer;
+      var geom = x.graphGeom;
+      var sel = x.graphSelection;
+      if (!geom || !sel) return;
+      /* Snap outward to whole buckets so the queried slice is
+         exactly the buckets the overlay covered. */
+      var lo = Math.min(sel.from, sel.to);
+      var hi = Math.max(sel.from, sel.to);
+      var from = geom.from + Math.floor(
+        (lo - geom.from) / geom.bucketSec) * geom.bucketSec;
+      var to = geom.from + Math.ceil(
+        (hi - geom.from) / geom.bucketSec) * geom.bucketSec;
+      from = Math.max(geom.from, Math.min(from, geom.to - 1));
+      to = Math.max(from + 1, Math.min(to, geom.to));
+      clearRetainedGraphSelection();
+      hideRetainedGraphTip(false);
+      x.preset = 'custom';
+      x.presetSeconds = 0;
+      Object.keys(retainedPresetBtns).forEach(function (k) {
+        retainedPresetBtns[k].setAttribute('aria-pressed',
+          k === 'custom' ? 'true' : 'false');
+      });
+      retainedFrom.value = localInputValue(new Date(from * 1000));
+      retainedTo.value = localInputValue(new Date(to * 1000));
+      resetRetainedPage();
+      runRetainedQuery(1, true);
     }
     function inspectRetainedGraph(index) {
       var x = retainedExplorer;
@@ -3574,26 +3699,79 @@
       setGraphType(retainedGraphTypeSel.value, true);
     });
     retainedGraph.addEventListener('pointermove', function (ev) {
-      var geom = retainedExplorer.graphGeom;
-      if (!geom) return;
-      var rect = retainedGraph.getBoundingClientRect();
-      if (!rect.width) return;
-      var gx = (ev.clientX - rect.left) / rect.width *
-        geom.width;
-      inspectRetainedGraph(
-        Math.floor((gx - geom.padL) / geom.slot));
+      var x = retainedExplorer;
+      var pt = retainedGraphPoint(ev);
+      if (!pt) return;
+      var drag = x.graphDrag;
+      if (drag && ev.pointerId === drag.pointerId) {
+        if (!drag.moved &&
+            Math.abs(ev.clientX - drag.startClientX) <
+              RETAINED_DRAG_MIN_PX) return;
+        drag.moved = true;
+        ev.preventDefault();
+        x.graphSelection = {
+          from: drag.startTime, to: pt.time, source: 'drag'
+        };
+        retainedGraphTip.style.display = 'none';
+        paintRetainedGraphSelection();
+        return;
+      }
+      if (ev.pointerType === 'mouse' && ev.buttons) return;
+      inspectRetainedGraph(pt.index);
     });
     retainedGraph.addEventListener('pointerdown', function (ev) {
-      var geom = retainedExplorer.graphGeom;
-      if (!geom) return;
-      var rect = retainedGraph.getBoundingClientRect();
-      if (!rect.width) return;
-      var gx = (ev.clientX - rect.left) / rect.width *
-        geom.width;
-      inspectRetainedGraph(
-        Math.floor((gx - geom.padL) / geom.slot));
+      var x = retainedExplorer;
+      if (ev.button !== undefined && ev.button !== 0) return;
+      var pt = retainedGraphPoint(ev);
+      if (!pt) return;
+      ev.preventDefault(); // no text selection / image drag
+      try {
+        retainedGraph.focus({ preventScroll: true });
+      } catch (e) { retainedGraph.focus(); }
+      try {
+        retainedGraph.setPointerCapture(ev.pointerId);
+      } catch (e) { /* capture is best-effort */ }
+      x.graphDrag = {
+        pointerId: ev.pointerId,
+        startClientX: ev.clientX, startTime: pt.time,
+        startIndex: pt.index, moved: false
+      };
+      x.graphSelection = null;
+      retainedGraph.classList.add('iol-dragging');
+      inspectRetainedGraph(pt.index);
+    });
+    retainedGraph.addEventListener('pointerup', function (ev) {
+      var x = retainedExplorer;
+      var drag = x.graphDrag;
+      if (!drag || ev.pointerId !== drag.pointerId) return;
+      var pt = retainedGraphPoint(ev);
+      var moved = drag.moved && pt &&
+        Math.abs(ev.clientX - drag.startClientX) >=
+          RETAINED_DRAG_MIN_PX;
+      x.graphDrag = null;
+      retainedGraph.classList.remove('iol-dragging');
+      try {
+        retainedGraph.releasePointerCapture(ev.pointerId);
+      } catch (e) { /* already released */ }
+      if (moved) {
+        ev.preventDefault();
+        x.graphSelection = {
+          from: drag.startTime, to: pt.time, source: 'drag'
+        };
+        applyRetainedGraphSelection();
+      } else {
+        /* Small click: keep bucket tooltip inspection. */
+        clearRetainedGraphSelection();
+        if (pt) inspectRetainedGraph(pt.index);
+      }
+    });
+    retainedGraph.addEventListener('pointercancel', function (ev) {
+      var drag = retainedExplorer.graphDrag;
+      if (!drag || ev.pointerId !== drag.pointerId) return;
+      clearRetainedGraphSelection();
     });
     retainedGraph.addEventListener('pointerleave', function () {
+      if (retainedExplorer.graphDrag) return;
       if (!retainedExplorer.graphFocused) {
         hideRetainedGraphTip(true);
       }
@@ -3607,25 +3785,62 @@
     });
     retainedGraph.addEventListener('blur', function () {
       retainedExplorer.graphFocused = false;
+      if (!retainedExplorer.graphDrag) {
+        clearRetainedGraphSelection();
+      }
       hideRetainedGraphTip(true);
     });
     retainedGraph.addEventListener('keydown', function (ev) {
-      var geom = retainedExplorer.graphGeom;
+      var x = retainedExplorer;
+      var geom = x.graphGeom;
       if (!geom || !geom.buckets.length) return;
-      var idx = retainedExplorer.graphHover < 0
-        ? geom.buckets.length - 1
-        : retainedExplorer.graphHover;
+      var last = geom.buckets.length - 1;
+      var idx = x.graphHover < 0 ? last : x.graphHover;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        if (x.graphDrag || x.graphSelection) {
+          clearRetainedGraphSelection();
+        } else {
+          hideRetainedGraphTip(true);
+        }
+        return;
+      }
+      if (ev.key === 'Enter' && x.graphSelection &&
+          x.graphSelection.source === 'keyboard') {
+        ev.preventDefault();
+        applyRetainedGraphSelection();
+        return;
+      }
+      var extend = ev.shiftKey &&
+        /^(ArrowLeft|ArrowRight|Home|End)$/.test(ev.key);
       if (ev.key === 'ArrowLeft') idx--;
       else if (ev.key === 'ArrowRight') idx++;
       else if (ev.key === 'Home') idx = 0;
-      else if (ev.key === 'End') idx = geom.buckets.length - 1;
-      else if (ev.key === 'Escape') {
-        ev.preventDefault();
-        hideRetainedGraphTip(true);
-        return;
-      } else return;
+      else if (ev.key === 'End') idx = last;
+      else return;
       ev.preventDefault();
-      inspectRetainedGraph(idx);
+      idx = Math.max(0, Math.min(last, idx));
+      if (extend) {
+        var sel = x.graphSelection;
+        var anchor = sel && sel.source === 'keyboard'
+          ? sel.anchorIndex
+          : (x.graphHover < 0 ? last : x.graphHover);
+        var lo = Math.min(anchor, idx);
+        var hi = Math.max(anchor, idx);
+        x.graphSelection = {
+          from: geom.buckets[lo].start,
+          to: Math.min(geom.to,
+            geom.buckets[hi].start + geom.bucketSec),
+          anchorIndex: anchor, focusIndex: idx,
+          source: 'keyboard'
+        };
+        inspectRetainedGraph(idx);
+        retainedGraphTip.style.display = 'none';
+        paintRetainedGraphSelection();
+      } else {
+        clearRetainedGraphSelection();
+        inspectRetainedGraph(idx);
+      }
     });
     function drawRetainedGraph() {
       var x = retainedExplorer;
@@ -3723,13 +3938,16 @@
                  : '↑ read solid / ↓ write dashed · bucket ') +
         fmtBucketSec(bucketSec) + ' averages · ' + status +
         ' · ' + (+meta.scanned_records || 0) +
-        ' records scanned');
+        ' records scanned · drag to slice time');
       canvas.setAttribute('aria-label',
         'Extended-history disk activity for ' + names.join(', ') +
         ', ' + graphType + ' graph, read and write average MB/s ' +
         'per ' + fmtBucketSec(bucketSec) + ' bucket, ' + status +
         '. Hover, tap, or use left and right arrow keys to ' +
-        'inspect buckets; Home and End jump to the ends.');
+        'inspect buckets; Home and End jump to the ends. Drag ' +
+        'horizontally to select a time slice and re-query it; ' +
+        'Shift plus arrow keys extends a selection and Enter ' +
+        'applies it; Escape cancels.');
       var padL = 44, padR = 8, padT = 8, padB = 22;
       var plotW = width - padL - padR;
       var plotH = height - padT - padB;

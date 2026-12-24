@@ -104,7 +104,12 @@
   the graph; hover, tap, or arrow-key inspection snaps to a
   bucket and shows its time range plus only non-zero per-disk
   read/write MB/s directions (No activity when idle; the
-  per-disk graph tooltip omits zero directions too). The graph type selector offers Lines, Lines (smoothed),
+  per-disk graph tooltip omits zero directions too). Dragging
+  horizontally on the graph selects a time slice with an overlay
+  and range label; releasing snaps to whole buckets, sets Custom
+  From/To, and re-queries table and graph for that slice (a small
+  click still inspects a bucket, Escape cancels, Shift+arrows
+  plus Enter is the keyboard path). The graph type selector offers Lines, Lines (smoothed),
   Stacked bars, and Stacked area, sharing the persisted
   graph_type preference with the per-disk graph. With no data
   the graph block collapses to its title, selector, and status
