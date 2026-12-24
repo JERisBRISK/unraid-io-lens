@@ -18,6 +18,8 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   node tests/retained-explorer.test.js
 NODE_PATH=/tmp/iolens-test/node_modules \
   node tests/retained-schema-php.test.js
+NODE_PATH=/tmp/iolens-test/node_modules \
+  node tests/purge-refresh-correlation.test.js
 ```
 
 - `retained-explorer.test.js` drives the real `io-lens.js`
@@ -27,6 +29,13 @@ NODE_PATH=/tmp/iolens-test/node_modules \
   (compact Detail column), full, all-empty Share/Sources
   hiding, legacy saved-sort migration, normalized sort ids,
   metadata event vs capture window, display-zone transform, Snapshots placement, copy view, and CSV export schema.
+- `purge-refresh-correlation.test.js` drives purge success
+  (accumulated, extended, disable-and-clear) and failure,
+  asserting reload-at-same-URL with Pause/selection state
+  cleared only on success, plus Correlation plain-click copy,
+  Ctrl+Click / Ctrl+Enter exact-capture focus across every
+  selection table, the filter flyover ×, and the Snapshots
+  actual-domain stacked-bar boundary/legend.
 - `retained-schema-php.test.js` parses `config.php` with
   php-parser (no PHP binary assumed), checks for
   unparenthesized nested ternaries in the retained code, and

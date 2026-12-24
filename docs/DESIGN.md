@@ -1519,12 +1519,27 @@ segment/time/offset on read.
 
 The Snapshots section (after Settings, above Disks) graphs
 overall capture activity from RAM history plus Extended
-History when enabled. Selecting an absolute range restricts
-every view to it, aggregated across the selected windows
-(sums for events/counts, window-weighted averages for
-rates), while capture continues live; the fixed selection
-slides right-to-left as the timeline advances. Recent ranges
-query a bounded tmpfs RAM record ring (last hour, same
-record format and capture policy as extended history, purged
-with accumulated data); older ranges query Extended History
-through the same validated endpoint (`source=ram|extended`).
+History when enabled. It always draws stacked bars (read up,
+write down), ignoring the shared graph_type preference, over
+the actual collected oldest-to-newest domain with no empty
+depth space. Historical Extended bars are greytones, current
+RAM bars use the read/write colors, and a dashed boundary
+marker plus legend/tooltip source label where RAM begins.
+Selecting an absolute range restricts every view to it,
+aggregated across the selected windows (sums for
+events/counts, window-weighted averages for rates), while
+capture continues live; the fixed selection slides
+right-to-left inside the advancing actual domain.
+Ctrl/Cmd+Click a Correlation cell in any table (or
+Ctrl/Cmd+Enter when focused; plain click/Enter still copies)
+focuses every view on that exact Correlation ID as a
+single-capture Snapshots selection, including the Extended
+explorer correlation filter and graph. A compact fixed
+flyover centered below the Unraid menu strip (top of the
+window in popouts) shows the active range times and capture
+count, or the exact focused capture; its accessible × and
+CLEAR / LIVE exit to live. Recent ranges query a bounded
+tmpfs RAM record ring (last hour, same record format and
+capture policy as extended history, purged with accumulated
+data); older ranges query Extended History through the same
+validated endpoint (`source=ram|extended`).

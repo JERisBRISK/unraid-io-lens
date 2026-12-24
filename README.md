@@ -43,10 +43,12 @@ events by mount, and metadata counts by type:
 
 ![I/O Lens diagnostics with synthetic data](docs/screenshots/diagnostics.png)
 
-Snapshots timeline — drag-select any recent range (RAM last
-60 minutes, plus Extended History when enabled) and every view
-below restricts to it, aggregated across its capture windows,
-while capture continues live:
+Snapshots timeline — always stacked bars over the actual
+collected range (historical Extended History in greytones,
+current RAM in read/write colors, with a boundary marker).
+Drag-select any range and every view below restricts to it,
+aggregated across its capture windows, while capture
+continues live:
 
 ![I/O Lens snapshots timeline with synthetic data](docs/screenshots/snapshots.png)
 
@@ -80,7 +82,11 @@ filename-detail choice:
   bounds, and the full correlation ID.
 - **Snapshots selection** — drag or keyboard-select a range
   on the overall timeline after Settings; all views restrict
-  to it while capture continues live, and CLEAR / LIVE
+  to it while capture continues live. Ctrl/Cmd+Click any
+  Correlation cell (or Ctrl/Cmd+Enter when focused) to focus
+  every view on that exact capture; plain click still copies
+  the full ID. A compact flyover below the Unraid menu strip
+  shows the active range/capture, and its × or CLEAR / LIVE
   returns to live.
 
 - **Dashboard tile** in the native Dynamix tile layout (fold, gear,
@@ -340,7 +346,9 @@ Privacy and safety properties, by design:
   data deletes RAM history, live metadata/fid caches,
   extended-history segments, and estimate statistics; Purge
   extended history deletes only its segments and buffered records.
-  Settings remain either way. Settings exposes explicit, CSRF-gated Start, Stop,
+  Settings remain either way. A successful purge (including
+  disable-and-clear) clears Pause/selection view state and
+  reloads the page at the same URL; a failed purge does not. Settings exposes explicit, CSRF-gated Start, Stop,
   and Restart controls (Stop asks for confirmation first, since
   monitoring ceases until it is started again) and a restart prompt
   when daemon-read settings such as collection interval or retained

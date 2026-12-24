@@ -96,6 +96,47 @@
     }
   }
 
+  /* Successful purges reload the page (Jer): in-memory tables,
+     Snapshots selection, explorer rows/cursors and other view
+     state cannot be trusted to reset piecemeal. location.reload
+     preserves the exact query string and hash. Two one-shot
+     sessionStorage values cross that reload: a flash message so
+     the success toast is not lost, and a short-lived gate that
+     keeps Extended-history auto-query from racing the daemon's
+     asynchronous segment deletion and resurrecting purged rows.
+     The gate clears when a snapshot confirms no segments remain
+     (or on a manual QUERY, which reads server truth). */
+  var PURGE_FLASH_KEY = 'iolens.purgeFlash';
+  var PURGE_GATE_KEY = 'iolens.purgeAwaitingEmpty';
+  function markPurgeReload(message) {
+    try {
+      sessionStorage.setItem(PURGE_FLASH_KEY, message);
+      sessionStorage.setItem(PURGE_GATE_KEY,
+        String(Date.now()));
+    } catch (e) { /* reload still resets in-memory state */ }
+  }
+  function consumePurgeFlash() {
+    try {
+      var message = sessionStorage.getItem(PURGE_FLASH_KEY);
+      sessionStorage.removeItem(PURGE_FLASH_KEY);
+      return message || '';
+    } catch (e) { return ''; }
+  }
+  function purgeGateActive() {
+    try {
+      var at = parseInt(sessionStorage.getItem(PURGE_GATE_KEY), 10);
+      if (!at || Date.now() - at > 5 * 60 * 1000) {
+        sessionStorage.removeItem(PURGE_GATE_KEY);
+        return false;
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  function clearPurgeGate() {
+    try { sessionStorage.removeItem(PURGE_GATE_KEY); }
+    catch (e) {}
+  }
+
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -480,7 +521,9 @@
           ((r._correlation_legacy || r.correlation_legacy)
             ? '\nLegacy fallback derived from segment/time; ' +
               'not stored with the record.' : '') +
-          '\nClick to copy the full ID.';
+          '\nClick to copy.' +
+          '\nCtrl/Cmd+Click to focus all views on this capture.' +
+          '\nKeyboard: Ctrl/Cmd+Enter focuses this capture.';
       },
       sortValue: function (r) {
         return r._correlation_id || r.correlation_id || null;
@@ -844,8 +887,23 @@
   // Event delegation: cell click copies the cell, row button copies the
   // record as TSV, table-corner button copies the whole table as TSV
   // with a provenance/timestamp header.
-  function wireCopy(root, getSnapshot) {
+  function wireCopy(root, getSnapshot, onCorrelationFocus) {
     root.addEventListener('click', function (ev) {
+      var corr = ev.target.closest
+        ? ev.target.closest('[data-correlation-id]') : null;
+      if (corr && (ev.ctrlKey || ev.metaKey) &&
+          onCorrelationFocus) {
+        ev.preventDefault(); ev.stopPropagation();
+        onCorrelationFocus({
+          correlationId: corr.getAttribute('data-correlation-id'),
+          windowStart: corr.getAttribute('data-window-start'),
+          windowEnd: corr.getAttribute('data-window-end'),
+          captureTime: corr.getAttribute('data-capture-time'),
+          legacy: corr.getAttribute('data-correlation-legacy') ===
+            'true'
+        });
+        return;
+      }
       var btn = ev.target.closest ? ev.target.closest('[data-iol-copy]') : null;
       if (btn) {
         ev.preventDefault(); ev.stopPropagation();
@@ -866,6 +924,21 @@
     });
     root.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      var corr = ev.target.closest
+        ? ev.target.closest('[data-correlation-id]') : null;
+      if (corr && ev.key === 'Enter' &&
+          (ev.ctrlKey || ev.metaKey) && onCorrelationFocus) {
+        ev.preventDefault(); ev.stopPropagation();
+        onCorrelationFocus({
+          correlationId: corr.getAttribute('data-correlation-id'),
+          windowStart: corr.getAttribute('data-window-start'),
+          windowEnd: corr.getAttribute('data-window-end'),
+          captureTime: corr.getAttribute('data-capture-time'),
+          legacy: corr.getAttribute('data-correlation-legacy') ===
+            'true'
+        });
+        return;
+      }
       var td = ev.target.closest ? ev.target.closest('[data-copy]') : null;
       if (!td || ev.target.closest('button, a, input, select, textarea'))
         return;
@@ -878,6 +951,24 @@
     node.setAttribute('role', 'button');
     node.setAttribute('aria-label', label || 'Copy value');
     node.title = node.title || 'Click or press Enter to copy';
+  }
+  function markCorrelationCell(td, row) {
+    var id = row._correlation_id || row.correlation_id || '';
+    if (!id) {
+      td.removeAttribute('data-correlation-id');
+      return;
+    }
+    td.setAttribute('data-correlation-id', id);
+    td.setAttribute('data-window-start',
+      row._window_start_utc || row.window_start_utc || '');
+    td.setAttribute('data-window-end',
+      row._window_end_utc || row.window_end_utc || '');
+    td.setAttribute('data-capture-time',
+      row._capture_time_utc || row.capture_time_utc ||
+      row.capture_time || row.time_utc || row.time || '');
+    td.setAttribute('data-correlation-legacy',
+      (row._correlation_legacy || row.correlation_legacy)
+        ? 'true' : 'false');
   }
   function rowCells(tr) {
     var out = [];
@@ -2410,8 +2501,17 @@
            and reused rows must not keep a stale title. */
         td.title = c.title ? c.title(row)
           : (c.copy ? c.copy(row) : v);
-        makeCopyable(td, 'Copy ' + colLabel(c) + ': ' +
-          (c.copy ? c.copy(row) : v));
+        if (c.id === 'correlation_id') {
+          markCorrelationCell(td, row);
+          makeCopyable(td, 'Copy Correlation ID: ' +
+            (c.copy ? c.copy(row) : v) +
+            '. Ctrl or Cmd plus Enter focuses all views ' +
+            'on this capture');
+        } else {
+          td.removeAttribute('data-correlation-id');
+          makeCopyable(td, 'Copy ' + colLabel(c) + ': ' +
+            (c.copy ? c.copy(row) : v));
+        }
       });
       var ref = tbody.children[idx];
       if (ref !== tr) tbody.insertBefore(tr, ref || null);
@@ -2943,6 +3043,8 @@
 
     var banner = el('div', 'iol-paused-banner');
     root.appendChild(banner);
+    var purgeFlash = consumePurgeFlash();
+    if (purgeFlash) toast(root, purgeFlash, 5000);
     /* Daemon-down banner: shown when the state endpoint errors
        (503 daemon_not_running, timeout, or network), cleared on the
        next good snapshot. Start button posts action=start_daemon. */
@@ -3751,13 +3853,15 @@
       ['area', 'Stacked area']
     ];
     var graphType = 'lines';
+    var purgeGateAtLoad = purgeGateActive();
     var retainedExplorer = {
       rows: [], columns: [],
       stack: [], loading: false, queried: false, canQuery: false,
       seq: 0, exporting: false, exportCancel: false, exportSeq: 0,
-      purgedAwaitingEmpty: false,
+      purgedAwaitingEmpty: purgeGateAtLoad,
       scannedRecords: 0, scannedBytes: 0, truncated: false,
-      preset: '24h', presetSeconds: 86400, autoQueried: false,
+      preset: '24h', presetSeconds: 86400,
+      autoQueried: purgeGateAtLoad,
       page: 1, totalRows: 0, totalPages: 1,
       sort: { col: 'time', dir: 1 }, complete: true,
       columnsTable: null, columnsKey: '', detailCounts: null,
@@ -4956,10 +5060,22 @@
                     ? '\nLegacy fallback derived from ' +
                       'segment/time; not stored with the record.'
                     : '') +
-                  '\nClick to copy the full ID.'
+                  '\nClick to copy.' +
+                  '\nCtrl/Cmd+Click to focus all views on ' +
+                  'this capture.' +
+                  '\nKeyboard: Ctrl/Cmd+Enter focuses this capture.'
                 : (retainedRawValue(row, key) ||
                    retainedLabel(key)));
-          makeCopyable(td, 'Copy ' + retainedLabel(key));
+          if (key === 'correlation_id') {
+            markCorrelationCell(td, row);
+            makeCopyable(td, 'Copy Correlation ID: ' +
+              row.correlation_id +
+              '. Ctrl or Cmd plus Enter focuses all views ' +
+              'on this capture');
+          } else {
+            td.removeAttribute('data-correlation-id');
+            makeCopyable(td, 'Copy ' + retainedLabel(key));
+          }
           tr.appendChild(td);
         });
         tbody.appendChild(tr);
@@ -5740,7 +5856,8 @@
         return;
       }
       var key = range.from + '|' + range.to + '|' +
-        retainedDiskSelection.join(',');
+        retainedDiskSelection.join(',') + '|' +
+        retainedCorrelation.value.trim();
       if (!force && key === x.graphKey &&
           (x.graphLoading || x.graphMeta)) return;
       x.graphKey = key;
@@ -5754,6 +5871,7 @@
         action: 'retained_disk_series',
         from: String(range.from), to: String(range.to),
         disk: diskParams.disk, disks: diskParams.disks,
+        correlation_id: retainedCorrelation.value.trim(),
         buckets: '240'
       }).then(function (out) {
         if (seq !== x.graphSeq) return;
@@ -5811,6 +5929,7 @@
       }
       x.autoQueried = true;
       x.purgedAwaitingEmpty = false;
+      clearPurgeGate();
       if (freshGraph) runRetainedGraph(true);
       x.loading = true; x.queried = true;
       var seq = ++x.seq;
@@ -6223,6 +6342,12 @@
            new history accumulates. */
         x.purgedAwaitingEmpty = false;
         x.autoQueried = false;
+        /* The synthetic zeroed snapshot rendered by
+           clearRetainedExplorerAfterPurge is not daemon
+           confirmation; keep the cross-reload gate until a
+           real snapshot after the reload confirms. */
+        if (typeof purgeReloading === 'undefined' ||
+            !purgeReloading) clearPurgeGate();
       }
       if (x.purgedAwaitingEmpty && r) {
         r = JSON.parse(JSON.stringify(r));
@@ -6279,7 +6404,8 @@
     renderRetainedRows();
     drawRetainedGraph();
 
-    wireCopy(root, function () { return lastSnap; });
+    wireCopy(root, function () { return lastSnap; },
+      focusCorrelationCapture);
 
     /* ---- pause / refresh-rate control ---- */
     var viewPoller = null;
@@ -6361,14 +6487,18 @@
      * visually slides right-to-left. CLEAR / LIVE returns to
      * the live snapshot. */
     var snapshotsHolder = section('Snapshots',
-      'Overall capture timeline — RAM last 60 minutes, plus ' +
-      'Extended History when enabled. Drag to select a range ' +
+      'Overall capture timeline — stacked bars over the ' +
+      'actual collected range, historical Extended History ' +
+      'in greytones and current RAM in read/write colors. ' +
+      'Drag to select a range ' +
       '(or focus the graph, Shift+←/→, Enter): Disks, reads, ' +
       'writes, by-disk, metadata, processes, SMB, diagnostics ' +
       'and Extended History then show only that range, ' +
-      'aggregated across its capture windows. Capture ' +
-      'continues live; the fixed selection slides left as ' +
-      'time advances. CLEAR / LIVE returns to live.',
+      'aggregated across its capture windows. Ctrl/Cmd+Click ' +
+      'any Correlation cell to focus every view on that one ' +
+      'capture. Capture continues live; the fixed selection ' +
+      'slides left as time advances. CLEAR / LIVE returns ' +
+      'to live.',
       'iol-snapshots', ICONS.retained);
     var snapGraphWrap = el('div', 'iol-snap-graph-wrap');
     var snapGraphBox = el('div', 'iol-snap-graph-box');
@@ -6390,6 +6520,8 @@
     snapGraphBox.appendChild(snapSelOverlay);
     snapGraphBox.appendChild(snapTip);
     snapGraphWrap.appendChild(snapGraphBox);
+    var snapLegend = el('div', 'iol-snap-legend');
+    snapGraphWrap.appendChild(snapLegend);
     var snapBar = el('div', 'iol-snap-bar');
     var snapReadout = el('span', 'iol-snap-readout',
       'Live — drag on the timeline to restrict every view ' +
@@ -6403,6 +6535,32 @@
     snapBar.appendChild(snapClearBtn);
     snapshotsHolder.appendChild(snapGraphWrap);
     snapshotsHolder.appendChild(snapBar);
+    /* Sticky filter flyover: fixed just below the Unraid menu
+       strip so the active Snapshots range / exact-capture
+       focus stays visible while scrolling the filtered views.
+       Appended to root (not the Snapshots section) so it also
+       shows in section popouts where Snapshots itself is
+       hidden; CSS drops it to the top there, where the menu
+       strip is gone. */
+    var filterFlyover = el('div', 'iol-filter-flyover');
+    filterFlyover.style.display = 'none';
+    filterFlyover.setAttribute('role', 'status');
+    filterFlyover.setAttribute('aria-live', 'polite');
+    var filterFlyoverText = el('span',
+      'iol-filter-flyover-text');
+    var filterFlyoverClear = el('button',
+      'iol-filter-flyover-clear', '×');
+    filterFlyoverClear.type = 'button';
+    filterFlyoverClear.title =
+      'Clear filter and return to Live';
+    filterFlyoverClear.setAttribute('aria-label',
+      'Clear filter and return to Live');
+    filterFlyoverClear.addEventListener('click', function () {
+      clearSnapshotSelection();
+    });
+    filterFlyover.appendChild(filterFlyoverText);
+    filterFlyover.appendChild(filterFlyoverClear);
+    root.appendChild(filterFlyover);
     var snapshotSelection = null; // {from,to,source,records}
     var snapExtendedSeries = null; // {from,to,points:[{t,r,w}]}
     var snapExtendedFetchedAt = 0;
@@ -6419,26 +6577,54 @@
           w += (h.disks[k] || [])[1] || 0;
         });
         var p = parseInstant(h.time);
+        var ws = parseInstant(h.window_start);
+        var we = parseInstant(h.window_end) || p;
         return { t: p ? p.ms / 1000 : 0, r: r, w: w,
+          start: ws ? ws.ms / 1000 :
+            (p ? p.ms / 1000 - (+h.window_sec || 2) : 0),
+          end: we ? we.ms / 1000 : (p ? p.ms / 1000 : 0),
+          source: 'ram',
           correlation_id: h.correlation_id || null,
           window_start_utc: h.window_start || null,
           window_end_utc: h.window_end || h.time || null };
-      }).filter(function (pt) { return pt.t > 0; });
+      }).filter(function (pt) { return pt.t > 0; })
+        .sort(function (a, b) { return a.t - b.t; });
     }
+    function snapExtendedPoints() {
+      return snapExtendedSeries
+        ? snapExtendedSeries.points : [];
+    }
+    /* Domain is the actual collected data, oldest to newest:
+       no empty depth/RAM space before the first sample or
+       after the last one. A fixed selection slides left
+       inside this advancing domain; it never expands the
+       domain into empty time. */
     function snapDomain(snap) {
-      var now = snap ? (parseInstant(snap.time) || {}).ms / 1000
-        : Date.now() / 1000;
-      if (!now) now = Date.now() / 1000;
-      var from = now - 3600;
-      if (snapExtendedSeries &&
-          snapExtendedSeries.from < from) {
-        from = snapExtendedSeries.from;
+      var ram = snapHistoryPoints(snap);
+      var ext = snapExtendedPoints();
+      var boundary = ram.length ? ram[0].start : null;
+      var from = null, to = null;
+      if (ext.length) {
+        from = ext[0].t;
+        to = ext[ext.length - 1].t +
+          (ext[ext.length - 1].bucket_sec || 0);
       }
-      if (snapshotSelection &&
-          snapshotSelection.from < from) {
-        from = snapshotSelection.from;
+      if (ram.length) {
+        from = from === null ? ram[0].start
+          : Math.min(from, ram[0].start);
+        to = to === null ? ram[ram.length - 1].end
+          : Math.max(to, ram[ram.length - 1].end);
       }
-      return { from: from, to: now };
+      if (from === null || to === null || !(to > from)) {
+        var now = snap ? (parseInstant(snap.time) || {}).ms / 1000
+          : Date.now() / 1000;
+        if (!now) now = Date.now() / 1000;
+        from = now - 60;
+        to = now;
+        boundary = null;
+      }
+      return { from: from, to: to, boundary: boundary,
+        ram: ram, ext: ext };
     }
     function maybeFetchSnapExtended(snap) {
       var r = snap && snap.retained;
@@ -6453,6 +6639,10 @@
         : Math.floor(Date.now() / 1000);
       var depth = (+r.depth_hours || 24) * 3600;
       var from = to - depth;
+      var oldest = parseInstant(r.oldest);
+      if (oldest) {
+        from = Math.max(from, Math.floor(oldest.ms / 1000));
+      }
       postConfig({ action: 'retained_disk_series',
         source: 'extended', from: String(from),
         to: String(to), buckets: '360', disk: '', disks: '' })
@@ -6468,6 +6658,7 @@
                 : pt.write_mbs;
               var b = byBucket[t] ||
                 (byBucket[t] = { t: t, r: 0, w: 0,
+                  source: 'extended',
                   bucket_sec: out.res.bucket_sec || 0 });
               b.r += read || 0;
               b.w += write || 0;
@@ -6481,6 +6672,37 @@
           drawSnapGraph(lastSnap);
         }).catch(function () { /* RAM timeline still draws */ });
     }
+    function paintSnapLegend(domain) {
+      snapLegend.textContent = '';
+      function item(color, label) {
+        var span = el('span', 'iol-snap-legend-item');
+        var sw = el('span', 'iol-snap-legend-swatch');
+        sw.style.background = color;
+        span.appendChild(sw);
+        span.appendChild(document.createTextNode(label));
+        snapLegend.appendChild(span);
+      }
+      if (domain.ext.length) {
+        item('#9aa0a6', 'Extended History read');
+        item('#5f6368', 'Extended History write');
+      }
+      if (domain.ram.length) {
+        item(colors.read, 'RAM read');
+        item(colors.write, 'RAM write');
+      }
+      if (domain.ext.length && domain.ram.length &&
+          domain.boundary !== null) {
+        var boundary = el('span', 'iol-snap-legend-item',
+          '┊ RAM begins ' + fmtInstant(new Date(
+            domain.boundary * 1000).toISOString()));
+        boundary.title = 'Boundary between historical ' +
+          'Extended History (grey) and current RAM capture ' +
+          '(read/write colors)';
+        snapLegend.appendChild(boundary);
+      }
+      snapLegend.style.display =
+        snapLegend.children.length ? '' : 'none';
+    }
     function drawSnapGraph(snap) {
       var domain = snapDomain(snap);
       var width = snapGraphBox.clientWidth || 900;
@@ -6489,56 +6711,150 @@
       snapGraph.width = Math.round(width * dpr);
       snapGraph.height = Math.round(height * dpr);
       snapGraph.style.height = height + 'px';
+      snapGraph.setAttribute('data-domain-from',
+        String(domain.from));
+      snapGraph.setAttribute('data-domain-to',
+        String(domain.to));
+      snapGraph.setAttribute('data-boundary',
+        domain.boundary === null ? '' :
+          String(domain.boundary));
+      snapGraph.setAttribute('data-graph-type', 'stacked-bars');
+      paintSnapLegend(domain);
       var ctx = snapGraph.getContext &&
         snapGraph.getContext('2d');
       snapGeom = { from: domain.from, to: domain.to,
+        boundary: domain.boundary,
         width: width, height: height, padL: 44, padR: 8,
         padT: 8, padB: 20 };
       paintSnapOverlay();
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
-      var ram = snapHistoryPoints(snap);
-      var ext = snapExtendedSeries
-        ? snapExtendedSeries.points : [];
-      var max = 1;
-      ram.concat(ext).forEach(function (pt) {
-        max = Math.max(max, pt.r + pt.w);
-      });
-      var plotW = width - snapGeom.padL - snapGeom.padR;
+      var plotW = Math.max(1,
+        width - snapGeom.padL - snapGeom.padR);
       var plotH = height - snapGeom.padT - snapGeom.padB;
+      var span = Math.max(1, domain.to - domain.from);
       function x(t) {
-        return snapGeom.padL + plotW *
-          (t - domain.from) / Math.max(1, domain.to - domain.from);
+        return snapGeom.padL + plotW * (t - domain.from) / span;
       }
-      function y(v) {
-        return snapGeom.padT + plotH * (1 - v / max);
+      /* Always stacked bars (Jer), regardless of the shared
+         graph_type preference: read stacks up, write stacks
+         down. Samples are binned to pixel columns with
+         duration-weighted averages so a 7-day domain does
+         not overdraw thousands of RAM bars into the last
+         hour. Historical Extended bars are greytones; the
+         current RAM window uses the read/write colors. */
+      var binCount = Math.max(1, Math.floor(plotW));
+      var binSec = span / binCount;
+      var bins = [];
+      for (var bi = 0; bi < binCount; bi++) {
+        bins.push({ extR: 0, extW: 0, extWeight: 0,
+          ramR: 0, ramW: 0, ramWeight: 0 });
       }
+      function addInterval(pt, start, end, prefix) {
+        if (!(end > start)) return;
+        var first = Math.max(0,
+          Math.floor((start - domain.from) / binSec));
+        var last = Math.min(binCount - 1,
+          Math.floor((Math.min(end, domain.to) -
+            domain.from) / binSec));
+        for (var i = first; i <= last; i++) {
+          var binStart = domain.from + i * binSec;
+          var overlap = Math.min(end, binStart + binSec) -
+            Math.max(start, binStart);
+          if (!(overlap > 0)) continue;
+          bins[i][prefix + 'R'] += pt.r * overlap;
+          bins[i][prefix + 'W'] += pt.w * overlap;
+          bins[i][prefix + 'Weight'] += overlap;
+        }
+      }
+      domain.ext.forEach(function (pt) {
+        var end = pt.t + (pt.bucket_sec || binSec);
+        if (domain.boundary !== null) {
+          end = Math.min(end, domain.boundary);
+        }
+        addInterval(pt, pt.t, end, 'ext');
+      });
+      domain.ram.forEach(function (pt) {
+        addInterval(pt, pt.start, pt.end, 'ram');
+      });
+      var maxR = 0, maxW = 0;
+      bins.forEach(function (bin) {
+        ['ext', 'ram'].forEach(function (prefix) {
+          var weight = bin[prefix + 'Weight'];
+          if (!weight) return;
+          maxR = Math.max(maxR, bin[prefix + 'R'] / weight);
+          maxW = Math.max(maxW, bin[prefix + 'W'] / weight);
+        });
+      });
+      maxR = Math.max(1, maxR);
+      maxW = Math.max(1, maxW);
+      var scale = plotH / (maxR + maxW);
+      var baseline = snapGeom.padT + maxR * scale;
       ctx.strokeStyle = 'rgba(128,128,128,0.35)';
       ctx.beginPath();
       ctx.moveTo(snapGeom.padL, snapGeom.padT);
       ctx.lineTo(snapGeom.padL, snapGeom.padT + plotH);
       ctx.lineTo(snapGeom.padL + plotW, snapGeom.padT + plotH);
       ctx.stroke();
-      function line(points, key, color) {
-        if (points.length < 2) return;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        points.forEach(function (pt, i) {
-          var px = x(pt.t), py = y(pt[key]);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        });
-        ctx.stroke();
+      ctx.strokeStyle = 'rgba(128,128,128,0.55)';
+      ctx.beginPath();
+      ctx.moveTo(snapGeom.padL, baseline);
+      ctx.lineTo(snapGeom.padL + plotW, baseline);
+      ctx.stroke();
+      function drawBin(bin, prefix, readColor, writeColor,
+          clipLeft, clipRight) {
+        var weight = bin[prefix + 'Weight'];
+        if (!weight) return;
+        var left = Math.max(clipLeft,
+          snapGeom.padL + bin._index * plotW / binCount);
+        var right = Math.min(clipRight,
+          snapGeom.padL +
+            (bin._index + 1) * plotW / binCount);
+        if (!(right > left)) return;
+        var readH = bin[prefix + 'R'] / weight * scale;
+        var writeH = bin[prefix + 'W'] / weight * scale;
+        ctx.fillStyle = readColor;
+        ctx.fillRect(left, baseline - readH,
+          Math.max(1, right - left), readH);
+        ctx.fillStyle = writeColor;
+        ctx.fillRect(left, baseline,
+          Math.max(1, right - left), writeH);
       }
-      line(ext, 'r', colors.read);
-      line(ext, 'w', colors.write);
-      line(ram, 'r', colors.read);
-      line(ram, 'w', colors.write);
+      bins.forEach(function (bin, i) {
+        bin._index = i;
+        var boundaryX = domain.boundary === null
+          ? snapGeom.padL + plotW : x(domain.boundary);
+        drawBin(bin, 'ext', '#9aa0a6', '#5f6368',
+          snapGeom.padL, boundaryX);
+        drawBin(bin, 'ram', colors.read, colors.write,
+          boundaryX, snapGeom.padL + plotW);
+      });
+      if (domain.ext.length && domain.ram.length &&
+          domain.boundary !== null &&
+          domain.boundary > domain.from &&
+          domain.boundary < domain.to) {
+        var bx = x(domain.boundary);
+        ctx.strokeStyle = 'rgba(232,89,12,0.95)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(bx, snapGeom.padT);
+        ctx.lineTo(bx, snapGeom.padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(232,89,12,0.95)';
+        ctx.font = '11px sans-serif';
+        var label = 'RAM →';
+        ctx.fillText(label,
+          Math.min(width - snapGeom.padR -
+            ctx.measureText(label).width, bx + 4),
+          snapGeom.padT + 10);
+      }
       ctx.fillStyle = 'rgba(128,128,128,0.9)';
       ctx.font = '11px sans-serif';
-      ctx.fillText(fmtMBs(max) + ' MB/s', 2, snapGeom.padT + 10);
+      ctx.fillText(fmtMBs(maxR) + ' MB/s', 2,
+        snapGeom.padT + 10);
       function axisLabel(t) {
         var d = new Date(t * 1000);
         var clock = fmtClockAxis(d) + ' ' + zoneAbbreviation(d);
@@ -6601,28 +6917,37 @@
       return snapGeom.from + frac * (snapGeom.to - snapGeom.from);
     }
     function snapNearest(t) {
-      var ram = snapHistoryPoints(lastSnap);
+      var domain = snapDomain(lastSnap);
+      var useRam = domain.boundary === null ||
+        t >= domain.boundary;
+      var points = useRam ? domain.ram : domain.ext;
       var best = null;
-      ram.forEach(function (pt) {
-        if (!best || Math.abs(pt.t - t) <
-            Math.abs(best.t - t)) best = pt;
-      });
-      if (best && Math.abs(best.t - t) <= 120) return best;
-      var ext = snapExtendedSeries
-        ? snapExtendedSeries.points : [];
-      best = null;
-      ext.forEach(function (pt) {
+      points.forEach(function (pt) {
         if (!best || Math.abs(pt.t - t) <
             Math.abs(best.t - t)) best = pt;
       });
       return best;
     }
     function snapTipText(t) {
+      var domain = snapDomain(lastSnap);
       var near = snapNearest(t);
       var lines = [
         fmtInstant(new Date(t * 1000).toISOString()),
         'UTC: ' + new Date(t * 1000).toISOString()
       ];
+      if (near) {
+        lines.push('Source: ' + (near.source === 'ram'
+          ? 'RAM (current capture)'
+          : 'Extended History (historical)'));
+      }
+      if (domain.boundary !== null && domain.ext.length &&
+          domain.ram.length &&
+          Math.abs(t - domain.boundary) <=
+            Math.max(2, (domain.to - domain.from) / 240)) {
+        lines.push('Boundary: Extended History | RAM begins ' +
+          fmtInstantUTC(new Date(
+            domain.boundary * 1000).toISOString()));
+      }
       if (near && near.correlation_id) {
         lines.push('Correlation ID: ' + near.correlation_id);
         if (near.window_start_utc) {
@@ -6754,7 +7079,8 @@
           source: sel.source, table: table,
           from: String(sel.from), to: String(sel.to),
           limit: '500', cursor: cursor, disk: '', disks: '',
-          correlation_id: '', q: '' }).then(function (out) {
+          correlation_id: sel.correlationId || '',
+          q: '' }).then(function (out) {
           if (!out.res || !out.res.ok) {
             throw new Error((out.res && out.res.error) ||
               ('HTTP ' + out.status));
@@ -6928,8 +7254,10 @@
       var snap = Object.assign({}, lastSnap || {});
       var points = arr(snap.history).filter(function (h) {
         var p = parseInstant(h.time);
-        return p && p.ms / 1000 >= sel.from &&
-          p.ms / 1000 <= sel.to;
+        if (!p || p.ms / 1000 < sel.from ||
+            p.ms / 1000 > sel.to) return false;
+        return !sel.correlationId || !h.correlation_id ||
+          h.correlation_id === sel.correlationId;
       });
       snap.history = points;
       if (diskRows && diskRows.length) {
@@ -7004,10 +7332,36 @@
         snapReadout.textContent = 'Live — drag on the ' +
           'timeline to restrict every view to a selected range.';
         snapClearBtn.disabled = true;
+        filterFlyover.style.display = 'none';
+        filterFlyoverText.textContent = '';
         return;
       }
       var sel = snapshotSelection;
       snapClearBtn.disabled = false;
+      if (sel.correlationId) {
+        snapReadout.textContent = 'Focused capture ' +
+          compactCorrelation(sel.correlationId, sel.legacy) +
+          ' · ' +
+          fmtInstant(new Date(sel.from * 1000).toISOString()) +
+          ' → ' +
+          fmtInstant(new Date(sel.to * 1000).toISOString()) +
+          ' · 1 capture window (' + sel.source + ')' +
+          (sel.truncated ? ' · ⚠️ row cap reached' : '') +
+          ' · capture continues live';
+        snapReadout.title = 'All views are filtered to ' +
+          'Correlation ID: ' + sel.correlationId +
+          '\nCLEAR / LIVE exits this focus.';
+        filterFlyoverText.textContent = 'Filter: capture ' +
+          compactCorrelation(sel.correlationId, sel.legacy) +
+          ' · ' +
+          fmtInstant(new Date(sel.from * 1000).toISOString()) +
+          ' → ' +
+          fmtInstant(new Date(sel.to * 1000).toISOString());
+        filterFlyover.title = 'All views are filtered to ' +
+          'Correlation ID: ' + sel.correlationId;
+        filterFlyover.style.display = '';
+        return;
+      }
       snapReadout.textContent = 'Selected ' +
         fmtInstant(new Date(sel.from * 1000).toISOString()) +
         ' → ' +
@@ -7023,17 +7377,33 @@
         'range. Correlation range: ' +
         (sel.fromCorrelation || '—') + ' → ' +
         (sel.toCorrelation || '—');
+      filterFlyoverText.textContent = 'Filter: ' +
+        fmtInstant(new Date(sel.from * 1000).toISOString()) +
+        ' → ' +
+        fmtInstant(new Date(sel.to * 1000).toISOString()) +
+        ' · ' + (sel.records || 0) + ' capture windows';
+      filterFlyover.title = 'All views are filtered to ' +
+        'this range. Correlation range: ' +
+        (sel.fromCorrelation || '—') + ' → ' +
+        (sel.toCorrelation || '—');
+      filterFlyover.style.display = '';
     }
-    function applySnapshotSelection(from, to) {
+    function applySnapshotSelection(from, to, options) {
+      options = options || {};
       var now = Math.floor(Date.now() / 1000);
       var sel = { from: from, to: to,
-        source: from >= now - 3900 ? 'ram' : 'extended',
+        source: options.source ||
+          (from >= now - 3900 ? 'ram' : 'extended'),
+        correlationId: options.correlationId || '',
+        legacy: !!options.legacy,
         records: 0, truncated: false };
       snapshotSelection = sel;
       snapDrag = null;
       paintSnapReadout();
       drawSnapGraph(lastSnap);
-      snapReadout.textContent = 'Querying selected range…';
+      snapReadout.textContent = sel.correlationId
+        ? 'Querying focused capture…'
+        : 'Querying selected range…';
       var tables = ['reads', 'writes', 'metadata',
         'processes', 'smb', 'disks', 'overflow'];
       Promise.all(tables.map(function (table) {
@@ -7053,8 +7423,11 @@
         var corrs = all.map(function (r) {
           return r.correlation_id;
         }).filter(Boolean).sort();
-        sel.fromCorrelation = corrs[0] || null;
-        sel.toCorrelation = corrs[corrs.length - 1] || null;
+        sel.fromCorrelation = sel.correlationId ||
+          corrs[0] || null;
+        sel.toCorrelation = sel.correlationId ||
+          corrs[corrs.length - 1] || null;
+        if (sel.correlationId) sel.records = 1;
         var reads = aggregateFileRows(byTable.reads, 'reads');
         var writes = aggregateFileRows(byTable.writes, 'writes');
         renderRows(readsTable, reads,
@@ -7096,6 +7469,7 @@
         /* Extended History explorer follows the selection. */
         retainedFrom.value = inputValueInZone(sel.from);
         retainedTo.value = inputValueInZone(sel.to);
+        retainedCorrelation.value = sel.correlationId || '';
         retainedExplorer.preset = 'custom';
         Object.keys(retainedPresetBtns).forEach(function (k) {
           retainedPresetBtns[k].setAttribute('aria-pressed',
@@ -7114,11 +7488,77 @@
         paintSnapReadout();
         return;
       }
+      var wasExact = !!snapshotSelection.correlationId;
       snapshotSelection = null;
       snapDrag = null;
+      snapKeyboard = null;
+      retainedCorrelation.value = '';
       paintSnapReadout();
       drawSnapGraph(lastSnap);
       if (lastSnap) render(lastSnap);
+      if (wasExact) {
+        /* CLEAR / LIVE exits exact-capture focus everywhere,
+           including the Extended explorer filter/range. */
+        setRetainedPreset('24h', 86400, false);
+        resetRetainedPage();
+        if (retainedExplorer.canQuery) {
+          runRetainedQuery(1, true);
+        }
+      }
+    }
+    function focusCorrelationCapture(facts) {
+      if (!facts || !facts.correlationId) return;
+      var start = parseInstant(facts.windowStart);
+      var end = parseInstant(facts.windowEnd);
+      var capture = parseInstant(facts.captureTime);
+      var fromMs = start ? start.ms :
+        (capture ? capture.ms : Date.now());
+      var toMs = end ? end.ms :
+        (capture ? capture.ms : fromMs + 1000);
+      var from = Math.floor(fromMs / 1000);
+      var to = Math.ceil(toMs / 1000);
+      if (to <= from) to = from + 1;
+      var now = Math.floor(Date.now() / 1000);
+      applySnapshotSelection(from, to, {
+        correlationId: facts.correlationId,
+        legacy: !!facts.legacy,
+        source: from >= now - 3900 ? 'ram' : 'extended'
+      });
+      if (snapshotsHolder.scrollIntoView) {
+        snapshotsHolder.scrollIntoView(
+          { behavior: 'smooth', block: 'start' });
+      }
+      if (snapClearBtn.focus) {
+        snapClearBtn.focus({ preventScroll: true });
+      }
+    }
+    /* Every successful purge ends in a page reload (Jer).
+       Clear the state that would otherwise survive or be
+       restored around that reload first: the shared Pause
+       frozen snapshot (and Pause itself, back to the previous
+       nonzero refresh rate), the Snapshots selection and its
+       cached Extended series, and the explorer rows/cursors.
+       Preferences (sorts, page sizes, colors, graph choices)
+       are not purge data and stay. location.reload preserves
+       the query string and hash exactly, including popout and
+       deep-link state. Failure paths never call this. */
+    var purgeReloading = false;
+    function reloadAfterSuccessfulPurge(message) {
+      if (purgeReloading) return;
+      purgeReloading = true;
+      markPurgeReload(message);
+      snapshotSelection = null;
+      snapDrag = null;
+      snapKeyboard = null;
+      snapHover = null;
+      snapExtendedSeries = null;
+      snapExtendedFetchedAt = 0;
+      paintSnapReadout();
+      clearRetainedExplorerAfterPurge();
+      if (isPaused()) setRefresh(lastNonZeroSec || 2);
+      clearFrozen();
+      if (viewPoller) viewPoller.stop();
+      window.location.reload();
     }
 
     /* ---- settings: Main-links toggle + read/write colors ---- */
@@ -7941,13 +8381,14 @@
         if (!clearHistory) return;
         saveConfig(root, { action:'purge_extended_history' },
           function (purgeOk, purgeErr) {
-            if (purgeOk) clearRetainedExplorerAfterPurge();
-            toast(root, purgeOk
-              ? 'Extended history disabled and cleared — ' +
-                'restart daemon to apply'
-              : 'Extended history disabled, but clearing ' +
-                'history failed: ' + purgeErr,
-              purgeOk ? 4000 : 5000);
+            if (purgeOk) {
+              reloadAfterSuccessfulPurge(
+                'Extended history disabled and cleared — ' +
+                'restart daemon to apply');
+              return;
+            }
+            toast(root, 'Extended history disabled, but ' +
+              'clearing history failed: ' + purgeErr, 5000);
           });
       }, clearHistory);
     }
@@ -9203,9 +9644,11 @@
           'settings remain.')) return;
       saveConfig(root, { action:'purge_extended_history' },
         function (ok, err) {
-        if (ok) clearRetainedExplorerAfterPurge();
-        toast(root, ok ? 'Extended history purged'
-          : 'Purge failed: ' + err, ok ? 3000 : 4000);
+        if (ok) {
+          reloadAfterSuccessfulPurge('Extended history purged');
+          return;
+        }
+        toast(root, 'Purge failed: ' + err, 4000);
       });
     });
     retainedDataActions.appendChild(retainedPurgeBtn);
@@ -9386,40 +9829,8 @@
           }
           return;
         }
-        paintDaemonState();
-        clearRetainedExplorerAfterPurge();
-        toast(root, 'Purged — RAM, Extended history and estimate cleared');
-        /* Zero the view immediately; the next poll brings the
-           daemon's post-purge snapshot (fresh ring). */
-        if (lastSnap) {
-          var zeroed = JSON.parse(JSON.stringify(lastSnap));
-          zeroed.history = [];
-          zeroed.metadata = [];
-          zeroed.metadata_counts = {};
-          zeroed.data = { state_bytes: 0, history_points: 0,
-            history_span_sec: 0, history_bytes: 0,
-            metadata_count: 0, fid_cache_count: 0 };
-          if (zeroed.retained) {
-            zeroed.retained.bytes = 0;
-            zeroed.retained.segments = 0;
-            zeroed.retained.span_sec = 0;
-            zeroed.retained.buffered_bytes = 0;
-            zeroed.retained.buffered_records = 0;
-            zeroed.retained.dropped_records = 0;
-            zeroed.retained.dropped_bytes = 0;
-            if (zeroed.retained.estimate) {
-              zeroed.retained.estimate.observed_days = 0;
-              zeroed.retained.estimate.avg_bytes_per_day = 0;
-              delete zeroed.retained.estimate.min_days;
-              delete zeroed.retained.estimate.max_days;
-            }
-          }
-          render(zeroed);
-        } else {
-          paintData({ data: { history_points: 0 } });
-        }
-        retainedExplorer.purgedAwaitingEmpty = true;
-        retainedExplorer.autoQueried = true;
+        reloadAfterSuccessfulPurge(
+          'Purged — RAM, Extended history and estimate cleared');
       });
     });
     /* View refresh: directly after Daemon collection interval

@@ -1164,6 +1164,41 @@ body.iol-popout-page #content {
   background: rgba(20,22,25,0.92); color: #f2f2f2;
   border-radius: 6px; padding: 6px 8px; font-size: 12px;
   pointer-events: none; }
+.iolens .iol-snap-legend { display: flex; flex-wrap: wrap;
+  gap: 4px 14px; margin-top: 5px; font-size: 11px;
+  opacity: .9; }
+.iolens .iol-snap-legend-item { display: inline-flex;
+  align-items: center; gap: 5px; white-space: nowrap; }
+.iolens .iol-snap-legend-swatch { width: 10px; height: 10px;
+  border-radius: 2px; flex: none; }
 .iolens .iol-snap-bar { display: flex; gap: 10px;
   align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .iolens .iol-snap-readout { flex: 1 1 320px; }
+/* Active-filter flyover: compact fixed pill centered just
+   below the Unraid menu strip (the 76px anchor offset clears
+   it), visible while scrolling filtered views without
+   covering more than one line. Popouts hide the menu strip,
+   so there it sits at the very top instead. */
+.iolens .iol-filter-flyover { position: fixed; top: 72px;
+  left: 50%; transform: translateX(-50%); z-index: 9000;
+  display: flex; align-items: center; gap: 8px;
+  max-width: min(92vw, 760px); padding: 5px 6px 5px 14px;
+  border: 1px solid var(--iol-accent); border-radius: 999px;
+  background: var(--background-color, Canvas);
+  color: var(--text-color, CanvasText);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .35);
+  font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums; }
+.iolens.iol-popout .iol-filter-flyover { top: 10px; }
+.iolens .iol-filter-flyover-text { min-width: 0;
+  overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.iolens .iol-filter-flyover-clear { flex: none;
+  width: 24px; height: 24px; margin: 0; padding: 0;
+  border: 1px solid var(--iol-border); border-radius: 999px;
+  background: none; color: inherit; font-size: 15px;
+  line-height: 1; cursor: pointer; }
+.iolens .iol-filter-flyover-clear:hover {
+  border-color: var(--iol-accent); }
+.iolens .iol-filter-flyover-clear:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 2px; }

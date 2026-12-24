@@ -22,20 +22,31 @@
   compare the stored instant at nanosecond precision, and
   custom From/To inputs are wall time in the display zone.
 - Snapshots section immediately after Settings, above
-  Disks: an overall capture timeline (RAM last 60 minutes,
-  plus Extended History when enabled) with drag or keyboard
-  (Shift+arrows, Enter, Escape) range selection. Hover shows
-  display-zone time, UTC, and Correlation ID or bucket
-  range. A selection restricts Disks, reads, writes,
-  by-disk, metadata, processes, SMB, diagnostics, and
-  Extended History to that absolute range, aggregated
+  Disks: an overall capture timeline, always stacked bars
+  (read up, write down; shared graph_type does not apply)
+  over the actual collected oldest-to-newest domain, with
+  no empty depth space. Historical Extended History bars
+  are greytones, current RAM bars use the read/write
+  colors, and a dashed boundary marker, legend, and hover
+  source label show where RAM begins. Drag or keyboard
+  (Shift+arrows, Enter, Escape) selects a range; hover
+  shows display-zone time, UTC, source, and Correlation ID
+  or bucket range. A selection restricts Disks, reads,
+  writes, by-disk, metadata, processes, SMB, diagnostics,
+  and Extended History to that absolute range, aggregated
   honestly across its capture windows (event/count sums,
   window-weighted rate averages), while capture continues
-  live and the fixed selection slides right-to-left as the
-  timeline advances. CLEAR / LIVE returns to live. Recent
-  selections query a bounded tmpfs RAM record ring (last
-  hour, capture policy applied); older selections query
-  Extended History. Snapshots can be popped out.
+  live and the fixed selection slides right-to-left inside
+  the actual domain. Ctrl/Cmd+Click any Correlation cell
+  (or Ctrl/Cmd+Enter when focused) focuses every view on
+  that exact capture; plain click still copies, and the
+  tooltip spells out both. A compact flyover centered
+  below the Unraid menu strip (top in popouts) shows the
+  active filter, with an accessible × to return to Live;
+  CLEAR / LIVE does the same. Recent selections query a
+  bounded tmpfs RAM record ring (last hour, capture policy
+  applied); older selections query Extended History.
+  Snapshots can be popped out.
 - Extended Metadata range matching now uses event receipt
   time (aggregate event first/last overlap), with a bounded
   scan lookahead for events drained into later records, so
@@ -132,12 +143,14 @@
   footer link and persisted collapse state use the same
   iol-history name.
 - Purging Extended history (or accumulated data, or
-  disable-and-clear) now clears the explorer immediately:
-  rows, graph, series, status, and cursors are dropped, the
-  accumulated meter zeroes, and auto-query stays gated until
-  a daemon snapshot confirms the segments are gone, so the
-  signal-async purge cannot leave a stale full graph/table
-  or resurrect purged history from a pre-purge snapshot.
+  disable-and-clear) now clears Pause/selection/explorer
+  state and reloads the page at the same URL on success,
+  so no table can keep showing pre-purge rows. The success
+  message and a short-lived auto-query gate cross the
+  reload, so the signal-async purge cannot resurrect
+  purged history from a pre-purge snapshot or an immediate
+  re-query racing segment deletion. A failed purge does
+  not reload.
 - The Extended history disk filter is a checkbox-list popover
   (All disks plus each known disk) instead of a datalist text
   input whose popup would not stay open, so several disks can
