@@ -1,4 +1,7 @@
 ### Unreleased - feature/extended-history
+- Extended-history Pool dropdown is capped at 320px instead
+  of consuming the full settings row; the pool free-space
+  text sits beside it and wraps in the remaining space.
 - Wizard Step 7 success shows Close only, without a disabled
   Back button. Failure keeps Back to the summary alongside
   Retry and Close.

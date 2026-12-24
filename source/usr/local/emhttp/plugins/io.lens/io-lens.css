@@ -896,7 +896,8 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-slider-row{display:grid;grid-template-columns:10rem minmax(6rem,1fr) minmax(8rem,auto);align-items:center;gap:.6rem;min-width:0;max-width:100%}
 .iolens .iol-retained-slider-label,.iolens .iol-retained-slider-value{min-width:0;overflow-wrap:anywhere}
 .iolens .iol-retained-slider{width:100%}
-.iolens .iol-retained-pool{width:100%;min-width:0}
+.iolens .iol-retained-pool-row{grid-template-columns:10rem minmax(12rem,320px) minmax(8rem,1fr)}
+.iolens .iol-retained-pool{width:100%;max-width:320px;min-width:0;justify-self:start}
 .iolens .iol-retained-note{opacity:.8}
 .iolens .iol-retained-meter{position:relative;height:.8rem;border:1px solid var(--iol-border,#888);border-radius:.4rem;overflow:hidden;margin:.35rem 0}
 .iolens .iol-retained-meter-fill{height:100%;width:0;background:var(--iol-write,#e8a33d)}

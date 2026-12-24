@@ -5621,7 +5621,8 @@
     var retainedNote = el('div', 'iol-retained-note',
       'Without this, I/O Lens keeps 60 minutes in RAM only.');
     retainedBox.appendChild(retainedNote);
-    var retainedPoolRow = el('label', 'iol-retained-slider-row');
+    var retainedPoolRow = el('label',
+      'iol-retained-slider-row iol-retained-pool-row');
     retainedPoolRow.appendChild(el('span',
       'iol-retained-slider-label', 'Pool'));
     var retainedPoolSel = document.createElement('select');
