@@ -1550,6 +1550,7 @@
     columns.forEach(function (c) {
       var col = el('col');
       if (c.width) col.style.width = c.width;
+      else col.setAttribute('data-iol-flex', c.minWidth || '');
       col.setAttribute('data-iol-col', c.id);
       group.appendChild(col);
     });
@@ -1562,9 +1563,21 @@
     else table.insertBefore(group, table.firstChild);
     var total = 4.8;
     columns.forEach(function (c) {
-      total += parseFloat(c.width || c.minWidth || '10rem') || 10;
+      total += parseFloat(c.width || c.minWidth || '16rem') || 16;
     });
+    /* Enforce the summed column widths as the table's actual
+       width, not just a min-width hint: width:100% alone let
+       the browser compress fixed-layout columns into the
+       viewport and paint long cell text over neighbours
+       instead of scrolling inside .iol-table-scroll (Jer
+       screenshots: File/Dir and Last Seen/Time Unix overlap).
+       Wider containers still stretch the table to 100%, and
+       the extra width goes to the flexible file/dir/path/
+       process columns (no colgroup width), never to compact
+       columns. */
+    table.style.width = 'max(100%, ' + total + 'rem)';
     table.style.minWidth = total + 'rem';
+    table.setAttribute('data-iol-table-width-rem', String(total));
   }
   function buildTableHead(table) {
     var columns = table._iolColumns, tableId = table._iolTableId;
@@ -1726,9 +1739,12 @@
         if (td.textContent !== v) td.textContent = v;
         td.className = (c.num ? 'iol-num ' : '') + (c.cls || '');
         td.setAttribute('data-copy', c.copy ? c.copy(row) : v);
+        /* Full value as tooltip: compact cells ellipsis-clip,
+           and reused rows must not keep a stale title. */
+        td.title = c.title ? c.title(row)
+          : (c.copy ? c.copy(row) : v);
         makeCopyable(td, 'Copy ' + c.label + ': ' +
           (c.copy ? c.copy(row) : v));
-        if (c.title) td.title = c.title(row);
       });
       var ref = tbody.children[idx];
       if (ref !== tr) tbody.insertBefore(tr, ref || null);
@@ -1741,23 +1757,23 @@
   /* ---------- shared column sets ---------- */
   function fileColumns(dir) {
     return [
-      { id: 'file', label: 'File', cls: 'iol-path', minWidth: '25rem',
+      { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
         value: function (r) { return (r.dir ? '📁 ' : '') + shortPath(r.rel); },
         copy: function (r) { return r.rel; },
         title: function (r) { return r.rel; },
         sort: function (r) { return r.rel || ''; } },
-      { id: 'disks', label: 'Disk(s)', cls: 'iol-col-wrap', width: '15.5rem',
+      { id: 'disks', label: 'Disk(s)', cls: 'iol-col-wrap', width: '18rem',
         value: function (r) { return arr(r.disks).join(', ') || '—'; },
         sort: function (r) { return arr(r.disks).join(', '); } },
-      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '18rem',
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '22rem',
         value: function (r) { return arr(r.sources).join(', ') || '—'; },
         sort: function (r) { return arr(r.sources).join(', '); } },
-      { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true, width: '10.5rem',
+      { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true, width: '11.5rem',
         value: function (r) { return r.mover ? '—'
           : String(dir === 'read' ? r.reads : r.writes); },
         sort: function (r) {
           return (dir === 'read' ? r.reads : r.writes) || 0; } },
-      { id: 'other', label: 'Other dir', num: true, width: '9rem',
+      { id: 'other', label: 'Other dir', num: true, width: '10.5rem',
         value: function (r) { return r.mover ? '—'
           : String(dir === 'read' ? r.writes : r.reads); },
         sort: function (r) {
@@ -1770,22 +1786,22 @@
     ];
   }
   var procColumns = [
-    { id: 'process', label: 'Process', cls: 'iol-col-wrap', minWidth: '15.5rem',
+    { id: 'process', label: 'Process', cls: 'iol-col-wrap', minWidth: '20rem',
       value: function (p) { return p.comm || ('pid ' + p.pid); },
       sort: function (p) { return p.comm || ''; } },
-    { id: 'pid', label: 'PID', num: true, width: '7rem',
+    { id: 'pid', label: 'PID', num: true, width: '8rem',
       value: function (p) { return String(p.pid); },
       sort: function (p) { return p.pid || 0; } },
-    { id: 'read_mbs', label: 'Read MB/s', num: true, width: '11rem',
+    { id: 'read_mbs', label: 'Read MB/s', num: true, width: '12rem',
       value: function (p) { return fmtMBs(p.read_mbs); },
       sort: function (p) { return p.read_mbs || 0; } },
-    { id: 'write_mbs', label: 'Write MB/s', num: true, width: '11rem',
+    { id: 'write_mbs', label: 'Write MB/s', num: true, width: '12rem',
       value: function (p) { return fmtMBs(p.write_mbs); },
       sort: function (p) { return p.write_mbs || 0; } },
-    { id: 'block_read', label: 'Block R MB/s', num: true, width: '12.5rem',
+    { id: 'block_read', label: 'Block R MB/s', num: true, width: '13.5rem',
       value: function (p) { return fmtMBs(p.block_read_mbs); },
       sort: function (p) { return p.block_read_mbs || 0; } },
-    { id: 'block_write', label: 'Block W MB/s', num: true, width: '12.5rem',
+    { id: 'block_write', label: 'Block W MB/s', num: true, width: '13.5rem',
       value: function (p) { return fmtMBs(p.block_write_mbs); },
       sort: function (p) { return p.block_write_mbs || 0; } }
   ];
@@ -1810,17 +1826,17 @@
           return m.time ? fmtDateTime(new Date(m.time), false) : '—';
         },
         sort: function (m) { return Date.parse(m.time) || 0; } },
-      { id: 'time_utc', label: 'Time (UTC)', cls: 'iol-meta-time iol-col-compact', width: '18rem', sortType: 'date',
+      { id: 'time_utc', label: 'Time (UTC)', cls: 'iol-meta-time iol-col-compact', width: '20rem', sortType: 'date',
         value: function (m) {
           return m.time ? fmtDateTime(new Date(m.time), true) : '—';
         },
         sort: function (m) { return Date.parse(m.time) || 0; } },
-      { id: 'type', label: 'Type', cls: 'iol-meta-type iol-col-compact', width: '10rem',
+      { id: 'type', label: 'Type', cls: 'iol-meta-type iol-col-compact', width: '11rem',
         value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); },
         sort: function (m) { return m.type || ''; } }
     ];
     if (hasRename) {
-      cols.push({ id: 'file_old', label: 'File (old name)', cls: 'iol-path', minWidth: '21rem',
+      cols.push({ id: 'file_old', label: 'File (old name)', cls: 'iol-path', minWidth: '28rem',
         value: function (m) {
           var p = metaOld(m); return p ? shortPath(p) : '';
         },
@@ -1829,37 +1845,37 @@
         sort: function (m) { return metaOld(m); } });
     }
     cols.push(
-      { id: 'file_new', label: 'File (new name)', cls: 'iol-path', minWidth: '21rem',
+      { id: 'file_new', label: 'File (new name)', cls: 'iol-path', minWidth: '28rem',
         value: function (m) {
           var p = metaNew(m); return p ? shortPath(p) : '';
         },
         copy: function (m) { return metaNew(m); },
         title: function (m) { return metaNew(m); },
         sort: function (m) { return metaNew(m); } },
-      { id: 'disk', label: 'Disk', cls: 'iol-col-compact', width: '10rem', value: function (m) { return m.disk || '—'; },
+      { id: 'disk', label: 'Disk', cls: 'iol-col-compact', width: '11rem', value: function (m) { return m.disk || '—'; },
         sort: function (m) { return m.disk || ''; } },
-      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '15.5rem', value: function (m) { return m.source || '—'; },
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '18rem', value: function (m) { return m.source || '—'; },
         sort: function (m) { return m.source || ''; } },
-      { id: 'count', label: 'Count', num: true, width: '7.5rem',
+      { id: 'count', label: 'Count', num: true, width: '8.5rem',
         value: function (m) { return String(m.count || 1); },
         sort: function (m) { return m.count || 1; } });
     return cols;
   }
   var smbColumns = [
-    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '15.5rem', value: function (f) { return f.client || '—'; },
+    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '20rem', value: function (f) { return f.client || '—'; },
       sort: function (f) { return f.client || ''; } },
-    { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '12.5rem', value: function (f) { return f.user || '—'; },
+    { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.user || '—'; },
       sort: function (f) { return f.user || ''; } },
-    { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.share || '—'; },
+    { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '16rem', value: function (f) { return f.share || '—'; },
       sort: function (f) { return f.share || ''; } },
-    { id: 'file', label: 'File', cls: 'iol-path', minWidth: '25rem',
+    { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
       value: function (f) { return shortPath(f.rel); },
       copy: function (f) { return f.rel; },
       title: function (f) { return f.rel; },
       sort: function (f) { return f.rel || ''; } },
-    { id: 'access', label: 'Access', cls: 'iol-col-compact', width: '10rem', value: function (f) { return f.access || '—'; },
+    { id: 'access', label: 'Access', cls: 'iol-col-compact', width: '11rem', value: function (f) { return f.access || '—'; },
       sort: function (f) { return f.access || ''; } },
-    { id: 'pid', label: 'PID', num: true, width: '7rem', value: function (f) { return String(f.pid); },
+    { id: 'pid', label: 'PID', num: true, width: '8rem', value: function (f) { return String(f.pid); },
       sort: function (f) { return f.pid || 0; } }
   ];
 
@@ -3204,7 +3220,10 @@
     }
     function retainedDisplayValue(row, key) {
       var v = row ? row[key] : '';
-      if (/^(time|timestamp|ts|record_time)$/.test(key) && v !== '') {
+      if (/(_unix|_epoch)$/.test(key) && typeof v === 'number')
+        return String(Math.round(v));
+      if (/^(time|timestamp|ts|record_time|first_seen|last_seen)$/
+          .test(key) && v !== '') {
         var d = typeof v === 'number'
           ? new Date(v > 100000000000 ? v : v * 1000)
           : new Date(v);
@@ -3228,28 +3247,44 @@
        into the remaining width, unknown keys get a stable
        default instead of sizing to the current page. */
     function retainedColumnLayout(key) {
-      if (/^(time|timestamp|ts|record_time)$/.test(key))
+      if (/^(time|timestamp|ts|record_time|first_seen|last_seen)$/
+          .test(key))
         return { id: key, width: '32rem',
           cls: 'iol-meta-time iol-col-compact' };
-      if (/^(file|rel|path|old|new|dir|directory)$/.test(key))
-        return { id: key, minWidth: '22.5rem', cls: 'iol-path' };
+      if (/(_unix|_epoch)$/.test(key))
+        return { id: key, width: '14rem', cls: 'iol-num' };
+      /* File/Dir/path/process are highly variable (Jer): keep
+         them flexible with generous floors; the table's total
+         width scrolls horizontally instead of compressing
+         them into their neighbours. */
+      if (/^(file|rel|path|old|new)$/.test(key))
+        return { id: key, minWidth: '34rem', cls: 'iol-path' };
+      if (/^(dir|directory)$/.test(key))
+        return { id: key, minWidth: '18rem', cls: 'iol-path' };
+      if (/^(process|comm)$/.test(key))
+        return { id: key, minWidth: '20rem', cls: 'iol-col-wrap' };
       if (key === 'disks' || key === 'sources')
-        return { id: key, width: '17rem', cls: 'iol-col-wrap' };
+        return { id: key, width: '20rem', cls: 'iol-col-wrap' };
       if (/^(disk|device|logical|pool|share)$/.test(key))
-        return { id: key, width: '12.5rem', cls: 'iol-col-wrap' };
+        return { id: key, width: '14rem', cls: 'iol-col-wrap' };
       if (/^(type|access)$/.test(key))
-        return { id: key, width: '10rem', cls: 'iol-col-compact' };
-      if (/^(process|comm|source|client)$/.test(key))
-        return { id: key, width: '15.5rem', cls: 'iol-col-wrap' };
+        return { id: key, width: '11rem', cls: 'iol-col-compact' };
+      if (/^(source|client)$/.test(key))
+        return { id: key, width: '20rem', cls: 'iol-col-wrap' };
       if (key === 'user')
-        return { id: key, width: '12.5rem', cls: 'iol-col-wrap' };
+        return { id: key, width: '14rem', cls: 'iol-col-wrap' };
       if (key === 'pid')
-        return { id: key, width: '7.5rem', cls: 'iol-num' };
+        return { id: key, width: '8rem', cls: 'iol-num' };
       if (/(_mbs|_iops|rate_mbs)$/.test(key))
-        return { id: key, width: '12rem', cls: 'iol-num' };
-      if (/^(window_sec|reads|writes|opens|events|count|util|distinct_refused|distinct_lower_bound)$/.test(key))
-        return { id: key, width: '10.5rem', cls: 'iol-num' };
-      return { id: key, width: '14rem', cls: 'iol-col-wrap' };
+        return { id: key, width: '13rem', cls: 'iol-num' };
+      if (/^(distinct_refused|distinct_lower_bound)$/.test(key))
+        return { id: key, width: '16rem', cls: 'iol-num' };
+      if (/^(window_sec|reads|writes|opens|events|count|util)$/
+          .test(key))
+        return { id: key, width: '11rem', cls: 'iol-num' };
+      /* Unknown keys are variable too: flexible floor, wrap,
+         full value in the title tooltip. */
+      return { id: key, minWidth: '16rem', cls: 'iol-col-wrap' };
     }
     function renderRetainedRows() {
       var x = retainedExplorer;
@@ -3327,7 +3362,8 @@
           var td = el('td', retainedColumnLayout(key).cls,
             retainedDisplayValue(row, key));
           td.setAttribute('data-copy', retainedRawValue(row, key));
-          td.title = retainedRawValue(row, key);
+          td.title = retainedRawValue(row, key) ||
+            retainedLabel(key);
           makeCopyable(td, 'Copy ' + retainedLabel(key));
           tr.appendChild(td);
         });

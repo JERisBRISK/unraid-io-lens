@@ -7,7 +7,13 @@
   columns and leaving gaps before Type/File. The copy-row
   column has explicit room for its icon button, and compact
   time/numeric cells clip with an ellipsis instead of painting
-  over neighbouring columns.
+  over neighbouring columns. The table's summed column width
+  is enforced as its actual width, so wide tables (Extended
+  history especially) scroll horizontally inside their wrapper
+  instead of compressing columns into each other; File, Dir,
+  path, and Process columns stay flexible with generous
+  minimums, Last Seen/Time Unix get accurate widths, and
+  clipped cells carry the full value as a tooltip.
 - Extended history (opt-in, cache pool required):
   samples flow from the daemon's RAM aggregation window into
   a bounded RAM batch, then to append-only JSONL segments in

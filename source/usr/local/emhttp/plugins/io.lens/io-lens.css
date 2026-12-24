@@ -134,8 +134,15 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
    JS sets a table min-width from the colgroup so narrow screens
    scroll inside .iol-table-scroll instead of squeezing columns
    back into the old unstable layout. */
-.iolens table.iol-table { width: 100%; table-layout: fixed;
+.iolens table.iol-table { width: 100%; min-width: 100%;
+  table-layout: fixed;
   border-collapse: collapse; margin-bottom: 6px; }
+/* JS sets width:max(100%,<summed column widths>) so the table
+   is never compressed below its colgroup total: excess width
+   scrolls inside .iol-table-scroll, and flexible file/dir/
+   path/process columns absorb spare width on wide screens.
+   Cells clip to their own box — long text must never paint
+   over a neighbouring column (Jer overlap screenshots). */
 .iolens table.iol-table th, .iolens table.iol-table td {
   box-sizing: border-box;
   border-bottom: 1px solid var(--iol-border); padding: 4px 6px; text-align: left;
@@ -146,17 +153,22 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
   white-space: nowrap; }
 .iolens table.iol-table th.iol-col-compact,
 .iolens table.iol-table td.iol-col-compact {
-  white-space: nowrap; text-overflow: ellipsis; }
-.iolens table.iol-table td.iol-col-wrap { overflow-wrap: anywhere; }
+  max-width: 0; white-space: nowrap; text-overflow: ellipsis; }
+/* Flexible columns wrap inside their own cell instead of
+   overflowing: paths break anywhere, other text wraps. */
+.iolens table.iol-table td.iol-col-wrap,
+.iolens table.iol-table td.iol-path {
+  white-space: normal; overflow-wrap: anywhere;
+  word-break: break-word; }
 .iolens table.iol-table th .iol-sortbtn > span:first-child {
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
 .iolens table.iol-table td.iol-num, .iolens table.iol-table th.iol-num {
-  text-align: right; font-variant-numeric: tabular-nums;
+  max-width: 0; text-align: right; font-variant-numeric: tabular-nums;
   white-space: nowrap; text-overflow: ellipsis; }
 .iolens td[data-copy] { cursor: copy; }
 .iolens td[data-copy]:hover { text-decoration: underline dotted; }
-.iolens .iol-path { word-break: break-all; }
+.iolens .iol-path { overflow-wrap: anywhere; }
 .iolens .iol-copybtn { display: inline-flex; align-items: center;
   justify-content: center; box-sizing: border-box; flex: none;
   width: 28px; height: 28px; min-width: 0; min-height: 0;
@@ -630,7 +642,6 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-table-wrap { max-width: 100%; overflow-x: auto;
   margin-bottom: 6px; }
 .iolens .iol-table-wrap table.iol-table { margin-bottom: 0; }
-.iolens table.iol-table td { overflow-wrap: anywhere; }
 .iolens .iol-disk-layout, .iolens .iol-settings-layout,
 .iolens .iol-graph-main { max-width: 100%; }
 .iolens .iol-disk-cards { width: min(460px, 100%); }
@@ -705,7 +716,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
    the control column is too narrow for one line. */
 
 .iolens table.iol-table td.iol-meta-time {
-  white-space: nowrap; text-overflow: ellipsis; }
+  max-width: 0; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Save As / Delete saved color presets use the normalized
    peer-action button size above; inline name form wraps to
@@ -774,7 +785,9 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 /* Pagination + copy/export (feature/extended-history): controls
    below every full-page table, outside its horizontal scroll area.
    Buttons reset Dynamix base-button margins/min-width/gradient. */
-.iolens .iol-table-scroll { max-width: 100%; overflow-x: auto; }
+.iolens .iol-table-scroll { display: block; max-width: 100%;
+  overflow-x: auto; overflow-y: hidden;
+  -webkit-overflow-scrolling: touch; }
 .iolens .iol-pager { display: flex; flex-wrap: wrap; gap: 6px 10px;
   align-items: center; margin: 4px 0 10px; font-size: 12px; }
 .iolens .iol-export-download {
