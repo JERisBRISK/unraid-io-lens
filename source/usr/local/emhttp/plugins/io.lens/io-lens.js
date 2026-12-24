@@ -159,11 +159,11 @@
   /* Observed-usage duration for the retention estimate:
      seconds/minutes/hours early on, days once it is meaningful.
      Estimated days are suppressed until 24h observed (daemon
-     min_days/max_days agree); labels say collecting instead. */
+     min_days/max_days agree); labels show observed time instead. */
   function fmtObservedDuration(observedDays) {
     var sec = Math.max(0, (+observedDays || 0) * 86400);
     // Truncate, never round up: 23.99h must not read "24 hours"
-    // while the estimate is still collecting.
+    // while the estimate is still below the 24-hour gate.
     function num(v) {
       return (Math.floor(v * 10) / 10).toFixed(1).replace(/\.0$/, '');
     }
@@ -3793,9 +3793,9 @@
       'iol-retained-pressure-help', RETAINED_HELP.pressure);
     retainedPressure.input.max =
       String(RETAINED_PRESSURE_PCTS.length - 1);
-    var retainedPressureHelp = el('div', 'iol-retained-note',
-      RETAINED_PRESSURE_HELP);
-    retainedBox.appendChild(retainedPressureHelp);
+    var retainedPressureNote = el('div', 'iol-retained-note',
+      'Changes apply after daemon restart. Under cache pressure, ' +
+      'history yields down to the guaranteed minimum.');
     var retainedFilesLabel = el('label', 'iol-retained-toggle');
     var retainedFiles = document.createElement('input');
     retainedFiles.type = 'checkbox'; retainedFiles.disabled = true;
@@ -3807,6 +3807,7 @@
     retainedBox.appendChild(setRetainedHelp(retainedFiles,
       retainedFilesLabel, 'iol-retained-filenames-help',
       RETAINED_HELP.filenames));
+    retainedBox.appendChild(retainedPressureNote);
     retainedControl.appendChild(retainedBox);
     function fmtPoolBytes(n) {
       if (!n) return '';
@@ -3827,8 +3828,8 @@
             ' days based on last ' +
             fmtObservedDuration(est.observed_days) + ' observed'
           : ', estimate available once more usage has been ' +
-            'observed (collecting\u2026; ' +
-            fmtObservedDuration(est.observed_days) + ' observed)';
+            'observed (' + fmtObservedDuration(est.observed_days) +
+            ' observed)';
       }
       if (!total) return pct + '%/day' + days;
       return pct + '%/day (about ' + fmtBytes(perDay) + '/day, ' +
@@ -3888,9 +3889,9 @@
         : !available
         ? 'Extended history requires a cache pool. Sliders show ' +
           'percentages of cache-pool size per day.'
-        : 'Pool: ' + ((retainedSnap && retainedSnap.pool) || 'cache') +
-          '. Changes apply after daemon restart. Under cache ' +
-          'pressure, history yields down to the guaranteed minimum.';
+        : '';
+      retainedNote.style.display =
+        retainedNote.textContent ? '' : 'none';
     }
     function saveRetained(done, quiet) {
       retainedCfg.retained_enabled = retainedToggle.checked ? 'yes' : 'no';
@@ -4394,12 +4395,12 @@
               fmtNumMax2(maxCap / est.avg_bytes_per_day) + ' days.';
           } else if (est && (est.observed_days || 0) > 0) {
             estText = ' Estimate available once more usage has ' +
-              'been observed (collecting\u2026; ' +
+              'been observed (' +
               fmtObservedDuration(est.observed_days) +
               ' observed so far; a full 24 hours is needed).';
           } else {
             estText = ' Estimate available once more usage has ' +
-              'been observed (collecting\u2026).';
+              'been observed.';
           }
           var summary = el('dl', 'iol-retained-wizard-summary');
           [

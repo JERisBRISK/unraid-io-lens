@@ -28,7 +28,7 @@
   double-counting (newer/larger copy wins, buckets never sum).
   The average uses actual observed tick-window time, and
   estimated days stay suppressed until 24 hours of usage has
-  been observed; labels show a collecting note with the
+  been observed; labels show the
   observed duration instead of a partial-day extrapolation.
 - Retained records carry full process and SMB open-file lists
   (live view still caps at 200 rows each), bounded at 5,000

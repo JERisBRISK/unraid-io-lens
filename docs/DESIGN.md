@@ -917,7 +917,7 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   days are suppressed until a full 24 hours of usage has been
   observed (a partial day extrapolates badly); slider and
   wizard labels instead say the estimate is available once
-  more usage has been observed (collecting), with the observed
+  more usage has been observed, with the observed
   duration shown in seconds/minutes/hours/days as appropriate.
   After 24 hours each slider label shows roughly how many days
   of retention that size represents based on the observed
