@@ -91,7 +91,9 @@ filename-detail choice:
   to it while capture continues live. Ctrl/Cmd+Click any
   Correlation or Time cell (or Ctrl/Cmd+Enter when focused) to
   focus every view on that exact capture; plain click still
-  copies. Disks, Heaviest reads/writes, By disk, Metadata,
+  copies. Exact captures get a high-contrast timeline line;
+  range selections show only the overlay and its edges.
+  Disks, Heaviest reads/writes, By disk, Metadata,
   Processes, and SMB headers show `(x in range)` for the
   live window or active filter; the History header sums
   the counts across all its tables (≥ on a partial scan).

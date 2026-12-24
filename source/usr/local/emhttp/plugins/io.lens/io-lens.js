@@ -7767,17 +7767,20 @@
       left = Math.max(snapGeom.padL, left);
       right = Math.min(snapGeom.width - snapGeom.padR, right);
       var mid = (left + right) / 2;
-      /* High-contrast vertical line at the selection centre
-         (exact capture) / range middle, visible even when a
-         2-second capture is sub-pixel on a multi-day domain. */
-      snapFocusLine.style.display = '';
+      var exactCapture = !!(snapshotSelection &&
+        snapshotSelection.correlationId && !snapDrag);
+      /* High-contrast vertical line only for an exact capture,
+         visible even when a 2-second capture is sub-pixel on a
+         multi-day domain. Range selections use the overlay and
+         its edges; a midpoint line would imply a focal instant
+         that the range does not have. */
+      snapFocusLine.style.display = exactCapture ? '' : 'none';
       snapFocusLine.style.left = (mid - 1.5) + 'px';
       snapFocusLine.style.top = snapGeom.padT + 'px';
       snapFocusLine.style.height =
         (snapGeom.height - snapGeom.padT - snapGeom.padB) + 'px';
       snapFocusLine.classList.toggle('iol-snap-focus-exact',
-        !!(snapshotSelection &&
-           snapshotSelection.correlationId && !snapDrag));
+        exactCapture);
       if (right - left < 3) {
         var w = 3;
         left = Math.max(snapGeom.padL,

@@ -1459,8 +1459,9 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   hover is a compact ≤3-line translucent tooltip (time/source,
   R/W, short correlation) with full UTC/window/bucket detail
   in the status line below; dragging shows the range summary
-  only, and a high-contrast vertical line plus selection
-  overlay mark the exact capture/range. The filter flyover
+  only. A high-contrast vertical line marks an exact capture;
+  range selections use only the selection overlay and its
+  edges, with no midpoint line. The filter flyover
   sits at top:52px (6px in pop-outs) with theme-foreground
   funnel/X and a compact pill X with an expanded hit area.
   Element filter expression (Jer, 2026-12-24):

@@ -388,12 +388,21 @@ function series(calls) {
       { bubbles: true, clientX: 700 }));
     assert.ok(tip.textContent.split('\n').length <= 2);
     assert.match(tip.textContent, /release to apply/);
+    assert.strictEqual(page.document.querySelector(
+      '.iol-snap-focus-line').style.display, 'none',
+      'dragging a range has no midpoint focus line');
     page.document.dispatchEvent(new page.window.MouseEvent(
       'mouseup', { bubbles: true }));
     await settle();
     assert.strictEqual(preset(page.document, 'CUSTOM')
       .getAttribute('aria-pressed'), 'true',
       'Snapshots selection uses CUSTOM');
+    assert.strictEqual(page.document.querySelector(
+      '.iol-snap-focus-line').style.display, 'none',
+      'range selection has no midpoint focus line');
+    assert.notStrictEqual(page.document.querySelector(
+      '.iol-snap-sel').style.display, 'none',
+      'range selection overlay/edges remain visible');
     console.log('ok compact Snapshots tooltip + CUSTOM');
   }
 

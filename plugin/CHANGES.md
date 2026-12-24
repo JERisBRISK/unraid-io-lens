@@ -308,7 +308,9 @@
   counts across all tables (≥ on a partial scan). Exact Correlation focus queries the
   store the clicked row came from and clears leftover
   search/disk filters so the scoped record shows; Snapshots
-  marks it with a high-contrast line/overlay, its hover
+  marks an exact capture with a high-contrast line, while
+  range selections show only the overlay/edges (no midpoint
+  line), its hover
   tooltip is a compact three lines with full detail in the
   status line, and the filter flyover is nudged up with
   theme-foreground funnel/X. Ctrl/Cmd+Click any data cell

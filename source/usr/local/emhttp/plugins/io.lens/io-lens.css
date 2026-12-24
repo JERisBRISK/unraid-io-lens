@@ -1167,14 +1167,10 @@ body.iol-popout-page #content {
   box-shadow: inset 0 0 0 1px rgba(0,0,0,0.35);
   pointer-events: none; }
 .iolens .iol-snap-focus-line { position: absolute; z-index: 4;
-  width: 3px; background: #ffdf00;
-  box-shadow: 0 0 0 1px rgba(0,0,0,0.85),
-    0 0 6px rgba(255,223,0,0.9);
-  pointer-events: none; }
-.iolens .iol-snap-focus-line.iol-snap-focus-exact {
-  background: #ffffff;
+  width: 3px; background: #ffffff;
   box-shadow: 0 0 0 1.5px rgba(0,0,0,0.9),
-    0 0 8px rgba(255,255,255,0.95); }
+    0 0 8px rgba(255,255,255,0.95);
+  pointer-events: none; }
 .iolens .iol-snap-tip { position: absolute; z-index: 5;
   max-width: 240px; white-space: pre-line; line-height: 1.35;
   background: rgba(20,22,25,0.82); color: #f2f2f2;
