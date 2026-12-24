@@ -39,12 +39,11 @@ cat > "$STAGE/pkg/install/slack-desc" <<'EOF'
 io.lens: io.lens (I/O Lens - why are my disks active?)
 io.lens:
 io.lens: Live file read/write activity per disk: which files, at what
-io.lens: rate, and where the requests come from (process, container,
-io.lens: VM, or SMB client). Dashboard tile, full page under
-io.lens: Settings - User Utilities, Main tab, optional Main tab
-io.lens: READS/WRITES deep links (opt-in, default off), freeze and
-io.lens: click-to-copy. Read-only root daemon, server history in RAM,
-io.lens: no telemetry; sleeping disks stay asleep.
+io.lens: rate, and where requests come from (process or SMB client).
+io.lens: Dashboard tile, full page, Main tab, paginated tables, pause,
+io.lens: copy/export, optional retained cache-pool history (off by
+io.lens: default). Root daemon writes only its own files, no telemetry;
+io.lens: sleeping disks stay asleep.
 io.lens:
 io.lens: https://github.com/JERisBRISK/unraid-io-lens
 EOF
@@ -101,11 +100,14 @@ I/O Lens - why are my disks active? Live file read/write activity
 per disk: which files, at what rate, and where the requests come
 from (process or SMB client, plus Mover and rename/create/delete
 events). Dashboard tile, full page under Settings - User
-Utilities, Main tab summary, pause and click-to-copy. Disclosure:
-installs a read-only root daemon (fanotify + /proc + smbstatus,
-server history in RAM, no telemetry, never reads array files;
-Pause stores a frozen snapshot in your browser localStorage
-until Resume).
+Utilities, Main tab summary, paginated tables, pause, copy and
+export. Disclosure: installs a root daemon (fanotify + /proc +
+smbstatus) that never reads or writes user files and sends no
+telemetry. Default history is RAM-only; optional extended retained
+history (off by default, cache pool required) writes segments only
+to its hidden pool directory. A tiny aggregate estimate file and
+settings persist on flash. Pause stores a frozen snapshot in your
+browser localStorage until Resume.
 Optional Main tab READS/WRITES link injection is opt-in and OFF
 by default.
 </DESCRIPTION>

@@ -175,22 +175,32 @@ Body sections:
 6. **Disclosures** (say these up front; reviewers and users both
    care):
    - Installs a **root daemon** (fanotify requires root). It is
-     read-only: fanotify events, `/proc/diskstats`, `/proc/<pid>/io`,
-     `smbstatus`. It never opens, stats, or lists array files, so
-     sleeping disks stay asleep.
-   - **No telemetry, no network calls.** Server history is in RAM
-     (target 60 minutes); only settings persist on flash. Pause
-     stores the frozen snapshot in browser localStorage until
-     Resume.
+     read-only toward user files: fanotify events, `/proc/diskstats`,
+     `/proc/<pid>/io`, `smbstatus`; it never opens, stats, lists,
+     reads, or writes array/share file contents, so sleeping disks
+     stay asleep. Its only writes are own RAM state/log/pidfile,
+     flash config/aggregate estimate, and opt-in retained segments.
+   - **No telemetry, no network calls.** Default server history is
+     RAM-only (target 60 minutes). Optional extended retained history
+     is off by default, cache-pool-only, per-day capped, Pressure
+     Point yielding, and stored in a hidden pool directory Mover does
+     not move. A tiny aggregate estimate file persists on flash so
+     sizing works before opt-in. Pause stores the frozen snapshot in
+     browser localStorage until Resume. Exports are browser-generated;
+     ZIP AES passwords never leave the tab.
    - **Main tab READS/WRITES link injection is opt-in and off by
      default.** The Main summary block and dashboard tile use native
      Dynamix mechanisms.
    - Settings includes a **read-only file viewer** limited to the
-     plugin's own four files (state/config/log/pidfile), fixed
-     whitelist, CSRF-protected, 2 MiB cap, plus a data readout and
-     Purge.
-   - Uninstall keeps config/cache in
-     `/boot/config/plugins/io.lens/`; delete manually for a clean slate.
+     plugin's own files/manifests, fixed whitelist, CSRF-protected,
+     2 MiB cap, plus accumulated-data readout, retained usage meter,
+     setup wizard, missing-pool warning, and Purge.
+   - Retained explorer uses a CSRF-gated server-side cursor query with
+     strict path validation and scan caps; export-by-range is bounded
+     and labels partial results.
+   - Uninstall keeps config/estimate/cache in
+     `/boot/config/plugins/io.lens/` and any retained segments in the
+     pool `.io-lens/history/`; purge/delete manually for a clean slate.
 7. **Support / bug reports** — what to include: Unraid version, plugin
    version, paused Diagnostics copy, state/log from the file viewer.
    GitHub issues as the tracker.
@@ -219,10 +229,11 @@ Body sections:
 
 | Risk a reviewer may raise | Mitigation already in place |
 | --- | --- |
-| Root daemon | Read-only by design; static Go binary; source in repo; disclosed in `.plg` description, README, forum draft. Only control is CSRF-gated restart of its own daemon. |
+| Root daemon | Read-only toward user files by design; static Go binary; source in repo; disclosed in `.plg` description, README, forum draft. Writes only own RAM/flash estimate/config and opt-in retained segments. Controls are CSRF-gated and fixed-command. |
 | Injecting into stock pages | Main READS/WRITES links are opt-in, default off, disclosed. Tile/Main summary use native Dynamix hooks. |
-| File viewer reading arbitrary files | Fixed four-file whitelist (own state/config/log/pidfile), enum endpoint, dual CSRF, 2 MiB cap, read-only. |
-| Privacy / telemetry | No network calls, server history in RAM (Pause snapshot in browser localStorage until Resume), never opens/stats/lists array files. Stated in listing and README. |
+| File viewer / retained query reading arbitrary files | Fixed own-file enum and retained-path regex/realpath/symlink checks, dual CSRF, caps, read-only, streaming cursor query. |
+| Retained history filling cache | Opt-in/default off, per-day caps, Pressure Point yielding to guaranteed floor, usage meter, purge, missing-pool warning/no silent fallback, wizard explains tradeoffs. |
+| Privacy / telemetry | No network calls; default RAM history, opt-in retained history with filenames-off aggregates, flash estimate has no filenames, Pause snapshot in browser localStorage until Resume, browser-generated exports/AES passwords stay in tab. Never opens/stats/lists user files. |
 | Spinning up sleeping disks | Event-driven only; no polling of array files. |
 | Hash mismatch / broken install | Single build produces `.txz` + `.plg`; CI release syncs hashes to `main` after asset upload; `.plg` XML validated at build time. |
 | Version confusion | Date-version scheme with lexical rule documented above. |

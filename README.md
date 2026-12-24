@@ -59,8 +59,16 @@ async writes produce no accessor event:
     with old and new name in separate columns, creates, deletes, with
     disk and source), a **Processes** table, and **SMB open files**
     (client, user, share per open file). Every table header is
-    sortable; click again to invert, and each table's sort column and
-    direction persist in flash config.
+    sortable; click again to invert, and each table's sort column,
+    direction, and page size persist in flash config. Tables paginate
+    (10/25/50/100 rows; By-disk tables share one page size with separate
+    page numbers), with **Copy view** for the current page and
+    **Export table** for all rows in the current sort order.
+  - **Retained history explorer** for opt-in extended history (below):
+    time presets or a custom range, server-side cursor pagination over
+    reads, writes, metadata deltas, processes, SMB, overflow, and disks,
+    plus copy view and bounded export-by-range. A multi-day audit is
+    never loaded into the browser at once.
   - **Mover copies are named** where possible, by pairing the source
     and `.partial` destination from shfs open file descriptors — Mover's
     server-side copy generates almost no file events of its own. When a
@@ -74,22 +82,50 @@ async writes produce no accessor event:
   links beside each disk's READS/WRITES values that jump to the full
   page filtered to that disk. This is the one feature that injects into
   a stock Unraid page, which is why it is opt-in.
-- **Pause and click-to-copy** everywhere: pausing captures the
-  on-screen snapshot, and the tile, Main summary, and full page all
-  render that same frozen data, including after navigating away and
-  back, while the daemon keeps collecting. Resume jumps to the
-  latest. Click a cell, row, or table to copy it for sharing in a
-  support post.
+- **Pause, copy, and export**: pausing captures the on-screen
+  snapshot, and the tile, Main summary, and full page all render that
+  same frozen data, including after navigating away and back, while
+  the daemon keeps collecting. Resume jumps to the latest. Click a
+  cell or row to copy it; **Copy view** copies the current table page,
+  **Export table** downloads all rows in the current sort order, and
+  **Export snapshot** downloads one CSV per table plus a provenance
+  manifest as `.zip` or `.tar.gz`. ZIP password protection uses
+  WinZip AES-256 in the browser (filenames inside the archive remain
+  visible; tar.gz has no native password encryption, so it is plain).
+  Exports can contain filenames, share names, usernames, and client
+  IPs, and CSV cells are guarded against spreadsheet formula
+  injection.
 Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is data going down onto it.
 
 - **Color presets and custom colors** for read/write accents, stored in
   plugin config on flash. Save As stores your own named presets
   beside the built-ins; Delete removes a saved preset and keeps its
   colors as Custom.
+- **Extended retained history** (opt-in, **off by default**, cache
+  pool required): keep 1, 2, 4, 8, 12, or 24 hours, or 3 or 7 days,
+  of history in append-only JSONL segments under the selected pool's
+  hidden `.io-lens/history/` directory, never inside a user share, so
+  Mover does not move it onto array disks. A guided setup wizard and
+  direct sliders cover pool choice (Auto prefers cache; a missing
+  selected pool warns visibly and never silently falls back),
+  filenames on/off, guaranteed/opportunistic size caps as percent of
+  pool **per day of depth** (defaults 0.005%/day and 0.01%/day, stops
+  to 0.1%/day; total cap scales with depth), and a **Pressure Point**
+  slider (default 2% of pool free; 0 disables pressure yielding).
+  When free space falls below the Pressure Point, I/O Lens pauses
+  increases and culls its oldest entries toward the guaranteed floor
+  instead of competing with other cache-pool requests. Samples flow
+  RAM aggregation window → bounded RAM batch → cache-pool segment,
+  flushing every 15 seconds or 256 KiB, with `fsync` every 60 seconds
+  and on rotation, purge, and clean stop; a crash or power loss can
+  lose roughly the last minute of retained samples.
 - **Settings data readout and file viewer**: exact paths and sizes for
-  the plugin's own four files (state, config, log, pidfile), a read-only
-  viewer for those four files only (fixed whitelist, CSRF-protected,
-  2 MiB cap), and a Purge button for accumulated data.
+  the plugin's own files (RAM state/log/pidfile, flash config and
+  aggregate estimate, and retained-history segments when enabled), a
+  read-only viewer limited to those own files/manifests (fixed
+  whitelist, CSRF-protected, 2 MiB cap), a retained-history usage
+  meter with guaranteed/opportunistic watermarks, and Purge controls
+  for accumulated and retained data.
 
 ## Measured vs. attributed — read this before trusting a number
 
@@ -114,8 +150,12 @@ I/O Lens is careful about what it actually knows:
 
 ## How it works / privacy
 
-A small static Go daemon runs as root (fanotify requires it) and is
-strictly read-only. It fuses:
+A small static Go daemon runs as root (fanotify requires it). It is
+read-only with respect to your files: it never opens, stats, lists,
+reads, or writes array/share file contents. Its only writes are its
+own RAM state/log/pidfile, flash config/estimate, and — only if you
+opt in — retained-history segments in its hidden pool directory. It
+fuses:
 
 - fanotify file events per mount (no per-directory watches), plus a
   directory-entry group per disk/cache mount for rename/create/delete;
@@ -128,23 +168,39 @@ Privacy and safety properties, by design:
 
 - **No telemetry, no network calls.** The daemon never phones home;
   the web UI talks only to your own server.
-- **History is RAM-only on the server** (target 60 minutes, byte-bounded
-  on many-disk systems), unless you opt in to extended retained history
-  on a cache pool. Persisted data is your plugin settings on flash, a
-  tiny aggregate size-estimate file beside them (hourly would-be
-  retained bytes, no filenames), and the daemon's own RAM log. One browser exception: Pause stores the
-  frozen snapshot (filenames, SMB user/client) in that browser's
-  localStorage until you Resume, so every view shows the same frozen
-  data. Redact state/log copies before posting them publicly.
+- **Default history is RAM-only on the server** (target 60 minutes,
+  byte-bounded on many-disk systems). Extended retained history is
+  opt-in and off by default; when enabled it persists on the selected
+  cache pool and survives restart until depth/cap/pressure pruning or
+  purge. Persisted data is your plugin settings on flash, a tiny
+  aggregate size-estimate file beside them (hourly would-be retained
+  bytes, no filenames, written at most hourly and on clean stop so
+  size estimates work before you opt in), and any retained segments
+  you enabled. Filenames-off retained mode stores disk/process/source
+  aggregates without filenames, directories, pids, or SMB client
+  detail. One browser exception: Pause stores the frozen snapshot
+  (filenames, SMB user/client) in that browser's localStorage until
+  you Resume, so every view shows the same frozen data. Export
+  archives are generated in the browser; export passwords never leave
+  the tab. Redact state/log/export copies before posting them
+  publicly.
 - **Sleeping disks stay asleep.** The daemon never opens, stats, or
   lists files on the array — it only receives events for activity that
   is already happening.
-- The daemon's only write actions are its own state/log/pid files.
-  Settings exposes explicit, CSRF-gated Start, Stop, and Restart
-  controls for it (Stop asks for confirmation first, since monitoring
-  ceases until it is started again), a restart prompt when the
-  collection interval (1/2/5/10 s) changes, plus the data Purge
-  described above.
+- The daemon's only writes are its own files: RAM state/log/pidfile,
+  flash estimate, and opt-in retained segments. Config is written by
+  the CSRF-gated settings endpoint. Purge deletes RAM history,
+  metadata/fid caches, retained segments, and estimate statistics;
+  settings remain. Settings exposes explicit, CSRF-gated Start, Stop,
+  and Restart controls (Stop asks for confirmation first, since
+  monitoring ceases until it is started again) and a restart prompt
+  when daemon-read settings such as collection interval or retained
+  history options change.
+- Aggregation is bounded: 20,000 distinct file/process entries per
+  window, with overflow aggregated by disk/process/directory and
+  shown in Diagnostics and retained records instead of silently
+  dropped. Retained metadata is per-tick new-event deltas, not the
+  live recent-50 list repeated.
 
 Attribution limits, honestly: SMB clients and Mover copies are named;
 NFS clients, Docker containers, and VMs are not yet identified beyond
@@ -216,18 +272,23 @@ on flash, so they survive reboots and plugin updates:
   READS/WRITES links** opt-in (default off).
 - **Read/write colors** — built-in presets, custom RGB, and your own
   saved presets via Save As.
-- **Graph type** (jagged/smoothed lines, stacked bars, stacked area)
-  and **table sort** column/direction per table.
+- **Graph type** (jagged/smoothed lines, stacked bars, stacked area),
+  **table sort** column/direction, and **page size** per table.
+- **Extended retained history** — wizard or direct controls for pool,
+  depth, filenames on/off, guaranteed/opportunistic per-day caps, and
+  Pressure Point; daemon restart applies changes.
 - **File viewer** preferences (wrap, auto-refresh, open/closed, last
   viewed file).
 
 ## Uninstall
 
 Plugins → I/O Lens → Remove (or `plugin remove io.lens`). Uninstalling
-stops the daemon and removes the plugin files, but **keeps your config
-and any cached package in `/boot/config/plugins/io.lens/`** so a
-reinstall picks up your settings. Delete that directory manually if you
-want every trace gone.
+stops the daemon and removes the plugin files, but **keeps your config,
+aggregate estimate, and any cached package in
+`/boot/config/plugins/io.lens/`**, plus any retained-history segments
+under the selected pool's `.io-lens/history/`, so a reinstall picks up
+your settings and history. Purge retained history first, or delete
+those locations manually, if you want every trace gone.
 
 ## Support
 

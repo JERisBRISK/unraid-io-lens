@@ -39,8 +39,18 @@
   for first-time setup). A guided Set up extended history
   wizard walks pool, depth, filenames privacy, per-day caps,
   and Pressure Point, then applies and enables.
-- Pagination, copy view, table export, and snapshot export
-  (zip or tar.gz; optional WinZip AES-256 password for zip).
+- Retained history explorer with server-side cursor pagination,
+  time/disk/search filters, copy view, and bounded export by time
+  range. Aggregation overflow past the 20,000-entry cap is aggregated
+  by disk/process/directory and shown in Diagnostics/retained records.
+  Retained metadata is per-tick new-event deltas with sequence ranges
+  and explicit truncation counts.
+- Pagination for all full-page tables (page sizes persist in flash;
+  By-disk tables share size), copy view, table export, and snapshot
+  export (zip or tar.gz; optional WinZip AES-256 password for zip,
+  password stays in the browser, archive filenames remain visible).
+  Purge deletes retained segments and estimate statistics; settings
+  remain.
 
 ### 2026.12.24e - 2026-12-23
 - Release notes are grouped by version, newest first,

@@ -31,7 +31,7 @@ Estimated instead of pretending to precision it does not have.
 I/O Lens differentiator: live per-disk load + heaviest readers/writers by
 file and source, with history, in the three places Jer asked for.
 
-## Data sources (daemon, static Go binary, root, read-only)
+## Data sources (daemon, static Go binary, root, read-only toward user files)
 
 1. **fanotify** (not inotify): one mark per mount — /mnt/diskN, cache/pool,
    unassigned — plus /mnt/user. Events FAN_ACCESS/FAN_MODIFY/FAN_OPEN/
@@ -562,10 +562,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   interval), history points/span/approx bytes (marshaled ring
   length), metadata retained count, fid cache count — additive
   snapshot `data` stats from the serve loop. Exact paths are
-  click-to-copy (state/log/pidfile RAM; config on flash is the
-  only persistent file on the server; history/metadata are
-  daemon RAM + state.json, nothing on array/cache/flash
-  besides config, clearing on reboot/restart/purge. Pause is
+  click-to-copy (state/log/pidfile RAM; at that build config on
+  flash was the only persistent file and history/metadata were
+  daemon RAM + state.json. Superseded by opt-in retained history
+  and flash estimate below. Pause is
   the browser exception: the frozen snapshot lives in
   localStorage until Resume). Purge button + confirm
   dialog POSTs `action=purge_data` (dual CSRF, fail-closed);
@@ -984,3 +984,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Point, summary with total cap/estimate/restart requirement.
   Applying the wizard saves all retained settings through the
   existing path and enables the toggle; direct sliders remain.
+
+  Implemented on feature branch (2026-12-23): the planned retained
+  history, pagination, copy/export, overflow aggregates, metadata
+  deltas, per-day caps, Pressure Point, pool picker/missing-pool
+  warning/wizard, retained explorer cursor query, and export-by-range
+  described above are built locally and staged for Jer's Erebor test.
+  Earlier whole-set cap, 500 MB ceiling, greater-of-reserve, and
+  open page-size wording in the planning notes is superseded by the
+  per-day/Pressure Point/flash page-size decisions recorded at the end
+  of this section. Merge gates remain live Erebor verification, PHP
+  runtime execution, and Jer approval; no public version is claimed.

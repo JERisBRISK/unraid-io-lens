@@ -18,9 +18,11 @@ intent (observation), **(c)** out of intent / destructive risk.
 
 ## Verdict
 
-No category-(c) operation exists in the shipped code paths. The daemon
-never opens, stats, lists, reads, or writes array/share files; the
-only files it writes are its RAM state JSON. Install/remove/config
+No category-(c) operation exists in the audited code paths. The daemon
+never opens, stats, lists, reads, or writes array/share file contents.
+Its writes are confined to its own RAM state/log/pidfile, the flash
+aggregate estimate, and — only when the user opts in — retained-history
+segments in its hidden cache-pool directory. Install/remove/config
 writes are confined to `io.lens`-namespaced paths. Six fragile spots
 were found and hardened (next section); none was destructive as
 written, but each relied on an assumption an adversarial review
@@ -77,17 +79,21 @@ shouldn't accept.
 | `MkdirAll` state dir, `CreateTemp` + `Rename` state JSON, `Remove` temp on error | snapshot.go | (a) | Path confined by `validateStatePath` to plugin RAM dir or `/tmp`. Atomic replace of our own state file only. |
 | Print to stdout/stderr (→ `/var/log/io-lensd.log` via rc) | main.go | (a) | RAM log; error dedupe prevents unbounded growth. |
 | Signal handling SIGINT/SIGTERM | main.go | (b) | Clean exit; watcher fds closed by defer. |
-| SIGUSR1 purge (2026.12.22u) | main.go, snapshot.go, metadata.go | (a) | Clears only the daemon's own accumulated RAM state: history ring, retained metadata list/counts, fid->path caches (mutex-guarded vs watcher goroutines). No files touched; collection continues; no restart. Only config.php sends it, after pid/argv0 verification. |
+| SIGUSR1 purge | main.go, snapshot.go, metadata.go, retained.go | (a), intended deletion | Clears daemon RAM history, metadata list/delta queue/counts, and fid caches; deletes only I/O Lens retained segment/estimate files in its validated hidden pool directory and flash estimate/temp files. Settings remain; collection continues; no restart. Only config.php sends it, after pid/argv0 verification. If the selected pool is absent, on-disk segments cannot be deleted until it returns. |
+| Retained-history segment writes/pruning (opt-in, default off) | retained.go | (a), intended | Append-only JSONL under `/mnt/<selected-pool>/.io-lens/history/` (0700/0600), never inside a user share, so Mover does not move it to array disks. RAM batch flushes every 15s or 256 KiB; fsync every 60s and on rotation/purge/clean stop; crash/power loss can lose roughly the last minute. Per-day caps scale with depth; Pressure Point pruning deletes oldest own segments down to guaranteed floor and pauses above it. Own `.io-lens/` events excluded from attribution. Missing selected pool is unavailable, never silent fallback. |
+| Aggregate estimate flash write | retained.go | (a) | `/boot/config/plugins/io.lens/estimate.json`: hourly would-be retained byte buckets + first/last seen, no filenames. Bounded/validated, atomic temp+rename, at most hourly and on clean stop, loaded whether retained history is enabled or a pool exists. Purge deletes it. |
+| Aggregation overflow accounting | aggregate.go | (b) | 20,000 distinct `(mount,path,pid)` entries/window cap remains; refused activity aggregates by disk/process/directory with strict group/directory/hash bounds and explicit lower-bound flags, shown in Diagnostics and retained records. |
 
-Not present, verified by grep + read: `os.Open`/`Create`/`WriteFile`
-on anything except `/proc/mounts` and the state temp file; no
-`os.Stat`/`Lstat` except the smbstatus binary check; no network code
-at all (no sockets, no HTTP client, no telemetry); no writes to
-`/boot`, `/mnt`, or any share; history is a bounded in-RAM ring
-(target 60 min, byte-trimmed on many-disk systems). Browser
-Pause is the one exception to server RAM-only history: the frozen
-snapshot (filenames, SMB user/client) is stored in that browser's
-localStorage until Resume; it is never sent anywhere.
+Not present: network code (no sockets, no HTTP client, no telemetry)
+and no daemon writes outside its own RAM state/log/pidfile, flash
+estimate, and opt-in retained segment directory. It never writes to
+shares or array disks for retention, and never opens/stats/lists user
+files. Default history is a bounded in-RAM ring (target 60 min,
+byte-trimmed on many-disk systems); retained history persists only
+when enabled. Browser Pause stores the frozen snapshot (filenames,
+SMB user/client) in that browser's localStorage until Resume; it is
+never sent anywhere. Export archives are generated in the browser;
+passwords never leave the tab.
 
 Residual notes: event channel is bounded (8192); under extreme load
 watcher goroutines block and the kernel coalesces/overflows — counts
@@ -115,9 +121,9 @@ already; accepted.
 | Pre-install block (2026.12.22u): `mkdir -p` RAM state dir, create `update.lock`, `rc.io.lens stop` if present — before upgradepkg | (a) | Lock makes config.php refuse start/stop/restart/purge (409) while fresh (<10 min); rc itself ignores the lock so installer start is never blocked. Stale lock expires by age. |
 | `chmod 0755 /etc/rc.d/rc.io.lens`; `rc.io.lens restart`; `rm -f update.lock` (trap EXIT also removes it) | (a) | Our file; starts our daemon; lock released after start or on block exit. |
 
-`/boot` writes total: our cfg dir (config + cached `.txz`) and the
-plugin manager's own registration of `io.lens.plg`. Nothing else on
-flash is touched.
+`/boot` writes total: our cfg dir (config, aggregate estimate, and
+cached `.txz`) and the plugin manager's own registration of
+`io.lens.plg`. Nothing else on flash is touched.
 
 ### Remove (`.plg` remove block)
 
@@ -127,7 +133,7 @@ flash is touched.
 | `removepkg io.lens` | (a) | Removes exactly the files the package installed, per Slackware's package record. `name` is a literal in the script. |
 | `rm -rf /usr/local/emhttp/plugins/io.lens` | (a) | Literal path, no variables — no empty-var expansion footgun. |
 | `rm -f /var/run/io-lensd.pid`; `rm -rf /var/local/emhttp/plugins/io.lens` | (a) | Literal RAM paths. |
-| Config + cached package in `/boot/config/plugins/io.lens/` are **kept** | (a) | Deliberate (standard Unraid behaviour); full purge is a manual delete of that one directory, owner's choice. Plugin manager moves the `.plg` to `plugins-removed/`. |
+| Config, estimate, cached package, and retained segments are **kept** | (a) | Deliberate: reinstall preserves settings/history. Full removal requires purge first or manual deletion of `/boot/config/plugins/io.lens/` and the pool `.io-lens/history/` directory. Plugin manager moves the `.plg` to `plugins-removed/`. |
 
 ### Web endpoints and pages
 
@@ -136,19 +142,21 @@ flash is touched.
 | `state.php` reads fixed RAM state path, echoes JSON | (b) | No user input reaches the path; clean JSON 503 when absent. |
 | `config.php` GET reads cfg; POST writes cfg | (a) | POST: CSRF token required, `hash_equals` against var.ini, fails closed; whitelist of keys (`enabled`, `interval` restricted to 1/2/5/10, `top`, `main_links`, `main_summary`, colors); all values normalized (fix 4); atomic tmp+rename inside our cfg dir; no path input, so no traversal. |
 | `config.php` POST `action=start_daemon|stop_daemon|restart_daemon` | (a), intended | Web-triggered start/stop/restart of our OWN daemon (restart added 2026.12.22j so a changed collection interval can be applied from Settings; start added 2026.12.22o for the daemon-down banner; stop added 2026.12.23p behind a warning dialog with Cancel as the default choice). Same dual-field CSRF + `hash_equals` fail-closed check runs first; `action` is whitelist-mapped (`start_daemon`->`start`, `stop_daemon`->`stop`, `restart_daemon`->`restart`, anything else 400); command is `/etc/rc.d/rc.io.lens <fixed verb>` with no user input interpolated; rc start/stop are idempotent; rc stop only signals a verified-pid daemon (numeric pidfile + argv[0] exactly our binary, identity re-verified before any kill -9) and removes only our RAM pidfile + state.json so views show the stopped state instead of a stale snapshot. No other action exists. |
-| `config.php` POST `action=purge_data` (2026.12.22u) | (a), intended | Same dual CSRF fail-closed check; update-lock gate first (fresh lock -> 409 `update_in_progress`, also for start/stop/restart; GET reports the flag read-only, never persisted). Pid from fixed pidfile, numeric + argv[0] exactly our daemon binary (mirrors rc `daemon_pid`), then `posix_kill(SIGUSR1)` (fixed `/bin/kill -USR1 <verified pid>` fallback only if posix missing). No user input reaches the signal. Daemon clears only its own RAM accumulations. |
-| `config.php` POST `action=get_file` (2026.12.22x) | (b), intended | Settings file viewer. Same dual CSRF fail-closed check; `file` is an enum (`state`/`config`/`log`/`pidfile`) whitelist-mapped to four fixed paths — no path input exists, so no traversal. Read-only, capped at 2 MiB (log tail, others head) with truncated flag; absent file returns clean `exists:false`. Update lock does not gate reads. Contents already shown in the UI tables, same-origin authenticated session; viewer renders via `textContent` only. |
+| `config.php` POST `action=purge_data` | (a), intended deletion | Same dual CSRF fail-closed check; update-lock gate first (fresh lock -> 409 `update_in_progress`, also for start/stop/restart; GET reports the flag read-only, never persisted). Pid from fixed pidfile, numeric + argv[0] exactly our daemon binary (mirrors rc `daemon_pid`), then `posix_kill(SIGUSR1)` (fixed `/bin/kill -USR1 <verified pid>` fallback only if posix missing). No user input reaches the signal. Daemon clears RAM accumulations and deletes only its retained segments/estimate files; settings remain. |
+| `config.php` POST `action=get_file` | (b), intended | Settings file viewer. Same dual CSRF fail-closed check; `file` enum whitelist-maps to own state/config/log/pidfile/estimate paths or a bounded retained segment manifest — no arbitrary path input, so no traversal. Retained path comes only from daemon state and must match the hidden pool history shape. Read-only, capped at 2 MiB (log tail, others head) with truncated flag; absent file returns clean `exists:false`. Viewer renders via `textContent` only. |
+| `config.php` POST `action=retained_query` | (b), intended | Retained explorer/export-range cursor query. Dual CSRF; table/filter/cursor inputs strictly validated; retained directory only from daemon state matching `^/mnt/[A-Za-z0-9_-]+/.io-lens/history$`, non-symlink, realpath-checked; segment names shape-checked and non-symlink. Streams line-by-line with per-request record/byte/time caps and resumable truncated-scan cursors; never loads a whole range. Read-only. |
+| Browser copy/export | (a), user-initiated | Copy view, Export table, Export snapshot, and retained Export range generate TSV/CSV/ZIP/tar.gz in the browser. ZIP password uses WinZip AES-256; password never leaves the tab, archive filenames remain visible, tar.gz is plain. Formula-injection guard and privacy warning included. No server write. |
 | Pages poll `state.php`/`config.php` on the same origin | (b) | Only network requests in the UI; no external URLs, CDNs, fonts, or telemetry (the two `http://www.w3.org/2000/svg` strings are XML namespace identifiers, not requests). |
 | Full page / tile / Main tab render into their own containers | (a) | All daemon strings inserted via `textContent` — a hostile filename cannot inject HTML/JS. Clipboard writes only on explicit click. |
 | Main-links injection (`IOLensButtons.page`) | (b), opt-in | Outputs nothing unless `main_links="yes"` (default off). When on: only on `/Main`, appends an `<a>` beside READS/WRITES cells, never modifies existing values/DOM, duplicate-guarded, fail-silent try/catch, MutationObserver re-annotation after nchan tbody swaps. No Unraid core file is modified. It does `parse_ini_file` of our cfg on each page load (flash read, cached by the OS). |
 
 ## What install + remove leaves behind
 
-After remove: `/boot/config/plugins/io.lens/` (config + cached
-package) and the `.plg` in `plugins-removed/`. Everything else —
-daemon, pages, rc script, RAM state, pidfile — is gone. The array,
-shares, other plugins, and Unraid core files are untouched at every
-stage.
+After remove: `/boot/config/plugins/io.lens/` (config, estimate, and
+cached package), any opt-in retained segments in the pool
+`.io-lens/history/`, and the `.plg` in `plugins-removed/`. Everything
+else — daemon, pages, rc script, RAM state, pidfile — is gone. The
+array, shares, other plugins, and Unraid core files are untouched.
 
 ## P0 readiness (2026.12.24a)
 
@@ -171,25 +179,33 @@ stage.
 
 ## Feature branch: extended history (unreleased)
 
-On `feature/extended-history`, retained history is opt-in and
-default off. The aggregate size estimate persists on flash at
-`/boot/config/plugins/io.lens/estimate.json` (second persistent
-file; hourly would-be byte buckets + first/last seen, no
-filenames; bounded, validated on load, atomic write at most
-hourly and on clean stop; purge deletes it). When enabled, the daemon writes only its own
-append-only JSONL segments under a hidden top-level pool
-directory (`/mnt/<pool>/.io-lens/history/`, 0700/0600), never
-inside a user share, so Mover does not move it to array disks.
-Caps are percent-of-pool per day of depth (stops to 0.1%/day,
-total = pct/day * depth days, max total floored at 50 MiB,
-no byte ceiling); under
-cache pressure (free space below the user-set Pressure
-Point, default 2% of pool, 0 disables) it prunes oldest
-segments down to the guaranteed floor and pauses above it. Purge deletes retained segments.
-Pool selection is auto (prefer cache) or a validated logical
-pool name; a missing selected pool is unavailable, never a
-silent fallback. Retained process/SMB lists are bounded at
-5,000 rows each per tick with explicit truncated counts
-(live view remains 200). Filenames-off stores aggregates only. Export archives are
-generated in the browser; export passwords never leave the tab.
-This branch is not released until Jer verifies and approves merge.
+On `feature/extended-history`, retained history is opt-in and default
+off. The aggregate size estimate persists on flash at
+`/boot/config/plugins/io.lens/estimate.json` (second persistent file;
+hourly would-be byte buckets + first/last seen, no filenames; bounded,
+validated on load, atomic write at most hourly and on clean stop;
+purge deletes it). When enabled, the daemon writes only its own
+append-only JSONL segments under a hidden top-level pool directory
+(`/mnt/<pool>/.io-lens/history/`, 0700/0600), never inside a user
+share, so Mover does not move it to array disks. Samples flow RAM
+aggregation window -> bounded RAM batch -> segment, flushing every
+15 seconds or 256 KiB; fsync every 60 seconds and on rotation, purge,
+and clean stop, so crash/power loss can lose roughly the last minute.
+Caps are percent-of-pool per day of depth (stops to 0.1%/day, total =
+pct/day * depth days, max total floored at 50 MiB, no byte ceiling).
+Under cache pressure (free space below the user-set Pressure Point,
+default 2% of pool, 0 disables) it prunes oldest own segments down to
+the guaranteed floor and pauses above it. Pool selection is Auto
+(prefer cache) or a validated logical pool name; a missing selected
+pool warns visibly, disables historical capture, and never silently
+falls back. A setup wizard applies the same settings as the direct
+sliders. Retained records carry every attributed file row subject to
+the 20,000-entry aggregation cap plus overflow aggregates, metadata
+per-tick deltas, and full process/SMB lists bounded at 5,000 each with
+explicit truncated counts. Filenames-off stores aggregates only.
+Explorer query is server-side cursor pagination with strict scan caps;
+export-by-range and snapshot export are browser-generated, with ZIP
+WinZip AES-256 password support and passwords never leaving the tab.
+Purge deletes retained segments and estimate statistics while settings
+remain. This branch is not released until Jer verifies and approves
+merge; live Erebor and PHP-runtime verification remain merge gates.
