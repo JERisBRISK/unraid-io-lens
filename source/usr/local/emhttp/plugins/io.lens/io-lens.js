@@ -2163,7 +2163,8 @@
     var updateInProgress = false;
     var statusValue = null, statusStartBtn = null,
         statusStopBtn = null, statusRestartBtn = null;
-    var purgeBtn = null, updateNotice = null, dataSections = null,
+    var purgeBtn = null, retainedPurgeBtn = null,
+        updateNotice = null, dataSections = null,
         dataFileStats = null;
     function paintDaemonState() {
       var stopped = daemonState === 'stopped';
@@ -2195,6 +2196,11 @@
       startBtn.disabled = updateInProgress;
       if (purgeBtn) {
         purgeBtn.disabled = updateInProgress || stopped;
+      }
+      if (retainedPurgeBtn) {
+        retainedPurgeBtn.disabled = updateInProgress || stopped ||
+          !(typeof retainedSnap !== 'undefined' && retainedSnap &&
+            retainedSnap.bytes > 0);
       }
       if (updateNotice) {
         updateNotice.style.display = updateInProgress ? '' : 'none';
@@ -2348,10 +2354,13 @@
       if (rec.btn) {
         rec.btn.setAttribute('aria-expanded',
           closed ? 'false' : 'true');
+        var stateSuffix = rec.stateText
+          ? ', currently ' + rec.stateText : '';
         rec.btn.setAttribute('aria-label',
-          (closed ? 'Expand ' : 'Collapse ') + rec.title);
+          (closed ? 'Expand ' : 'Collapse ') + rec.title +
+          stateSuffix);
         rec.btn.title = (closed ? 'Expand ' : 'Collapse ') +
-          rec.title;
+          rec.title + stateSuffix;
       }
       if (rec.chevron) {
         rec.chevron.textContent = closed ? '▸' : '▾';
@@ -2613,10 +2622,10 @@
     var byDiskHolder = section('By disk',
       'Attributed — same rows grouped by the disk(s) they touched. ' +
       'A directory browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
-    var retainedHolder = section('Retained history',
+    var retainedHolder = section('Extended history',
       'Opt-in cache-pool history, queried server-side by cursor so ' +
       'multi-day ranges are never loaded into the browser at once. ' +
-      'Rows are retained samples; provenance follows the selected ' +
+      'Rows are extended-history samples; provenance follows the selected ' +
       'table (disk/process/SMB measured, file rows attributed).',
       'iol-retained', ICONS.retained);
     var metaHolder = section('Metadata events',
@@ -2679,7 +2688,7 @@
     procHolder.appendChild(procTable);
     smbHolder.appendChild(smbTable);
 
-    /* ---- retained history explorer ----
+    /* ---- extended history explorer ----
        Server-side cursor query against config.php
        action=retained_query. The browser only ever holds one
        page for viewing; export walks cursor pages under explicit
@@ -2775,7 +2784,7 @@
     var retainedPresetWrap = el('div', 'iol-retained-presets');
     retainedPresetWrap.setAttribute('role', 'group');
     retainedPresetWrap.setAttribute('aria-label',
-      'Retained history time range presets');
+      'Extended history time range presets');
     var retainedPresetBtns = {};
     [['1h', 3600], ['24h', 86400], ['3d', 259200],
      ['7d', 604800], ['custom', 0]].forEach(function (pair) {
@@ -2792,14 +2801,14 @@
     retainedControls.appendChild(retainedPresetWrap);
     var retainedFrom = document.createElement('input');
     retainedFrom.type = 'datetime-local';
-    retainedFrom.setAttribute('aria-label', 'Retained history from');
+    retainedFrom.setAttribute('aria-label', 'Extended history from');
     retainedControl('From', retainedFrom);
     var retainedTo = document.createElement('input');
     retainedTo.type = 'datetime-local';
-    retainedTo.setAttribute('aria-label', 'Retained history to');
+    retainedTo.setAttribute('aria-label', 'Extended history to');
     retainedControl('To', retainedTo);
     var retainedTableSel = document.createElement('select');
-    retainedTableSel.setAttribute('aria-label', 'Retained history table');
+    retainedTableSel.setAttribute('aria-label', 'Extended history table');
     [['reads', 'Reads'], ['writes', 'Writes'],
      ['metadata', 'Metadata'], ['processes', 'Processes'],
      ['smb', 'SMB'], ['overflow', 'Overflow'],
@@ -2812,7 +2821,7 @@
     retainedDisk.type = 'text';
     retainedDisk.placeholder = 'all disks';
     retainedDisk.setAttribute('list', 'iol-retained-disks');
-    retainedDisk.setAttribute('aria-label', 'Retained history disk filter');
+    retainedDisk.setAttribute('aria-label', 'Extended history disk filter');
     var retainedDiskList = document.createElement('datalist');
     retainedDiskList.id = 'iol-retained-disks';
     retainedControl('Disk', retainedDisk);
@@ -2820,11 +2829,11 @@
     var retainedSearch = document.createElement('input');
     retainedSearch.type = 'search';
     retainedSearch.placeholder = 'file, process, client…';
-    retainedSearch.setAttribute('aria-label', 'Search retained history');
+    retainedSearch.setAttribute('aria-label', 'Search extended history');
     retainedControl('Search', retainedSearch);
     var retainedPageSize = document.createElement('select');
     retainedPageSize.setAttribute('aria-label',
-      'Retained history rows per page');
+      'Extended history rows per page');
     PAGE_SIZES.forEach(function (n) {
       var o = el('option', '', String(n)); o.value = String(n);
       retainedPageSize.appendChild(o);
@@ -2841,16 +2850,16 @@
     retainedGraph.className = 'iol-retained-graph';
     retainedGraph.setAttribute('role', 'img');
     retainedGraph.setAttribute('aria-label',
-      'Retained disk activity sparkline; select the Disks table and query to populate');
+      'Extended-history disk activity sparkline; select the Disks table and query to populate');
     var retainedGraphLegend = el('div', 'iol-retained-graph-legend',
-      'Select Disks and Query to draw retained disk activity.');
+      'Select Disks and Query to draw extended-history disk activity.');
     retainedGraphWrap.appendChild(retainedGraphTitle);
     retainedGraphWrap.appendChild(retainedGraph);
     retainedGraphWrap.appendChild(retainedGraphLegend);
     retainedHolder.appendChild(retainedGraphWrap);
     var retainedTableWrap = el('div', 'iol-table-scroll');
     var retainedTableEl = el('table', 'iol-table iol-retained-table');
-    retainedTableEl.setAttribute('data-iol-title', 'Retained history');
+    retainedTableEl.setAttribute('data-iol-title', 'Extended history');
     retainedTableWrap.appendChild(retainedTableEl);
     retainedHolder.appendChild(retainedTableWrap);
     var retainedPager = el('div', 'iol-pager iol-retained-pager');
@@ -2858,7 +2867,7 @@
     retainedCopyBtn.type = 'button';
     var retainedExportBtn = el('button', 'iol-pager-btn', 'EXPORT RANGE');
     retainedExportBtn.type = 'button';
-    retainedExportBtn.title = 'Download the selected retained range as CSV. ' +
+    retainedExportBtn.title = 'Download the selected extended-history range as CSV. ' +
       'Exports can contain filenames, share names, usernames, and client IPs.';
     var retainedCancelBtn = el('button', 'iol-pager-btn', 'CANCEL EXPORT');
     retainedCancelBtn.type = 'button';
@@ -3022,8 +3031,8 @@
       if (!x.rows.length) {
         var tr0 = el('tr'); tr0.setAttribute('data-iol-empty', '');
         var td0 = el('td', 'iol-empty',
-          x.queried ? 'No retained rows in this range.'
-                    : 'Query retained history to see rows.');
+          x.queried ? 'No extended-history rows in this range.'
+                    : 'Query extended history to see rows.');
         td0.colSpan = Math.max(2, x.columns.length + 1);
         tr0.appendChild(td0); tbody.appendChild(tr0);
       }
@@ -3032,7 +3041,7 @@
         var c0 = el('td'); c0.setAttribute('data-nocopy', '');
         var b = el('button', 'iol-copybtn', '⧉');
         b.type = 'button'; b.title = 'Copy row (TSV)';
-        b.setAttribute('aria-label', 'Copy retained row as TSV');
+        b.setAttribute('aria-label', 'Copy extended-history row as TSV');
         b.setAttribute('data-iol-copy', 'row');
         c0.appendChild(b); tr.appendChild(c0);
         x.columns.forEach(function (key) {
@@ -3064,7 +3073,7 @@
       if (retainedTableSel.value !== 'disks' ||
           !retainedExplorer.rows.length) {
         retainedGraphLegend.textContent =
-          'Select Disks and Query to draw retained disk activity.';
+          'Select Disks and Query to draw extended-history disk activity.';
         return;
       }
       var groups = {}, metric = '';
@@ -3104,7 +3113,7 @@
         return '■ ' + name;
       }).join('  ') + ' · total ' + metric + ' per disk';
       canvas.setAttribute('aria-label',
-        'Retained disk activity sparkline for ' + names.join(', ') +
+        'Extended-history disk activity sparkline for ' + names.join(', ') +
         ', total ' + metric);
       var ctx = canvas.getContext && canvas.getContext('2d');
       if (!ctx) return;
@@ -3145,7 +3154,7 @@
       }
       x.loading = true; x.queried = true;
       var seq = ++x.seq;
-      retainedStatus.textContent = 'Querying retained history…';
+      retainedStatus.textContent = 'Querying extended history…';
       paintRetainedPager();
       retainedQuery(cursor, parseInt(retainedPageSize.value, 10))
         .then(function (res) {
@@ -3164,7 +3173,7 @@
         .catch(function (err) {
           if (seq !== x.seq) return;
           x.rows = []; x.nextCursor = '';
-          retainedStatus.textContent = 'Retained query failed: ' +
+          retainedStatus.textContent = 'Extended history query failed: ' +
             (err && err.message ? err.message : err);
           renderRetainedRows();
         })
@@ -3194,7 +3203,7 @@
       runRetainedQuery(retainedExplorer.stack.pop());
     });
     retainedCopyBtn.addEventListener('click', function () {
-      var lines = ['# I/O Lens — Retained history — ' +
+      var lines = ['# I/O Lens — Extended history — ' +
         retainedTableSel.value + ' — ' +
         new Date(retainedFrom.value).toISOString() + ' to ' +
         new Date(retainedTo.value).toISOString()];
@@ -3226,7 +3235,7 @@
           return;
         }
         if (!rows.length) {
-          retainedStatus.textContent = 'No retained rows to export.';
+          retainedStatus.textContent = 'No extended-history rows to export.';
           return;
         }
         var partial = truncated || boundHit || cancelled;
@@ -3238,7 +3247,7 @@
         }
         var columns = retainedColumns(rows);
         var range = retainedRange();
-        var name = 'io-lens-retained-' + retainedTableSel.value + '-' +
+        var name = 'io-lens-extended-history-' + retainedTableSel.value + '-' +
           stampName(new Date(range.from * 1000)) + '-' +
           stampName(new Date(range.to * 1000)) +
           (partial ? '-partial' : '') + '.csv';
@@ -3251,7 +3260,7 @@
           (boundHit ? ' · ⚠️ export bound reached; file is partial' : '') +
           (cancelled ? ' · partial after cancel' : '');
         if (partial) toast(root,
-          'Retained export is partial — see Retained history status', 5000);
+          'Extended history export is partial — see Extended history status', 5000);
       }
       (function nextPage() {
         if (x.exportCancel) { cancelled = true; finish(); return; }
@@ -3327,7 +3336,7 @@
       if (!r) {
         x.canQuery = false;
         retainedStateEl.textContent =
-          'Retained history state unavailable from this daemon snapshot.';
+          'Extended history state unavailable from this daemon snapshot.';
       } else if (!r.available) {
         x.canQuery = false;
         retainedStateEl.textContent =
@@ -3340,10 +3349,10 @@
       } else {
         x.canQuery = true;
         retainedStateEl.textContent = r.enabled
-          ? 'Querying retained history on ' + (r.pool || 'cache pool') +
+          ? 'Querying extended history on ' + (r.pool || 'cache pool') +
             ' · ' + fmtBytes(r.bytes || 0) + ' · ' +
             (r.segments || 0) + ' segments.'
-          : 'Collection is off; querying existing retained history on ' +
+          : 'Collection is off; querying existing extended history on ' +
             (r.pool || 'cache pool') + ' · ' + fmtBytes(r.bytes || 0) + '.';
       }
       [retainedFrom, retainedTo, retainedTableSel, retainedDisk,
@@ -3598,7 +3607,7 @@
     var collectValue = el('span', 'iol-refresh-value', '2s');
     collectControl.appendChild(collectSlider);
     collectControl.appendChild(collectValue);
-    /* Extended retained history (feature branch): opt-in cache-pool
+    /* Extended history (feature branch): opt-in cache-pool
        history. Settings save to flash; daemon applies on restart. */
     var RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
     var RETAINED_PCTS = [0,0.0025,0.005,0.01,0.025,0.05,0.1]; // %/day
@@ -3611,7 +3620,7 @@
     var RETAINED_HELP = {
       enable: 'Turn extended history on or off. Off keeps only ' +
         'the live 60-minute history in RAM. On also writes ' +
-        'retained samples to a hidden .io-lens/history directory ' +
+        'extended-history samples to a hidden .io-lens/history directory ' +
         'on the selected cache pool, where Mover does not move ' +
         'them. A cache pool is required, and changes apply after ' +
         'the daemon restarts.',
@@ -3619,7 +3628,7 @@
         'history depth, filename privacy, guaranteed and ' +
         'opportunistic size caps, and Pressure Point, then ' +
         'applies those choices and enables extended history.',
-      pool: 'Choose which cache pool stores retained history. ' +
+      pool: 'Choose which cache pool stores extended history. ' +
         'Auto prefers the pool named cache. If you name a pool ' +
         'and it later disappears, capture is disabled with a ' +
         'warning instead of silently using another pool. ' +
@@ -3629,20 +3638,20 @@
         'depth also increases the total size allowed by the ' +
         'per-day caps below. Changes apply after the daemon ' +
         'restarts.',
-      min: 'The defended floor for retained history, as a ' +
+      min: 'The defended floor for extended history, as a ' +
         'percent of pool size per day of selected depth. When ' +
         'the pool is under pressure, I/O Lens may cull oldest ' +
         'entries down toward this amount, but it tries not to ' +
         'shrink below it. Set it to 0 to let pressure yield all ' +
-        'retained history. Changes apply after the daemon ' +
+        'extended history. Changes apply after the daemon ' +
         'restarts.',
-      max: 'The normal upper limit for retained history when ' +
+      max: 'The normal upper limit for extended history when ' +
         'pool space is plentiful, as a percent of pool size per ' +
         'day of selected depth. Under pressure, history can ' +
         'yield from this maximum down toward the guaranteed ' +
         'minimum. Changes apply after the daemon restarts.',
       pressure: RETAINED_PRESSURE_HELP,
-      filenames: 'Choose whether retained records include full ' +
+      filenames: 'Choose whether extended-history records include full ' +
         'file paths, share names, usernames, and client IP ' +
         'addresses for a detailed audit trail. Turn this off to ' +
         'keep only disk, process, and source aggregates with no ' +
@@ -3667,6 +3676,25 @@
       retained_pressure_pct:'2', retained_filenames:'yes',
       retained_pool:'auto' };
     var retainedSnap = null;
+    var retainedCfgLoaded = false;
+    var retainedStateBadge = null;
+    function paintRetainedStateBadge() {
+      if (!retainedStateBadge) return;
+      var on = retainedCfgLoaded
+        ? retainedCfg.retained_enabled === 'yes'
+        : !!(retainedSnap && retainedSnap.enabled);
+      retainedStateBadge.textContent = on ? 'ON' : 'OFF';
+      retainedStateBadge.classList.toggle('iol-on', on);
+      retainedStateBadge.title = 'Extended history is ' +
+        (on ? 'on' : 'off');
+      var rec = sectionEls['iol-settings-extended'];
+      if (rec) {
+        rec.stateText = on ? 'on' : 'off';
+        /* Refresh collapse/expand aria-label immediately, not
+           only on the next collapse toggle. */
+        paintSection('iol-settings-extended');
+      }
+    }
     var retainedControl = settingRow('Extended history');
     retainedControl.parentNode.classList.add('iol-setting-retained');
     retainedControl.parentNode.firstChild.title =
@@ -3719,7 +3747,7 @@
     retainedPoolSel.className = 'iol-retained-pool';
     retainedPoolSel.disabled = true;
     retainedPoolSel.setAttribute('aria-label',
-      'Retained history pool');
+      'Extended history pool');
     retainedPoolRow.appendChild(retainedPoolSel);
     var retainedPoolValue = el('span', 'iol-retained-slider-value', '…');
     retainedPoolValue.title = RETAINED_HELP.pool;
@@ -3792,10 +3820,10 @@
       RETAINED_HELP.depth);
     retainedDepth.input.max = String(RETAINED_DEPTHS.length - 1);
     var retainedMin = retainedSlider('Guaranteed minimum',
-      'Guaranteed minimum retained history, percent of cache pool per day',
+      'Guaranteed minimum extended history, percent of cache pool per day',
       'iol-retained-min-help', RETAINED_HELP.min);
     var retainedMax = retainedSlider('Opportunistic maximum',
-      'Opportunistic maximum retained history, percent of cache pool per day',
+      'Opportunistic maximum extended history, percent of cache pool per day',
       'iol-retained-max-help', RETAINED_HELP.max);
     retainedMin.input.max = retainedMax.input.max =
       String(RETAINED_PCTS.length - 1);
@@ -3843,6 +3871,7 @@
       return i < 0 ? 0 : i;
     }
     function paintRetained() {
+      paintRetainedStateBadge();
       paintRetainedPoolOptions();
       paintRetainedWarning(retainedSettingsWarning, retainedSnap);
       var available = !retainedSnap || retainedSnap.available;
@@ -3884,7 +3913,7 @@
         retainedSnap.selected_pool !== 'auto' && !available;
       retainedNote.textContent = selectedMissing
         ? 'Selected pool ' + retainedSnap.selected_pool +
-          ' is unavailable; retained history will not fall back ' +
+          ' is unavailable; extended history will not fall back ' +
           'to another pool. Pick a pool above and restart the daemon.'
         : !available
         ? 'Extended history requires a cache pool. Sliders show ' +
@@ -3927,7 +3956,7 @@
           return;
         }
         if (!clearHistory) return;
-        saveConfig(root, { action:'purge_data' },
+        saveConfig(root, { action:'purge_extended_history' },
           function (purgeOk, purgeErr) {
             toast(root, purgeOk
               ? 'Extended history disabled and cleared — ' +
@@ -3954,8 +3983,11 @@
       var body = el('p', 'iol-dialog-body',
         fmtBytes(r.bytes || 0) + ' of extended history across ' +
         (r.segments || 0) + ' segments has been gathered. ' +
-        'Keep it for later viewing, or clear it now? Either ' +
-        'way, capture stops after the daemon restarts.');
+        'Keep it for later viewing, or clear it now? Clearing ' +
+        'deletes only the extended-history segments and buffered ' +
+        'records; RAM history, live metadata, fid cache, and ' +
+        'the flash estimate remain. Either way, capture stops ' +
+        'after the daemon restarts.');
       body.id = 'iol-retained-disable-body';
       var row = el('div', 'iol-dialog-row');
       var cancelBtn = el('button', 'iol-dialog-cancel', 'Cancel');
@@ -4191,7 +4223,7 @@
               return;
             }
             if (Date.now() >= deadline) {
-              setApplyError('The daemon restarted, but retained ' +
+              setApplyError('The daemon restarted, but extended ' +
                 'history did not report enabled and available ' +
                 'with these settings within 30 seconds. Check ' +
                 'the selected pool, then retry the restart.',
@@ -4346,7 +4378,7 @@
           }
         } else if (step === 1) {
           q = el('h4', '', 'How far back should history go?');
-          p = el('p', '', 'Depth is how long retained samples are ' +
+          p = el('p', '', 'Depth is how long extended-history samples are ' +
             'kept, subject to the size caps and Pressure Point. ' +
             'Longer depth scales the total size cap per day.');
           body.appendChild(q); body.appendChild(p);
@@ -4359,7 +4391,7 @@
           q = el('h4', '', 'Retain filenames?');
           p = el('p', '', 'Filenames make the audit useful: which ' +
             'file, which share, which client. They also mean ' +
-            'retained history on the pool contains filenames, ' +
+            'extended history on the pool contains filenames, ' +
             'share names, usernames, and client IPs. Turning ' +
             'filenames off keeps disk/process/source aggregates ' +
             'only.');
@@ -4532,7 +4564,7 @@
             ['Estimate', estText.replace(/^\s+/, '')],
             ['Apply / restart', 'Applying saves these settings, ' +
               'enables extended history, restarts the daemon, ' +
-              'and verifies retained history is running.']
+              'and verifies extended history is running.']
           ].forEach(function (row) {
             var item = el('div', 'iol-retained-wizard-summary-row');
             item.appendChild(el('dt',
@@ -4546,7 +4578,7 @@
           var statusText;
           if (applyState === 'success') {
             q = el('h4', '', 'Extended history is set up');
-            statusText = 'The daemon restarted and retained ' +
+            statusText = 'The daemon restarted and extended ' +
               'history is enabled and available.';
           } else if (applyState === 'error') {
             q = el('h4', '', 'Setup needs attention');
@@ -4560,7 +4592,7 @@
               'I/O Lens daemon to apply them…';
           } else {
             q = el('h4', '', 'Verifying extended history');
-            statusText = 'Daemon restarted. Waiting for retained ' +
+            statusText = 'Daemon restarted. Waiting for extended ' +
               'history to report enabled and available…';
           }
           body.appendChild(q);
@@ -4669,25 +4701,26 @@
       'History and metadata live in daemon RAM plus the RAM ' +
       'state.json rewritten each collection interval. On ' +
       'flash: the config file and a tiny aggregate estimate ' +
-      '(hourly would-be retained bytes, no filenames) used ' +
-      'for the retention size estimate. Accumulated data ' +
-      'clears on reboot, daemon restart, or purge; the ' +
-      'estimate survives restart and clears on purge. Click ' +
-      'a file to view it in the file viewer; ⧉ copies its path.');
+      '(hourly would-be extended-history bytes, no filenames) ' +
+      'used for the size estimate. Purge accumulated data ' +
+      'clears RAM history/metadata/fid cache, Extended ' +
+      'history segments, and the flash estimate; settings ' +
+      'remain. Click a file to view it in the file viewer; ' +
+      '⧉ copies its path.');
     var dataBox = el('div', 'iol-data');
     /* Purge control at the top of the section (2026.12.23m),
        above the per-file sections, with a rule separating it
        from State below. Confirm/CSRF behavior unchanged. */
     dataBox.appendChild(el('div', 'iol-data-note',
-      'Accumulated history/metadata clear on reboot, daemon ' +
-      'restart, or purge. The flash estimate survives ' +
-      'restart and clears on purge.'));
+      'Purge accumulated data clears RAM history/metadata/fid ' +
+      'cache, Extended history segments, and the flash ' +
+      'estimate. Settings remain.'));
     purgeBtn = el('button', 'iol-purge-btn', 'Purge accumulated data');
     purgeBtn.type = 'button';
-    purgeBtn.title = 'Clear the history ring, retained metadata ' +
-      'events, and the fid path cache in the running daemon ' +
+    purgeBtn.title = 'Clear RAM history/metadata/fid cache, ' +
+      'Extended history segments, and the flash estimate ' +
       '(SIGUSR1 via config.php). No restart; collection ' +
-      'continues; config is untouched.';
+      'continues; settings/config are untouched.';
     dataBox.appendChild(purgeBtn);
     dataBox.appendChild(el('hr', 'iol-data-rule'));
     /* Per-file sections (2026.12.22w): each file carries its
@@ -4705,7 +4738,7 @@
       ['estimate', 'Estimate',
        '/boot/config/plugins/io.lens/estimate.json',
        'Flash — second persistent file. Tiny aggregate ' +
-       'hourly would-be retained bytes for the size ' +
+       'hourly would-be extended-history bytes for the size ' +
        'estimate; no filenames. Saved at most hourly and ' +
        'on clean daemon stop; purge deletes it.'],
       ['log', 'Log', '/var/log/io-lensd.log',
@@ -4716,6 +4749,7 @@
        'Cache-pool extended history segment manifest.']
     ];
     dataSections = {};
+    var retainedManifestSec = null;
     DATA_FILES.forEach(function (spec) {
       var sec = el('div', 'iol-data-file');
       sec.setAttribute('data-iol-file', spec[0]);
@@ -4753,14 +4787,16 @@
       dataBox.appendChild(sec);
       dataSections[spec[0]] = { size: size, detail: detail,
         note: spec[3] };
+      if (spec[0] === 'retained') retainedManifestSec = sec;
     });
-    var retainedDataSec = el('div', 'iol-data-file iol-retained-data');
-    var retainedDataHead = el('div', 'iol-data-file-head');
-    retainedDataHead.appendChild(el('span', 'iol-data-file-name',
-      'Retained history'));
-    var retainedDataSize = el('span', 'iol-data-file-size', 'off');
-    retainedDataHead.appendChild(retainedDataSize);
-    retainedDataSec.appendChild(retainedDataHead);
+    /* One Extended history block in Accumulated data: manifest
+       path/copy and description first, then the usage meter,
+       summary, and purge button. The manifest entry above is
+       the same block, not a separate section. */
+    var retainedDataSec = retainedManifestSec;
+    retainedDataSec.classList.add('iol-retained-data');
+    var retainedDataSize = dataSections.retained.size;
+    retainedDataSize.textContent = 'off';
     var retainedMeter = el('div', 'iol-retained-meter');
     var retainedMeterFill = el('div', 'iol-retained-meter-fill');
     var retainedMeterMin = el('div', 'iol-retained-meter-min');
@@ -4770,25 +4806,28 @@
     var retainedDataDetail = el('div', 'iol-data-file-detail',
       'Extended history is off; 60 minutes in RAM only.');
     retainedDataSec.appendChild(retainedDataDetail);
-    var retainedPurgeBtn = el('button', 'iol-purge-btn',
-      'Purge retained history');
+    retainedPurgeBtn = el('button', 'iol-purge-btn',
+      'Purge extended history');
     retainedPurgeBtn.type = 'button';
+    retainedPurgeBtn.title = 'Delete only Extended history ' +
+      'segments and buffered records (SIGUSR2 via config.php). ' +
+      'RAM history, live metadata, fid cache, the flash ' +
+      'estimate, and settings remain.';
     retainedPurgeBtn.addEventListener('click', function (ev) {
       ev.stopPropagation();
       var r = retainedSnap || {};
-      if (!window.confirm('Purge retained history?\n\n' +
+      if (!window.confirm('Purge extended history?\n\n' +
           fmtBytes(r.bytes || 0) + ' across ' + (r.segments || 0) +
-          ' segments will be deleted. Settings remain.')) return;
-      saveConfig(root, { action:'purge_data' }, function (ok, err) {
-        toast(root, ok ? 'Retained history purged'
+          ' segments and any buffered records will be deleted. ' +
+          'RAM history, live metadata, fid cache, the flash ' +
+          'estimate, and settings remain.')) return;
+      saveConfig(root, { action:'purge_extended_history' },
+        function (ok, err) {
+        toast(root, ok ? 'Extended history purged'
           : 'Purge failed: ' + err, ok ? 3000 : 4000);
       });
     });
     retainedDataSec.appendChild(retainedPurgeBtn);
-    retainedDataSec.addEventListener('click', function () {
-      openFileViewer('retained', true);
-    });
-    dataBox.appendChild(retainedDataSec);
     dataControl.parentNode.classList.add('iol-setting-data');
     dataControl.appendChild(dataBox);
     function paintDataFiles() {
@@ -4813,8 +4852,9 @@
         retainedSnap = snap.retained;
         paintRetained();
         var r = retainedSnap;
-        retainedDataSize.textContent = r.enabled
-          ? fmtBytes(r.bytes || 0) : 'off';
+        retainedDataSize.textContent = r.bytes > 0
+          ? fmtBytes(r.bytes)
+          : (r.enabled ? fmtBytes(0) : 'off');
         var max = r.max_cap_bytes || 1;
         retainedMeterFill.style.width =
           Math.min(100, 100 * (r.bytes || 0) / max) + '%';
@@ -4841,7 +4881,8 @@
             (r.last_error ? ' · ' + r.last_error : '') +
             (snap.sampled_dropped ? ' · overflow ' +
               snap.sampled_dropped + ' refused events aggregated' : '');
-        retainedPurgeBtn.disabled = !(r.bytes > 0);
+        retainedPurgeBtn.disabled = updateInProgress ||
+          daemonState === 'stopped' || !(r.bytes > 0);
       }
       if (!dataSections) return;
       var sec = dataSections.state;
@@ -4855,7 +4896,7 @@
         sec.size.textContent = 'size unknown';
         sec.detail.textContent = sec.note + ' History ' +
           hist.length + ' points · span ' + fmtSpan(span) +
-          ' · metadata retained ' +
+          ' · metadata events ' +
           arr(snap && snap.metadata).length +
           ' (sizes need daemon 2026.12.22u+).';
         return;
@@ -4864,7 +4905,7 @@
       sec.detail.textContent = sec.note + ' History ' +
         (d.history_points || 0) + ' points · span ' +
         fmtSpan(d.history_span_sec) + ' (~' +
-        fmtBytes(d.history_bytes) + ') · metadata retained ' +
+        fmtBytes(d.history_bytes) + ') · metadata events ' +
         (d.metadata_count || 0) + ' · fid cache ' +
         (d.fid_cache_count || 0) + ' entries.';
     }
@@ -4873,10 +4914,11 @@
       if (purging || updateInProgress) return;
       if (!window.confirm(
           'Purge accumulated I/O Lens data?\n\n' +
-          'Clears the history ring (graph), retained metadata ' +
-          'events, and the fid path cache in the running ' +
-          'daemon. No restart — collection continues and new ' +
-          'history starts immediately. Config is untouched.')) {
+          'Clears RAM history (graph), metadata events, and ' +
+          'the fid path cache, plus Extended history segments ' +
+          'and the flash estimate. No restart — collection ' +
+          'continues and new history starts immediately. ' +
+          'Settings/config are untouched.')) {
         return;
       }
       purging = true;
@@ -4894,7 +4936,7 @@
           return;
         }
         paintDaemonState();
-        toast(root, 'Purged — history, metadata and fid cache cleared');
+        toast(root, 'Purged — RAM, Extended history and estimate cleared');
         /* Zero the view immediately; the next poll brings the
            daemon's post-purge snapshot (fresh ring). */
         if (lastSnap) {
@@ -4905,6 +4947,21 @@
           zeroed.data = { state_bytes: 0, history_points: 0,
             history_span_sec: 0, history_bytes: 0,
             metadata_count: 0, fid_cache_count: 0 };
+          if (zeroed.retained) {
+            zeroed.retained.bytes = 0;
+            zeroed.retained.segments = 0;
+            zeroed.retained.span_sec = 0;
+            zeroed.retained.buffered_bytes = 0;
+            zeroed.retained.buffered_records = 0;
+            zeroed.retained.dropped_records = 0;
+            zeroed.retained.dropped_bytes = 0;
+            if (zeroed.retained.estimate) {
+              zeroed.retained.estimate.observed_days = 0;
+              zeroed.retained.estimate.avg_bytes_per_day = 0;
+              delete zeroed.retained.estimate.min_days;
+              delete zeroed.retained.estimate.max_days;
+            }
+          }
           render(zeroed);
         } else {
           paintData({ data: { history_points: 0 } });
@@ -4995,6 +5052,12 @@
       btn.setAttribute('aria-controls', id + '-body');
       btn.setAttribute('aria-label', 'Collapse ' + title);
       btn.appendChild(el('span', 'iol-subsection-title', title));
+      if (id === 'iol-settings-extended') {
+        retainedStateBadge = el('span',
+          'iol-subsection-state-badge', 'OFF');
+        retainedStateBadge.setAttribute('aria-hidden', 'true');
+        btn.appendChild(retainedStateBadge);
+      }
       var chevron = el('span', 'iol-section-chevron', '▾');
       chevron.setAttribute('aria-hidden', 'true');
       btn.appendChild(chevron);
@@ -5004,8 +5067,12 @@
       sectionEls[id] = {
         btn: btn, chevron: chevron, prov: null, h: null,
         holder: control, title: title, popBtn: null,
-        collapsible: true, subsection: true
+        collapsible: true, subsection: true,
+        stateText: id === 'iol-settings-extended' ? 'off' : ''
       };
+      if (id === 'iol-settings-extended') {
+        paintRetainedStateBadge();
+      }
       btn.addEventListener('click', function () {
         sectionStates[id] =
           sectionStates[id] === 'closed' ? 'open' : 'closed';
@@ -5557,6 +5624,7 @@
          'retained_filenames','retained_pool'].forEach(function (k) {
           if (cfg[k] != null) retainedCfg[k] = String(cfg[k]);
         });
+        retainedCfgLoaded = true;
         paintRetained();
         mainSummaryBox.disabled = false;
         wrapBox.checked = cfg.viewer_wrap === 'yes';
@@ -7091,7 +7159,7 @@
        wraps naturally if the tile is too narrow. */
     [['Full page', ''], ['Reads', '#iol-reads'],
      ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
-     ['Retained', '#iol-retained'],
+     ['Extended history', '#iol-retained'],
      ['Processes', '#iol-processes'], ['SMB', '#iol-smb'],
      ['Diagnostics', '#iol-diagnostics'],
      ['Support', '#iol-support']

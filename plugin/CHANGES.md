@@ -1,12 +1,12 @@
 ### Unreleased - feature/extended-history
-- Extended retained history (opt-in, cache pool required):
+- Extended history (opt-in, cache pool required):
   samples flow from the daemon's RAM aggregation window into
   a bounded RAM batch, then to append-only JSONL segments in
   the pool's hidden .io-lens/history directory. The batch
   flushes every 15 seconds or at 256 KiB, whichever comes
   first. fsync runs every 60 seconds and on segment rotation,
   purge, and clean daemon stop, so a crash or power loss can
-  lose roughly the last minute of retained samples. Cache
+  lose roughly the last minute of extended-history samples. Cache
   pressure prunes oldest segments down to the guaranteed
   minimum and pauses growth above that floor. Size caps are
   percent of pool per day of depth (defaults 0.005%/day
@@ -19,7 +19,7 @@
   cache pool requests for remaining space.
 - Retention size estimate persists while disabled: a tiny
   aggregate estimate.json on flash beside the config (hourly
-  would-be retained bytes, observed window seconds, first/last
+  would-be extended-history bytes, observed window seconds, first/last
   seen, no filenames),
   written atomically at most hourly and on clean daemon stop,
   loaded at startup with or without a cache pool. It is the
@@ -30,7 +30,7 @@
   estimated days stay suppressed until 24 hours of usage has
   been observed; labels show the
   observed duration instead of a partial-day extrapolation.
-- Retained records carry full process and SMB open-file lists
+- Extended-history records carry full process and SMB open-file lists
   (live view still caps at 200 rows each), bounded at 5,000
   rows each per tick with explicit truncated counts in the
   record; filenames-off aggregates use the full lists. Pool
@@ -38,7 +38,7 @@
   missing selected pool is unavailable and never silently
   falls back to another pool.
 - Missing selected pool now shows a visible warning in
-  Settings and Retained history explaining historical capture
+  Settings and Extended history explaining historical capture
   is disabled, with "Select a new pool to resume capturing
   historical data" after interrupted capture ("begin" only
   for first-time setup). A guided Set up extended history
@@ -46,7 +46,7 @@
   full-detail versus aggregates-only record examples from the
   same window), per-day caps, and Pressure Point. Summary is
   step 6 of 7; Apply and enable saves the settings, advances
-  to step 7, restarts the daemon, and verifies retained
+  to step 7, restarts the daemon, and verifies extended
   history is enabled/available before showing success with
   pool/depth/caps and Close. Restart or verification failure
   shows the error with Retry restart and Close.
@@ -61,26 +61,35 @@
   EXTENDED HISTORY and pager buttons (COPY VIEW, EXPORT TABLE,
   EXPORT RANGE, QUERY, PREV/NEXT) use the same normalized
   all-caps button height/padding.
-- Retained history explorer with server-side cursor pagination,
+- Extended history explorer with server-side cursor pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Aggregation overflow past the 20,000-entry cap is aggregated
-  by disk/process/directory and shown in Diagnostics/retained records.
-  Retained metadata is per-tick new-event deltas with sequence ranges
+  by disk/process/directory and shown in Diagnostics/extended-history records.
+  Extended-history metadata is per-tick new-event deltas with sequence ranges
   and explicit truncation counts.
 - Pagination for all full-page tables (page sizes persist in flash;
   By-disk tables share size), copy view, table export, and snapshot
   export (zip or tar.gz; optional WinZip AES-256 password for zip,
   password stays in the browser, archive filenames remain visible).
-  Purge deletes retained segments and estimate statistics; settings
-  remain.
+  Purge accumulated data deletes RAM history, live metadata,
+  fid cache, extended-history segments, and estimate statistics;
+  PURGE EXTENDED HISTORY deletes only extended-history segments
+  and buffered records. Settings remain either way.
 - Extended history checkboxes are grouped: Retain filenames
   sits directly under Keep extended history. Turning Keep off
   when extended-history data exists asks Keep history, Clear
   history, or Cancel; Cancel leaves capture enabled, Keep
   disables capture after daemon restart while preserving the
-  gathered segments, and Clear disables and purges them.
-  Accumulated data calls the segment manifest entry and file
-  viewer tab Extended history for consistent terminology.
+  gathered segments, and Clear disables and purges only them
+  (RAM history, live metadata, fid cache, and estimate remain).
+  Accumulated data uses one Extended history block: manifest
+  path/copy first, then usage meter, summary, and PURGE
+  EXTENDED HISTORY. The file-viewer tab and manifest heading
+  also say Extended history. The collapsed Extended history
+  settings header shows an ON/OFF badge. Purge accumulated
+  data is clarified as clearing RAM history/metadata/fid
+  cache, Extended history segments, and the flash estimate;
+  settings remain.
   Settings is two columns on wide screens: general settings
   and Accumulated data left, Extended history top-right, and
   the file viewer below it aligned with Accumulated data and

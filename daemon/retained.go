@@ -1384,27 +1384,22 @@ func (m *retainedManager) close(statuses []MountStatus) error {
 	return err
 }
 
-// purge deletes retained segments + persisted estimate and clears
-// the in-memory estimate. Works even when currently disabled, so
-// leftovers from a previous enablement can always be nuked. Only
-// files matching our segment/estimate names inside our directory
-// are touched.
-func (m *retainedManager) purge(statuses []MountStatus) error {
+// purgeExtended deletes only extended-history segment files and
+// clears the not-yet-flushed RAM batch. It deliberately leaves the
+// aggregate estimate (flash and any legacy pool copy) untouched;
+// purge accumulated data is the broader operation that clears it.
+// Works even when currently disabled, so leftovers from a previous
+// enablement can always be nuked. Only segment files inside our
+// validated history directory are touched.
+func (m *retainedManager) purgeExtended(statuses []MountStatus) error {
+	return m.purgeExtendedSync(statuses, true)
+}
+
+func (m *retainedManager) purgeExtendedSync(statuses []MountStatus, syncDir bool) error {
 	// RAM batch first: purged records must never flush later.
 	m.buffer = nil
 	m.bufferedBytes = 0
 	m.bufferSince = time.Time{}
-	m.estimate = estimateState{}
-	m.estimateLoaded = true // do not reload what purge deletes
-	m.estimateDirty = false
-	m.lastEstimateSave = time.Time{}
-	// Flash estimate goes too, pool or no pool.
-	for _, path := range []string{m.estimateFile(),
-		filepath.Join(filepath.Dir(m.estimateFile()), ".estimate.tmp")} {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
 	dir, _, ok := m.historyDir(statuses)
 	if !ok {
 		return nil
@@ -1418,10 +1413,8 @@ func (m *retainedManager) purge(statuses []MountStatus) error {
 			return err
 		}
 	}
-	for _, name := range []string{retainedEstimateFn, ".estimate.tmp"} {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
+	if !syncDir {
+		return nil
 	}
 	// fsync the directory so the deletions themselves are durable.
 	if d, err := os.Open(dir); err == nil {
@@ -1431,6 +1424,44 @@ func (m *retainedManager) purge(statuses []MountStatus) error {
 		}
 		m.lastSync = m.now()
 		return d.Close()
+	}
+	return nil
+}
+
+// purge is the accumulated-data purge: extended-history segments
+// and RAM batch (purgeExtended) plus the persisted aggregate
+// estimate and in-memory estimate state. Only files matching our
+// segment/estimate names inside our directory are touched.
+func (m *retainedManager) purge(statuses []MountStatus) error {
+	m.estimate = estimateState{}
+	m.estimateLoaded = true // do not reload what purge deletes
+	m.estimateDirty = false
+	m.lastEstimateSave = time.Time{}
+	// Flash estimate goes too, pool or no pool.
+	for _, path := range []string{m.estimateFile(),
+		filepath.Join(filepath.Dir(m.estimateFile()), ".estimate.tmp")} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	if err := m.purgeExtendedSync(statuses, false); err != nil {
+		return err
+	}
+	// Legacy pool estimate copy, if the pool is present.
+	if dir, _, ok := m.historyDir(statuses); ok {
+		for _, name := range []string{retainedEstimateFn, ".estimate.tmp"} {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		if d, err := os.Open(dir); err == nil {
+			if err := m.doSync(d); err != nil {
+				d.Close()
+				return err
+			}
+			m.lastSync = m.now()
+			return d.Close()
+		}
 	}
 	return nil
 }

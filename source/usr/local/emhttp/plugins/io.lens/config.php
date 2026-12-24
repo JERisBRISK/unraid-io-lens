@@ -22,11 +22,16 @@
  * intended, CSRF-gated functionality (see docs/AUDIT.md).
  *
  * POST action=purge_data (2026.12.22u) sends SIGUSR1 to the
- * daemon, clearing its accumulated history/metadata/fid cache
- * without a restart. The pid comes from our fixed pidfile and
- * is signalled only if numeric and its argv[0] is exactly our
- * daemon binary (same identity check as rc stop); no user
- * input reaches the signal.
+ * daemon, clearing all accumulated data (RAM history, live
+ * metadata, fid cache, extended-history segments/batch, and
+ * the aggregate estimate) without a restart.
+ * POST action=purge_extended_history sends SIGUSR2, clearing
+ * only extended-history segments, its RAM batch, and queued
+ * retained metadata deltas; RAM history, live metadata, fid
+ * cache, and the estimate remain. For both, the pid comes
+ * from our fixed pidfile and is signalled only if numeric and
+ * its argv[0] is exactly our daemon binary (same identity
+ * check as rc stop); no user input reaches the signal.
  *
  * POST action=retained_query (feature/extended-history) streams
  * retained-history JSONL segments with an opaque cursor; see
@@ -375,7 +380,7 @@ const IOLENS_RETAINED_DEPTHS = [1,2,4,8,12,24,72,168];
 const IOLENS_RETAINED_PCTS = ['0','0.0025','0.005','0.01','0.025','0.05','0.1'];
 const IOLENS_RETAINED_PCTS_LEGACY = ['0.25'=>'0.1','0.5'=>'0.1'];
 // Pressure Point: percent of pool total free space below which
-// retained history yields. 0 disables pressure yielding.
+// extended history yields. 0 disables pressure yielding.
 const IOLENS_RETAINED_PRESSURE_PCTS = ['0','0.5','1','2','5','10'];
 function iolens_normalize_retained_pressure($v) {
     $v = (string)($v ?? '2');
@@ -1014,7 +1019,8 @@ if (isset($_POST['action'])) {
     if (!is_string($_POST['action'])
         || !in_array($_POST['action'],
             ['start_daemon', 'stop_daemon', 'restart_daemon',
-             'purge_data', 'retained_query',
+             'purge_data', 'purge_extended_history',
+             'retained_query',
              'get_file'], true)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_action']);
@@ -1047,11 +1053,11 @@ if (isset($_POST['action'])) {
             if (!is_string($path) || !preg_match('#^/mnt/[A-Za-z0-9_-]+/\.io-lens/history$#', $path)) {
                 echo json_encode(['ok'=>true,'file'=>'retained','path'=>'',
                     'exists'=>false,'size'=>0,'mtime'=>null,
-                    'content'=>"Retained history is off or no cache pool is available.\n",
+                    'content'=>"Extended history is off or no cache pool is available.\n",
                     'truncated'=>false,'shown_bytes'=>0,'offset'=>0]);
                 exit;
             }
-            $lines = ["Retained history manifest", "Path: $path", ""];
+            $lines = ["Extended history manifest", "Path: $path", ""];
             $total = 0; $count = 0;
             foreach (glob($path . '/segment-*.jsonl') ?: [] as $seg) {
                 $size = @filesize($seg); if ($size === false) continue;
@@ -1114,7 +1120,8 @@ if (isset($_POST['action'])) {
                           'error' => 'update_in_progress']);
         exit;
     }
-    if ($_POST['action'] === 'purge_data') {
+    if ($_POST['action'] === 'purge_data'
+        || $_POST['action'] === 'purge_extended_history') {
         $pid = iolens_daemon_pid($pidFile, $daemonBin);
         if ($pid === null) {
             http_response_code(409);
@@ -1122,16 +1129,21 @@ if (isset($_POST['action'])) {
                               'error' => 'daemon_not_running']);
             exit;
         }
-        // SIGUSR1 is 10 on x86_64 Linux (Unraid's only arch);
-        // prefer the named constant when posix is loaded.
-        $sig = defined('SIGUSR1') ? SIGUSR1 : 10;
+        // SIGUSR1/SIGUSR2 are 10/12 on x86_64 Linux (Unraid's
+        // only arch); prefer named constants when posix loaded.
+        $extendedOnly =
+            $_POST['action'] === 'purge_extended_history';
+        $sig = $extendedOnly
+            ? (defined('SIGUSR2') ? SIGUSR2 : 12)
+            : (defined('SIGUSR1') ? SIGUSR1 : 10);
         $sent = function_exists('posix_kill')
             ? @posix_kill($pid, $sig)
             : false;
         if (!$sent && !function_exists('posix_kill')) {
             // Fixed command, verified numeric pid only.
             $out = []; $rc = 1;
-            exec('/bin/kill -USR1 ' . $pid . ' 2>&1', $out, $rc);
+            exec('/bin/kill -' . ($extendedOnly ? 'USR2' : 'USR1')
+                 . ' ' . $pid . ' 2>&1', $out, $rc);
             $sent = ($rc === 0);
         }
         if (!$sent) {
@@ -1141,7 +1153,9 @@ if (isset($_POST['action'])) {
             exit;
         }
         echo json_encode(['ok' => true,
-                          'detail' => 'purge signalled']);
+                          'detail' => $extendedOnly
+                              ? 'extended history purge signalled'
+                              : 'purge signalled']);
         exit;
     }
     // Whitelist: action -> fixed rc argument. No user input reaches

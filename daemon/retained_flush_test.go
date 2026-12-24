@@ -125,7 +125,7 @@ func TestRetainedRotationSyncs(t *testing.T) {
 	}
 }
 
-func TestRetainedPurgeClearsBufferAndSyncsDir(t *testing.T) {
+func TestPurgeExtendedClearsBufferAndSyncsDir(t *testing.T) {
 	m, dir, cur, syncs := flushTestManager(t)
 	now := *cur
 	m.tick(testSnap(now), nil)
@@ -136,7 +136,7 @@ func TestRetainedPurgeClearsBufferAndSyncsDir(t *testing.T) {
 		t.Fatalf("setup buffer=%d", len(m.buffer))
 	}
 	before := *syncs
-	if err := m.purge(nil); err != nil {
+	if err := m.purgeExtended(nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(m.buffer) != 0 || m.bufferedBytes != 0 {

@@ -129,3 +129,30 @@ func TestRetainedMetadataQueueBoundAndPurge(t *testing.T) {
 			rec.MetadataSeqFrom, rec.MetadataSeqTo)
 	}
 }
+
+func TestPurgePendingRetainedPreservesLiveMetadata(t *testing.T) {
+	s := newMetadataStore()
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	s.add(MetadataEvent{Time: now, Type: "create", Path: "sync/queued",
+		Disk: "cache", Source: "rsync", Count: 1, pid: 11})
+	s.purgePendingRetained()
+	if len(s.events) != 1 || s.totalCounts["create"] != 1 ||
+		s.windowCounts["create"] != 1 {
+		t.Fatalf("live metadata not preserved: events=%d total=%v window=%v",
+			len(s.events), s.totalCounts, s.windowCounts)
+	}
+	_, rec := metaTick(t, s)
+	if len(rec.Metadata) != 0 || rec.MetadataSeqFrom != 0 ||
+		rec.MetadataSeqTo != 0 {
+		t.Fatalf("queued delta survived extended purge: %+v %d..%d",
+			rec.Metadata, rec.MetadataSeqFrom, rec.MetadataSeqTo)
+	}
+	s.add(MetadataEvent{Time: now, Type: "create", Path: "sync/after",
+		Disk: "cache", Source: "rsync", Count: 1, pid: 11})
+	_, rec = metaTick(t, s)
+	if len(rec.Metadata) != 1 || rec.MetadataSeqFrom != 2 ||
+		rec.MetadataSeqTo != 2 {
+		t.Fatalf("sequence should continue after extended purge: %+v %d..%d",
+			rec.Metadata, rec.MetadataSeqFrom, rec.MetadataSeqTo)
+	}
+}

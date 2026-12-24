@@ -583,10 +583,16 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   localStorage until Resume). Purge button + confirm
   dialog POSTs `action=purge_data` (dual CSRF, fail-closed);
   config.php verifies pidfile pid numeric + argv[0] exactly the
-  daemon binary, then SIGUSR1; the daemon main loop clears
-  history ring, retained metadata, and fid caches (mutex-guarded
-  for watcher goroutines) without restarting, and the UI zeroes
-  readout/graph immediately. Mover banner is its own strip with
+  daemon binary, then SIGUSR1; the daemon main loop clears all
+  accumulated data (RAM history ring, live metadata, fid caches,
+  extended-history segments/batch, and aggregate estimate)
+  without restarting, and the UI zeroes readout/graph
+  immediately. The separate PURGE EXTENDED HISTORY control and
+  disable-and-clear choice POST `action=purge_extended_history`,
+  which sends SIGUSR2 after the same identity/update-lock checks
+  and deletes only extended-history segments, its RAM batch, and
+  queued retained metadata deltas; RAM history, live metadata,
+  fid caches, and the estimate remain. Mover banner is its own strip with
   a MOVER heading label; stale snapshot / unreachable daemon
   retains the last-seen text marked stale with last-seen time,
   never presented as live. Update lock: .plg pre-install block creates
@@ -854,9 +860,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   cooldown, inhibit during parity check/rebuild, and log the
   decision. Mover Tuning already provides threshold/watchdog
   behavior for users who want that policy today.
-  Purge must clear RAM and retained history together, and the
-  Accumulated-data readout must show retained size, span, cap,
-  and pool location.
+  Purge accumulated data clears RAM and extended history
+  together; Purge extended history clears only extended-history
+  segments/buffer. The Accumulated-data readout shows extended
+  size, span, cap, and pool location.
 
 - Planned: pagination for every full-page data table
   (2026-12-23, Jer). No table may grow unboundedly in the
@@ -934,12 +941,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   pressure state beside the existing RAM/flash/log files.
   Clicking it opens a bounded segment listing/manifest in
   the viewer rather than dumping raw segment contents.
-  Purge retained history button in that callout, one click
-  plus confirmation naming size and retained span. Retained
+  Purge extended history button in that callout, one click
+  plus confirmation naming size and segment count. Extended
   history survives restart unlike the RAM ring. Confirmation
-  states settings remain; purge removes retained segments,
-  RAM history, metadata/fid caches, and rolling estimate
-  statistics, then collection restarts cleanly if enabled.
+  states that only extended-history segments and buffered
+  records are deleted; RAM history, live metadata, fid caches,
+  rolling estimate statistics, and settings remain. Purge
+  accumulated data is the broader control that clears all of
+  those accumulated stores.
   Mover exclusion: retained history lives directly on the
   pool under a top-level hidden directory, for example
   `/mnt/cache/.io-lens/history/`, never inside a user share.
@@ -1030,11 +1039,21 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   history, Clear history, and Cancel (Cancel focused/default);
   Cancel reverts the checkbox and saves nothing, Keep saves
   disabled capture and preserves segments, Clear saves disabled
-  capture then uses the existing purge_data backend. With no
+  capture then uses the extended-only purge backend
+  (`action=purge_extended_history`, SIGUSR2). With no
   retained data, unchecking saves directly without a prompt.
-  Accumulated data labels the segment-manifest entry and its
-  file-viewer tab Extended history. Wide Settings layout is a
-  two-column grid: general settings/Accumulated data/refresh
+  Accumulated data merges the segment manifest and usage
+  meter into one Extended history block (manifest path/copy,
+  meter, summary, PURGE EXTENDED HISTORY); the file-viewer
+  tab and manifest heading also say Extended history. The
+  collapsed Extended history settings header carries an
+  ON/OFF badge from the enabled setting/state, and its
+  collapse/expand aria-label refreshes immediately when the
+  state changes. Purge accumulated data copy states that it
+  clears RAM history/metadata/fid cache, Extended history
+  segments, and the flash estimate, with settings remaining;
+  PURGE EXTENDED HISTORY copy states the narrower scope.
+  Wide Settings layout is a two-column grid: general settings/Accumulated data/refresh
   left, Extended history top-right, file viewer below it on
   the Accumulated-data grid row (tops aligned, viewer sticky).
   Narrow widths stack in DOM order: general, Extended history,
@@ -1047,7 +1066,7 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Implemented on feature branch (2026-12-23): the planned retained
   history, pagination, copy/export, overflow aggregates, metadata
   deltas, per-day caps, Pressure Point, pool picker/missing-pool
-  warning/wizard, retained explorer cursor query, and export-by-range
+  warning/wizard, extended-history explorer cursor query, and export-by-range
   described above are built locally and staged for Jer's Erebor test.
   Earlier whole-set cap, 500 MB ceiling, greater-of-reserve, and
   open page-size wording in the planning notes is superseded by the

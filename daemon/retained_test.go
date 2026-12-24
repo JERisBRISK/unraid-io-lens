@@ -443,3 +443,43 @@ func TestRetainedPressurePointZeroDisablesYielding(t *testing.T) {
 		t.Errorf("free == reserve must not be pressure: %+v", st3)
 	}
 }
+
+func TestPurgeExtendedOnlySegmentsAndBuffer(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
+		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+	m.tick(testSnap(now), nil)
+	if err := m.close(nil); err != nil { // flush one segment
+		t.Fatal(err)
+	}
+	m.tick(testSnap(now), nil) // buffered record + estimate observation
+	if len(m.buffer) != 1 {
+		t.Fatalf("setup buffer=%d", len(m.buffer))
+	}
+	legacyEstimate := filepath.Join(dir, retainedEstimateFn)
+	if err := os.WriteFile(legacyEstimate, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	estimateBefore := estimateTotal(m.estimate)
+	if estimateBefore == 0 {
+		t.Fatal("setup estimate empty")
+	}
+	if err := m.purgeExtended(nil); err != nil {
+		t.Fatal(err)
+	}
+	segs, _ := m.scanSegments(dir)
+	if len(segs) != 0 || len(m.buffer) != 0 || m.bufferedBytes != 0 {
+		t.Errorf("extended purge left segments=%v buffer=%d bytes=%d",
+			segs, len(m.buffer), m.bufferedBytes)
+	}
+	if _, err := os.Stat(m.estimateFile()); err != nil {
+		t.Errorf("extended purge deleted flash estimate: %v", err)
+	}
+	if _, err := os.Stat(legacyEstimate); err != nil {
+		t.Errorf("extended purge deleted legacy pool estimate: %v", err)
+	}
+	if got := estimateTotal(m.estimate); got != estimateBefore {
+		t.Errorf("extended purge changed estimate total %d -> %d",
+			estimateBefore, got)
+	}
+}

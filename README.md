@@ -64,7 +64,7 @@ async writes produce no accessor event:
     (10/25/50/100 rows; By-disk tables share one page size with separate
     page numbers), with **Copy view** for the current page and
     **Export table** for all rows in the current sort order.
-  - **Retained history explorer** for opt-in extended history (below):
+  - **Extended history explorer** for opt-in extended history (below):
     time presets or a custom range, server-side cursor pagination over
     reads, writes, metadata deltas, processes, SMB, overflow, and disks,
     plus copy view and bounded export-by-range. A multi-day audit is
@@ -101,7 +101,7 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   plugin config on flash. Save As stores your own named presets
   beside the built-ins; Delete removes a saved preset and keeps its
   colors as Custom.
-- **Extended retained history** (opt-in, **off by default**, cache
+- **Extended history** (opt-in, **off by default**, cache
   pool required): keep 1, 2, 4, 8, 12, or 24 hours, or 3 or 7 days,
   of history in append-only JSONL segments under the selected pool's
   hidden `.io-lens/history/` directory, never inside a user share, so
@@ -124,8 +124,8 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   aggregate estimate, and retained-history segments when enabled), a
   read-only viewer limited to those own files/manifests (fixed
   whitelist, CSRF-protected, 2 MiB cap), a retained-history usage
-  meter with guaranteed/opportunistic watermarks, and Purge controls
-  for accumulated and retained data.
+  meter with guaranteed/opportunistic watermarks, and separate Purge
+  controls for all accumulated data versus extended history only.
 
 ## Measured vs. attributed — read this before trusting a number
 
@@ -169,7 +169,7 @@ Privacy and safety properties, by design:
 - **No telemetry, no network calls.** The daemon never phones home;
   the web UI talks only to your own server.
 - **Default history is RAM-only on the server** (target 60 minutes,
-  byte-bounded on many-disk systems). Extended retained history is
+  byte-bounded on many-disk systems). Extended history is
   opt-in and off by default; when enabled it persists on the selected
   cache pool and survives restart until depth/cap/pressure pruning or
   purge. Persisted data is your plugin settings on flash, a tiny
@@ -188,10 +188,12 @@ Privacy and safety properties, by design:
   lists files on the array — it only receives events for activity that
   is already happening.
 - The daemon's only writes are its own files: RAM state/log/pidfile,
-  flash estimate, and opt-in retained segments. Config is written by
-  the CSRF-gated settings endpoint. Purge deletes RAM history,
-  metadata/fid caches, retained segments, and estimate statistics;
-  settings remain. Settings exposes explicit, CSRF-gated Start, Stop,
+  flash estimate, and opt-in extended-history segments. Config is
+  written by the CSRF-gated settings endpoint. Purge accumulated
+  data deletes RAM history, live metadata/fid caches,
+  extended-history segments, and estimate statistics; Purge
+  extended history deletes only its segments and buffered records.
+  Settings remain either way. Settings exposes explicit, CSRF-gated Start, Stop,
   and Restart controls (Stop asks for confirmation first, since
   monitoring ceases until it is started again) and a restart prompt
   when daemon-read settings such as collection interval or retained
@@ -274,7 +276,7 @@ on flash, so they survive reboots and plugin updates:
   saved presets via Save As.
 - **Graph type** (jagged/smoothed lines, stacked bars, stacked area),
   **table sort** column/direction, and **page size** per table.
-- **Extended retained history** — wizard or direct controls for pool,
+- **Extended history** — wizard or direct controls for pool,
   depth, filenames on/off, guaranteed/opportunistic per-day caps, and
   Pressure Point; daemon restart applies changes.
 - **File viewer** preferences (wrap, auto-refresh, open/closed, last
@@ -285,9 +287,9 @@ on flash, so they survive reboots and plugin updates:
 Plugins → I/O Lens → Remove (or `plugin remove io.lens`). Uninstalling
 stops the daemon and removes the plugin files, but **keeps your config,
 aggregate estimate, and any cached package in
-`/boot/config/plugins/io.lens/`**, plus any retained-history segments
+`/boot/config/plugins/io.lens/`**, plus any extended-history segments
 under the selected pool's `.io-lens/history/`, so a reinstall picks up
-your settings and history. Purge retained history first, or delete
+your settings and history. Purge extended history first, or delete
 those locations manually, if you want every trace gone.
 
 ## Support

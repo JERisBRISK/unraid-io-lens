@@ -88,14 +88,21 @@ func main() {
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	// SIGUSR1 = purge accumulated data (history ring, retained
-	// metadata, fid caches) without restarting; sent only by
+	// SIGUSR1 = purge accumulated data (RAM history ring, live
+	// metadata, fid caches, extended-history segments/batch, and
+	// the aggregate estimate) without restarting; sent only by
 	// config.php action=purge_data after pid/argv0 verification.
-	// Handled in the main loop so history/metadata mutation is
-	// single-threaded; fid caches are mutex-guarded for the
-	// watcher goroutines.
+	// SIGUSR2 = purge extended history only (segments, RAM batch,
+	// and queued retained metadata deltas), leaving RAM history,
+	// live metadata, fid caches, and the estimate untouched; sent
+	// only by config.php action=purge_extended_history after the
+	// same verification. Both are handled in the main loop so
+	// history/metadata mutation is single-threaded; fid caches are
+	// mutex-guarded for the watcher goroutines.
 	purge := make(chan os.Signal, 1)
 	signal.Notify(purge, syscall.SIGUSR1)
+	purgeExtended := make(chan os.Signal, 1)
+	signal.Notify(purgeExtended, syscall.SIGUSR2)
 	deadline := time.Time{}
 	if *seconds > 0 {
 		deadline = time.Now().Add(time.Duration(*seconds) * time.Second)
@@ -132,9 +139,15 @@ func main() {
 		case <-purge:
 			purgeAccumulated(&history, meta, mgr.metaWatchers())
 			if err := retainedMgr.purge(mgr.statuses()); err != nil {
-				fmt.Fprintln(os.Stderr, "purge retained:", err)
+				fmt.Fprintln(os.Stderr, "purge accumulated:", err)
 			}
-			fmt.Println("purged accumulated data (history, metadata, fid cache, retained)")
+			fmt.Println("purged accumulated data (RAM history, metadata, fid cache, extended history, estimate)")
+		case <-purgeExtended:
+			meta.purgePendingRetained()
+			if err := retainedMgr.purgeExtended(mgr.statuses()); err != nil {
+				fmt.Fprintln(os.Stderr, "purge extended history:", err)
+			}
+			fmt.Println("purged extended history (segments and buffered records only)")
 		case <-stop:
 			if err := retainedMgr.close(mgr.statuses()); err != nil {
 				fmt.Fprintln(os.Stderr, "flush retained on stop:", err)

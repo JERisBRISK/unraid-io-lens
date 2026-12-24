@@ -499,6 +499,13 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   font-weight: 700; letter-spacing: inherit;
   text-transform: none; text-align: left; cursor: pointer; }
 .iolens .iol-subsection-title { min-width: 0; }
+.iolens .iol-subsection-state-badge { flex: none;
+  padding: 1px 7px; border: 1px solid var(--iol-border);
+  border-radius: 999px; font-size: 11px; font-weight: 700;
+  line-height: 1.35; letter-spacing: .06em; opacity: .75; }
+.iolens .iol-subsection-state-badge.iol-on {
+  border-color: var(--iol-read, #4caf7d);
+  color: var(--iol-read, #4caf7d); opacity: 1; }
 .iolens .iol-subsection-toggle .iol-section-chevron {
   margin-left: auto; }
 .iolens .iol-subsection-toggle:focus-visible {
@@ -780,7 +787,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-meter-min{position:absolute;top:0;bottom:0;width:2px;background:var(--iol-read,#4caf7d)}
 @media(max-width:700px){.iolens .iol-retained-slider-row{grid-template-columns:1fr}.iolens .iol-retained-slider-value{overflow-wrap:anywhere}}
 
-/* Retained history explorer: server-cursor query controls. */
+/* Extended history explorer: server-cursor query controls. */
 .iolens .iol-retained-explorer-state { opacity: .8; font-size: 12px; margin: 0 0 8px; }
 .iolens .iol-retained-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 0 0 10px; }
 .iolens .iol-retained-presets { display: inline-flex; flex-wrap: wrap; gap: 4px; }

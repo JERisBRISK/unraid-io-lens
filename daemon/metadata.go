@@ -589,6 +589,18 @@ func (s *metadataStore) snapshotEvents() []MetadataEvent {
 	return out
 }
 
+// purgePendingRetained clears only the not-yet-written
+// extended-history metadata delta queue. Live metadata events,
+// counts, sequence numbering, and fid caches survive, so an
+// extended-history-only purge cannot resurrect queued deltas in
+// the next segment while leaving the Metadata view untouched.
+func (s *metadataStore) purgePendingRetained() {
+	s.pending = nil
+	s.pendingIndex = make(map[string]int)
+	s.pendingDrop = 0
+	s.seqFrom, s.seqTo = 0, 0
+}
+
 // purge clears retained events and counts (Settings purge).
 // Mounts/failed are capability facts, not accumulated data, and
 // stay. Main-loop only, like add/snapshotEvents.
