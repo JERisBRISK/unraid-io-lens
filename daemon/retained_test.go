@@ -14,6 +14,8 @@ func testRetained(t *testing.T, cfg retainedConfig, total, free int64) (*retaine
 	dir := filepath.Join(t.TempDir(), ".io-lens", "history")
 	m := newRetainedManager(cfg)
 	m.rootOverride = dir
+	m.estimatePath = filepath.Join(filepath.Dir(filepath.Dir(dir)),
+		"flash", "estimate.json")
 	m.minCapFloor = 1000
 	m.segmentMax = 600
 	m.statfs = func(string) (int64, int64, error) { return total, free, nil }
@@ -141,7 +143,10 @@ func TestRetainedDisabledWritesNothingButEstimates(t *testing.T) {
 		t.Errorf("disabled stats wrong: %+v", st)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Errorf("disabled must not create dir, stat err=%v", err)
+		t.Errorf("disabled must not create pool dir, stat err=%v", err)
+	}
+	if _, err := os.Stat(m.estimateFile()); err != nil {
+		t.Errorf("disabled must persist flash estimate: %v", err)
 	}
 	if st.Estimate.AvgBytesPerDay <= 0 {
 		t.Errorf("estimate must track while disabled: %+v", st.Estimate)
@@ -172,8 +177,11 @@ func TestRetainedAppendAndStats(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(b))), &rec); err != nil {
 		t.Fatalf("segment not JSONL record: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, retainedEstimateFn)); err != nil {
-		t.Errorf("estimate not persisted: %v", err)
+	if _, err := os.Stat(m.estimateFile()); err != nil {
+		t.Errorf("flash estimate not persisted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, retainedEstimateFn)); !os.IsNotExist(err) {
+		t.Errorf("pool estimate should no longer be written, err=%v", err)
 	}
 }
 

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,9 +17,10 @@ import (
 // only, append-only JSONL segments under a hidden top-level pool
 // directory (/mnt/<pool>/.io-lens/history). Hidden + outside every
 // share means Unraid Mover never carries it to array disks.
-// Disabled is the default and preserves prior behavior exactly:
-// no pool writes at all; only the in-memory would-be-size estimate
-// is tracked so the UI can show what enabling would cost.
+// Disabled is the default: no retained pool writes. The tiny
+// aggregate would-be-size estimate still persists on flash (see
+// estimatePath) so the UI can show what enabling would cost even
+// after a restart, with no filenames or activity detail.
 
 // retainedRowCap bounds retained reads/writes per direction per
 // tick. It equals the aggregator cap: joined rows cannot exceed
@@ -38,9 +41,16 @@ const (
 	retainedDirName    = ".io-lens"
 	retainedSubdir     = "history"
 	retainedEstimateFn = "estimate.json"
-	retainedMinCap     = 50 << 20  // 50 MiB floor for the max total cap
-	retainedFlushBytes = 256 << 10 // RAM batch size threshold
-	retainedBufferCap  = 4 << 20   // hard RAM batch bound on errors
+	// Canonical estimate location: flash, beside the config. It is
+	// the second persistent file; aggregate hourly byte buckets
+	// only, never filenames. Legacy pool estimate.json files are
+	// read once for migration/merge and then left for purge.
+	defaultEstimatePath = "/boot/config/plugins/io.lens/estimate.json"
+	estimateMaxBytes    = 64 << 10
+	estimateSaveEvery   = time.Hour
+	retainedMinCap      = 50 << 20  // 50 MiB floor for the max total cap
+	retainedFlushBytes  = 256 << 10 // RAM batch size threshold
+	retainedBufferCap   = 4 << 20   // hard RAM batch bound on errors
 )
 
 const (
@@ -421,6 +431,16 @@ type retainedManager struct {
 	statfs   statfsFunc
 	now      func() time.Time
 	estimate estimateState
+	// Estimate persistence (flash). estimatePath is a test hook;
+	// empty uses defaultEstimatePath. Loaded lazily on first
+	// tick/close/purge or explicitly at daemon startup, merged
+	// with any legacy pool estimate, saved at most hourly and on
+	// clean shutdown. Fail-soft: errors never stop collection.
+	estimatePath         string
+	estimateLoaded       bool
+	estimateDirty        bool
+	lastEstimateSave     time.Time
+	estimateSaveInterval time.Duration
 	// Test/override hooks; zero values use production defaults.
 	rootOverride string // exact history dir, bypasses pool discovery
 	minCapFloor  int64
@@ -620,30 +640,171 @@ func (m *retainedManager) pruneSegments(dir string, segs []segmentInfo,
 	return segs, nil
 }
 
-func (m *retainedManager) loadEstimate(dir string) {
-	if len(m.estimate.Buckets) > 0 {
-		return // already tracking in memory this run
+func (m *retainedManager) estimateFile() string {
+	if m.estimatePath != "" {
+		return m.estimatePath
 	}
-	b, err := os.ReadFile(filepath.Join(dir, retainedEstimateFn))
+	return defaultEstimatePath
+}
+
+func (m *retainedManager) estimateSaveEvery() time.Duration {
+	if m.estimateSaveInterval > 0 {
+		return m.estimateSaveInterval
+	}
+	return estimateSaveEvery
+}
+
+// readEstimateFile loads and validates one estimate file. Bounded
+// size, strict JSON shape, sane bucket hours/values and seen
+// times; anything else is ignored (fail soft, start fresh).
+func readEstimateFile(path string, now time.Time) (estimateState, bool) {
+	f, err := os.Open(path)
 	if err != nil {
-		return
+		return estimateState{}, false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, estimateMaxBytes+1))
+	if err != nil || len(b) > estimateMaxBytes {
+		return estimateState{}, false
 	}
 	var st estimateState
-	if json.Unmarshal(b, &st) == nil && st.Buckets != nil {
-		m.estimate = st
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&st) != nil || dec.More() {
+		return estimateState{}, false
+	}
+	if st.Buckets == nil || len(st.Buckets) > 169 {
+		return estimateState{}, false
+	}
+	if st.FirstSeen.IsZero() || st.LastSeen.IsZero() ||
+		st.LastSeen.Before(st.FirstSeen) ||
+		st.LastSeen.Sub(st.FirstSeen) > 7*24*time.Hour+time.Hour ||
+		st.LastSeen.After(now.Add(time.Hour)) {
+		return estimateState{}, false
+	}
+	cutoff := now.Add(-7*24*time.Hour).Unix() / 3600
+	latest := now.Add(time.Hour).Unix() / 3600
+	for h, n := range st.Buckets {
+		if h < cutoff || h > latest || n < 0 || n > 1<<40 {
+			return estimateState{}, false
+		}
+	}
+	return st, true
+}
+
+func estimateTotal(st estimateState) int64 {
+	var total int64
+	for _, n := range st.Buckets {
+		total += n
+	}
+	return total
+}
+
+// mergeEstimate picks the better of two estimate states without
+// summing buckets (the same observations may exist in both the
+// flash and legacy pool copies, so summing would double-count).
+// Newer LastSeen wins; ties go to the larger observed total.
+func mergeEstimate(a, b estimateState) estimateState {
+	if len(a.Buckets) == 0 {
+		return b
+	}
+	if len(b.Buckets) == 0 {
+		return a
+	}
+	if b.LastSeen.After(a.LastSeen) ||
+		b.LastSeen.Equal(a.LastSeen) && estimateTotal(b) > estimateTotal(a) {
+		return b
+	}
+	return a
+}
+
+// loadEstimateOnce loads the flash estimate and merges any legacy
+// pool estimate (when a pool dir is known). Runs regardless of
+// the retained toggle or pool availability for the flash copy.
+func (m *retainedManager) loadEstimateOnce(statuses []MountStatus) {
+	if m.estimateLoaded {
+		return
+	}
+	m.estimateLoaded = true
+	now := m.now()
+	if st, ok := readEstimateFile(m.estimateFile(), now); ok {
+		m.estimate = mergeEstimate(m.estimate, st)
+	}
+	if dir, _, hasPool := m.historyDir(statuses); hasPool {
+		m.mergePoolEstimate(dir)
 	}
 }
 
-func (m *retainedManager) saveEstimate(dir string) error {
+// mergePoolEstimate folds a legacy pool estimate.json into memory
+// using mergeEstimate (never summed). Safe to call repeatedly;
+// after the first merge the in-memory state is at least as new.
+func (m *retainedManager) mergePoolEstimate(dir string) {
+	if st, ok := readEstimateFile(filepath.Join(dir, retainedEstimateFn), m.now()); ok {
+		merged := mergeEstimate(m.estimate, st)
+		if estimateTotal(merged) != estimateTotal(m.estimate) ||
+			!merged.LastSeen.Equal(m.estimate.LastSeen) {
+			m.estimate = merged
+			m.estimateDirty = true
+		}
+	}
+}
+
+// saveEstimateFlash atomically writes the aggregate estimate to
+// flash: temp file in the same directory, fsync, rename, dir
+// fsync best-effort. Bounded by construction (<=169 buckets).
+func (m *retainedManager) saveEstimateFlash(now time.Time) error {
 	b, err := json.Marshal(m.estimate)
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, ".estimate.tmp")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	if len(b) > estimateMaxBytes {
+		return fmt.Errorf("estimate too large: %d bytes", len(b))
+	}
+	path := m.estimateFile()
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(dir, retainedEstimateFn))
+	tmp := filepath.Join(dir, ".estimate.tmp")
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	m.estimateDirty = false
+	m.lastEstimateSave = now
+	return nil
+}
+
+// maybeSaveEstimate persists at most hourly (first save after
+// load/observe is immediate so a fresh install establishes the
+// file). Fail-soft: the caller ignores errors.
+func (m *retainedManager) maybeSaveEstimate(now time.Time) {
+	if !m.estimateDirty {
+		return
+	}
+	if !m.lastEstimateSave.IsZero() &&
+		now.Sub(m.lastEstimateSave) < m.estimateSaveEvery() {
+		return
+	}
+	_ = m.saveEstimateFlash(now)
 }
 
 func (m *retainedManager) flushEvery() time.Duration {
@@ -744,6 +905,7 @@ func (m *retainedManager) trimBuffer() {
 // Errors degrade to LastError, never fail the serve loop.
 func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedStats {
 	now := m.now()
+	m.loadEstimateOnce(statuses)
 	rec := makeRetainedRecord(snap, m.cfg.Filenames)
 	line, err := json.Marshal(rec)
 	if err != nil {
@@ -751,6 +913,8 @@ func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedSt
 	}
 	// Estimate first: tracked regardless of toggle/pressure/pool.
 	m.estimate.observe(now, len(line)+1)
+	m.estimateDirty = true
+	m.maybeSaveEstimate(now)
 	if m.cfg.Enabled && line != nil {
 		m.enqueue(line, now)
 		if m.bufferedBytes >= m.flushSize() ||
@@ -825,7 +989,7 @@ func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	m.loadEstimate(dir)
+	m.mergePoolEstimate(dir)
 	cutoff := now.Add(-time.Duration(m.cfg.DepthHours) * time.Hour)
 	limit := st.MaxCapBytes
 	if st.Pressure {
@@ -844,7 +1008,7 @@ func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync
 		// Yielded to the floor; pause above it. The batch stays
 		// in bounded RAM in case pressure clears.
 		m.stats.Paused = true
-		return m.saveEstimate(dir)
+		return nil
 	}
 	m.stats.Paused = false
 	segCap := m.segmentCap(st.MaxCapBytes)
@@ -957,7 +1121,7 @@ func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync
 	if _, err := m.pruneSegments(dir, segs, limit, cutoff); err != nil {
 		return err
 	}
-	return m.saveEstimate(dir)
+	return nil
 }
 
 func (m *retainedManager) syncSegment(dir, name string, now time.Time) error {
@@ -977,12 +1141,20 @@ func (m *retainedManager) syncSegment(dir, name string, now time.Time) error {
 // No-op when nothing is buffered, so disabled/dump runs write
 // nothing.
 func (m *retainedManager) close(statuses []MountStatus) error {
-	if len(m.buffer) == 0 {
-		return nil
+	m.loadEstimateOnce(statuses)
+	var err error
+	if len(m.buffer) > 0 {
+		err = m.flush(statuses, m.now(), true)
+		if err != nil {
+			m.trimBuffer()
+		}
 	}
-	err := m.flush(statuses, m.now(), true)
-	if err != nil {
-		m.trimBuffer()
+	// Clean shutdown always persists the aggregate estimate,
+	// even when retained history is disabled or no pool exists.
+	if m.estimateDirty {
+		if serr := m.saveEstimateFlash(m.now()); err == nil {
+			err = serr
+		}
 	}
 	return err
 }
@@ -998,6 +1170,16 @@ func (m *retainedManager) purge(statuses []MountStatus) error {
 	m.bufferedBytes = 0
 	m.bufferSince = time.Time{}
 	m.estimate = estimateState{}
+	m.estimateLoaded = true // do not reload what purge deletes
+	m.estimateDirty = false
+	m.lastEstimateSave = time.Time{}
+	// Flash estimate goes too, pool or no pool.
+	for _, path := range []string{m.estimateFile(),
+		filepath.Join(filepath.Dir(m.estimateFile()), ".estimate.tmp")} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	dir, _, ok := m.historyDir(statuses)
 	if !ok {
 		return nil

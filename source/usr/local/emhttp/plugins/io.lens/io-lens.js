@@ -3531,21 +3531,25 @@
        where it lives, and a purge that clears it without a
        restart. Paths are exact and click-to-copy. Verified
        against rc.io.lens + config.php: state/log/pidfile are
-       RAM; config on flash is the only persistent file. */
+       RAM; config and the tiny aggregate estimate are the
+       persistent files on flash. */
     var dataControl = settingRow('Accumulated data',
       'History and metadata live in daemon RAM plus the RAM ' +
-      'state.json rewritten each collection interval. Nothing ' +
-      'is written to array, cache, or flash besides the config ' +
-      'file. Accumulated data clears on reboot, daemon ' +
-      'restart, or purge. Click a file to view it in the ' +
-      'file viewer; ⧉ copies its path.');
+      'state.json rewritten each collection interval. On ' +
+      'flash: the config file and a tiny aggregate estimate ' +
+      '(hourly would-be retained bytes, no filenames) used ' +
+      'for the retention size estimate. Accumulated data ' +
+      'clears on reboot, daemon restart, or purge; the ' +
+      'estimate survives restart and clears on purge. Click ' +
+      'a file to view it in the file viewer; ⧉ copies its path.');
     var dataBox = el('div', 'iol-data');
     /* Purge control at the top of the section (2026.12.23m),
        above the per-file sections, with a rule separating it
        from State below. Confirm/CSRF behavior unchanged. */
     dataBox.appendChild(el('div', 'iol-data-note',
       'Accumulated history/metadata clear on reboot, daemon ' +
-      'restart, or purge.'));
+      'restart, or purge. The flash estimate survives ' +
+      'restart and clears on purge.'));
     purgeBtn = el('button', 'iol-purge-btn', 'Purge accumulated data');
     purgeBtn.type = 'button';
     purgeBtn.title = 'Clear the history ring, retained metadata ' +
@@ -3564,8 +3568,14 @@
        'history and metadata live inside it.'],
       ['config', 'Config',
        '/boot/config/plugins/io.lens/io.lens.cfg',
-       'Flash — the only persistent file. Settings only; ' +
-       'no activity history.'],
+       'Flash — persistent settings only; no activity ' +
+       'history.'],
+      ['estimate', 'Estimate',
+       '/boot/config/plugins/io.lens/estimate.json',
+       'Flash — second persistent file. Tiny aggregate ' +
+       'hourly would-be retained bytes for the size ' +
+       'estimate; no filenames. Saved at most hourly and ' +
+       'on clean daemon stop; purge deletes it.'],
       ['log', 'Log', '/var/log/io-lensd.log',
        'RAM daemon log.'],
       ['pidfile', 'Pidfile', '/var/run/io-lensd.pid',
@@ -3655,6 +3665,11 @@
       dataSections.config.size.textContent =
         f.config_bytes == null ? 'not created yet'
           : fmtBytes(f.config_bytes);
+      if (dataSections.estimate) {
+        dataSections.estimate.size.textContent =
+          f.estimate_bytes == null ? 'not created yet'
+            : fmtBytes(f.estimate_bytes);
+      }
       dataSections.log.size.textContent =
         f.log_bytes == null ? 'not created yet'
           : fmtBytes(f.log_bytes);
@@ -4362,7 +4377,7 @@
         applyViewerPrefs();
         /* Restore viewer open/closed + last file (ab). Set
            loaded only after applying, so restore never saves. */
-        if (['state', 'config', 'log', 'pidfile', 'retained']
+        if (['state', 'config', 'estimate', 'log', 'pidfile', 'retained']
             .indexOf(cfg.viewer_file) !== -1) {
           viewerFile = cfg.viewer_file;
           paintViewerTabs();

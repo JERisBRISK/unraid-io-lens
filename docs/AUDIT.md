@@ -172,7 +172,11 @@ stage.
 ## Feature branch: extended history (unreleased)
 
 On `feature/extended-history`, retained history is opt-in and
-default off. When enabled, the daemon writes only its own
+default off. The aggregate size estimate persists on flash at
+`/boot/config/plugins/io.lens/estimate.json` (second persistent
+file; hourly would-be byte buckets + first/last seen, no
+filenames; bounded, validated on load, atomic write at most
+hourly and on clean stop; purge deletes it). When enabled, the daemon writes only its own
 append-only JSONL segments under a hidden top-level pool
 directory (`/mnt/<pool>/.io-lens/history/`, 0700/0600), never
 inside a user share, so Mover does not move it to array disks.

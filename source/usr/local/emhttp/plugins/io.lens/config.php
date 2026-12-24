@@ -946,7 +946,7 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
         (($cfg['viewer_open'] ?? 'yes') === 'no') ? 'no' : 'yes';
     $viewerFile = $cfg['viewer_file'] ?? 'state';
     $cfg['viewer_file'] = in_array($viewerFile,
-        ['state', 'config', 'log', 'pidfile', 'retained'], true)
+        ['state', 'config', 'estimate', 'log', 'pidfile', 'retained'], true)
         ? $viewerFile : 'state';
     $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
     $cfg['table_sorts'] =
@@ -983,6 +983,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     };
     $cfg['data_files'] = [
         'config_bytes' => $fileBytes($cfgFile),
+        'estimate_bytes' => $fileBytes(
+            '/boot/config/plugins/io.lens/estimate.json'),
         'log_bytes' => $fileBytes('/var/log/io-lensd.log'),
         'pid' => iolens_daemon_pid($pidFile, $daemonBin),
     ];
@@ -1023,6 +1025,7 @@ if (isset($_POST['action'])) {
         $files = [
             'state'   => '/var/local/emhttp/plugins/io.lens/state.json',
             'config'  => $cfgFile,
+            'estimate' => '/boot/config/plugins/io.lens/estimate.json',
             'log'     => '/var/log/io-lensd.log',
             'pidfile' => $pidFile,
             'retained' => '',
@@ -1177,7 +1180,7 @@ if (isset($_POST['viewer_open'])) {
 if (isset($_POST['viewer_file'])) {
     if (!is_string($_POST['viewer_file'])
         || !in_array($_POST['viewer_file'],
-            ['state', 'config', 'log', 'pidfile', 'retained'], true)) {
+            ['state', 'config', 'estimate', 'log', 'pidfile', 'retained'], true)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_viewer_file']);
         exit;
@@ -1332,7 +1335,7 @@ $cfg['viewer_open'] =
     (($cfg['viewer_open'] ?? 'yes') === 'no') ? 'no' : 'yes';
 $viewerFile = $cfg['viewer_file'] ?? 'state';
 $cfg['viewer_file'] = in_array($viewerFile,
-    ['state', 'config', 'log', 'pidfile', 'retained'], true)
+    ['state', 'config', 'estimate', 'log', 'pidfile', 'retained'], true)
     ? $viewerFile : 'state';
 $cfg['interval'] = iolens_normalize_interval($cfg['interval'] ?? 2);
 $cfg['top'] = (string) max(1, min(100, intval($cfg['top'] ?? 15)));

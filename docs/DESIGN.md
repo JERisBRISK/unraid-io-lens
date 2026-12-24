@@ -889,7 +889,15 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Retention estimate: track would-be retained bytes per
   rolling 24-hour period for seven days, regardless of the
   retained-history toggle, as tiny aggregate statistics with
-  no filenames. Once enough observed data exists, each
+  no filenames. Persisted on flash at
+  /boot/config/plugins/io.lens/estimate.json (second
+  persistent file; hourly buckets + first/last seen, bounded
+  and validated on load, atomic write at most hourly and on
+  clean shutdown, loaded at startup enabled or not, pool or
+  not). Legacy pool estimate.json merges by choosing the
+  newer copy (ties: larger total), never summing buckets, so
+  the same observations cannot double-count. Purge deletes
+  flash and pool copies. Once enough observed data exists, each
   slider label also shows roughly how many days of retention
   that size represents based on the last N observed days,
   with N and average bytes/day visible. Estimates update as

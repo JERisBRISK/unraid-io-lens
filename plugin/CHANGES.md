@@ -17,6 +17,14 @@
   less than this, I/O Lens pauses increases and culls its
   oldest entries instead, reducing competition with other
   cache pool requests for remaining space.
+- Retention size estimate persists while disabled: a tiny
+  aggregate estimate.json on flash beside the config (hourly
+  would-be retained bytes, first/last seen, no filenames),
+  written atomically at most hourly and on clean daemon stop,
+  loaded at startup with or without a cache pool. It is the
+  second persistent file, shown in Accumulated data; purge
+  deletes it. Legacy pool estimate files merge without
+  double-counting (newer/larger copy wins, buckets never sum).
 - Pagination, copy view, table export, and snapshot export
   (zip or tar.gz; optional WinZip AES-256 password for zip).
 

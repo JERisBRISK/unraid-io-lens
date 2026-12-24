@@ -5,8 +5,9 @@
 // /proc/diskstats and per-process byte counters, and prints the
 // heaviest readers/writers every interval. Read-only toward user
 // data: it never opens, stats, or lists array files, so sleeping
-// disks stay asleep. The only writes are RAM state and, when the
-// user opts in, retained-history segments on the cache pool.
+// disks stay asleep. Writes are RAM state, a tiny aggregate
+// estimate file on flash, and, when the user opts in,
+// retained-history segments on the cache pool.
 package main
 
 import (
@@ -75,6 +76,9 @@ func main() {
 	metaOverflows := make(chan struct{}, 16)
 	mgr := newMountManager(fixed, events, metaEvents, metaOverflows, meta)
 	mgr.reconcile()
+	// Load flash estimate (and merge any legacy pool copy) at
+	// startup, retained enabled or not, pool or no pool.
+	retainedMgr.loadEstimateOnce(mgr.statuses())
 	defer mgr.close()
 	smbStop := make(chan struct{})
 	defer close(smbStop)

@@ -129,9 +129,10 @@ Privacy and safety properties, by design:
 - **No telemetry, no network calls.** The daemon never phones home;
   the web UI talks only to your own server.
 - **History is RAM-only on the server** (target 60 minutes, byte-bounded
-  on many-disk systems). Nothing about your file activity is written to
-  array/cache/flash; persisted data is your plugin settings on flash and
-  the daemon's own RAM log. One browser exception: Pause stores the
+  on many-disk systems), unless you opt in to extended retained history
+  on a cache pool. Persisted data is your plugin settings on flash, a
+  tiny aggregate size-estimate file beside them (hourly would-be
+  retained bytes, no filenames), and the daemon's own RAM log. One browser exception: Pause stores the
   frozen snapshot (filenames, SMB user/client) in that browser's
   localStorage until you Resume, so every view shows the same frozen
   data. Redact state/log copies before posting them publicly.

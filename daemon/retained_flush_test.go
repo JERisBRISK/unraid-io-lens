@@ -193,6 +193,7 @@ func TestRetainedPoolDisappearanceBuffersBounded(t *testing.T) {
 	m := newRetainedManager(retainedConfig{Enabled: true, DepthHours: 24,
 		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true})
 	m.bufferCap = 2500
+	m.estimatePath = filepath.Join(t.TempDir(), "estimate.json")
 	cur := now
 	m.now = func() time.Time { return cur }
 	var st RetainedStats
