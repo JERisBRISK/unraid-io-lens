@@ -741,3 +741,23 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   .iolens .iol-retained-control input,
   .iolens .iol-retained-control select { width: 100%; box-sizing: border-box; }
 }
+
+/* Retained pool warning + setup wizard. */
+.iolens .iol-retained-warning { border:1px solid #e03131; border-radius:6px; padding:10px 12px; margin:8px 0; background:rgba(224,49,49,.08); }
+.iolens .iol-retained-warning-text { font-weight:600; overflow-wrap:anywhere; }
+.iolens .iol-retained-warning-callout { margin:6px 0; font-weight:700; }
+.iolens .iol-retained-warning-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.iolens .iol-retained-setup { justify-self:start; }
+.iolens .iol-retained-wizard { max-width:560px; max-height:90vh; overflow:auto; }
+.iolens .iol-retained-wizard-progress { opacity:.75; font-size:12px; margin-bottom:8px; }
+.iolens .iol-retained-wizard-body h4 { margin:0 0 8px; }
+.iolens .iol-retained-wizard-body p { text-align:left; }
+.iolens .iol-retained-wizard-choice { display:flex; gap:8px; align-items:flex-start; margin:8px 0; cursor:pointer; }
+.iolens .iol-retained-wizard-slider { display:grid; grid-template-columns:11rem minmax(10rem,1fr); gap:6px 10px; align-items:center; margin:12px 0; }
+.iolens .iol-retained-wizard-slider input { width:100%; }
+.iolens .iol-retained-wizard-value { grid-column:2; overflow-wrap:anywhere; }
+.iolens .iol-retained-wizard input:focus-visible,
+.iolens .iol-retained-wizard button:focus-visible,
+.iolens .iol-retained-warning button:focus-visible,
+.iolens .iol-retained-setup:focus-visible { outline:2px solid var(--iol-accent); outline-offset:1px; }
+@media(max-width:700px){.iolens .iol-retained-wizard-slider{grid-template-columns:1fr}.iolens .iol-retained-wizard-value{grid-column:1}}

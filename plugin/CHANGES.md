@@ -32,6 +32,13 @@
   picker: Auto (prefer cache) or a named logical pool; a
   missing selected pool is unavailable and never silently
   falls back to another pool.
+- Missing selected pool now shows a visible warning in
+  Settings and Retained history explaining historical capture
+  is disabled, with "Select a new pool to resume capturing
+  historical data" after interrupted capture ("begin" only
+  for first-time setup). A guided Set up extended history
+  wizard walks pool, depth, filenames privacy, per-day caps,
+  and Pressure Point, then applies and enables.
 - Pagination, copy view, table export, and snapshot export
   (zip or tar.gz; optional WinZip AES-256 password for zip).
 

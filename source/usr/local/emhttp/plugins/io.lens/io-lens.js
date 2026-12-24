@@ -2505,6 +2505,74 @@
       seq: 0, exporting: false, exportCancel: false,
       scannedRecords: 0, scannedBytes: 0, truncated: false
     };
+    var openRetainedWizard = null;
+    var focusRetainedPool = null;
+    function retainedWarningInfo(r) {
+      if (!r || r.available) return null;
+      var selected = r.selected_pool ||
+        (typeof retainedCfg !== 'undefined' && retainedCfg
+          ? retainedCfg.retained_pool : '');
+      var pools = r.pools || [];
+      var namedMissing = selected && selected !== 'auto' &&
+        !pools.some(function (pool) {
+          return pool.logical === selected;
+        });
+      if (!namedMissing && !r.enabled) return null;
+      var priorCapture = !!(r.enabled || r.bytes > 0 ||
+        r.segments > 0);
+      return {
+        selected: selected || 'auto',
+        verb: priorCapture ? 'resume' : 'begin',
+        namedMissing: !!namedMissing,
+        reason: namedMissing
+          ? 'Selected pool “' + selected + '” is unavailable, so ' +
+            'historical capture is disabled. I/O Lens will not ' +
+            'silently fall back to another pool.'
+          : 'Extended history is enabled, but no cache pool is ' +
+            'available, so historical capture is disabled.'
+      };
+    }
+    function makeRetainedWarning() {
+      var warn = el('div', 'iol-retained-warning');
+      warn.setAttribute('role', 'alert');
+      warn.style.display = 'none';
+      var text = el('div', 'iol-retained-warning-text');
+      var callout = el('div', 'iol-retained-warning-callout',
+        'Select a new pool to begin capturing historical data.');
+      var actions = el('div', 'iol-retained-warning-actions');
+      var selectBtn = el('button', 'iol-pager-btn',
+        'Select a new pool');
+      selectBtn.type = 'button';
+      selectBtn.addEventListener('click', function () {
+        if (focusRetainedPool) focusRetainedPool();
+      });
+      var wizardBtn = el('button', 'iol-pager-btn',
+        'Set up extended history');
+      wizardBtn.type = 'button';
+      wizardBtn.addEventListener('click', function () {
+        if (openRetainedWizard) openRetainedWizard();
+      });
+      actions.appendChild(selectBtn);
+      actions.appendChild(wizardBtn);
+      warn.appendChild(text);
+      warn.appendChild(callout);
+      warn.appendChild(actions);
+      warn._text = text;
+      warn._callout = callout;
+      return warn;
+    }
+    function paintRetainedWarning(warn, r) {
+      if (!warn) return;
+      var info = retainedWarningInfo(r);
+      warn.style.display = info ? '' : 'none';
+      if (info) {
+        warn._text.textContent = '⚠️ ' + info.reason;
+        warn._callout.textContent = 'Select a new pool to ' +
+          info.verb + ' capturing historical data.';
+      }
+    }
+    var retainedExplorerWarning = makeRetainedWarning();
+    retainedHolder.appendChild(retainedExplorerWarning);
     var retainedStateEl = el('div', 'iol-retained-explorer-state',
       'Waiting for daemon snapshot…');
     retainedStateEl.setAttribute('aria-live', 'polite');
@@ -3067,6 +3135,7 @@
         var o = document.createElement('option'); o.value = name;
         retainedDiskList.appendChild(o);
       });
+      paintRetainedWarning(retainedExplorerWarning, r);
       if (!r) {
         x.canQuery = false;
         retainedStateEl.textContent =
@@ -3364,6 +3433,17 @@
     retainedToggleLabel.appendChild(document.createTextNode(
       ' Keep extended history on cache pool'));
     retainedBox.appendChild(retainedToggleLabel);
+    var retainedSetupBtn = el('button', 'iol-pager-btn iol-retained-setup',
+      'Set up extended history');
+    retainedSetupBtn.type = 'button';
+    retainedSetupBtn.title = 'Guided setup for pool, depth, privacy, ' +
+      'size caps, and Pressure Point.';
+    retainedSetupBtn.addEventListener('click', function () {
+      if (openRetainedWizard) openRetainedWizard();
+    });
+    retainedBox.appendChild(retainedSetupBtn);
+    var retainedSettingsWarning = makeRetainedWarning();
+    retainedBox.appendChild(retainedSettingsWarning);
     var retainedNote = el('div', 'iol-retained-note',
       'Without this, I/O Lens keeps 60 minutes in RAM only.');
     retainedBox.appendChild(retainedNote);
@@ -3488,6 +3568,7 @@
     }
     function paintRetained() {
       paintRetainedPoolOptions();
+      paintRetainedWarning(retainedSettingsWarning, retainedSnap);
       var available = !retainedSnap || retainedSnap.available;
       retainedToggle.checked = retainedCfg.retained_enabled === 'yes';
       retainedToggle.disabled = !available && !retainedToggle.checked;
@@ -3591,6 +3672,324 @@
     });
     retainedPressure.input.addEventListener('change', saveRetained);
     retainedPoolSel.addEventListener('change', saveRetained);
+    focusRetainedPool = function () {
+      if (sectionStates['iol-settings'] === 'closed') {
+        sectionStates['iol-settings'] = 'open';
+        paintSection('iol-settings');
+      }
+      retainedPoolSel.scrollIntoView({ behavior:'smooth',
+        block:'center' });
+      setTimeout(function () { retainedPoolSel.focus(); }, 250);
+    };
+    /* Guided setup wizard: questions swizzle the same retained
+       settings as the direct controls; applying saves all of
+       them through saveRetained and enables the toggle. */
+    openRetainedWizard = function () {
+      var pools = (retainedSnap && retainedSnap.pools) || [];
+      var state = {
+        pool: retainedCfg.retained_pool || 'auto',
+        depth: parseInt(retainedCfg.retained_depth_hours, 10) || 24,
+        filenames: retainedCfg.retained_filenames !== 'no',
+        minIdx: retainedPctIndex(retainedCfg.retained_min_pct),
+        maxIdx: retainedPctIndex(retainedCfg.retained_max_pct),
+        pressureIdx: Math.max(0, RETAINED_PRESSURE_PCTS.indexOf(
+          parseFloat(retainedCfg.retained_pressure_pct)))
+      };
+      if (state.minIdx > state.maxIdx) state.maxIdx = state.minIdx;
+      var step = 0;
+      var overlay = el('div', 'iol-dialog-overlay');
+      var box = el('div', 'iol-dialog iol-retained-wizard');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby', 'iol-retained-wizard-title');
+      box.setAttribute('aria-describedby', 'iol-retained-wizard-body');
+      var title = el('div', 'iol-dialog-title',
+        'Set up extended history');
+      title.id = 'iol-retained-wizard-title';
+      var progress = el('div', 'iol-retained-wizard-progress');
+      var body = el('div', 'iol-retained-wizard-body');
+      body.id = 'iol-retained-wizard-body';
+      var row = el('div', 'iol-dialog-row');
+      var cancelBtn = el('button', 'iol-dialog-cancel', 'Cancel');
+      cancelBtn.type = 'button';
+      var backBtn = el('button', 'iol-pager-btn', 'Back');
+      backBtn.type = 'button';
+      var nextBtn = el('button', 'iol-pager-btn', 'Next');
+      nextBtn.type = 'button';
+      row.appendChild(cancelBtn);
+      row.appendChild(backBtn);
+      row.appendChild(nextBtn);
+      box.appendChild(title);
+      box.appendChild(progress);
+      box.appendChild(body);
+      box.appendChild(row);
+      overlay.appendChild(box);
+      var opener = document.activeElement;
+      function captureVerb() {
+        return retainedSnap && (retainedSnap.enabled ||
+          retainedSnap.bytes > 0 || retainedSnap.segments > 0)
+          ? 'resume' : 'begin';
+      }
+      function poolTotal() {
+        var chosen = null;
+        pools.forEach(function (pool) {
+          if (state.pool !== 'auto' && pool.logical === state.pool)
+            chosen = pool;
+          if (state.pool === 'auto' && pool.selected) chosen = pool;
+        });
+        if (!chosen && pools.length) chosen = pools[0];
+        return chosen ? (chosen.total_bytes || 0) : 0;
+      }
+      function depthLabel(h) {
+        return h < 24 ? h + ' hours'
+          : (h / 24) + (h === 24 ? ' day' : ' days');
+      }
+      function capLabel(pct, isMax) {
+        var total = poolTotal();
+        var perDay = total ? total * pct / 100 : 0;
+        var cap = perDay * state.depth / 24;
+        if (isMax && total) cap = Math.max(cap, 50 * 1024 * 1024);
+        return pct + '%/day' + (total
+          ? ' (about ' + fmtBytes(perDay) + '/day, ' +
+            fmtBytes(cap) + ' total)'
+          : '');
+      }
+      function radio(name, value, label, checked, onChange) {
+        var lab = el('label', 'iol-retained-wizard-choice');
+        var input = document.createElement('input');
+        input.type = 'radio'; input.name = name; input.value = value;
+        input.checked = !!checked;
+        input.addEventListener('change', function () {
+          if (input.checked) onChange(value);
+        });
+        lab.appendChild(input);
+        lab.appendChild(document.createTextNode(' ' + label));
+        return lab;
+      }
+      function slider(label, max, value, onInput) {
+        var wrap = el('label', 'iol-retained-wizard-slider');
+        wrap.appendChild(el('span', '', label));
+        var input = document.createElement('input');
+        input.type = 'range'; input.min = '0';
+        input.max = String(max); input.step = '1';
+        input.value = String(value);
+        input.setAttribute('aria-label', label);
+        var val = el('span', 'iol-retained-wizard-value');
+        input.addEventListener('input', function () {
+          onInput(+input.value, val);
+        });
+        wrap.appendChild(input);
+        wrap.appendChild(val);
+        onInput(value, val);
+        return { wrap:wrap, input:input, val:val };
+      }
+      function renderStep() {
+        progress.textContent = 'Step ' + (step + 1) + ' of 6';
+        body.textContent = '';
+        backBtn.disabled = step === 0;
+        nextBtn.textContent = step === 5 ? 'Apply and enable' : 'Next';
+        var q, p;
+        if (step === 0) {
+          q = el('h4', '', 'Which pool should hold historical data?');
+          p = el('p', '', 'Extended history lives in a hidden ' +
+            '.io-lens directory on a cache pool, never inside a ' +
+            'user share, so Mover does not carry it to array disks. ' +
+            'Auto prefers the pool named cache.');
+          body.appendChild(q); body.appendChild(p);
+          body.appendChild(radio('iol-wiz-pool', 'auto',
+            'Auto (prefer cache)', state.pool === 'auto',
+            function (v) { state.pool = v; }));
+          pools.forEach(function (pool) {
+            body.appendChild(radio('iol-wiz-pool', pool.logical,
+              pool.logical + ' · ' + fmtBytes(pool.free_bytes || 0) +
+                ' free of ' + fmtBytes(pool.total_bytes || 0),
+              state.pool === pool.logical,
+              function (v) { state.pool = v; }));
+          });
+          if (!pools.length) body.appendChild(el('p',
+            'iol-retained-warning-callout',
+            'No cache pool is available. Add or start a cache ' +
+            'pool, then select a new pool to ' + captureVerb() +
+            ' capturing ' +
+            'historical data.'));
+          if (state.pool !== 'auto' && !pools.some(function (pool) {
+                return pool.logical === state.pool; })) {
+            body.appendChild(el('p', 'iol-retained-warning-callout',
+              'Selected pool “' + state.pool + '” is unavailable. ' +
+              'Select a new pool to ' + captureVerb() +
+              ' capturing historical data.'));
+          }
+        } else if (step === 1) {
+          q = el('h4', '', 'How far back should history go?');
+          p = el('p', '', 'Depth is how long retained samples are ' +
+            'kept, subject to the size caps and Pressure Point. ' +
+            'Longer depth scales the total size cap per day.');
+          body.appendChild(q); body.appendChild(p);
+          RETAINED_DEPTHS.forEach(function (h) {
+            body.appendChild(radio('iol-wiz-depth', String(h),
+              depthLabel(h), state.depth === h,
+              function (v) { state.depth = parseInt(v, 10); }));
+          });
+        } else if (step === 2) {
+          q = el('h4', '', 'Retain filenames?');
+          p = el('p', '', 'Filenames make the audit useful: which ' +
+            'file, which share, which client. They also mean ' +
+            'retained history on the pool contains filenames, ' +
+            'share names, usernames, and client IPs. Turning ' +
+            'filenames off keeps disk/process/source aggregates ' +
+            'only.');
+          body.appendChild(q); body.appendChild(p);
+          body.appendChild(radio('iol-wiz-files', 'yes',
+            'Retain filenames (full audit detail)',
+            state.filenames, function () { state.filenames = true; }));
+          body.appendChild(radio('iol-wiz-files', 'no',
+            'Aggregates only (no filenames)',
+            !state.filenames,
+            function () { state.filenames = false; }));
+        } else if (step === 3) {
+          q = el('h4', '', 'How much pool space may history use?');
+          p = el('p', '', 'Guaranteed minimum is defended under ' +
+            'cache pressure. Opportunistic maximum is how far ' +
+            'history may grow when space is plentiful. Both are ' +
+            'percent of pool per day of depth; the gap between ' +
+            'them is the yieldable buffer.');
+          body.appendChild(q); body.appendChild(p);
+          var minS, maxS;
+          minS = slider('Guaranteed minimum',
+            RETAINED_PCTS.length - 1, state.minIdx,
+            function (i, val) {
+              state.minIdx = i;
+              if (state.minIdx > state.maxIdx) {
+                state.maxIdx = state.minIdx;
+                if (maxS) maxS.input.value = String(state.maxIdx);
+              }
+              val.textContent = capLabel(RETAINED_PCTS[i], false);
+              if (maxS) maxS.val.textContent =
+                capLabel(RETAINED_PCTS[state.maxIdx], true);
+            });
+          maxS = slider('Opportunistic maximum',
+            RETAINED_PCTS.length - 1, state.maxIdx,
+            function (i, val) {
+              state.maxIdx = i;
+              if (state.maxIdx < state.minIdx) {
+                state.minIdx = state.maxIdx;
+                minS.input.value = String(state.minIdx);
+                minS.val.textContent =
+                  capLabel(RETAINED_PCTS[state.minIdx], false);
+              }
+              val.textContent = capLabel(RETAINED_PCTS[i], true);
+            });
+          body.appendChild(minS.wrap);
+          body.appendChild(maxS.wrap);
+        } else if (step === 4) {
+          q = el('h4', '', 'Pressure Point');
+          p = el('p', '', RETAINED_PRESSURE_HELP);
+          body.appendChild(q); body.appendChild(p);
+          var pressureS = slider('Pressure Point',
+            RETAINED_PRESSURE_PCTS.length - 1, state.pressureIdx,
+            function (i, val) {
+              state.pressureIdx = i;
+              var pct = RETAINED_PRESSURE_PCTS[i];
+              val.textContent = pct === 0
+                ? '0% (pressure yielding off)'
+                : pct + '% of pool' + (poolTotal()
+                    ? ' (about ' +
+                      fmtBytes(poolTotal() * pct / 100) + ' free)'
+                    : '');
+            });
+          body.appendChild(pressureS.wrap);
+        } else {
+          q = el('h4', '', 'Summary');
+          body.appendChild(q);
+          var total = poolTotal();
+          var maxCap = total
+            ? Math.max(total * RETAINED_PCTS[state.maxIdx] / 100 *
+                state.depth / 24, 50 * 1024 * 1024)
+            : 0;
+          var est = retainedSnap && retainedSnap.estimate;
+          var estText = est && est.avg_bytes_per_day > 0 && maxCap
+            ? ' At recent activity (about ' +
+              fmtBytes(est.avg_bytes_per_day) + '/day over last ' +
+              Math.max(0, est.observed_days || 0).toFixed(1) +
+              ' observed days), the maximum cap represents roughly ' +
+              (maxCap / est.avg_bytes_per_day).toFixed(1) + ' days.'
+            : ' Retention estimate will appear after I/O Lens ' +
+              'observes would-be retained bytes.';
+          p = el('p', '', 'Pool: ' + state.pool + '. Depth: ' +
+            depthLabel(state.depth) + '. Filenames: ' +
+            (state.filenames ? 'retained' : 'aggregates only') +
+            '. Guaranteed: ' +
+            capLabel(RETAINED_PCTS[state.minIdx], false) +
+            '. Opportunistic maximum: ' +
+            capLabel(RETAINED_PCTS[state.maxIdx], true) +
+            '. Pressure Point: ' +
+            RETAINED_PRESSURE_PCTS[state.pressureIdx] + '%.' +
+            estText + ' Applying saves these settings and enables ' +
+            'extended history; restart the daemon to apply.');
+          body.appendChild(p);
+        }
+        var first = body.querySelector(
+          'input:not([disabled]), button:not([disabled])');
+        if (first) first.focus();
+        else nextBtn.focus();
+      }
+      function close() {
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        if (opener && opener.focus) opener.focus();
+      }
+      function focusables() {
+        return Array.prototype.slice.call(box.querySelectorAll(
+          'input:not([disabled]), button:not([disabled]), ' +
+          'select:not([disabled])'))
+          .filter(function (n) { return n.offsetParent !== null; });
+      }
+      function onKey(ev) {
+        if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+        if (ev.key === 'Tab') {
+          var items = focusables();
+          if (!items.length) return;
+          var first = items[0], last = items[items.length - 1];
+          if (ev.shiftKey && document.activeElement === first) {
+            ev.preventDefault(); last.focus();
+          } else if (!ev.shiftKey &&
+              document.activeElement === last) {
+            ev.preventDefault(); first.focus();
+          }
+        }
+      }
+      cancelBtn.addEventListener('click', close);
+      backBtn.addEventListener('click', function () {
+        if (step > 0) { step--; renderStep(); }
+      });
+      nextBtn.addEventListener('click', function () {
+        if (step < 5) { step++; renderStep(); return; }
+        retainedCfg.retained_pool = state.pool;
+        retainedCfg.retained_depth_hours = String(state.depth);
+        retainedCfg.retained_filenames =
+          state.filenames ? 'yes' : 'no';
+        retainedCfg.retained_min_pct =
+          String(RETAINED_PCTS[state.minIdx]);
+        retainedCfg.retained_max_pct =
+          String(RETAINED_PCTS[state.maxIdx]);
+        retainedCfg.retained_pressure_pct =
+          String(RETAINED_PRESSURE_PCTS[state.pressureIdx]);
+        retainedCfg.retained_enabled = 'yes';
+        retainedToggle.checked = true;
+        retainedFiles.checked = state.filenames;
+        paintRetainedPoolOptions();
+        retainedPoolSel.value = state.pool;
+        paintRetained();
+        close();
+        saveRetained();
+      });
+      overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay) close();
+      });
+      document.addEventListener('keydown', onKey, true);
+      root.appendChild(overlay);
+      renderStep();
+    };
     paintRetained();
     /* Accumulated data (2026.12.22u): what the daemon retains,
        where it lives, and a purge that clears it without a

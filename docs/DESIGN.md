@@ -969,3 +969,18 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   with no silent fallback. Snapshot retained stats expose
   selected_pool and pools[] (logical/path/total/free/selected)
   for the Settings picker.
+
+  Missing-pool warning and setup wizard (Jer, 2026-12-23):
+  if the selected pool disappears or extended history is
+  enabled but unavailable, Settings and Retained explorer
+  show a visible warning naming the selected pool, explaining
+  historical capture is disabled with no silent fallback, and
+  call out "Select a new pool to resume capturing historical
+  data" when prior capture existed (enabled or retained
+  bytes/segments present), or "begin" only for first-time
+  setup. Buttons focus the pool picker or open a guided
+  "Set up extended history" wizard: pool, depth, filenames
+  privacy, guaranteed/opportunistic per-day caps, Pressure
+  Point, summary with total cap/estimate/restart requirement.
+  Applying the wizard saves all retained settings through the
+  existing path and enables the toggle; direct sliders remain.
