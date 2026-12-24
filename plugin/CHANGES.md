@@ -37,8 +37,10 @@
   is disabled, with "Select a new pool to resume capturing
   historical data" after interrupted capture ("begin" only
   for first-time setup). A guided Set up extended history
-  wizard walks pool, depth, filenames privacy, per-day caps,
-  and Pressure Point, then applies and enables.
+  wizard walks pool, depth, filenames privacy (with synthetic
+  full-detail versus aggregates-only record examples from the
+  same window), per-day caps, and Pressure Point, then applies
+  and enables.
 - Retained history explorer with server-side cursor pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Aggregation overflow past the 20,000-entry cap is aggregated

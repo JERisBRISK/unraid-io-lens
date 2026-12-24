@@ -3839,13 +3839,81 @@
             'filenames off keeps disk/process/source aggregates ' +
             'only.');
           body.appendChild(q); body.appendChild(p);
+          var exampleCards = {};
+          function paintExampleSelection() {
+            exampleCards.full.classList.toggle(
+              'iol-retained-wizard-example-selected',
+              state.filenames);
+            exampleCards.aggregate.classList.toggle(
+              'iol-retained-wizard-example-selected',
+              !state.filenames);
+          }
           body.appendChild(radio('iol-wiz-files', 'yes',
             'Retain filenames (full audit detail)',
-            state.filenames, function () { state.filenames = true; }));
+            state.filenames, function () {
+              state.filenames = true; paintExampleSelection();
+            }));
           body.appendChild(radio('iol-wiz-files', 'no',
             'Aggregates only (no filenames)',
-            !state.filenames,
-            function () { state.filenames = false; }));
+            !state.filenames, function () {
+              state.filenames = false; paintExampleSelection();
+            }));
+          body.appendChild(el('p',
+            'iol-retained-wizard-example-note',
+            'Synthetic example — the same 2-second window, ' +
+            'shown as a record excerpt under each choice. ' +
+            'Other record fields are omitted from both.'));
+          var examples = el('div',
+            'iol-retained-wizard-examples');
+          function exampleCard(key, title, record) {
+            var card = el('section',
+              'iol-retained-wizard-example');
+            card.setAttribute('aria-label', title);
+            card.appendChild(el('h5', '', title));
+            var pre = el('pre', '');
+            pre.textContent = JSON.stringify(record, null, 2);
+            card.appendChild(pre);
+            exampleCards[key] = card;
+            return card;
+          }
+          examples.appendChild(exampleCard('full',
+            'With filenames', {
+              time: '2026-01-15T20:30:00-08:00',
+              window_sec: 2,
+              reads: [{
+                rel: 'media/Movies/Example Movie (2026).mkv',
+                share: 'media',
+                disks: ['disk2'],
+                sources: ['SMB 192.0.2.25 (alex)'],
+                reads: 184,
+                writes: 0
+              }],
+              smb_open: [{
+                share: 'media',
+                rel: 'Movies/Example Movie (2026).mkv',
+                client: '192.0.2.25',
+                user: 'alex',
+                access: 'R'
+              }]
+            }));
+          examples.appendChild(exampleCard('aggregate',
+            'Aggregates only', {
+              time: '2026-01-15T20:30:00-08:00',
+              window_sec: 2,
+              file_agg: [{
+                disk: 'disk2',
+                dir: 'read',
+                files: 1,
+                events: 184
+              }],
+              processes: [{
+                comm: 'smbd',
+                block_read_mbs: 42.5
+              }],
+              smb_agg: { R: 1 }
+            }));
+          body.appendChild(examples);
+          paintExampleSelection();
         } else if (step === 3) {
           q = el('h4', '', 'How much pool space may history use?');
           p = el('p', '', 'Guaranteed minimum is defended under ' +

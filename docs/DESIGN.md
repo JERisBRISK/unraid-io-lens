@@ -982,8 +982,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   "Set up extended history" wizard: pool, depth, filenames
   privacy, guaranteed/opportunistic per-day caps, Pressure
   Point, summary with total cap/estimate/restart requirement.
-  Applying the wizard saves all retained settings through the
-  existing path and enables the toggle; direct sliders remain.
+  The filenames step shows two synthetic record excerpts from
+  the same window (full share/path/client detail versus
+  disk/process/source aggregates) so the privacy tradeoff is
+  concrete. Applying the wizard saves all retained settings
+  through the existing path and enables the toggle; direct sliders remain.
 
   Implemented on feature branch (2026-12-23): the planned retained
   history, pagination, copy/export, overflow aggregates, metadata
