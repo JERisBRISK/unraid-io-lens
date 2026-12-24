@@ -4250,18 +4250,31 @@
             estText = ' Estimate available once more usage has ' +
               'been observed (collecting\u2026).';
           }
-          p = el('p', '', 'Pool: ' + state.pool + '. Depth: ' +
-            depthLabel(state.depth) + '. Filenames: ' +
-            (state.filenames ? 'retained' : 'aggregates only') +
-            '. Guaranteed: ' +
-            capLabel(RETAINED_PCTS[state.minIdx], false) +
-            '. Opportunistic maximum: ' +
-            capLabel(RETAINED_PCTS[state.maxIdx], true) +
-            '. Pressure Point: ' +
-            RETAINED_PRESSURE_PCTS[state.pressureIdx] + '%.' +
-            estText + ' Applying saves these settings and enables ' +
-            'extended history; restart the daemon to apply.');
-          body.appendChild(p);
+          var summary = el('dl', 'iol-retained-wizard-summary');
+          [
+            ['Pool', state.pool],
+            ['Depth', depthLabel(state.depth)],
+            ['Filenames', state.filenames
+              ? 'retained' : 'aggregates only'],
+            ['Guaranteed minimum',
+              capLabel(RETAINED_PCTS[state.minIdx], false)],
+            ['Opportunistic maximum',
+              capLabel(RETAINED_PCTS[state.maxIdx], true)],
+            ['Pressure Point',
+              RETAINED_PRESSURE_PCTS[state.pressureIdx] + '%'],
+            ['Estimate', estText.replace(/^\s+/, '')],
+            ['Apply / restart', 'Applying saves these settings ' +
+              'and enables extended history; restart the daemon ' +
+              'to apply.']
+          ].forEach(function (row) {
+            var item = el('div', 'iol-retained-wizard-summary-row');
+            item.appendChild(el('dt',
+              'iol-retained-wizard-summary-label', row[0]));
+            item.appendChild(el('dd',
+              'iol-retained-wizard-summary-value', row[1]));
+            summary.appendChild(item);
+          });
+          body.appendChild(summary);
         }
         var first = body.querySelector(
           'input:not([disabled]), button:not([disabled])');
