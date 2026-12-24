@@ -483,7 +483,7 @@
      written on the server and an export password never leaves it. */
   var PAGE_SIZES = [10, 25, 50, 100];
   var PAGE_SIZE_KINDS = ['reads', 'writes', 'bydisk', 'meta',
-    'proc', 'smb'];
+    'proc', 'smb', 'retained'];
   var pageSizeState = {}; // kind -> size, from flash config
   var pageSizeDirty = {}; // changed before config load finished
   var pageSizesLoaded = false;
@@ -592,7 +592,10 @@
     var end = Math.min(total, table._iolPage * size);
     pager.range.textContent = start + '–' + end + ' of ' + total +
       ' rows';
-    pager.page.textContent = 'Page ' + table._iolPage + ' of ' + pages;
+    if (document.activeElement !== pager.pageInput) {
+      pager.pageInput.value = String(table._iolPage);
+    }
+    pager.pageTotal.textContent = String(pages);
     pager.prev.disabled = table._iolPage <= 1;
     pager.next.disabled = table._iolPage >= pages;
     pager.select.value = String(size);
@@ -660,7 +663,45 @@
     prev.addEventListener('click', function () {
       if (table._iolPage > 1) { table._iolPage--; rerenderTable(table); }
     });
-    var page = el('span', 'iol-pager-page', 'Page 1 of 1');
+    var page = el('span', 'iol-pager-page');
+    page.appendChild(document.createTextNode('Page '));
+    var pageInput = document.createElement('input');
+    pageInput.type = 'text';
+    pageInput.inputMode = 'numeric';
+    pageInput.className = 'iol-pager-page-input';
+    pageInput.value = '1';
+    pageInput.setAttribute('aria-label',
+      'Page number for ' + title + '; Enter jumps');
+    pageInput.title = 'Type a page number and press Enter to jump';
+    var pageTotal = el('span', 'iol-pager-page-total', '1');
+    page.appendChild(pageInput);
+    page.appendChild(document.createTextNode(' / '));
+    page.appendChild(pageTotal);
+    function restorePageInput() {
+      pageInput.value = String(table._iolPage);
+    }
+    pageInput.addEventListener('focus', function () {
+      pageInput.select();
+    });
+    pageInput.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        restorePageInput(); pageInput.blur(); return;
+      }
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      var pages = Math.max(1, Math.ceil(
+        (table._iolTotal || 0) / table._iolPageSize));
+      var raw = pageInput.value.trim();
+      var target = /^[0-9]+$/.test(raw) ? parseInt(raw, 10) : NaN;
+      if (!isFinite(target) || target < 1 || target > pages) {
+        restorePageInput(); // invalid/out-of-range cancels
+        return;
+      }
+      table._iolPage = target;
+      rerenderTable(table);
+      pageInput.blur();
+    });
+    pageInput.addEventListener('blur', restorePageInput);
     var next = el('button', 'iol-pager-btn', 'NEXT ›');
     next.type = 'button';
     next.setAttribute('aria-label', 'Next page of ' + title);
@@ -679,7 +720,8 @@
     bar.appendChild(page);
     bar.appendChild(next);
     table._iolPager = { bar: bar, select: select, range: range,
-      prev: prev, page: page, next: next };
+      prev: prev, page: page, pageInput: pageInput,
+      pageTotal: pageTotal, next: next };
     paintPagination(table);
     return bar;
   }
@@ -2695,11 +2737,25 @@
        page for viewing; export walks cursor pages under explicit
        row/byte/page bounds and warns on truncated scans. */
     var retainedExplorer = {
-      rows: [], columns: [], cursor: '', nextCursor: '',
+      rows: [], columns: [],
       stack: [], loading: false, queried: false, canQuery: false,
       seq: 0, exporting: false, exportCancel: false,
-      scannedRecords: 0, scannedBytes: 0, truncated: false
+      scannedRecords: 0, scannedBytes: 0, truncated: false,
+      preset: '24h', presetSeconds: 86400, autoQueried: false,
+      page: 1, totalRows: 0, totalPages: 1,
+      sort: { col: 'time', dir: 1 }, complete: true,
+      sortTruncated: false,
+      hasData: false, graphSeries: [], graphMeta: null,
+      graphLoading: false, graphError: '', graphSeq: 0,
+      graphKey: ''
     };
+    /* Auto-query once when the section first becomes visible
+       with data (Jer): the default 24H preset must not sit empty
+       until another window is clicked. IntersectionObserver is
+       the visibility signal; without it we fall back to querying
+       on the first snapshot that reports data. */
+    var retainedVisible =
+      typeof IntersectionObserver === 'undefined';
     var openRetainedWizard = null;
     var focusRetainedPool = null;
     function retainedWarningInfo(r) {
@@ -2832,28 +2888,20 @@
     retainedSearch.placeholder = 'file, process, client…';
     retainedSearch.setAttribute('aria-label', 'Search extended history');
     retainedControl('Search', retainedSearch);
-    var retainedPageSize = document.createElement('select');
-    retainedPageSize.setAttribute('aria-label',
-      'Extended history rows per page');
-    PAGE_SIZES.forEach(function (n) {
-      var o = el('option', '', String(n)); o.value = String(n);
-      retainedPageSize.appendChild(o);
-    });
-    retainedPageSize.value = '25';
-    retainedControl('Rows', retainedPageSize);
     var retainedQueryBtn = el('button', 'iol-pager-btn', 'QUERY');
     retainedQueryBtn.type = 'button';
     retainedControls.appendChild(retainedQueryBtn);
-    var retainedGraphWrap = el('div', 'iol-retained-graph-wrap');
+    var retainedGraphWrap = el('div',
+      'iol-retained-graph-wrap iol-graph-compact');
     var retainedGraphTitle = el('div', 'iol-retained-graph-title',
       'Disk activity in range');
     var retainedGraph = document.createElement('canvas');
     retainedGraph.className = 'iol-retained-graph';
     retainedGraph.setAttribute('role', 'img');
     retainedGraph.setAttribute('aria-label',
-      'Extended-history disk activity sparkline; select the Disks table and query to populate');
+      'Extended-history disk activity sparkline for the selected range');
     var retainedGraphLegend = el('div', 'iol-retained-graph-legend',
-      'Select Disks and Query to draw extended-history disk activity.');
+      'Disk activity for the selected range will draw here.');
     retainedGraphWrap.appendChild(retainedGraphTitle);
     retainedGraphWrap.appendChild(retainedGraph);
     retainedGraphWrap.appendChild(retainedGraphLegend);
@@ -2873,20 +2921,57 @@
     var retainedCancelBtn = el('button', 'iol-pager-btn', 'CANCEL EXPORT');
     retainedCancelBtn.type = 'button';
     retainedCancelBtn.style.display = 'none';
+    /* Footer controls match live tables: Rows per page (persisted
+       as page_sizes kind 'retained'), range, PREV, Page [X] / Y
+       with Enter-to-jump, NEXT. */
+    var retainedSizeLabel = el('label', 'iol-pager-size');
+    retainedSizeLabel.appendChild(
+      document.createTextNode('Rows per page '));
+    var retainedPageSize = document.createElement('select');
+    retainedPageSize.setAttribute('aria-label',
+      'Rows per page for Extended history');
+    PAGE_SIZES.forEach(function (n) {
+      var o = el('option', '', String(n)); o.value = String(n);
+      retainedPageSize.appendChild(o);
+    });
+    retainedPageSize.value = String(storedPageSize('retained'));
+    retainedSizeLabel.appendChild(retainedPageSize);
+    var retainedRangeEl = el('span', 'iol-pager-range',
+      '0–0 of 0 rows');
+    retainedRangeEl.setAttribute('aria-live', 'polite');
     var retainedPrevBtn = el('button', 'iol-pager-btn', '‹ PREV');
     retainedPrevBtn.type = 'button';
-    var retainedPageEl = el('span', 'iol-pager-page', 'Page 1');
+    retainedPrevBtn.setAttribute('aria-label',
+      'Previous page of Extended history');
+    var retainedPageEl = el('span', 'iol-pager-page');
+    retainedPageEl.appendChild(document.createTextNode('Page '));
+    var retainedPageInput = document.createElement('input');
+    retainedPageInput.type = 'text';
+    retainedPageInput.inputMode = 'numeric';
+    retainedPageInput.className = 'iol-pager-page-input';
+    retainedPageInput.value = '1';
+    retainedPageInput.setAttribute('aria-label',
+      'Page number for Extended history; Enter jumps');
+    retainedPageInput.title =
+      'Type a page number and press Enter to jump';
+    var retainedPageTotal = el('span', 'iol-pager-page-total', '1');
+    retainedPageEl.appendChild(retainedPageInput);
+    retainedPageEl.appendChild(document.createTextNode(' / '));
+    retainedPageEl.appendChild(retainedPageTotal);
     var retainedNextBtn = el('button', 'iol-pager-btn', 'NEXT ›');
     retainedNextBtn.type = 'button';
+    retainedNextBtn.setAttribute('aria-label',
+      'Next page of Extended history');
     var retainedStatus = el('span', 'iol-retained-status',
-      'Choose a range and Query.');
+      'Extended history queries automatically when visible.');
     retainedStatus.setAttribute('aria-live', 'polite');
     var retainedProgress = document.createElement('progress');
     retainedProgress.className = 'iol-retained-progress';
     retainedProgress.max = 50000; retainedProgress.value = 0;
     retainedProgress.style.display = 'none';
     [retainedCopyBtn, retainedExportBtn, retainedCancelBtn,
-     retainedPrevBtn, retainedPageEl, retainedNextBtn,
+     retainedSizeLabel, retainedRangeEl, retainedPrevBtn,
+     retainedPageEl, retainedNextBtn,
      retainedProgress, retainedStatus].forEach(function (n) {
       retainedPager.appendChild(n);
     });
@@ -2899,6 +2984,8 @@
         p(d.getMinutes()) + ':' + p(d.getSeconds());
     }
     function setRetainedPreset(name, seconds, query) {
+      retainedExplorer.preset = name;
+      retainedExplorer.presetSeconds = seconds;
       Object.keys(retainedPresetBtns).forEach(function (k) {
         retainedPresetBtns[k].setAttribute('aria-pressed',
           k === name ? 'true' : 'false');
@@ -2911,8 +2998,8 @@
       } else {
         retainedFrom.focus();
       }
-      resetRetainedCursor();
-      if (query) runRetainedQuery('');
+      resetRetainedPage();
+      if (query) runRetainedQuery(1, true);
     }
     function retainedRange() {
       var from = Math.floor(new Date(retainedFrom.value).getTime() / 1000);
@@ -2920,43 +3007,87 @@
       return { from: from, to: to, valid: isFinite(from) &&
         isFinite(to) && from < to };
     }
-    function retainedParams(cursor, limit) {
+    function retainedBaseParams(limit) {
       var range = retainedRange();
       return {
         action: 'retained_query',
         table: retainedTableSel.value,
         from: String(range.from), to: String(range.to),
-        cursor: cursor || '', limit: String(limit),
+        limit: String(limit),
         disk: retainedDisk.value.trim(), q: retainedSearch.value.trim()
       };
     }
-    function resetRetainedCursor() {
-      retainedExplorer.cursor = '';
-      retainedExplorer.nextCursor = '';
-      retainedExplorer.stack = [];
+    function retainedParams(cursor, limit) {
+      var params = retainedBaseParams(limit);
+      params.cursor = cursor || '';
+      return params;
+    }
+    /* Explorer queries are paged/sorted/counted server-side across
+       the full matching range (bounded scan; see config.php
+       iolens_retained_query_paged). Export-by-range keeps the
+       chronological cursor walk, except a non-chronological sort
+       exports one bounded sorted page of up to 50,000 rows. */
+    function retainedPagedParams(page, limit) {
+      var params = retainedBaseParams(limit);
+      params.page = String(page);
+      params.sort = retainedExplorer.sort.col;
+      params.dir = retainedExplorer.sort.dir > 0 ? 'asc' : 'desc';
+      params.count = '1';
+      return params;
+    }
+    function resetRetainedPage() {
+      retainedExplorer.page = 1;
       paintRetainedPager();
     }
     function paintRetainedPager() {
       var x = retainedExplorer;
-      retainedPageEl.textContent = 'Page ' + (x.stack.length + 1);
+      var size = parseInt(retainedPageSize.value, 10) || 25;
+      var start = x.totalRows ? (x.page - 1) * size + 1 : 0;
+      var end = Math.min(x.totalRows, x.page * size);
+      if (x.rows.length && x.page === x.totalPages) {
+        end = start + x.rows.length - 1;
+      }
+      retainedRangeEl.textContent = start + '–' + end + ' of ' +
+        x.totalRows + ' rows';
+      if (document.activeElement !== retainedPageInput) {
+        retainedPageInput.value = String(x.page);
+      }
+      retainedPageTotal.textContent = String(x.totalPages);
       retainedPrevBtn.disabled = !x.canQuery || x.loading ||
-        x.exporting || !x.stack.length;
+        x.exporting || x.page <= 1;
       retainedNextBtn.disabled = !x.canQuery || x.loading ||
-        x.exporting || !x.nextCursor;
+        x.exporting || x.page >= x.totalPages;
+      retainedPageInput.disabled = !x.canQuery || x.loading ||
+        x.exporting;
       retainedQueryBtn.disabled = !x.canQuery || x.loading || x.exporting;
       retainedCopyBtn.disabled = !x.rows.length || x.exporting;
       retainedExportBtn.disabled = !x.canQuery || x.loading || x.exporting;
       retainedCancelBtn.style.display = x.exporting ? '' : 'none';
       retainedProgress.style.display = x.exporting ? '' : 'none';
     }
-    function retainedQuery(cursor, limit) {
-      return postConfig(retainedParams(cursor, limit)).then(function (out) {
+    function retainedPost(params) {
+      return postConfig(params).then(function (out) {
         if (!out.res || out.res.error || !Array.isArray(out.res.rows)) {
           throw new Error((out.res && out.res.error) ||
             ('HTTP ' + out.status));
         }
         return out.res;
       });
+    }
+    function retainedQuery(cursor, limit) {
+      return retainedPost(retainedParams(cursor, limit));
+    }
+    function retainedPagedQuery(page, limit) {
+      return retainedPost(retainedPagedParams(page, limit));
+    }
+    function retainedSortId() {
+      return 'retained-' + retainedTableSel.value;
+    }
+    function syncRetainedSort() {
+      var saved = tableSortState[retainedSortId()];
+      retainedExplorer.sort = saved
+        ? { col: saved.col, dir: saved.dir }
+        : { col: 'time', dir: 1 };
     }
     var RETAINED_KEY_PRIORITY = [
       'time', 'timestamp', 'ts', 'record_time', 'window_sec',
@@ -3021,9 +3152,30 @@
       var corner = el('th'); corner.setAttribute('data-nocopy', '');
       htr.appendChild(corner);
       x.columns.forEach(function (key) {
-        var th = el('th', '', retainedLabel(key));
+        var th = el('th');
         th.scope = 'col';
         th.setAttribute('data-iol-label', retainedLabel(key));
+        th.setAttribute('data-iol-col', key);
+        var sorted = x.sort.col === key;
+        if (sorted) {
+          th.setAttribute('aria-sort',
+            x.sort.dir > 0 ? 'ascending' : 'descending');
+          th.classList.add('iol-sorted');
+        }
+        var btn = el('button', 'iol-sortbtn');
+        btn.type = 'button';
+        btn.title = 'Sort by ' + retainedLabel(key) +
+          ' across the full matching range (click again to ' +
+          'invert; remembered)';
+        btn.appendChild(el('span', '', retainedLabel(key)));
+        var arrow = el('span', 'iol-sort-arrow',
+          sorted ? (x.sort.dir > 0 ? '▲' : '▼') : '↕');
+        arrow.setAttribute('aria-hidden', 'true');
+        btn.appendChild(arrow);
+        btn.addEventListener('click', function () {
+          retainedSortClicked(key);
+        });
+        th.appendChild(btn);
         htr.appendChild(th);
       });
       thead.appendChild(htr);
@@ -3033,7 +3185,7 @@
         var tr0 = el('tr'); tr0.setAttribute('data-iol-empty', '');
         var td0 = el('td', 'iol-empty',
           x.queried ? 'No extended-history rows in this range.'
-                    : 'Query extended history to see rows.');
+                    : 'Waiting for extended-history data…');
         td0.colSpan = Math.max(2, x.columns.length + 1);
         tr0.appendChild(td0); tbody.appendChild(tr0);
       }
@@ -3055,125 +3207,276 @@
         tbody.appendChild(tr);
       });
       retainedTableEl.appendChild(tbody);
-      drawRetainedGraph();
       paintRetainedPager();
     }
-    function retainedRowTime(row) {
-      var v = row.time || row.timestamp || row.ts || row.record_time;
-      if (typeof v === 'number') return v > 100000000000 ? v : v * 1000;
-      var t = Date.parse(v || '');
-      return isFinite(t) ? t : 0;
+    function retainedGraphHasData() {
+      return retainedExplorer.graphSeries.some(function (entry) {
+        return entry && Array.isArray(entry.points) &&
+          entry.points.length;
+      });
     }
+    function fmtBucketSec(sec) {
+      sec = +sec || 0;
+      if (sec < 60) return fmtNumMax2(sec) + 's';
+      if (sec < 3600) return fmtNumMax2(sec / 60) + 'm';
+      return fmtNumMax2(sec / 3600) + 'h';
+    }
+    /* Disk activity in range: server-side time-bucketed aggregate
+       (action=retained_disk_series) for the selected range and
+       disk filter, regardless of the table below. Read is a solid
+       line, write dashed, one color per disk. The canvas only
+       reserves its 120px when there is data to draw; otherwise
+       the block collapses to title + one-line legend so the table
+       is not pushed down by blank space (Jer). */
     function drawRetainedGraph() {
+      var x = retainedExplorer;
+      var meta = x.graphMeta;
+      if (x.graphLoading && !retainedGraphHasData()) {
+        retainedGraphWrap.classList.add('iol-graph-compact');
+        retainedGraphLegend.textContent =
+          'Loading disk activity for the selected range…';
+        return;
+      }
+      if (x.graphError) {
+        retainedGraphWrap.classList.add('iol-graph-compact');
+        retainedGraphLegend.textContent =
+          'Disk activity unavailable: ' + x.graphError;
+        return;
+      }
+      if (!meta || !retainedGraphHasData()) {
+        retainedGraphWrap.classList.add('iol-graph-compact');
+        retainedGraphLegend.textContent = meta
+          ? 'No disk activity samples in this range.'
+          : 'Disk activity for the selected range will draw here.';
+        return;
+      }
+      retainedGraphWrap.classList.remove('iol-graph-compact');
       var canvas = retainedGraph;
       var width = Math.max(320, canvas.clientWidth || 720);
       var height = 120;
       var dpr = window.devicePixelRatio || 1;
       canvas.width = width * dpr; canvas.height = height * dpr;
       canvas.style.height = height + 'px';
-      if (retainedTableSel.value !== 'disks' ||
-          !retainedExplorer.rows.length) {
-        retainedGraphLegend.textContent =
-          'Select Disks and Query to draw extended-history disk activity.';
-        return;
-      }
-      var groups = {}, metric = '';
-      retainedExplorer.rows.forEach(function (row) {
-        var name = row.disk || row.device || row.logical ||
-          row.name || row.pool || 'disk';
-        var value = 0;
-        if (row.total_mbs != null) { value = +row.total_mbs; metric = 'MB/s'; }
-        else if (row.read_mbs != null || row.write_mbs != null) {
-          value = (+row.read_mbs || 0) + (+row.write_mbs || 0);
-          metric = 'MB/s';
-        } else if (row.iops != null ||
-                   row.read_iops != null || row.write_iops != null) {
-          value = (+row.iops || 0) + (+row.read_iops || 0) +
-            (+row.write_iops || 0);
-          metric = 'IOPS';
-        } else {
-          value = (+row.reads || 0) + (+row.writes || 0) +
-            (+row.events || 0);
-          metric = 'events';
-        }
-        if (!groups[name]) groups[name] = [];
-        groups[name].push({ t: retainedRowTime(row), v: value });
-      });
-      var names = Object.keys(groups).sort(naturalCmp);
-      var minT = Infinity, maxT = -Infinity, maxV = 0;
-      names.forEach(function (name) {
-        groups[name].sort(function (a, b) { return a.t - b.t; });
-        groups[name].forEach(function (pt) {
-          minT = Math.min(minT, pt.t); maxT = Math.max(maxT, pt.t);
-          maxV = Math.max(maxV, pt.v);
+      var from = +meta.from, to = +meta.to;
+      var bucketSec = +meta.bucket_sec || 1;
+      var maxV = 0;
+      x.graphSeries.forEach(function (entry) {
+        entry.points.forEach(function (pt) {
+          maxV = Math.max(maxV, +pt[1] || 0, +pt[2] || 0);
         });
       });
-      if (!isFinite(minT) || maxV <= 0) maxV = 1;
-      if (maxT <= minT) maxT = minT + 1000;
-      retainedGraphLegend.textContent = names.map(function (name) {
-        return '■ ' + name;
-      }).join('  ') + ' · total ' + metric + ' per disk';
+      if (!(maxV > 0)) maxV = 1;
+      var names = x.graphSeries.map(function (entry) {
+        return entry.disk;
+      });
+      var status = meta.complete
+        ? 'complete range'
+        : '⚠️ partial scan' + (meta.scanned_through
+            ? ' through ' +
+              fmtTime(new Date(meta.scanned_through * 1000))
+            : '') + ' (scan cap reached)';
+      retainedGraphLegend.textContent =
+        names.map(function (name) { return '■ ' + name; })
+          .join('  ') +
+        ' · ↑ read solid / ↓ write dashed · bucket ' +
+        fmtBucketSec(bucketSec) + ' averages · ' + status +
+        ' · ' + (+meta.scanned_records || 0) + ' records scanned';
+      retainedGraphLegend.title = x.graphSeries.map(function (e) {
+        return e.disk + ': read ' + fmtBytes((+e.read_total_mb || 0) *
+          1000000) + ', write ' +
+          fmtBytes((+e.write_total_mb || 0) * 1000000) +
+          ' over ' + (+e.samples || 0) + ' samples';
+      }).join('\n');
       canvas.setAttribute('aria-label',
-        'Extended-history disk activity sparkline for ' + names.join(', ') +
-        ', total ' + metric);
+        'Extended-history disk activity for ' + names.join(', ') +
+        ', read and write average MB/s per ' +
+        fmtBucketSec(bucketSec) + ' bucket, ' + status);
       var ctx = canvas.getContext && canvas.getContext('2d');
       if (!ctx) return;
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, width, height);
-      var pad = 28;
+      var padL = 44, padR = 8, padT = 8, padB = 22;
+      var plotW = width - padL - padR;
+      var plotH = height - padT - padB;
       ctx.strokeStyle = 'rgba(128,128,128,.45)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(pad, 8); ctx.lineTo(pad, height - 22);
-      ctx.lineTo(width - 8, height - 22); ctx.stroke();
-      ctx.fillStyle = 'rgba(128,128,128,.9)';
+      ctx.moveTo(padL, padT);
+      ctx.lineTo(padL, padT + plotH);
+      ctx.lineTo(padL + plotW, padT + plotH);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(128,128,128,.95)';
       ctx.font = '11px sans-serif';
-      ctx.fillText(fmtMBs(maxV) + ' ' + metric, 2, 14);
-      var palette = [colors.read, colors.write, '#56b4e9', '#e69f00',
-        '#a78bfa', '#2dd4bf', '#f15a29', '#8a8a8a'];
-      names.forEach(function (name, i) {
-        ctx.strokeStyle = palette[i % palette.length];
+      ctx.fillText(fmtMBs(maxV) + ' MB/s', 2, padT + 4);
+      ctx.fillText(fmtTime(new Date(from * 1000)), padL,
+        height - 6);
+      var endLabel = fmtTime(new Date(to * 1000));
+      ctx.fillText(endLabel,
+        Math.max(padL, width - padR -
+          ctx.measureText(endLabel).width), height - 6);
+      var palette = [colors.read, colors.write, '#56b4e9',
+        '#e69f00', '#a78bfa', '#2dd4bf', '#f15a29', '#8a8a8a',
+        '#4caf7d', '#e8a33d'];
+      function plot(entry, idx, color, dashed) {
+        ctx.strokeStyle = color;
         ctx.lineWidth = 1.8;
+        ctx.setLineDash(dashed ? [5, 4] : []);
         ctx.beginPath();
-        groups[name].forEach(function (pt, j) {
-          var x = pad + (pt.t - minT) / (maxT - minT) *
-            (width - pad - 10);
-          var y = height - 22 - pt.v / maxV * (height - 34);
-          if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-          if (groups[name].length === 1) {
-            ctx.moveTo(x - 2, y); ctx.lineTo(x + 2, y);
+        var prevT = null;
+        entry.points.forEach(function (pt) {
+          var t = +pt[0] + bucketSec / 2;
+          var px = padL + (t - from) / Math.max(1, to - from) *
+            plotW;
+          var py = padT + plotH -
+            (+pt[idx] || 0) / maxV * plotH;
+          if (prevT === null ||
+              t - prevT > bucketSec * 1.5) {
+            ctx.moveTo(px, py);
+            if (entry.points.length === 1) {
+              ctx.moveTo(px - 2, py);
+              ctx.lineTo(px + 2, py);
+            }
+          } else {
+            ctx.lineTo(px, py);
           }
+          prevT = t;
         });
         ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      x.graphSeries.forEach(function (entry, i) {
+        var color = palette[i % palette.length];
+        plot(entry, 1, color, false); // read average
+        plot(entry, 2, color, true);  // write average
       });
     }
-    function runRetainedQuery(cursor) {
+    function runRetainedGraph(force) {
+      var x = retainedExplorer;
+      if (!x.canQuery) {
+        x.graphSeq++;
+        x.graphSeries = []; x.graphMeta = null;
+        x.graphLoading = false; x.graphError = '';
+        x.graphKey = '';
+        drawRetainedGraph();
+        return;
+      }
+      var range = retainedRange();
+      if (!range.valid) {
+        x.graphSeq++;
+        x.graphSeries = []; x.graphMeta = null;
+        x.graphLoading = false;
+        x.graphError = 'choose a valid From before To';
+        x.graphKey = '';
+        drawRetainedGraph();
+        return;
+      }
+      var key = range.from + '|' + range.to + '|' +
+        retainedDisk.value.trim();
+      if (!force && key === x.graphKey &&
+          (x.graphLoading || x.graphMeta)) return;
+      x.graphKey = key;
+      x.graphLoading = true;
+      x.graphError = '';
+      x.graphSeries = []; x.graphMeta = null;
+      var seq = ++x.graphSeq;
+      drawRetainedGraph();
+      postConfig({
+        action: 'retained_disk_series',
+        from: String(range.from), to: String(range.to),
+        disk: retainedDisk.value.trim(), buckets: '240'
+      }).then(function (out) {
+        if (seq !== x.graphSeq) return;
+        if (!out.res || out.res.error ||
+            !Array.isArray(out.res.series)) {
+          throw new Error((out.res && out.res.error) ||
+            ('HTTP ' + out.status));
+        }
+        x.graphMeta = out.res;
+        x.graphSeries = out.res.series;
+      }).catch(function (err) {
+        if (seq !== x.graphSeq) return;
+        x.graphSeries = []; x.graphMeta = null;
+        var msg = err && err.message ? err.message : String(err);
+        x.graphError = msg === 'bad_range'
+          ? 'range too large for the graph (31 days max)'
+          : msg === 'bad_disk' ? 'invalid disk filter' : msg;
+        x.graphKey = ''; // Query retries the same range
+      }).then(function () {
+        if (seq === x.graphSeq) {
+          x.graphLoading = false;
+          drawRetainedGraph();
+        }
+      });
+    }
+    function retainedSortClicked(key) {
+      var x = retainedExplorer;
+      if (!x.canQuery || x.loading || x.exporting) return;
+      if (x.sort.col === key) {
+        x.sort.dir = -x.sort.dir;
+      } else {
+        /* First click: strings A→Z; numbers/dates largest or
+           newest first, matching live tables. */
+        var numeric = /^(time|record_time|event_time|window_sec|pid|reads|writes|opens|events|count|files|other|distinct_refused|read_mbs|write_mbs|block_read_mbs|block_write_mbs|read_iops|write_iops|iops|util|util_pct|total_mbs|rate_mbs)$/
+          .test(key);
+        x.sort = { col: key, dir: numeric ? -1 : 1 };
+      }
+      tableSortState[retainedSortId()] = x.sort;
+      tableSortDirty[retainedSortId()] = true;
+      saveTableSorts(retainedTableEl);
+      runRetainedQuery(1, false);
+    }
+    function runRetainedQuery(page, freshGraph, clampRetry) {
       var x = retainedExplorer;
       if (!x.canQuery || x.loading || x.exporting) return;
       if (!retainedRange().valid) {
         retainedStatus.textContent = 'Choose a valid From before To.';
         return;
       }
+      x.autoQueried = true;
+      if (freshGraph) runRetainedGraph(true);
       x.loading = true; x.queried = true;
       var seq = ++x.seq;
       retainedStatus.textContent = 'Querying extended history…';
       paintRetainedPager();
-      retainedQuery(cursor, parseInt(retainedPageSize.value, 10))
+      retainedPagedQuery(page, parseInt(retainedPageSize.value, 10))
         .then(function (res) {
           if (seq !== x.seq) return;
-          x.cursor = cursor || '';
-          x.rows = res.rows;
-          x.nextCursor = res.next_cursor || '';
+          x.totalRows = +res.total_rows || 0;
+          x.totalPages = Math.max(1, +res.total_pages || 1);
+          x.complete = res.complete !== false;
+          x.sortTruncated = !!res.sort_truncated;
           x.scannedRecords = +res.scanned_records || 0;
           x.scannedBytes = +res.scanned_bytes || 0;
           x.truncated = !!res.truncated_scan;
-          retainedStatus.textContent = x.rows.length + ' rows · scanned ' +
-            x.scannedRecords + ' records (' + fmtBytes(x.scannedBytes) + ')' +
-            (x.truncated ? ' · ⚠️ scan truncated; narrow the range' : '');
+          if (!clampRetry && x.totalRows > 0 &&
+              page > x.totalPages) {
+            /* Data shrank under us: land on the last page. */
+            x.loading = false;
+            runRetainedQuery(x.totalPages, false, true);
+            return;
+          }
+          x.page = Math.min(page, x.totalPages);
+          x.rows = res.rows;
+          var sortText = 'sorted by ' + retainedLabel(x.sort.col) +
+            ' ' + (x.sort.dir > 0 ? '↑' : '↓') +
+            ' across the full matching range';
+          retainedStatus.textContent = x.sortTruncated
+            ? '⚠️ Too many matching rows to sort (' + x.totalRows +
+              '); narrow the range or search. Page ' + x.page +
+              ' / ' + x.totalPages + ' · ' + sortText
+            : x.rows.length + ' rows · ' + x.totalRows +
+              ' matching · Page ' + x.page + ' / ' + x.totalPages +
+              ' · ' + sortText + ' · scanned ' +
+              x.scannedRecords + ' records (' +
+              fmtBytes(x.scannedBytes) + ')' +
+              (x.complete ? ''
+                : ' · ⚠️ partial scan; totals cover the scanned ' +
+                  'prefix only');
           renderRetainedRows();
         })
         .catch(function (err) {
           if (seq !== x.seq) return;
-          x.rows = []; x.nextCursor = '';
+          x.rows = [];
           retainedStatus.textContent = 'Extended history query failed: ' +
             (err && err.message ? err.message : err);
           renderRetainedRows();
@@ -3192,22 +3495,52 @@
       return matrix;
     }
     retainedQueryBtn.addEventListener('click', function () {
-      resetRetainedCursor(); runRetainedQuery('');
+      runRetainedQuery(1, true);
     });
     retainedNextBtn.addEventListener('click', function () {
-      if (!retainedExplorer.nextCursor) return;
-      retainedExplorer.stack.push(retainedExplorer.cursor);
-      runRetainedQuery(retainedExplorer.nextCursor);
+      var x = retainedExplorer;
+      if (x.page < x.totalPages) runRetainedQuery(x.page + 1, false);
     });
     retainedPrevBtn.addEventListener('click', function () {
-      if (!retainedExplorer.stack.length) return;
-      runRetainedQuery(retainedExplorer.stack.pop());
+      var x = retainedExplorer;
+      if (x.page > 1) runRetainedQuery(x.page - 1, false);
     });
+    function restoreRetainedPageInput() {
+      retainedPageInput.value = String(retainedExplorer.page);
+    }
+    retainedPageInput.addEventListener('focus', function () {
+      retainedPageInput.select();
+    });
+    retainedPageInput.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        restoreRetainedPageInput(); retainedPageInput.blur();
+        return;
+      }
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      var x = retainedExplorer;
+      var raw = retainedPageInput.value.trim();
+      var target = /^[0-9]+$/.test(raw) ? parseInt(raw, 10) : NaN;
+      if (!isFinite(target) || target < 1 ||
+          target > x.totalPages || x.loading || x.exporting) {
+        restoreRetainedPageInput(); // invalid/out-of-range cancels
+        return;
+      }
+      retainedPageInput.blur();
+      if (target !== x.page) runRetainedQuery(target, false);
+    });
+    retainedPageInput.addEventListener('blur',
+      restoreRetainedPageInput);
     retainedCopyBtn.addEventListener('click', function () {
+      var x = retainedExplorer;
       var lines = ['# I/O Lens — Extended history — ' +
         retainedTableSel.value + ' — ' +
         new Date(retainedFrom.value).toISOString() + ' to ' +
-        new Date(retainedTo.value).toISOString()];
+        new Date(retainedTo.value).toISOString() +
+        ' — sorted by ' + x.sort.col + ' ' +
+        (x.sort.dir > 0 ? 'asc' : 'desc') +
+        ' across the full matching range — page ' + x.page +
+        ' / ' + x.totalPages + ' of ' + x.totalRows + ' rows'];
       retainedMatrix(retainedExplorer.rows, retainedExplorer.columns)
         .forEach(function (row) { lines.push(row.join('\t')); });
       copyText(root, lines.join('\n'));
@@ -3227,6 +3560,7 @@
       retainedProgress.value = 0;
       paintRetainedPager();
       var rows = [], cursor = '', pages = 0, approxBytes = 0;
+      var sortedExport = !(x.sort.col === 'time' && x.sort.dir > 0);
       var truncated = false, boundHit = false, cancelled = false;
       function finish(err) {
         x.exporting = false;
@@ -3256,12 +3590,28 @@
           csvText(retainedMatrix(rows, columns)))],
           { type: 'text/csv;charset=utf-8' }), name);
         retainedStatus.textContent = 'Exported ' + rows.length +
-          ' rows in ' + pages + ' pages' +
+          ' rows' + (sortedExport
+            ? ' sorted by ' + x.sort.col + ' ' +
+              (x.sort.dir > 0 ? 'asc' : 'desc')
+            : ' in ' + pages + ' pages') +
           (truncated ? ' · ⚠️ scan truncated; file is partial' : '') +
           (boundHit ? ' · ⚠️ export bound reached; file is partial' : '') +
           (cancelled ? ' · partial after cancel' : '');
         if (partial) toast(root,
           'Extended history export is partial — see Extended history status', 5000);
+      }
+      if (sortedExport) {
+        /* One bounded server-side sorted query (limit 50000)
+           instead of re-scanning per 500-row page. */
+        retainedPagedQuery(1, 50000).then(function (res) {
+          pages = 1;
+          truncated = !res.complete || !!res.sort_truncated;
+          boundHit = (+res.total_rows || 0) > res.rows.length;
+          rows = res.rows;
+          retainedProgress.value = rows.length;
+          finish();
+        }).catch(finish);
+        return;
       }
       (function nextPage() {
         if (x.exportCancel) { cancelled = true; finish(); return; }
@@ -3290,24 +3640,33 @@
       })();
     });
     var retainedSearchTimer = null;
-    function retainedFilterChanged(queryNow) {
-      resetRetainedCursor();
-      if (queryNow && retainedExplorer.queried) runRetainedQuery('');
+    function retainedFilterChanged(queryNow, graphToo) {
+      resetRetainedPage();
+      if (queryNow && retainedExplorer.queried) {
+        runRetainedQuery(1, !!graphToo);
+      } else if (graphToo && retainedExplorer.canQuery) {
+        runRetainedGraph(true);
+      }
     }
     retainedTableSel.addEventListener('change', function () {
-      retainedFilterChanged(true);
+      syncRetainedSort(); // each table remembers its own sort
+      retainedFilterChanged(true, false);
     });
     retainedPageSize.addEventListener('change', function () {
-      retainedFilterChanged(true);
+      var n = parseInt(retainedPageSize.value, 10);
+      if (PAGE_SIZES.indexOf(n) >= 0) {
+        storePageSize('retained', n, retainedTableEl);
+      }
+      retainedFilterChanged(true, false);
     });
     retainedDisk.addEventListener('change', function () {
-      retainedFilterChanged(true);
+      retainedFilterChanged(true, true);
     });
     retainedSearch.addEventListener('input', function () {
-      resetRetainedCursor();
+      resetRetainedPage();
       clearTimeout(retainedSearchTimer);
       retainedSearchTimer = setTimeout(function () {
-        if (retainedExplorer.queried) runRetainedQuery('');
+        if (retainedExplorer.queried) runRetainedQuery(1, false);
       }, 400);
     });
     [retainedFrom, retainedTo].forEach(function (input) {
@@ -3316,9 +3675,27 @@
           retainedPresetBtns[k].setAttribute('aria-pressed',
             k === 'custom' ? 'true' : 'false');
         });
-        resetRetainedCursor();
+        resetRetainedPage();
+        /* Custom range: graph follows the selected range even
+           before the table is re-queried with QUERY. */
+        if (retainedExplorer.canQuery) runRetainedGraph(true);
       });
     });
+    function maybeAutoRetainedQuery() {
+      var x = retainedExplorer;
+      if (x.autoQueried || x.loading || x.exporting ||
+          !x.canQuery || !x.hasData || !retainedVisible) return;
+      /* Refresh a preset range to now: From/To were stamped at
+         page build and go stale while the section sits below
+         the fold or data is still accumulating. */
+      if (x.preset !== 'custom') {
+        setRetainedPreset(x.preset, x.presetSeconds, false);
+      } else {
+        resetRetainedPage();
+      }
+      if (!retainedRange().valid) return;
+      runRetainedQuery(1, true);
+    }
     function updateRetainedExplorerState(snap) {
       var r = snap && snap.retained;
       var x = retainedExplorer;
@@ -3334,6 +3711,7 @@
         retainedDiskList.appendChild(o);
       });
       paintRetainedWarning(retainedExplorerWarning, r);
+      x.hasData = !!(r && (r.bytes > 0 || r.segments > 0));
       if (!r) {
         x.canQuery = false;
         retainedStateEl.textContent =
@@ -3350,7 +3728,7 @@
       } else {
         x.canQuery = true;
         retainedStateEl.textContent = r.enabled
-          ? 'Querying extended history on ' + (r.pool || 'cache pool') +
+          ? 'Extended history on ' + (r.pool || 'cache pool') +
             ' · ' + fmtBytes(r.bytes || 0) + ' · ' +
             (r.segments || 0) + ' segments.'
           : 'Collection is off; querying existing extended history on ' +
@@ -3363,10 +3741,23 @@
       Object.keys(retainedPresetBtns).forEach(function (k) {
         retainedPresetBtns[k].disabled = !x.canQuery;
       });
+      if (!x.canQuery && (x.graphMeta || x.graphLoading)) {
+        runRetainedGraph(false);
+      }
       paintRetainedPager();
+      maybeAutoRetainedQuery();
+    }
+    if (typeof IntersectionObserver !== 'undefined') {
+      new IntersectionObserver(function (entries) {
+        retainedVisible = entries.some(function (entry) {
+          return entry.isIntersecting;
+        });
+        if (retainedVisible) maybeAutoRetainedQuery();
+      }, { threshold: 0.01 }).observe(retainedHolder);
     }
     setRetainedPreset('24h', 86400, false);
     renderRetainedRows();
+    drawRetainedGraph();
 
     wireCopy(root, function () { return lastSnap; });
 
@@ -5650,6 +6041,16 @@
         if (viewerOpen) loadViewerFile();
         applyPersistedTableSorts(cfg.table_sorts);
         applyPersistedPageSizes(cfg.page_sizes, root);
+        if (pageSizeState.retained) {
+          retainedPageSize.value = String(pageSizeState.retained);
+        }
+        var prevRetainedSort = retainedExplorer.sort;
+        syncRetainedSort();
+        if (retainedExplorer.queried &&
+            (prevRetainedSort.col !== retainedExplorer.sort.col ||
+             prevRetainedSort.dir !== retainedExplorer.sort.dir)) {
+          runRetainedQuery(1, false);
+        }
         applySectionStates(cfg.section_states);
         if (GRAPH_TYPES.some(function (pair) {
               return pair[0] === cfg.graph_type; })) {

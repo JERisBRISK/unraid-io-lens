@@ -195,9 +195,12 @@ Body sections:
      plugin's own files/manifests, fixed whitelist, CSRF-protected,
      2 MiB cap, plus accumulated-data readout, extended-history usage meter,
      setup wizard, missing-pool warning, and Purge.
-   - Extended history explorer uses a CSRF-gated server-side cursor query with
-     strict path validation and scan caps; export-by-range is bounded
-     and labels partial results.
+   - Extended history explorer uses CSRF-gated server-side paged
+     sort/count (bounded scan/locators, labelled partials), cursor
+     export, and
+     disk-series aggregate queries with strict path validation and
+     scan caps; export-by-range and the disk graph are bounded and
+     label partial results.
    - Uninstall keeps config/estimate/cache in
      `/boot/config/plugins/io.lens/` and any extended-history segments in the
      pool `.io-lens/history/`; purge/delete manually for a clean slate.
@@ -231,7 +234,7 @@ Body sections:
 | --- | --- |
 | Root daemon | Read-only toward user files by design; static Go binary; source in repo; disclosed in `.plg` description, README, forum draft. Writes only own RAM/flash estimate/config and opt-in extended-history segments. Controls are CSRF-gated and fixed-command. |
 | Injecting into stock pages | Main READS/WRITES links are opt-in, default off, disclosed. Tile/Main summary use native Dynamix hooks. |
-| File viewer / retained query reading arbitrary files | Fixed own-file enum and retained-path regex/realpath/symlink checks, dual CSRF, caps, read-only, streaming cursor query. |
+| File viewer / retained query reading arbitrary files | Fixed own-file enum and retained-path regex/realpath/symlink checks, dual CSRF, caps, read-only, streaming paged/cursor query. |
 | Extended history filling cache | Opt-in/default off, per-day caps, Pressure Point yielding to guaranteed floor, usage meter, purge, missing-pool warning/no silent fallback, wizard explains tradeoffs. |
 | Privacy / telemetry | No network calls; default RAM history, opt-in extended history with filenames-off aggregates, flash estimate has no filenames, Pause snapshot in browser localStorage until Resume, browser-generated exports/AES passwords stay in tab. Never opens/stats/lists user files. |
 | Spinning up sleeping disks | Event-driven only; no polling of array files. |

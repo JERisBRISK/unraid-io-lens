@@ -771,6 +771,12 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-pager-range, .iolens .iol-pager-page {
   font-variant-numeric: tabular-nums; opacity: .85;
   white-space: nowrap; }
+/* Editable page number in "Page [X] / Y" (Enter jumps, invalid
+   input restores the current page). */
+.iolens .iol-pager-page-input { width: 3.2em; margin: 0;
+  padding: 1px 4px; text-align: center; font: inherit; }
+.iolens .iol-pager-page-input:focus-visible {
+  outline: 2px solid var(--iol-read); outline-offset: 1px; }
 .iolens .iol-export-dialog { max-width: 480px; }
 .iolens .iol-export-row { display: flex; gap: 16px; flex-wrap: wrap;
   margin: 0 0 10px; }
@@ -813,6 +819,8 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-graph-wrap { margin: 0 0 10px; }
 .iolens .iol-retained-graph-title { font-size: 12px; font-weight: 700; margin-bottom: 4px; }
 .iolens .iol-retained-graph { display: block; width: 100%; height: 120px; }
+.iolens .iol-retained-graph-wrap.iol-graph-compact { margin-bottom: 6px; }
+.iolens .iol-retained-graph-wrap.iol-graph-compact .iol-retained-graph { display: none; }
 .iolens .iol-retained-graph-legend { opacity: .75; font-size: 11px; overflow-wrap: anywhere; }
 .iolens .iol-retained-table td { overflow-wrap: anywhere; }
 .iolens .iol-retained-status { opacity: .85; font-size: 12px; overflow-wrap: anywhere; }

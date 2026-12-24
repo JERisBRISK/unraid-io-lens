@@ -1067,10 +1067,36 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   iol-settings-extended/iol-settings-data in section_states,
   default open; collapsing one only hides its body.
 
+  Explorer auto-query and disk graph (Jer, 2026-12-23): the
+  Extended history explorer auto-runs its default 24H query once
+  when the section first becomes visible (IntersectionObserver,
+  fallback first data snapshot) and extended history has data,
+  refreshing preset From/To to the query moment; preset clicks
+  query immediately. Disk activity in range is independent of
+  the selected table: POST action=retained_disk_series streams
+  the segments under the same dual-CSRF and validated-directory
+  rules as retained_query and returns bounded time buckets
+  (60/120/240/360, UI uses 240; range capped at 31 days) of
+  window-weighted per-disk read/write average MB/s plus peaks
+  and totals. Scan caps (400,000 records, 1 GiB, 12s, 64 disks)
+  are sized for a full 7-day depth at a 2s interval; hitting a
+  cap returns complete=false with scanned_through, and the
+  legend labels the graph a partial scan rather than presenting
+  a prefix as the whole range. Read lines are solid, write
+  dashed, one color per disk, x-domain is the selected range.
+  With no series data (loading, error, empty, off) the graph
+  block collapses to title plus one-line legend; the 120px
+  canvas is only reserved when data draws.
+
   Implemented on feature branch (2026-12-23): the planned retained
   history, pagination, copy/export, overflow aggregates, metadata
   deltas, per-day caps, Pressure Point, pool picker/missing-pool
-  warning/wizard, extended-history explorer cursor query, and export-by-range
+  warning/wizard, extended-history explorer paged sort/count query
+  (sortable columns across the full matching range, Page X / Y
+  type-to-jump, footer Rows per page persisted like live tables;
+  250,000-locator sort cap with exact totals and sort-truncated
+  labelling, chronological page window locator-bounded at any
+  depth), cursor export-by-range, and
   described above are built locally and staged for Jer's Erebor test.
   Earlier whole-set cap, 500 MB ceiling, greater-of-reserve, and
   open page-size wording in the planning notes is superseded by the

@@ -61,9 +61,26 @@
   EXTENDED HISTORY and pager buttons (COPY VIEW, EXPORT TABLE,
   EXPORT RANGE, QUERY, PREV/NEXT) use the same normalized
   all-caps button height/padding.
-- Extended history explorer with server-side cursor pagination,
+- Extended history explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time
-  range. Aggregation overflow past the 20,000-entry cap is aggregated
+  range. Columns are sortable across the full matching range
+  (click to sort, click again to invert, aria-sort, remembered
+  per table); sorting more than 250,000 matching rows reports
+  sort-truncated with exact totals instead of silently sorting a
+  prefix, and scan-capped totals are labelled partial. Every
+  table footer, Extended history included, shows Rows per page
+  (persisted), the row range, and Page X / Y with an editable
+  page number: Enter jumps, invalid or out-of-range input
+  cancels and restores the current page. The explorer auto-queries once when the section first
+  becomes visible with data (preset From/To refreshed to now at
+  query time; preset clicks query immediately), so the default
+  24H view is never empty until another window is picked.
+  Disk activity in range draws for the selected range and disk
+  filter regardless of the table below, from a bounded
+  server-side time-bucket aggregate (240 buckets, read solid /
+  write dashed per disk, complete versus partial scan labelled);
+  with no data the graph block collapses to its title and a
+  one-line legend instead of reserving blank canvas height. Aggregation overflow past the 20,000-entry cap is aggregated
   by disk/process/directory and shown in Diagnostics/extended-history records.
   Extended-history metadata is per-tick new-event deltas with sequence ranges
   and explicit truncation counts.

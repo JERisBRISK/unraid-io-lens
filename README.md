@@ -62,12 +62,19 @@ async writes produce no accessor event:
     sortable; click again to invert, and each table's sort column,
     direction, and page size persist in flash config. Tables paginate
     (10/25/50/100 rows; By-disk tables share one page size with separate
-    page numbers), with **Copy view** for the current page and
+    page numbers; footer shows Page X / Y, type a page and press
+    Enter to jump), with **Copy view** for the current page and
     **Export table** for all rows in the current sort order.
   - **Extended history explorer** for opt-in extended history (below):
-    time presets or a custom range, server-side cursor pagination over
-    reads, writes, metadata deltas, processes, SMB, overflow, and disks,
-    plus copy view and bounded export-by-range. A multi-day audit is
+    time presets or a custom range, server-side pagination over
+    reads, writes, metadata deltas, processes, SMB, overflow, and disks
+    with sortable columns (sorted across the full matching range,
+    remembered per table), Page X / Y with type-to-jump, a footer
+    Rows-per-page control like every other table, copy view, and
+    bounded export-by-range in the current sort order. It auto-queries the
+    default 24H range when first visible, and Disk activity in range
+    graphs per-disk read/write averages for the selected range
+    regardless of the table below. A multi-day audit is
     never loaded into the browser at once.
   - **Mover copies are named** where possible, by pairing the source
     and `.partial` destination from shfs open file descriptors — Mover's
