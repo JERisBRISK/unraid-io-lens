@@ -681,6 +681,9 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-section-icon { display: inline-flex; flex: none; }
 .iolens .iol-section-icon svg { width: 30px; height: 30px; display: block; }
 .iolens .iol-support-body { opacity: .85; font-size: 13px; margin: 4px 0 0; }
+.iolens .iol-support-rule { border: 0; border-top: 1px solid var(--iol-border);
+  margin: 28px 0 4px; opacity: .7; }
+.iolens.iol-popout .iol-support-rule { display: none; }
 .iolens .iol-pause-bar { margin: 14px 0 2px; }
 /* Peer action buttons share one normalized height/padding and
    all-caps label style: PAUSE, EXPORT SNAPSHOT, SET UP

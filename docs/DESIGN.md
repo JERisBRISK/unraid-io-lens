@@ -202,7 +202,8 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   with provenance header. Poll 2 s, keyed in-place row updates,
   expanded state and scroll preserved, pauses when tab hidden.
 - Section pop-outs (Jer, 2026-12-23): every full-page section
-  title carries an external-link button at its right edge
+  title except Support (the page footer, no pop-out) carries
+  an external-link button at its right edge
   (sibling of the collapse toggle, never nested) opening the
   same page as `?popout=<section>` in a new window with
   minimal browser chrome (`popup=yes,toolbar=no,menubar=no,
@@ -213,7 +214,8 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   view pause behave as on the full page, and the button inside
   a popout opens the full page instead. `disk`/`dir` ride
   along for disks/reads/writes/by-disk. Unknown popout values
-  fall back to the full page.
+  fall back to the full page; ?popout=support falls back to
+  the full page anchored at Support.
 - Dashboard tile uses the 7.2+ `tile-header` structure; plugin
   declares `min="7.2.0"` (no pre-7.2 fallback).
 - Main links: `Menu="Main:9"` summary tab always; READS/WRITES cell
@@ -1073,7 +1075,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   reads/writes, By disk, Metadata, Processes, SMB,
   Diagnostics) come first; the optional explorer, which can
   view historical versions of the others, sits just above
-  Support, which stays last. The #iol-retained anchor,
+  Support, which stays last, set off as the page footer by a
+  subtle theme-aware horizontal rule above it (full page only;
+  popout windows start clean). Support carries no pop-out
+  button. The #iol-retained anchor,
   ?popout=retained slug, and collapse persistence are
   unchanged; the dashboard-tile footer links follow the
   same order.

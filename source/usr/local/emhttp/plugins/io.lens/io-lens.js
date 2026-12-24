@@ -2130,18 +2130,23 @@
        section plus the minimal pause/status bar, for passive
        monitoring on a second monitor or in tiled windows.
        Accepts the short slug (disks) or the full anchor id
-       (iol-disks); unknown values fall back to the full page. */
+       (iol-disks); unknown values fall back to the full page.
+       Support has no pop-out (Jer): it is the page footer, so
+       ?popout=support falls back to the full page anchored at
+       Support instead of a dedicated window. */
     var POPOUT_SECTIONS = {
       settings: 'iol-settings', disks: 'iol-disks',
       reads: 'iol-reads', writes: 'iol-writes',
       'by-disk': 'iol-by-disk',
       metadata: 'iol-metadata', processes: 'iol-processes',
       smb: 'iol-smb', diagnostics: 'iol-diagnostics',
-      support: 'iol-support', retained: 'iol-retained'
+      retained: 'iol-retained'
     };
     var popoutSlug = (params.get('popout') || '')
       .replace(/^iol-/, '');
     var popoutId = POPOUT_SECTIONS[popoutSlug] || '';
+    var popoutFallbackAnchor =
+      popoutSlug === 'support' ? 'iol-support' : '';
     if (popoutId) {
       root.classList.add('iol-popout');
       root.setAttribute('data-popout', popoutSlug);
@@ -2501,8 +2506,7 @@
       reads: [1120, 820], writes: [1120, 820],
       'by-disk': [1120, 860], retained: [1180, 880],
       metadata: [1120, 820], processes: [1120, 820],
-      smb: [1120, 820], diagnostics: [1040, 860],
-      support: [720, 620]
+      smb: [1120, 820], diagnostics: [1040, 860]
     };
     function openPopout(id, title) {
       var slug = id.replace(/^iol-/, '');
@@ -2551,7 +2555,7 @@
         paintSection(hash);
       }
     });
-    function section(title, prov, id, iconSvg, collapsible) {
+    function section(title, prov, id, iconSvg, collapsible, popout) {
       var h = el('h3', 'iol-section-h iol-section-head');
       if (id) {
         h.id = id;
@@ -2586,7 +2590,7 @@
          becomes "open full page" instead of spawning another
          popout of the same section. */
       var popBtn = null;
-      if (id) {
+      if (id && popout !== false) {
         var isPopTarget = popoutId === id;
         popBtn = el('button', 'iol-section-popout');
         popBtn.type = 'button';
@@ -2757,9 +2761,18 @@
       'C59 38 57 33 53 34 L40 38 L50 28 C52 25 48 22 45 24 ' +
       'L30 34 C24 31 18 32 14 36 L6 36 Z"/>' +
       '<path d="M6 36 V52 M14 36 V50"/></svg>';
+    /* Footer rule (Jer): Support reads as the page footer, set
+       off from the data sections above it by a subtle rule.
+       Full page only; popout windows start clean. */
+    if (!popoutId) {
+      var supportRule = el('hr', 'iol-support-rule');
+      supportRule.setAttribute('aria-hidden', 'true');
+      root.appendChild(supportRule);
+    }
     var supportHolder = section('Support',
       'I/O Lens is free and open source, entirely optional to ' +
-      'support, and nothing is gated.', 'iol-support', supportIcon, false);
+      'support, and nothing is gated.', 'iol-support', supportIcon,
+      false, false);
     var supportP = el('p', 'iol-support-body');
     supportP.appendChild(document.createTextNode(
       'If it helped you find what was grinding your disks, ' +
@@ -8233,9 +8246,12 @@
         hashScrolled = true;
         // Section anchor from the dashboard tile links. A ?disk=
         // deep link scrolls to its group instead (renderByDisk).
-        if (!popoutId && !wantDisk && location.hash.length > 1) {
+        if (!popoutId && !wantDisk &&
+            (location.hash.length > 1 || popoutFallbackAnchor)) {
           var target = document.getElementById(
-            decodeURIComponent(location.hash.slice(1)));
+            location.hash.length > 1
+              ? decodeURIComponent(location.hash.slice(1))
+              : popoutFallbackAnchor);
           if (target) setTimeout(function () {
             target.scrollIntoView({ block: 'start' });
           }, 50);

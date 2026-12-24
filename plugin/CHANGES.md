@@ -85,8 +85,9 @@
 - Extended history now sits below Diagnostics and above
   Support: the always-available recent-data sections come
   first, then the optional explorer that can view historical
-  versions of them, with Support last. Dashboard-tile footer
-  links follow the same order.
+  versions of them, with Support last, set off as the page
+  footer by a subtle horizontal rule above it. Dashboard-tile
+  footer links follow the same order.
 - Extended history explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Columns are sortable across the full matching range
@@ -161,11 +162,13 @@
   subsections with whole-header chevron toggles, persisted in
   section_states and open by default.
 - Section pop-outs: an external-link button at the right of
-  every section title opens that section alone in a new
-  minimal-chrome window (?popout=<section>) for passive
-  monitoring on a second monitor or in tiled windows. The
-  popout keeps live polling and the shared pause, stays
+  every section title except Support opens that section alone
+  in a new minimal-chrome window (?popout=<section>) for
+  passive monitoring on a second monitor or in tiled windows.
+  The popout keeps live polling and the shared pause, stays
   expanded, and its button opens the full page instead.
+  Support is the page footer and has no pop-out;
+  ?popout=support falls back to the full page at Support.
 
 ### 2026.12.24e - 2026-12-23
 - Release notes are grouped by version, newest first,
