@@ -82,6 +82,11 @@
   EXTENDED HISTORY and pager buttons (COPY VIEW, EXPORT TABLE,
   EXPORT RANGE, QUERY, PREV/NEXT) use the same normalized
   all-caps button height/padding.
+- Extended history is now the final full-page section,
+  after Support: the always-available recent-data sections
+  come first, and the optional explorer that can view
+  historical versions of them sits at the very bottom.
+  Dashboard-tile footer links follow the same order.
 - Extended history explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Columns are sortable across the full matching range

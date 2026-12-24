@@ -2134,10 +2134,10 @@
     var POPOUT_SECTIONS = {
       settings: 'iol-settings', disks: 'iol-disks',
       reads: 'iol-reads', writes: 'iol-writes',
-      'by-disk': 'iol-by-disk', retained: 'iol-retained',
+      'by-disk': 'iol-by-disk',
       metadata: 'iol-metadata', processes: 'iol-processes',
       smb: 'iol-smb', diagnostics: 'iol-diagnostics',
-      support: 'iol-support'
+      support: 'iol-support', retained: 'iol-retained'
     };
     var popoutSlug = (params.get('popout') || '')
       .replace(/^iol-/, '');
@@ -2717,12 +2717,6 @@
     var byDiskHolder = section('By disk',
       'Attributed — same rows grouped by the disk(s) they touched. ' +
       'A directory browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
-    var retainedHolder = section('Extended history',
-      'Opt-in cache-pool history, queried server-side by cursor so ' +
-      'multi-day ranges are never loaded into the browser at once. ' +
-      'Rows are extended-history samples; provenance follows the selected ' +
-      'table (disk/process/SMB measured, file rows attributed).',
-      'iol-retained', ICONS.retained);
     var metaHolder = section('Metadata events',
       'Measured — fanotify directory-entry events at the disk layer: ' +
       'renames (old and new name in separate columns), ' +
@@ -2771,6 +2765,17 @@
       'great ways to help. Bug reports and kind words ' +
       'count too.'));
     supportHolder.appendChild(supportP);
+    /* Extended history is the final full-page section (Jer):
+       the always-available recent-data sections come first,
+       then Support, then this optional explorer, which can
+       view historical versions of the others. Anchor and
+       popout slug are unchanged. */
+    var retainedHolder = section('Extended history',
+      'Opt-in cache-pool history, queried server-side by cursor so ' +
+      'multi-day ranges are never loaded into the browser at once. ' +
+      'Rows are extended-history samples; provenance follows the selected ' +
+      'table (disk/process/SMB measured, file rows attributed).',
+      'iol-retained', ICONS.retained);
 
     var readsTable = makeTable('Heaviest reads', fileColumns('read'), 'reads');
     var writesTable = makeTable('Heaviest writes', fileColumns('write'), 'writes');
@@ -8365,10 +8370,10 @@
        wraps naturally if the tile is too narrow. */
     [['Full page', ''], ['Reads', '#iol-reads'],
      ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
-     ['Extended history', '#iol-retained'],
      ['Processes', '#iol-processes'], ['SMB', '#iol-smb'],
      ['Diagnostics', '#iol-diagnostics'],
-     ['Support', '#iol-support']
+     ['Support', '#iol-support'],
+     ['Extended history', '#iol-retained']
     ].forEach(function (pair, i) {
       if (i) nav.appendChild(document.createTextNode(' · '));
       var a = el('a', '', pair[0]);

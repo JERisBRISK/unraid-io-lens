@@ -65,7 +65,15 @@ async writes produce no accessor event:
     page numbers; footer shows Page X / Y, type a page and press
     Enter to jump), with **Copy view** for the current page and
     **Export table** for all rows in the current sort order.
-  - **Extended history explorer** for opt-in extended history (below):
+  - **Mover copies are named** where possible, by pairing the source
+    and `.partial` destination from shfs open file descriptors — Mover's
+    server-side copy generates almost no file events of its own. When a
+    copy cannot be named, the UI says so instead of guessing.
+  - A **Diagnostics** section: fanotify counters, events by mount,
+    metadata counts, non-array device rates, and the attribution notes
+    behind the numbers above.
+  - **Extended history explorer** (the final full-page section, after
+    Support) for opt-in extended history (below):
     time presets or a custom range, server-side pagination over
     reads, writes, metadata deltas, processes, SMB, overflow, and disks
     with sortable columns (sorted across the full matching range,
@@ -76,13 +84,6 @@ async writes produce no accessor event:
     graphs per-disk read/write averages for the selected range
     regardless of the table below. A multi-day audit is
     never loaded into the browser at once.
-  - **Mover copies are named** where possible, by pairing the source
-    and `.partial` destination from shfs open file descriptors — Mover's
-    server-side copy generates almost no file events of its own. When a
-    copy cannot be named, the UI says so instead of guessing.
-  - A **Diagnostics** section: fanotify counters, events by mount,
-    metadata counts, non-array device rates, and the attribution notes
-    behind the numbers above.
 - **Main tab summary** (toggle in Settings, on by default): a compact
   I/O Lens block on the Main tab with the top files.
 - **Main tab READS/WRITES links** (opt-in, **off by default**): small
