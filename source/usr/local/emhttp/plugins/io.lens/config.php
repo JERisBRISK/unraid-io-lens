@@ -335,7 +335,7 @@ function iolens_normalize_table_sorts($v) {
 const IOLENS_SECTION_IDS = ['iol-settings', 'iol-settings-extended',
     'iol-settings-data', 'iol-disks', 'iol-reads', 'iol-writes',
     'iol-by-disk', 'iol-metadata', 'iol-processes', 'iol-smb',
-    'iol-retained', 'iol-diagnostics'];
+    'iol-history', 'iol-diagnostics'];
 function iolens_validate_section_states($v) {
     if (!is_string($v)) return null;
     $v = trim($v);

@@ -2144,7 +2144,7 @@
       'by-disk': 'iol-by-disk',
       metadata: 'iol-metadata', processes: 'iol-processes',
       smb: 'iol-smb', diagnostics: 'iol-diagnostics',
-      retained: 'iol-retained'
+      history: 'iol-history'
     };
     var popoutSlug = (params.get('popout') || '')
       .replace(/^iol-/, '');
@@ -2517,7 +2517,7 @@
     var POPOUT_SIZES = {
       settings: [980, 920], disks: [1240, 880],
       reads: [1120, 820], writes: [1120, 820],
-      'by-disk': [1120, 860], retained: [1180, 880],
+      'by-disk': [1120, 860], history: [1180, 880],
       metadata: [1120, 820], processes: [1120, 820],
       smb: [1120, 820], diagnostics: [1040, 860]
     };
@@ -2748,14 +2748,13 @@
     /* Extended history sits below Diagnostics and above
        Support (Jer): the always-available recent-data sections
        come first, then this optional explorer, which can view
-       historical versions of the others; Support stays last.
-       Anchor and popout slug are unchanged. */
+       historical versions of the others; Support stays last. */
     var retainedHolder = section('Extended history',
       'Opt-in cache-pool history, queried server-side by cursor so ' +
       'multi-day ranges are never loaded into the browser at once. ' +
       'Rows are extended-history samples; provenance follows the selected ' +
       'table (disk/process/SMB measured, file rows attributed).',
-      'iol-retained', ICONS.retained);
+      'iol-history', ICONS.retained);
     var supportIcon =
       '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" ' +
       'stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" ' +
@@ -5184,7 +5183,7 @@
     retainedControl.parentNode.classList.add('iol-setting-retained');
     retainedControl.parentNode.firstChild.title =
       RETAINED_HELP.enable;
-    var retainedBox = el('div', 'iol-retained');
+    var retainedBox = el('div', 'iol-history-settings');
     var retainedToggleLabel = el('label', 'iol-retained-toggle');
     var retainedToggle = document.createElement('input');
     retainedToggle.type = 'checkbox'; retainedToggle.disabled = true;
@@ -9136,7 +9135,7 @@
      ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
      ['Processes', '#iol-processes'], ['SMB', '#iol-smb'],
      ['Diagnostics', '#iol-diagnostics'],
-     ['Extended history', '#iol-retained'],
+     ['Extended history', '#iol-history'],
      ['Support', '#iol-support']
     ].forEach(function (pair, i) {
       if (i) nav.appendChild(document.createTextNode(' · '));

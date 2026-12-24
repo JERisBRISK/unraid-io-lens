@@ -1,4 +1,8 @@
 ### Unreleased - feature/extended-history
+- Extended history's deep-link anchor is #iol-history and
+  its pop-out slug is ?popout=history; the dashboard-tile
+  footer link and persisted collapse state use the same
+  iol-history name.
 - Purging Extended history (or accumulated data, or
   disable-and-clear) now clears the explorer immediately:
   rows, graph, series, status, and cursors are dropped, the

@@ -891,7 +891,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   margin: 0 0 10px; text-align: left; }
 .iolens .iol-export-error:empty { display: none; }
 
-.iolens .iol-retained{display:grid;gap:.45rem;width:100%}
+.iolens .iol-history-settings{display:grid;gap:.45rem;width:100%}
 .iolens .iol-retained-slider-row{display:grid;grid-template-columns:10rem minmax(6rem,1fr) minmax(8rem,auto);align-items:center;gap:.6rem;min-width:0;max-width:100%}
 .iolens .iol-retained-slider-label,.iolens .iol-retained-slider-value{min-width:0;overflow-wrap:anywhere}
 .iolens .iol-retained-slider{width:100%}

@@ -1133,10 +1133,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Support, which stays last, set off as the page footer by a
   subtle theme-aware horizontal rule above it (full page only;
   popout windows start clean). Support carries no pop-out
-  button. The #iol-retained anchor,
-  ?popout=retained slug, and collapse persistence are
-  unchanged; the dashboard-tile footer links follow the
-  same order.
+  button. Extended history's anchor is #iol-history, its
+  pop-out slug is ?popout=history, and its collapse state
+  persists under iol-history; the dashboard-tile footer
+  links follow the same order.
 
   The explorer disk filter is a checkbox-list popover (All
   disks plus each known disk from the snapshot and retained
