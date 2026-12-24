@@ -8128,48 +8128,329 @@
     /* Diagnostics as its own section (Jer 2026-12-22): grouped
        rows/chips instead of one word-salad line. Every value is
        click-to-copy via [data-copy]. */
-    function diagGroup(title) {
+    var diagHelpSeq = 0;
+    function diagHelp(elm, text) {
+      if (!text) return null;
+      elm.title = text;
+      var help = el('span', 'iol-sr-only', text);
+      help.id = 'iol-diag-help-' + (++diagHelpSeq);
+      elm.setAttribute('aria-describedby', help.id);
+      return help;
+    }
+    function diagGroup(title, helpText) {
       var g = el('div', 'iol-diag-group');
-      g.appendChild(el('div', 'iol-diag-group-head', title));
+      var head = el('div', 'iol-diag-group-head', title);
+      var help = diagHelp(head, helpText);
+      g.appendChild(head);
+      if (help) g.appendChild(help);
       var body = el('div', 'iol-diag-group-body');
       g.appendChild(body);
       g._body = body;
       return g;
     }
-    function diagRow(body, label, value) {
+    function diagRow(body, label, value, helpText) {
       var row = el('div', 'iol-diag-row');
-      row.appendChild(el('span', 'iol-diag-label', label));
+      var lab = el('span', 'iol-diag-label', label);
+      var help = diagHelp(lab, helpText);
+      row.appendChild(lab);
+      if (help) row.appendChild(help);
       var v = el('span', 'iol-diag-value', String(value));
       v.setAttribute('data-copy', label + ': ' + value);
       makeCopyable(v, 'Copy ' + label + ': ' + value);
       row.appendChild(v);
       body.appendChild(row);
     }
-    function diagChip(body, text) {
+    function diagChip(body, text, helpText) {
       var c = el('span', 'iol-diag-chip', text);
+      var help = diagHelp(c, helpText);
       c.setAttribute('data-copy', text);
       makeCopyable(c, 'Copy ' + text);
       body.appendChild(c);
+      if (help) body.appendChild(help);
     }
+    /* Diagnostics sparklines (last 60m of daemon history):
+       FANOTIFY counters, events by mount, metadata counts.
+       Respects the shared graph type (lines/smoothed/stacked
+       bars/stacked area); tooltip shows only non-zero series
+       at the inspected point. Older history points without
+       diag fields read as zeroes. */
+    function diagGraph(title, history, series, helpText) {
+      var wrap = el('div', 'iol-diag-graph');
+      var pts = arr(history);
+      var head = el('div', 'iol-diag-graph-head',
+        title + ' · last 60m');
+      var help = diagHelp(head, helpText);
+      wrap.appendChild(head);
+      if (help) wrap.appendChild(help);
+      var legend = el('div', 'iol-diag-graph-legend');
+      series.forEach(function (s) {
+        var peak = 0;
+        s.values.forEach(function (v) { peak = Math.max(peak, v); });
+        var chip = el('span', 'iol-diag-graph-chip');
+        var sw = el('span', 'iol-diag-graph-swatch');
+        sw.style.background = s.color;
+        if (s.opacity != null) sw.style.opacity = s.opacity;
+        chip.appendChild(sw);
+        chip.appendChild(document.createTextNode(
+          s.label + ' · peak ' + peak));
+        legend.appendChild(chip);
+      });
+      wrap.appendChild(legend);
+      if (pts.length < 2 || !series.length) {
+        wrap.appendChild(el('span', 'iol-diag-none',
+          'Collecting history…'));
+        return wrap;
+      }
+      var stacked = graphType === 'bars' || graphType === 'area';
+      /* Bars bin points (summed) so 1800 points stay legible;
+         lines/area plot every point. */
+      var bins = pts.map(function (p, i) { return i; });
+      var binVals = series.map(function (s) { return s.values.slice(); });
+      if (graphType === 'bars' && pts.length > 90) {
+        var per = Math.ceil(pts.length / 90);
+        bins = [];
+        binVals = series.map(function () { return []; });
+        for (var b = 0; b < pts.length; b += per) {
+          bins.push(b);
+          series.forEach(function (s, si) {
+            var sum = 0;
+            for (var j = b; j < Math.min(b + per, pts.length); j++)
+              sum += s.values[j] || 0;
+            binVals[si].push(sum);
+          });
+        }
+      }
+      var n = bins.length;
+      var max = 1;
+      for (var i = 0; i < n; i++) {
+        if (stacked) {
+          var tot = 0;
+          binVals.forEach(function (v) { tot += v[i] || 0; });
+          max = Math.max(max, tot);
+        } else {
+          binVals.forEach(function (v) {
+            max = Math.max(max, v[i] || 0);
+          });
+        }
+      }
+      var W = 300, H = 64;
+      var svg = document.createElementNS(
+        'http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('width', '100%');
+      svg.setAttribute('height', H);
+      svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('tabindex', '0');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', title +
+        ' graph, last 60 minutes, ' + graphType +
+        '. Arrow keys inspect points.');
+      function X(i) { return n < 2 ? 1 : 1 + (i / (n - 1)) * (W - 2); }
+      function Y(v) { return H - 2 - (v / max) * (H - 6); }
+      var base = document.createElementNS(
+        'http://www.w3.org/2000/svg', 'line');
+      base.setAttribute('x1', 0); base.setAttribute('x2', W);
+      base.setAttribute('y1', H - 2); base.setAttribute('y2', H - 2);
+      base.setAttribute('class', 'iol-diag-graph-base');
+      svg.appendChild(base);
+      if (graphType === 'bars') {
+        var bw = Math.max(1, (W - 2) / n - 0.5);
+        for (var bi = 0; bi < n; bi++) {
+          var y0 = H - 2;
+          series.forEach(function (s, si) {
+            var v = binVals[si][bi] || 0;
+            if (!v) return;
+            var h = Math.max(1, (v / max) * (H - 6));
+            var r = document.createElementNS(
+              'http://www.w3.org/2000/svg', 'rect');
+            r.setAttribute('x', (X(bi) - bw / 2).toFixed(1));
+            r.setAttribute('y', (y0 - h).toFixed(1));
+            r.setAttribute('width', bw.toFixed(1));
+            r.setAttribute('height', h.toFixed(1));
+            r.setAttribute('fill', s.color);
+            if (s.opacity != null)
+              r.setAttribute('fill-opacity', s.opacity);
+            svg.appendChild(r);
+            y0 -= h;
+          });
+        }
+      } else if (graphType === 'area') {
+        var cum = binVals.map(function () { return 0; });
+        series.forEach(function (s, si) {
+          var top = [], bot = [];
+          for (var ai = 0; ai < n; ai++) {
+            bot.push(X(ai).toFixed(1) + ',' +
+              Y(cum[ai]).toFixed(1));
+            cum[ai] += binVals[si][ai] || 0;
+            top.push(X(ai).toFixed(1) + ',' +
+              Y(cum[ai]).toFixed(1));
+          }
+          var poly = document.createElementNS(
+            'http://www.w3.org/2000/svg', 'polygon');
+          poly.setAttribute('points',
+            top.join(' ') + ' ' + bot.reverse().join(' '));
+          poly.setAttribute('fill', s.color);
+          poly.setAttribute('fill-opacity',
+            s.opacity != null ? s.opacity * 0.55 : 0.55);
+          poly.setAttribute('stroke', s.color);
+          poly.setAttribute('stroke-width', '1');
+          poly.setAttribute('vector-effect', 'non-scaling-stroke');
+          svg.appendChild(poly);
+        });
+      } else {
+        series.forEach(function (s, si) {
+          var line = document.createElementNS(
+            'http://www.w3.org/2000/svg', 'polyline');
+          line.setAttribute('fill', 'none');
+          line.setAttribute('stroke', s.color);
+          if (s.opacity != null)
+            line.setAttribute('stroke-opacity', s.opacity);
+          line.setAttribute('stroke-width', '1.5');
+          line.setAttribute('vector-effect', 'non-scaling-stroke');
+          line.setAttribute('points', binVals[si].map(
+            function (v, i) {
+              return X(i).toFixed(1) + ',' + Y(v || 0).toFixed(1);
+            }).join(' '));
+          svg.appendChild(line);
+        });
+      }
+      var tip = el('div', 'iol-diag-graph-tip');
+      tip.style.display = 'none';
+      var inspect = -1;
+      function showTip(i) {
+        if (i < 0 || i >= n) { tip.style.display = 'none'; return; }
+        inspect = i;
+        var when = pts[bins[i]] && pts[bins[i]].time
+          ? fmtTime(new Date(pts[bins[i]].time)) : '';
+        var lines = series.map(function (s, si) {
+          return { label: s.label, v: binVals[si][i] || 0 };
+        }).filter(function (r) { return r.v > 0; });
+        tip.textContent = when + (lines.length
+          ? ' · ' + lines.map(function (r) {
+              return r.label + ' ' + r.v;
+            }).join(' · ')
+          : ' · No activity');
+        tip.style.display = '';
+      }
+      function pick(clientX) {
+        var rect = svg.getBoundingClientRect();
+        if (!rect.width) return;
+        var frac = (clientX - rect.left) / rect.width;
+        showTip(Math.max(0, Math.min(n - 1,
+          Math.round(frac * (n - 1)))));
+      }
+      svg.addEventListener('mousemove', function (e) {
+        pick(e.clientX);
+      });
+      svg.addEventListener('mouseleave', function () {
+        tip.style.display = 'none';
+      });
+      svg.addEventListener('touchstart', function (e) {
+        if (e.touches && e.touches[0]) pick(e.touches[0].clientX);
+      }, { passive: true });
+      svg.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          showTip(Math.max(0, Math.min(n - 1,
+            (inspect < 0 ? n - 1 : inspect) +
+            (e.key === 'ArrowRight' ? 1 : -1))));
+        } else if (e.key === 'Home') { e.preventDefault(); showTip(0); }
+        else if (e.key === 'End') { e.preventDefault(); showTip(n - 1); }
+        else if (e.key === 'Escape') tip.style.display = 'none';
+      });
+      wrap.appendChild(svg);
+      wrap.appendChild(tip);
+      return wrap;
+    }
+    function diagValues(history, pickFn) {
+      return arr(history).map(function (h) {
+        return pickFn(h.diag || {}) || 0;
+      });
+    }
+    var DIAG_HELP = {
+      fanotify: 'Fanotify is the Linux kernel mechanism I/O Lens ' +
+        'uses to watch file activity on each mount. These counters ' +
+        'show whether that watching is keeping up: anything above ' +
+        'zero here means some activity may have been missed or ' +
+        'filtered, so file attribution can be incomplete.',
+      overflows: 'Times the kernel event queue filled up before ' +
+        'I/O Lens could drain it this window. Overflowed events ' +
+        'are lost, so some file activity in that window will not ' +
+        'be attributed. Occasional small counts during bursts ' +
+        'are survivable; steady overflows mean attribution is ' +
+        'missing real activity.',
+      dropped: 'Events the kernel reported with no user process ' +
+        'attached (process id 0), usually activity from inside ' +
+        'the kernel itself. They cannot be blamed on a program, ' +
+        'so I/O Lens counts and discards them instead of ' +
+        'inventing a source.',
+      noise: 'Mount-root polling by Unraid itself (the web ' +
+        'interface and the share filesystem checking that mounts ' +
+        'are alive). I/O Lens filters this out of the file ' +
+        'tables so it does not look like real file activity; ' +
+        'the count is shown here so the filtering is visible.',
+      events: 'Coalesced fanotify events seen on each mount this ' +
+        'window. The kernel merges rapid repeat events, so this ' +
+        'ranks where activity is happening rather than counting ' +
+        'exact operations or bytes. The graph shows the same ' +
+        'counts per window over the last 60 minutes.',
+      metadata: 'Rename, create, and delete events captured this ' +
+        'window, counted by type. These come from a separate ' +
+        'kernel watch on the array and pool mounts. The graph ' +
+        'shows counts by type per window over the last 60 ' +
+        'minutes; a rename spike usually means files are being ' +
+        'moved or reorganized.',
+      metaMounts: 'Mounts where the rename/create/delete watch ' +
+        'is active. Share mounts cannot carry this watch, so ' +
+        'only array disks and pools appear here.',
+      mounts: 'Every mount I/O Lens watches for file activity. ' +
+        'watch=filesystem means the kernel watch covers the whole ' +
+        'filesystem; watch=mount is the narrower fallback covering ' +
+        'just that mount point, which can miss activity arriving ' +
+        'through other paths. metadata= shows the separate ' +
+        'rename/create/delete watch on array and pool mounts; ' +
+        'metadata=n/a on the share layer (/mnt/user) is expected, ' +
+        'because the share filesystem cannot carry that watch — ' +
+        'renames are still caught on the underlying disks. A ' +
+        'degraded note means a watch fell back or failed, so ' +
+        'attribution for that mount may be partial; the note ' +
+        'says what happened.'
+    };
     function renderDiagnostics(snap) {
       diagHolder.textContent = '';
+      diagHelpSeq = 0;
       var grid = el('div', 'iol-diag-grid');
       var plug = diagGroup('Plugin');
       diagRow(plug._body, 'Version',
         pluginVersion() ? 'v' + pluginVersion() : 'unknown');
       grid.appendChild(plug);
-      var fan = diagGroup('Fanotify');
-      diagRow(fan._body, 'Overflows', snap.overflows || 0);
+      var fan = diagGroup('Fanotify', DIAG_HELP.fanotify);
+      diagRow(fan._body, 'Overflows', snap.overflows || 0,
+        DIAG_HELP.overflows);
       diagRow(fan._body, 'Dropped (kernel-context)',
-        snap.dropped_pid0 || 0);
+        snap.dropped_pid0 || 0, DIAG_HELP.dropped);
       diagRow(fan._body, 'System noise (mount-root polling)',
-        snap.system_noise || 0);
+        snap.system_noise || 0, DIAG_HELP.noise);
       if (snap.sampled_dropped) diagRow(fan._body,
         'Sampled out at aggregation cap', snap.sampled_dropped);
       if (snap.processes_truncated) diagRow(fan._body,
         'Process rows truncated', snap.processes_truncated);
       if (snap.smb_truncated) diagRow(fan._body,
         'SMB rows truncated', snap.smb_truncated);
+      fan._body.appendChild(diagGraph('Fanotify counters',
+        snap.history, [
+          { label: 'Overflows', color: colors.write,
+            values: diagValues(snap.history, function (d) {
+              return d.overflows; }) },
+          { label: 'Dropped',
+            color: diskColor(colors.write, 2).color,
+            opacity: diskColor(colors.write, 2).opacity,
+            values: diagValues(snap.history, function (d) {
+              return d.dropped_pid0; }) },
+          { label: 'System noise', color: colors.read,
+            values: diagValues(snap.history, function (d) {
+              return d.system_noise; }) }
+        ], DIAG_HELP.fanotify));
       grid.appendChild(fan);
       var overflowRows = arr(snap.overflow);
       if (overflowRows.length) {
@@ -8188,14 +8469,16 @@
           'Overflow groups shown', '50 of ' + overflowRows.length);
         grid.appendChild(ov);
       }
-      var mountGroup = diagGroup('Mounts (watched / degraded)');
+      var mountGroup = diagGroup('Mounts (watched / degraded)',
+        DIAG_HELP.mounts);
       var mountRows = arr(snap.mounts);
       if (mountRows.length) {
         mountRows.forEach(function (m) {
           diagChip(mountGroup._body, m.path + ' [' + (m.class || '?') +
             ' -> ' + (m.logical || '?') + '] watch=' + m.watch +
             ' metadata=' + (m.metadata || 'n/a') +
-            (m.degraded ? ' — ' + m.degraded : ''));
+            (m.degraded ? ' — ' + m.degraded : ''),
+            DIAG_HELP.mounts);
         });
       } else {
         mountGroup._body.appendChild(el('span', 'iol-diag-none',
@@ -8205,27 +8488,59 @@
       grid.appendChild(mountGroup);
       var ev = snap.events_by_mount || {};
       var evKeys = Object.keys(ev).sort(naturalCmp);
-      var evGroup = diagGroup('Events by mount (this window)');
+      var evGroup = diagGroup('Events by mount (this window)',
+        DIAG_HELP.events);
       if (evKeys.length) {
         evKeys.forEach(function (k) {
-          diagChip(evGroup._body, k + ' = ' + ev[k]);
+          diagChip(evGroup._body, k + ' = ' + ev[k], DIAG_HELP.events);
         });
       } else {
         evGroup._body.appendChild(el('span', 'iol-diag-none',
           'No events this window.'));
       }
+      var mountKeys = {};
+      arr(snap.history).forEach(function (h) {
+        Object.keys((h.diag || {}).events || {}).forEach(
+          function (k) { mountKeys[k] = true; });
+      });
+      evKeys.forEach(function (k) { mountKeys[k] = true; });
+      evGroup._body.appendChild(diagGraph('Events by mount',
+        snap.history,
+        Object.keys(mountKeys).sort(naturalCmp).map(
+          function (k, i) {
+            var c = diskColor(colors.read, i);
+            return { label: k, color: c.color, opacity: c.opacity,
+              values: diagValues(snap.history, function (d) {
+                return (d.events || {})[k]; }) };
+          }), DIAG_HELP.events));
       grid.appendChild(evGroup);
-      var meta = diagGroup('Metadata');
+      var meta = diagGroup('Metadata', DIAG_HELP.metadata);
       var mounts = arr(snap.metadata_mounts).slice().sort(naturalCmp);
       diagRow(meta._body, 'Mounts watched',
-        mounts.length ? mounts.join(', ') : 'none');
+        mounts.length ? mounts.join(', ') : 'none',
+        DIAG_HELP.metaMounts);
       var mc = snap.metadata_counts || {};
       var mcKeys = Object.keys(mc).sort(naturalCmp);
       diagRow(meta._body, 'Events this window',
         mcKeys.length
           ? mcKeys.map(function (k) { return k + ' = ' + mc[k]; })
               .join(', ')
-          : 'none');
+          : 'none', DIAG_HELP.metadata);
+      var typeKeys = {};
+      arr(snap.history).forEach(function (h) {
+        Object.keys((h.diag || {}).metadata || {}).forEach(
+          function (k) { typeKeys[k] = true; });
+      });
+      mcKeys.forEach(function (k) { typeKeys[k] = true; });
+      meta._body.appendChild(diagGraph('Metadata events',
+        snap.history,
+        Object.keys(typeKeys).sort(naturalCmp).map(
+          function (k, i) {
+            var c = diskColor(colors.write, i);
+            return { label: k, color: c.color, opacity: c.opacity,
+              values: diagValues(snap.history, function (d) {
+                return (d.metadata || {})[k]; }) };
+          }), DIAG_HELP.metadata));
       grid.appendChild(meta);
       var other = diagGroup('Non-array devices');
       var others = arr(snap.other_disks).slice().sort(function (a, b) {

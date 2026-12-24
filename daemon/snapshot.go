@@ -168,6 +168,68 @@ type HistoryPoint struct {
 	// point (2 disks x 4 files) adds ~0.8 KB, ~1.4 MB worst-typical
 	// over the full ring; paths capped at 200 runes in history only.
 	Files map[string][]HistoryFile `json:"files,omitempty"`
+	// Diag is this window's diagnostics counters for the
+	// Diagnostics sparklines (last 60m). Additive: older UIs
+	// ignore it, newer UIs tolerate its absence (older daemon
+	// or pre-upgrade points) as zeroes.
+	Diag *HistoryDiag `json:"diag,omitempty"`
+}
+
+// HistoryDiag carries per-window diagnostics counts. Events is
+// events_by_mount (bounded to historyDiagMaxMounts keys, largest
+// first; the tail folds into "other"), Metadata is
+// metadata_counts by type (bounded likewise). Counts are
+// coalesced fanotify events per window, not operations.
+type HistoryDiag struct {
+	Overflows int            `json:"overflows,omitempty"`
+	Dropped   int            `json:"dropped_pid0,omitempty"`
+	Noise     int            `json:"system_noise,omitempty"`
+	Events    map[string]int `json:"events,omitempty"`
+	Metadata  map[string]int `json:"metadata,omitempty"`
+}
+
+const (
+	historyDiagMaxMounts = 32
+	historyDiagMaxTypes  = 16
+)
+
+// boundedCounts copies a count map, keeping the largest maxKeys
+// entries and folding the rest into "other" so a pathological
+// mount/type count cannot bloat every history point.
+func boundedCounts(in map[string]int, maxKeys int) map[string]int {
+	if len(in) == 0 {
+		return nil
+	}
+	if len(in) <= maxKeys {
+		out := make(map[string]int, len(in))
+		for k, v := range in {
+			out[k] = v
+		}
+		return out
+	}
+	keys := make([]string, 0, len(in))
+	for k := range in {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if in[keys[i]] != in[keys[j]] {
+			return in[keys[i]] > in[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
+	out := make(map[string]int, maxKeys)
+	other := 0
+	for i, k := range keys {
+		if i < maxKeys-1 {
+			out[k] = in[k]
+		} else {
+			other += in[k]
+		}
+	}
+	if other > 0 {
+		out["other"] += other
+	}
+	return out
 }
 
 // HistoryFile is one attributed file at a history point.
@@ -315,6 +377,13 @@ func historyPoint(snap Snapshot) HistoryPoint {
 		hp.IOPS[d.Device] = [2]float64{d.ReadIOPS, d.WriteIOPS}
 	}
 	hp.Files = historyFiles(snap)
+	hp.Diag = &HistoryDiag{
+		Overflows: snap.Overflows,
+		Dropped:   snap.DroppedPID0,
+		Noise:     snap.Noise,
+		Events:    boundedCounts(snap.Events, historyDiagMaxMounts),
+		Metadata:  boundedCounts(snap.MetadataCounts, historyDiagMaxTypes),
+	}
 	return hp
 }
 
@@ -445,6 +514,9 @@ func trimHistory(h []HistoryPoint, interval int) []HistoryPoint {
 		est := 0
 		for _, p := range h {
 			est += 120 + len(p.Disks)*90
+			if p.Diag != nil {
+				est += 60 + (len(p.Diag.Events)+len(p.Diag.Metadata))*40
+			}
 			for _, fs := range p.Files {
 				est += len(fs) * 220
 			}

@@ -201,6 +201,19 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   paused-at + seconds behind. Copy: cell / row TSV / whole-table TSV
   with provenance header. Poll 2 s, keyed in-place row updates,
   expanded state and scroll preserved, pauses when tab hidden.
+- Diagnostics graphs (Jer, 2026-12-23): the section icon is a
+  graph, so FANOTIFY, EVENTS BY MOUNT, and METADATA boxes carry
+  last-60m sparklines from the daemon history ring. History
+  points gained an additive `diag` field (overflows,
+  dropped_pid0, system_noise, bounded events-by-mount and
+  metadata-by-type counts; tail folds into "other"); older
+  points/daemons read as zeroes. Graphs respect the shared
+  graph type, legend shows per-series peak, tooltip/keyboard
+  inspection shows only non-zero series. Plain-English help
+  tooltips (title + aria-describedby) explain the Fanotify
+  section, each counter, events by mount, metadata counts, and
+  mounts watched/degraded (filesystem vs mount marks, metadata
+  marks, degraded fallback, share-layer metadata=n/a).
 - Section pop-outs (Jer, 2026-12-23): every full-page section
   title except Support (the page footer, no pop-out) carries
   an external-link button at its right edge

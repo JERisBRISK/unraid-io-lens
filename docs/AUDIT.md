@@ -89,7 +89,10 @@ and no daemon writes outside its own RAM state/log/pidfile, flash
 estimate, and opt-in retained segment directory. It never writes to
 shares or array disks for retention, and never opens/stats/lists user
 files. Default history is a bounded in-RAM ring (target 60 min,
-byte-trimmed on many-disk systems); retained history persists only
+byte-trimmed on many-disk systems); points also carry bounded
+diagnostics counters (fanotify overflows/dropped/noise, events
+by mount, metadata by type — counts and mount paths already in
+the snapshot, no new data classes); retained history persists only
 when enabled. Browser Pause stores the frozen snapshot (filenames,
 SMB user/client) in that browser's localStorage until Resume; it is
 never sent anywhere. Export archives are generated in the browser;
