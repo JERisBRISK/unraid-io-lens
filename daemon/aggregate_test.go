@@ -51,8 +51,8 @@ func TestAggregateExistingMixedSegmentsAndBuffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leak := range []string{"secret-title", "192.0.2.9", "alex",
-		"media/", "a.mkv", "b.mkv", `"pid":42`} {
+	for _, leak := range []string{"secret-title",
+		"media/", "a.mkv", "b.mkv", "new.mkv"} {
 		if strings.Contains(string(b), leak) {
 			t.Errorf("aggregated segment leaks %q: %s", leak, b)
 		}
@@ -70,16 +70,26 @@ func TestAggregateExistingMixedSegmentsAndBuffer(t *testing.T) {
 			len(rec.SMBOpen) != 0 || len(rec.Metadata) != 0 {
 			t.Errorf("record not aggregate-only: %+v", rec)
 		}
-		if len(rec.FileAgg) != 2 || rec.SMBAgg["R"] != 1 ||
-			len(rec.MetaAgg) != 1 || rec.MetaAgg[0].Count != 2 {
+		if len(rec.FileAgg) != 2 || len(rec.SMBAgg) != 1 ||
+			rec.SMBAgg[0].Client != "192.0.2.9" ||
+			rec.SMBAgg[0].User != "alex" ||
+			rec.SMBAgg[0].Share != "media" ||
+			rec.SMBAgg[0].PID != 42 ||
+			rec.SMBAgg[0].Access != "R" || rec.SMBAgg[0].Count != 1 ||
+			len(rec.MetaAgg) != 1 || rec.MetaAgg[0].Count != 2 ||
+			rec.MetaAgg[0].Source != "shfs (share)" {
 			t.Errorf("aggregates not preserved: %+v", rec)
 		}
-		if len(rec.Processes) != 1 || rec.Processes[0].PID != 0 ||
+		if len(rec.Processes) != 1 || rec.Processes[0].PID != 42 ||
 			rec.Processes[0].ReadMBs != 3 {
 			t.Errorf("process aggregate wrong: %+v", rec.Processes)
 		}
 		if rec.Mover == nil || rec.Mover.RateMBs != 40 ||
-			len(rec.Mover.Files) != 0 {
+			len(rec.Mover.Files) != 1 ||
+			rec.Mover.Files[0].Rel != "" ||
+			rec.Mover.Files[0].Share != "media" ||
+			rec.Mover.Files[0].From != "cache" ||
+			rec.Mover.Files[0].To != "disk1" {
 			t.Errorf("mover aggregate wrong: %+v", rec.Mover)
 		}
 	}

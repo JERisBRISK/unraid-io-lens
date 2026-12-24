@@ -24,26 +24,42 @@ func normalizeFilenamePolicy(capture, retained bool) (bool, bool) {
 	return capture, retained
 }
 
-// aggregateSource is the process/source label that may survive
-// capture-off scrubbing: a bare comm such as "smbd", "shfs", or
-// "rsync". Client addresses, usernames, parenthetical detail,
-// and pid fallbacks never survive. Capture-on/retain-off keeps
-// the existing live labels and only applies this scrub at the
-// retained boundary; capture-off applies it at aggregation.
-func aggregateSource(source string) string {
+// cleanSourceLabel preserves non-filename source identity:
+// SMB client/user labels, parenthetical detail, and pid
+// fallbacks survive filename redaction. Only Samba's truncated
+// comm form is normalized, because it embeds a partial client
+// address and looks like a distinct source.
+func cleanSourceLabel(source string) string {
 	source = strings.TrimSpace(source)
-	if source == "" || strings.HasPrefix(source, "pid ") {
+	if source == "" {
 		return "unknown"
 	}
-	if strings.HasPrefix(source, "SMB ") ||
-		strings.HasPrefix(source, "smbd[") ||
-		strings.HasPrefix(source, "smbd (") {
+	if strings.HasPrefix(source, "smbd[") {
+		return "smbd (SMB client)"
+	}
+	return source
+}
+
+// aggregateSource is retained as the historical name for the
+// source-label cleanup at aggregate boundaries. It no longer
+// strips client/user/pid identity: capture/retain filenames
+// governs file paths and names only.
+func aggregateSource(source string) string {
+	return cleanSourceLabel(source)
+}
+
+// processCommFromSource derives the bare comm used for process
+// rate scanning from a source label. SMB labels map to smbd;
+// other labels use their first token ("shfs (share)" -> shfs).
+func processCommFromSource(source string) string {
+	source = cleanSourceLabel(source)
+	if strings.HasPrefix(source, "SMB ") || strings.HasPrefix(source, "smbd") {
 		return "smbd"
 	}
-	if i := strings.Index(source, " ("); i >= 0 {
-		source = source[:i]
+	if strings.HasPrefix(source, "pid ") {
+		return "unknown"
 	}
-	if i := strings.IndexAny(source, " \t"); i >= 0 {
+	if i := strings.IndexAny(source, " \t("); i >= 0 {
 		source = source[:i]
 	}
 	source = cleanComm(source)
@@ -53,14 +69,34 @@ func aggregateSource(source string) string {
 	return source
 }
 
-// aggregateMetadataSource keeps the one generic share-layer
-// label ("shfs (share)") because it names no share, user, or
-// client; every other source collapses to bare comm.
+// aggregateMetadataSource preserves the actor identity,
+// including the generic share-layer label ("shfs (share)")
+// and SMB client/user labels.
 func aggregateMetadataSource(source string) string {
-	if strings.TrimSpace(source) == "shfs (share)" {
-		return "shfs (share)"
+	return cleanSourceLabel(source)
+}
+
+// shareNameForRel extracts the share identity from a
+// mount-relative path without retaining the file path. A
+// slash proves the first component is a share/directory
+// container; at the top level only share/exclusive mounts
+// (whose entries are shares) or a directory event prove it,
+// so a root filename is never mistaken for a share.
+func shareNameForRel(class, logical, rel string, isDir bool) string {
+	if class == "exclusive" && logical != "" {
+		return logical
 	}
-	return aggregateSource(source)
+	rel = strings.TrimPrefix(rel, "/")
+	if rel == "" {
+		return ""
+	}
+	if i := strings.Index(rel, "/"); i >= 0 {
+		return rel[:i]
+	}
+	if class == "share" || isDir {
+		return rel
+	}
+	return ""
 }
 
 func readProcComm(pid int32) string {
@@ -71,14 +107,15 @@ func readProcComm(pid int32) string {
 	if err != nil {
 		return "unknown"
 	}
-	return aggregateSource(strings.TrimSpace(string(data)))
+	return cleanComm(strings.TrimSpace(string(data)))
 }
 
-// aggregateDiskName is the disk identity that may survive
-// capture-off scrubbing. Share and exclusive-share mounts have
-// no disk identity here: their logical name is a share name and
-// must never be displayed as a disk. Array/pool/flash logical
-// names and unassigned device mount names are disk identities.
+// aggregateDiskName is the disk identity for a mount. Share
+// and exclusive-share mounts have no disk identity here:
+// their logical name is a share name, preserved separately as
+// share identity, and must never be displayed as a disk.
+// Array/pool/flash logical names and unassigned device mount
+// names are disk identities.
 func aggregateDiskName(class, logical, mount string) string {
 	if class == "share" || class == "exclusive" || mount == "/mnt/user" ||
 		strings.HasPrefix(mount, "/mnt/user/") {
@@ -94,12 +131,14 @@ func aggregateDiskName(class, logical, mount string) string {
 }
 
 func aggregateMountLabel(class, logical, mount string) string {
-	if disk := aggregateDiskName(class, logical, mount); disk != "" {
-		return disk
+	if mount != "" {
+		return mount
 	}
-	if class == "share" || class == "exclusive" || mount == "/mnt/user" ||
-		strings.HasPrefix(mount, "/mnt/user/") {
-		return "share"
+	if disk := aggregateDiskName(class, logical, mount); disk != "" {
+		return "/mnt/" + disk
+	}
+	if class == "share" || class == "exclusive" {
+		return "/mnt/user"
 	}
 	return "unknown"
 }
@@ -140,27 +179,47 @@ type aggDiskCounts struct {
 }
 
 // aggJoined is capture-off aggregation state for one hashed
-// joined identity. It deliberately has no path, share, user,
-// client address, pid, or directory field. Sources are bare
-// comm labels only. The map key is a keyed hash of the joined
-// namespace+relative path, held only for one window so share
-// and disk layers can join and distinct files can be counted
-// without storing filenames in RAM state.
+// joined identity. It deliberately has no file path or
+// directory field. Share, accessor pids, and source labels
+// are non-filename identity and are retained. The map key is
+// a keyed hash of the joined namespace+relative path, held
+// only for one window so share and disk layers can join and
+// distinct files can be counted without storing filenames.
 type aggJoined struct {
+	share       string
 	disks       map[string]*aggDiskCounts
 	shareReads  int
 	shareWrites int
-	sources     map[string]bool // non-shfs comm labels
-	diskSources map[string]bool // disk-layer comm labels (fallback)
+	sources     map[string]bool // non-shfs source labels
+	diskSources map[string]bool // disk-layer source labels (fallback)
+	pids        map[int32]bool
 	lastSeen    time.Time
 }
 
-func (s *aggJoined) sourceKey() string {
+func (s *aggJoined) sourceKey(st SMBStatus) string {
+	// Resolve SMB accessor pids to authoritative client/user
+	// labels when smbstatus knows them; generic smbd labels
+	// for those pids are the same clients, not extra sources.
+	clients := make(map[string]bool)
+	for pid := range s.pids {
+		if c, ok := st.ClientsByPID[int(pid)]; ok &&
+			(c.Client != "" || c.User != "") {
+			clients[smbLabel(c)] = true
+		}
+	}
 	var sources []string
 	for source := range s.sources {
-		if source != "" && source != "unknown" {
-			sources = append(sources, source)
+		source = cleanSourceLabel(source)
+		if source == "" || source == "unknown" {
+			continue
 		}
+		if len(clients) > 0 && isSMBSourceLabel(source) {
+			continue
+		}
+		sources = append(sources, source)
+	}
+	for label := range clients {
+		sources = append(sources, label)
 	}
 	sort.Strings(sources)
 	if len(sources) > 0 {
@@ -169,13 +228,16 @@ func (s *aggJoined) sourceKey() string {
 	if s.diskSources["shfs"] {
 		return "shfs"
 	}
+	var diskSources []string
 	for source := range s.diskSources {
+		source = cleanSourceLabel(source)
 		if source != "" && source != "unknown" {
-			return source
+			diskSources = append(diskSources, source)
 		}
 	}
-	if s.sources["unknown"] || s.diskSources["unknown"] {
-		return "unknown"
+	sort.Strings(diskSources)
+	if len(diskSources) > 0 {
+		return strings.Join(diskSources, ", ")
 	}
 	return "unknown"
 }
@@ -189,25 +251,29 @@ func (s *aggJoined) diskTotals() (reads, writes int) {
 }
 
 // aggregateRows collapses hashed joined identities into live
-// activity groups by disk + direction + process/source. Each
-// row carries one source label, the distinct-file count for
-// that group/direction, and no filename/directory/share path.
-// Share-layer-only activity keeps an empty disk list rather
-// than inventing a disk or naming the share.
+// activity groups by disk + direction + share + source. Each
+// row's Rel is [REDACTED]; share/source identity, the
+// distinct-file count, and event counts survive. Share-layer-
+// only activity keeps an empty disk list rather than
+// inventing a disk.
 func (a *aggregator) aggregateRows() (reads, writes []*JoinedRow) {
+	return a.aggregateRowsWithSMB(SMBStatus{})
+}
+
+func (a *aggregator) aggregateRowsWithSMB(st SMBStatus) (reads, writes []*JoinedRow) {
 	type groupKey struct {
-		disk, dir, source string
+		disk, dir, share, source string
 	}
 	groups := make(map[groupKey]*JoinedRow)
-	add := func(disk, dir, source string, events int, lastSeen time.Time) {
+	add := func(disk, dir, share, source string, events int, lastSeen time.Time) {
 		if events <= 0 {
 			return
 		}
-		key := groupKey{disk: disk, dir: dir, source: source}
+		key := groupKey{disk: disk, dir: dir, share: share, source: source}
 		row := groups[key]
 		if row == nil {
 			row = &JoinedRow{
-				Rel: "[REDACTED]", Share: "[REDACTED]",
+				Rel: "[REDACTED]", Share: share,
 				Sources:   []string{source},
 				Aggregate: true, Direction: dir,
 			}
@@ -229,17 +295,17 @@ func (a *aggregator) aggregateRows() (reads, writes []*JoinedRow) {
 		}
 	}
 	for _, state := range a.aggregate {
-		source := state.sourceKey()
+		source := state.sourceKey(st)
 		diskReads, diskWrites := state.diskTotals()
 		if diskReads+diskWrites > 0 {
 			for disk, counts := range state.disks {
-				add(disk, "read", source, counts.reads, state.lastSeen)
-				add(disk, "write", source, counts.writes, state.lastSeen)
+				add(disk, "read", state.share, source, counts.reads, state.lastSeen)
+				add(disk, "write", state.share, source, counts.writes, state.lastSeen)
 			}
 			continue
 		}
-		add("", "read", source, state.shareReads, state.lastSeen)
-		add("", "write", source, state.shareWrites, state.lastSeen)
+		add("", "read", state.share, source, state.shareReads, state.lastSeen)
+		add("", "write", state.share, source, state.shareWrites, state.lastSeen)
 	}
 	for _, row := range groups {
 		if row.Direction == "read" {
@@ -253,41 +319,44 @@ func (a *aggregator) aggregateRows() (reads, writes []*JoinedRow) {
 	return reads, writes
 }
 
-// aggregateFileAgg is the retained-history file aggregate for a
-// capture-off window. It matches the capture-on/retain-off
+// aggregateFileAgg is the retained-history file aggregate for
+// a capture-off window. It matches the capture-on/retain-off
 // retained boundary semantics (one joined identity contributes
 // its joined event total to each disk it touched, share-only
 // identities use the empty disk) without ever materializing a
-// filename row. Live activity groups above are per-disk event
-// counts; this internal form exists so retained files/events
-// do not double-count a file merely because two sources
-// touched it in the same window.
+// filename row. Share/source identity groups the aggregate.
 func (a *aggregator) aggregateFileAgg() []retainedFileAgg {
+	return a.aggregateFileAggWithSMB(SMBStatus{})
+}
+
+func (a *aggregator) aggregateFileAggWithSMB(st SMBStatus) []retainedFileAgg {
 	agg := make(map[string]*retainedFileAgg)
-	add := func(disk, dir string, events int) {
+	add := func(disk, dir, share, source string, events int) {
 		if events <= 0 {
 			return
 		}
-		key := disk + "\x00" + dir
+		key := disk + "\x00" + dir + "\x00" + share + "\x00" + source
 		row := agg[key]
 		if row == nil {
-			row = &retainedFileAgg{Disk: disk, Dir: dir}
+			row = &retainedFileAgg{Disk: disk, Dir: dir,
+				Share: share, Source: source}
 			agg[key] = row
 		}
 		row.Files++
 		row.Events += events
 	}
 	for _, state := range a.aggregate {
+		source := state.sourceKey(st)
 		diskReads, diskWrites := state.diskTotals()
 		if diskReads+diskWrites > 0 {
 			for disk := range state.disks {
-				add(disk, "read", diskReads)
-				add(disk, "write", diskWrites)
+				add(disk, "read", state.share, source, diskReads)
+				add(disk, "write", state.share, source, diskWrites)
 			}
 			continue
 		}
-		add("", "read", state.shareReads)
-		add("", "write", state.shareWrites)
+		add("", "read", state.share, source, state.shareReads)
+		add("", "write", state.share, source, state.shareWrites)
 	}
 	out := make([]retainedFileAgg, 0, len(agg))
 	for _, row := range agg {
@@ -297,87 +366,98 @@ func (a *aggregator) aggregateFileAgg() []retainedFileAgg {
 		if out[i].Disk != out[j].Disk {
 			return naturalLess(out[i].Disk, out[j].Disk)
 		}
-		return out[i].Dir < out[j].Dir
+		if out[i].Dir != out[j].Dir {
+			return out[i].Dir < out[j].Dir
+		}
+		if out[i].Share != out[j].Share {
+			return naturalLess(out[i].Share, out[j].Share)
+		}
+		return out[i].Source < out[j].Source
 	})
 	return out
 }
 
-// aggregateSMBOpen collapses smbstatus open files by access
-// mask. Share, relative path, client, and user display as
-// [REDACTED] to preserve table shape; pid and deleted state
-// do not survive. Retained aggregates keep access counts
-// only, with no redacted pseudo-path fields.
+// aggregateSMBOpen collapses smbstatus open files by
+// client + user + share + pid + access (+ deleted state).
+// Only the file path is redacted; the rest is non-filename
+// identity the SMB table exists to show. Count is the number
+// of open files collapsed into the row.
 func aggregateSMBOpen(open []SMBOpenFile) []SMBOpenFile {
-	counts := make(map[string]int)
+	type key struct {
+		client, user, share, access string
+		pid                         int
+		deleted                     bool
+	}
+	groups := make(map[key]*SMBOpenFile)
 	for _, f := range open {
+		k := key{f.Client, f.User, f.Share, f.Access, f.PID, f.Deleted}
+		row := groups[k]
+		if row == nil {
+			row = &SMBOpenFile{
+				Share: f.Share, Rel: "[REDACTED]",
+				Client: f.Client, User: f.User, PID: f.PID,
+				Access: f.Access, Deleted: f.Deleted,
+				Aggregate: true,
+			}
+			groups[k] = row
+		}
 		if f.Aggregate && f.Count > 0 {
-			counts[f.Access] += f.Count
+			row.Count += f.Count
 		} else {
-			counts[f.Access]++
+			row.Count++
 		}
 	}
-	accesses := make([]string, 0, len(counts))
-	for access := range counts {
-		accesses = append(accesses, access)
+	out := make([]SMBOpenFile, 0, len(groups))
+	for _, row := range groups {
+		out = append(out, *row)
 	}
-	sort.Strings(accesses)
-	out := make([]SMBOpenFile, 0, len(accesses))
-	for _, access := range accesses {
-		out = append(out, SMBOpenFile{
-			Share: "[REDACTED]", Rel: "[REDACTED]",
-			Client: "[REDACTED]", User: "[REDACTED]",
-			Access: access, Count: counts[access], Aggregate: true,
-		})
-	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Client != out[j].Client {
+			return naturalLess(out[i].Client, out[j].Client)
+		}
+		if out[i].User != out[j].User {
+			return naturalLess(out[i].User, out[j].User)
+		}
+		if out[i].Share != out[j].Share {
+			return naturalLess(out[i].Share, out[j].Share)
+		}
+		if out[i].PID != out[j].PID {
+			return out[i].PID < out[j].PID
+		}
+		if out[i].Access != out[j].Access {
+			return out[i].Access < out[j].Access
+		}
+		return !out[i].Deleted && out[j].Deleted
+	})
 	return out
 }
 
-// scrubMountStatuses removes share-identifying mount roster
-// detail from a capture-off snapshot. Disk/pool mount paths and
-// logical names remain; share/exclusive mounts collapse to the
-// generic share layer and degraded text (which can embed a
-// duplicate-view mount path) is dropped for those mounts.
+// scrubMountStatuses is now an identity copy: mount paths
+// and share logical names are non-filename identity and
+// survive capture-off. Kept as a seam so callers do not need
+// policy branches.
 func scrubMountStatuses(in []MountStatus) []MountStatus {
 	if in == nil {
 		return nil
 	}
 	out := make([]MountStatus, len(in))
 	copy(out, in)
-	for i := range out {
-		if out[i].Class == "exclusive" ||
-			strings.HasPrefix(out[i].Path, "/mnt/user/") {
-			out[i].Path = "/mnt/user/[REDACTED]"
-			out[i].Logical = "[REDACTED]"
-			out[i].Degraded = ""
-		}
-	}
 	return out
 }
 
-// procObservation is one transient /proc process observation.
-// The pid exists only while a capture-off snapshot/baseline is
-// being built; stored baselines key counters by a keyed pid
-// hash plus comm, never by raw pid.
+// procObservation is one /proc process observation. PID and
+// comm are non-filename identity and survive capture-off.
 type procObservation struct {
 	pid  int32
 	comm string
 	io   ProcIO
 }
 
-type procBaselineEntry struct {
-	comm string
-	io   ProcIO
-}
-
-// procBaseline is the previous-window process counter baseline.
-// Capture-on keeps the existing pid-keyed form. Capture-off
-// stores only keyed pid hashes, comm labels, and counters, so
-// aggregate process rates can still be exact per process
-// without retaining pids in RAM state.
+// procBaseline is the previous-window process counter
+// baseline, pid-keyed in both filename modes.
 type procBaseline struct {
-	seed   maphash.Seed
-	byPID  map[int32]ProcIO
-	byHash map[uint64]procBaselineEntry
+	seed  maphash.Seed
+	byPID map[int32]ProcIO
 }
 
 func newProcBaseline(seed maphash.Seed) *procBaseline {
@@ -385,19 +465,13 @@ func newProcBaseline(seed maphash.Seed) *procBaseline {
 		seed = maphash.MakeSeed()
 	}
 	return &procBaseline{
-		seed:   seed,
-		byPID:  make(map[int32]ProcIO),
-		byHash: make(map[uint64]procBaselineEntry),
+		seed:  seed,
+		byPID: make(map[int32]ProcIO),
 	}
 }
 
-func (b *procBaseline) pidHash(pid int32) uint64 {
-	return hashWithSeed(b.seed, "pid", itoa(int(pid)))
-}
-
-// scanProcObservations enumerates /proc transiently and returns
-// counters for processes whose comm is in comms. Raw pids in
-// the result must not be stored by capture-off callers.
+// scanProcObservations enumerates /proc and returns counters
+// for processes whose comm is in comms.
 func scanProcObservations(comms map[string]bool) []procObservation {
 	if len(comms) == 0 {
 		return nil
@@ -421,7 +495,7 @@ func scanProcObservations(comms map[string]bool) []procObservation {
 		if err != nil {
 			continue
 		}
-		io.PID = 0
+		io.PID = pid
 		io.Comm = comm
 		out = append(out, procObservation{pid: pid, comm: comm, io: io})
 	}
@@ -430,46 +504,43 @@ func scanProcObservations(comms map[string]bool) []procObservation {
 
 type procScanner func(comms map[string]bool) []procObservation
 
-// aggregateProcRates sums per-process deltas by comm. A process
-// contributes only when the same hashed identity and comm were
-// in the previous baseline, matching capture-on first-window
-// behavior. Returned rows have pid 0 and an aggregate count of
-// contributing processes.
+// aggregateProcRates returns per-process deltas for
+// capture-off snapshots. Rows keep pid/comm identity and are
+// marked aggregate only because filenames are redacted; a
+// process contributes only when it was in the previous
+// baseline, matching capture-on first-window behavior.
 func aggregateProcRates(prev *procBaseline,
 	current []procObservation, elapsed float64) []ProcRate {
 	if prev == nil {
 		return nil
 	}
-	byComm := make(map[string]*ProcRate)
+	var out []ProcRate
 	for _, obs := range current {
-		entry, ok := prev.byHash[prev.pidHash(obs.pid)]
-		if !ok || entry.comm != obs.comm {
+		entry, ok := prev.byPID[obs.pid]
+		if !ok {
 			continue
 		}
-		rate := procRate(entry.io, obs.io, elapsed)
-		agg := byComm[obs.comm]
-		if agg == nil {
-			agg = &ProcRate{Comm: obs.comm, Aggregate: true}
-			byComm[obs.comm] = agg
+		if entry.Comm != "" && obs.comm != "" && entry.Comm != obs.comm {
+			continue
 		}
-		agg.ReadMBs += rate.ReadMBs
-		agg.WriteMBs += rate.WriteMBs
-		agg.BlockReadMBs += rate.BlockReadMBs
-		agg.BlockWriteMBs += rate.BlockWriteMBs
-		agg.Count++
-	}
-	out := make([]ProcRate, 0, len(byComm))
-	for _, agg := range byComm {
-		out = append(out, *agg)
+		cur := obs.io
+		cur.PID = obs.pid
+		if cur.Comm == "" {
+			cur.Comm = obs.comm
+		}
+		rate := procRate(entry, cur, elapsed)
+		rate.Aggregate = true
+		rate.Count = 1
+		out = append(out, rate)
 	}
 	sortProcRates(out)
 	return out
 }
 
 // nextProcBaseline builds the stored baseline for the next
-// window. Capture-on preserves pid-keyed counters for pids the
-// aggregator saw. Capture-off scans only comms seen this
-// window and stores hashed identities.
+// window from accessor pids the aggregator saw, in both
+// filename modes. The scanner is a test hook for capture-off
+// snapshots built from synthetic observations.
 func nextProcBaseline(prev *procBaseline, agg *aggregator,
 	scanner procScanner) *procBaseline {
 	if prev == nil {
@@ -479,23 +550,18 @@ func nextProcBaseline(prev *procBaseline, agg *aggregator,
 	if agg == nil {
 		return next
 	}
-	if agg.captureFilenames {
-		for pid := range agg.pids {
-			if io, err := readProcIO(pid); err == nil {
-				next.byPID[pid] = io
-			}
+	if !agg.captureFilenames && scanner != nil {
+		for _, obs := range scanner(agg.processComms) {
+			io := obs.io
+			io.PID = obs.pid
+			io.Comm = obs.comm
+			next.byPID[obs.pid] = io
 		}
 		return next
 	}
-	if scanner == nil {
-		scanner = scanProcObservations
-	}
-	for _, obs := range scanner(agg.processComms) {
-		io := obs.io
-		io.PID = 0
-		io.Comm = obs.comm
-		next.byHash[next.pidHash(obs.pid)] = procBaselineEntry{
-			comm: obs.comm, io: io,
+	for pid := range agg.pids {
+		if io, err := readProcIO(pid); err == nil {
+			next.byPID[pid] = io
 		}
 	}
 	return next

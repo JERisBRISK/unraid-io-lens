@@ -103,7 +103,8 @@ async writes produce no accessor event:
   visible; tar.gz has no native password encryption, so it is plain).
   Exports reflect the filename-detail policy below: full-detail
   exports can contain filenames, share names, usernames, and client
-  IPs, while aggregate exports contain none of that detail. CSV
+  IPs; aggregate exports redact file paths/names only and keep
+  share/client/user/source/PID identity. CSV
   cells are guarded against spreadsheet formula injection.
 Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is data going down onto it.
 
@@ -132,12 +133,13 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   filenames from existing aggregates; only new records carry full
   detail, and mixed aggregate/full rows are labelled. With
   capture off, live views keep their usual shape and headings;
-  file/share/client/user identity fields show `[REDACTED]`,
-  indistinguishable rows collapse by disk, direction, and
-  process/source (or access/type where that is the grouping),
-  and redacted-row tooltips say to enable Capture filenames in
-  Settings. Extended aggregate rows point to Retain filenames
-  instead. The Capture checkbox sits above the Main-tab summary
+  only file path/name fields show `[REDACTED]`, while share,
+  client, user, source, access, and PID identity remain.
+  Indistinguishable rows collapse by disk, direction, share,
+  and source (SMB by client/user/share/PID/access, metadata by
+  disk/type/source/PID), and redacted-file tooltips say to
+  enable Capture filenames in Settings. Extended aggregate
+  rows point to Retain filenames instead. The Capture checkbox sits above the Main-tab summary
   and Main READS/WRITES links in primary Settings.
 - **Extended history** (opt-in, **off by default**, cache
   pool required): keep 1, 2, 4, 8, 12, or 24 hours, or 3 or 7 days,
@@ -163,9 +165,10 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   dialog (.zip / .tar.gz, optional ZIP AES-256 password) over the
   exact raw segments plus manifest (wizard Step 3.b or the direct
   Settings controls), then aggregates existing extended history in
-  place: filenames, directories, share names, usernames, client
-  IPs, and pids are removed while timestamps, disks, process
-  aggregates, metadata counts, and SMB access counts survive.
+  place: file paths, filenames, and directories are removed
+  while timestamps, disks, shares, sources, process/PID
+  identity, metadata counts, and SMB client/user/share/PID/
+  access counts survive.
   That applies to stored segments even if extended history is
   currently off; those segments can still be aggregated or purged
   rather than becoming unreachable. Turning Capture filenames off
@@ -183,6 +186,10 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   whitelist, CSRF-protected, 2 MiB cap), a retained-history usage
   meter with guaranteed/opportunistic watermarks, and separate Purge
   controls for all accumulated data versus extended history only.
+  In Accumulated data, **PURGE EXTENDED HISTORY** and
+  **AGGREGATE EXTENDED HISTORY** sit on one line with a gap and
+  wrap on narrow screens; tooltips, aria labels, and confirm
+  dialogs spell out the Extended-history scope.
 
 ## Measured vs. attributed — read this before trusting a number
 

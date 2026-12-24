@@ -84,11 +84,11 @@ shouldn't accept.
 | `MkdirAll` state dir, `CreateTemp` + `Rename` state JSON, `Remove` temp on error | snapshot.go | (a) | Path confined by `validateStatePath` to plugin RAM dir or `/tmp`. Atomic replace of our own state file only. |
 | Print to stdout/stderr (→ `/var/log/io-lensd.log` via rc) | main.go | (a) | RAM log; error dedupe prevents unbounded growth. |
 | Signal handling SIGINT/SIGTERM | main.go | (b) | Clean exit; watcher fds closed by defer. |
-| SIGWINCH aggregate existing history | main.go, retained.go | (a), intended rewrite | Reducing filename detail (see contextual policy below) rewrites only I/O Lens extended-history segments + RAM batch to aggregates (filenames/share/user/IP/pid/dir removed; timestamps/disks/process/metadata/SMB counts preserved), including stored segments left while extended history is off, which stay reachable for aggregate/purge. Turning live capture off additionally scrubs filename detail from daemon RAM (history, live metadata, fid cache). All temp segments fsynced before any same-directory rename; failure leaves originals, removes temps, records aggregate_error, and blocks finalizing the switch. Startup under an aggregate policy finishes a crash-interrupted switch before first tick. Only config.php sends it, after pid/argv0 verification and update-lock gate. |
+| SIGWINCH aggregate existing history | main.go, retained.go | (a), intended rewrite | Reducing filename detail (see contextual policy below) rewrites only I/O Lens extended-history segments + RAM batch to aggregates (file paths/filenames/directories removed; timestamps/disks/shares/sources/process-PID/metadata/SMB client-user-share-PID-access counts preserved), including stored segments left while extended history is off, which stay reachable for aggregate/purge. Turning live capture off additionally scrubs filename detail from daemon RAM (history, live metadata, fid cache). All temp segments fsynced before any same-directory rename; failure leaves originals, removes temps, records aggregate_error, and blocks finalizing the switch. Startup under an aggregate policy finishes a crash-interrupted switch before first tick. Only config.php sends it, after pid/argv0 verification and update-lock gate. |
 | SIGUSR1 accumulated purge / SIGUSR2 extended-only purge | main.go, snapshot.go, metadata.go, retained.go | (a), intended deletion | SIGUSR1 clears daemon RAM history, live metadata list/delta queue/counts, and fid caches, and deletes only I/O Lens extended-history segment files in its validated hidden pool directory plus flash/legacy estimate files. SIGUSR2 deletes only those segment files and clears the extended-history RAM batch and queued retained metadata deltas; RAM history, live metadata/counts, fid caches, estimate, and settings remain. Collection continues; no restart. Only config.php sends either signal, after pid/argv0 verification and update-lock gate. If the selected pool is absent, on-disk segments cannot be deleted until it returns. |
 | Retained-history segment writes/pruning (opt-in, default off) | retained.go | (a), intended | Append-only JSONL under `/mnt/<selected-pool>/.io-lens/history/` (0700/0600), never inside a user share, so Mover does not move it to array disks. RAM batch flushes every 15s or 256 KiB; fsync every 60s and on rotation/purge/clean stop; crash/power loss can lose roughly the last minute. Per-day caps scale with depth; Pressure Point pruning deletes oldest own segments down to guaranteed floor and pauses above it. Own `.io-lens/` events excluded from attribution. Missing selected pool is unavailable, never silent fallback. |
 | Aggregate estimate flash write | retained.go | (a) | `/boot/config/plugins/io.lens/estimate.json`: hourly would-be retained byte buckets + observed window seconds + first/last seen, no filenames. Bounded/validated, atomic temp+rename, at most hourly and on clean stop, loaded whether retained history is enabled or a pool exists. Accumulated purge deletes it; extended-history-only purge leaves it. |
-| Aggregation overflow accounting | aggregate.go | (b) | 20,000 distinct `(mount,path,pid)` entries/window cap remains; refused activity aggregates by disk/process/directory with strict group/directory/hash bounds and explicit lower-bound flags, shown in Diagnostics and retained records. With `capture_filenames=no` the scrub runs at the aggregation boundary, so overflow groups are disk/process/source only and no directory is stored; paths are handled only transiently while an event is classified. |
+| Aggregation overflow accounting | aggregate.go | (b) | 20,000 distinct `(mount,path,pid)` entries/window cap remains; refused activity aggregates by disk/process/directory with strict group/directory/hash bounds and explicit lower-bound flags, shown in Diagnostics and retained records. With `capture_filenames=no` the scrub runs at the aggregation boundary, so overflow groups are disk/process/PID with directory redacted and no directory stored; paths are handled only transiently while an event is classified. |
 
 Not present: network code (no sockets, no HTTP client, no telemetry)
 and no daemon writes outside its own RAM state/log/pidfile, flash
@@ -230,17 +230,19 @@ retain while capture is off confirms that live capture also turns
 on. With capture off, the daemon scrubs at the aggregation
 boundary: paths from fanotify, metadata resolution, `smbstatus`,
 and Mover fd pairing are transient classification inputs only, and
-filename/directory/share/user/IP/pid detail never reaches RAM
-history, live metadata, SMB/process views, Mover naming, overflow
-groups, retained records, or exports from them. Wizard Step 3
+filename/directory detail never reaches RAM history, live
+metadata, SMB/process views, Mover naming, overflow groups,
+retained records, or exports from them; share/client/user/
+source/access/PID identity remains. Wizard Step 3
 shows the three states as cards; Step 3.b appears on any reduction
 in detail, offers the raw-segment download first when stored
 detail exists, then aggregates existing extended history in place
 (including segments stored while extended history is off, which
-remain aggregate/purge reachable); capture-off live identity
+remain aggregate/purge reachable); capture-off live file
 fields render `[REDACTED]` in the preserved table/tile/graph
-shapes, collapsed by disk/direction/process-source or
-access/type, with Capture/Retain tooltip guidance as applicable;
+shapes, collapsed by disk/direction/share/source (SMB by
+client/user/share/PID/access, metadata by disk/type/source/PID),
+with Capture/Retain tooltip guidance as applicable;
 turning capture off with retain
 on ends with both off and RAM/Pause detail scrubbed. Increasing
 detail affects only new records; existing aggregates cannot

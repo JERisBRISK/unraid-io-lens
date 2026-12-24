@@ -254,10 +254,10 @@ type HistoryFile struct {
 	Dir     string  `json:"dir"` // "read" | "write"
 	Evs     float64 `json:"evs,omitempty"`
 	RateMBs float64 `json:"rate_mbs,omitempty"` // Mover process-level only
-	// Aggregate marks a capture-off history label: Rel is
-	// "[REDACTED]", Source is the process/source comm (or
-	// Mover label), Files is the group's distinct-file count
-	// when known.
+	Share   string  `json:"share,omitempty"`
+	// Aggregate marks a filename-redacted history label: Rel
+	// is "[REDACTED]", Share/Source identity survives, Files
+	// is the group's distinct-file count when known.
 	Aggregate bool `json:"aggregate,omitempty"`
 	Files     int  `json:"files,omitempty"`
 }
@@ -280,13 +280,14 @@ func aggregatorSeed(agg *aggregator) (seed maphash.Seed) {
 
 // buildSnapshotWithBaseline is buildSnapshot with an explicit
 // process baseline and scanner (scanner is a test hook; nil
-// uses /proc). Capture-off snapshots carry redacted aggregate
-// rows in the same table shapes: JoinedRows grouped by
-// disk+direction+process/source, metadata by disk/type/source,
-// SMB by access, processes by comm, Mover redacted from/to
-// groups or unnamed rate, overflow by disk/process with Dir
-// "[REDACTED]". No actual path/share/client/user/pid/dir is
-// stored in the snapshot or its retained-history internals.
+// uses /proc). Capture-off snapshots carry filename-redacted
+// aggregate rows in the same table shapes: JoinedRows grouped
+// by disk+direction+share+source, metadata by
+// disk/type/source/pid, SMB by client/user/share/pid/access,
+// processes per pid, Mover by share/from/to, overflow by
+// disk/process/pid with Dir "[REDACTED]". No actual file path,
+// filename, or directory is stored in the snapshot or its
+// retained-history internals.
 func buildSnapshotWithBaseline(agg *aggregator, meta *metadataStore,
 	prevStats map[string]DiskStat, baseline *procBaseline,
 	elapsed float64, topN, overflows int,
@@ -319,9 +320,6 @@ func buildSnapshotWithBaseline(agg *aggregator, meta *metadataStore,
 		snap.Disks, snap.OtherDisks = splitNamedRates(
 			diskRates(prevStats, cur, elapsed), deviceName)
 	}
-	if scanner == nil {
-		scanner = scanProcObservations
-	}
 	if capture {
 		var prevProc map[int32]ProcIO
 		if baseline != nil {
@@ -336,21 +334,34 @@ func buildSnapshotWithBaseline(agg *aggregator, meta *metadataStore,
 				snap.Processes = append(snap.Processes, procRate(prev, cur, elapsed))
 			}
 		}
-	} else {
+	} else if scanner != nil {
 		current := scanner(agg.processComms)
 		snap.Processes = aggregateProcRates(baseline, current, elapsed)
-		// Build the next hashed baseline from the same scan:
-		// raw pids in current are transient and never stored.
 		next := newProcBaseline(baselineSeed(baseline, agg))
 		for _, obs := range current {
 			io := obs.io
-			io.PID = 0
+			io.PID = obs.pid
 			io.Comm = obs.comm
-			next.byHash[next.pidHash(obs.pid)] = procBaselineEntry{
-				comm: obs.comm, io: io,
-			}
+			next.byPID[obs.pid] = io
 		}
 		snap.nextBaseline = next
+	} else {
+		var prevProc map[int32]ProcIO
+		if baseline != nil {
+			prevProc = baseline.byPID
+		}
+		for pid := range agg.pids {
+			cur, err := readProcIO(pid)
+			if err != nil {
+				continue
+			}
+			if prev, ok := prevProc[pid]; ok {
+				rate := procRate(prev, cur, elapsed)
+				rate.Aggregate = true
+				rate.Count = 1
+				snap.Processes = append(snap.Processes, rate)
+			}
+		}
 	}
 	sortProcRates(snap.Processes)
 	snap.allProcesses, snap.processesTruncated =
@@ -377,7 +388,9 @@ func buildSnapshotWithBaseline(agg *aggregator, meta *metadataStore,
 		rankedWrites = rankedRows(rows, func(r *JoinedRow) int { return r.Writes })
 	} else {
 		snap.Noise = agg.noise
-		if open, ok := smbCached.getAggregate(); ok {
+		var smbStatus SMBStatus
+		if open, st, ok := smbCached.getAggregate(); ok {
+			smbStatus = st
 			snap.SMBOpen = open
 			snap.allSMBOpen, snap.smbTruncated =
 				capRetainedList(snap.SMBOpen)
@@ -386,8 +399,8 @@ func buildSnapshotWithBaseline(agg *aggregator, meta *metadataStore,
 				snap.SMBOpen = snap.SMBOpen[:liveListCap]
 			}
 		}
-		rankedReads, rankedWrites = agg.aggregateRows()
-		snap.fileAgg = agg.aggregateFileAgg()
+		rankedReads, rankedWrites = agg.aggregateRowsWithSMB(smbStatus)
+		snap.fileAgg = agg.aggregateFileAggWithSMB(smbStatus)
 	}
 	if mover := detectMoverCapture(capture); mover != nil {
 		applyMoverRate(mover, shfsBlockWrite(snap.allProcesses))
@@ -513,7 +526,7 @@ func historyFiles(snap Snapshot) map[string][]HistoryFile {
 				}
 				counts[key]++
 				hf := HistoryFile{
-					Rel: capRel(r.Rel), Dir: dir,
+					Rel: capRel(r.Rel), Dir: dir, Share: r.Share,
 					Source: strings.Join(r.Sources, ", "),
 					Evs:    float64(events) / win,
 				}
@@ -544,7 +557,7 @@ func historyFiles(snap Snapshot) map[string][]HistoryFile {
 			}
 		}
 		for _, f := range snap.Mover.Files {
-			hf := HistoryFile{Rel: capRel(f.Rel),
+			hf := HistoryFile{Rel: capRel(f.Rel), Share: f.Share,
 				Source: "Mover (shfs copy)", RateMBs: f.RateMBs,
 				Aggregate: f.Aggregate, Files: f.Count}
 			if f.Aggregate {

@@ -940,9 +940,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   the browser so export writes nothing on the server; escape
   CSV/TSV correctly, guard spreadsheet formula injection,
   and warn that full-detail exports can contain filenames, share
-  names, usernames, and client IPs (aggregate-policy exports
-  contain none of that detail; see the contextual filename
-  policy below). Export snapshot opens a dialog
+  names, usernames, and client IPs. Aggregate-policy exports
+  redact file paths/names only and keep share/client/user/
+  source/PID identity; see the contextual filename policy
+  below. Export snapshot opens a dialog
   offering .zip or .tar.gz and an optional password checkbox
   with password entry. Password is used only in the browser,
   never sent to or stored on the server. ZIP encryption must
@@ -1102,17 +1103,19 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   scrubs at the aggregation boundary. Paths from fanotify event
   fds, metadata parent resolution, `smbstatus`, and Mover fd
   pairing exist only transiently while an event is classified
-  by disk/process/source; filename, directory, share, username,
-  client-IP, and pid detail is removed before anything reaches
-  RAM history/state, the live metadata list, SMB/process views,
-  Mover naming, overflow groups (disk/process/source only, no
-  directory), the retained batch/segments, or copy/export made
-  from any of those. Disk/process/source aggregates and
-  metadata/SMB access counts remain. Presentation keeps the
-  existing table/tile/graph shapes and Heaviest Reads/Writes
-  headings: identity fields show `[REDACTED]`, indistinguishable
-  redacted rows collapse by disk+direction+process/source (SMB by
-  access, metadata by disk/type/source) with counts summed, and
+  by disk/share/source; file path, filename, and directory
+  detail is removed before anything reaches RAM history/state,
+  the live metadata list, SMB/process views, Mover naming,
+  overflow groups (disk/process/PID, directory redacted), the
+  retained batch/segments, or copy/export made from any of
+  those. Share/client/user/source/access/PID identity and
+  disk/process/source aggregates remain. Presentation keeps
+  the existing table/tile/graph shapes and Heaviest
+  Reads/Writes headings: file fields show `[REDACTED]`,
+  indistinguishable redacted rows collapse by
+  disk+direction+share+source (SMB by
+  client/user/share/PID/access, metadata by
+  disk/type/source/PID) with counts summed, and
   tooltips read "To see file names, enable Capture filenames in
   Settings" live or point to Retain filenames for extended
   aggregate rows. Capture sits above Show summary on Main tab
@@ -1144,9 +1147,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   cancelling or failing the export keeps CONTINUE WITHOUT
   DOWNLOAD. The direct Settings controls get the same modal,
   dialog, and label change. Reducing detail then aggregates
-  existing extended history in place (filenames, directories,
-  share/user/IP/pid removed; timestamps, disks, process
-  aggregates, metadata counts, SMB access counts preserved) —
+  existing extended history in place (file paths, filenames,
+  and directories removed; timestamps, disks, shares, sources,
+  process/PID identity, metadata counts, and SMB
+  client/user/share/PID/access counts preserved) —
   including stored segments left behind while extended history
   is currently off, which remain reachable for aggregate or
   purge instead of being stranded with detail the new policy

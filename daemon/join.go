@@ -20,12 +20,11 @@ type JoinedRow struct {
 	Writes   int       `json:"writes"`
 	Dir      bool      `json:"dir"`
 	LastSeen time.Time `json:"last_seen"`
-	// Aggregate marks a capture-off activity group by
-	// disk + direction + process/source. Rel and Share are
-	// "[REDACTED]", Dir is false, Sources
-	// holds one bare comm label, Files is the distinct-file
-	// count for the group/direction, and Direction is
-	// "read"|"write". Full rows leave these unset.
+	// Aggregate marks a filename-redacted activity group by
+	// disk + direction + share + source. Rel is "[REDACTED]";
+	// Share/Sources identity survives, Dir is false, Files is
+	// the distinct-file count for the group/direction, and
+	// Direction is "read"|"write". Full rows leave these unset.
 	Aggregate bool   `json:"aggregate,omitempty"`
 	Files     int    `json:"files,omitempty"`
 	Direction string `json:"direction,omitempty"`
@@ -152,8 +151,11 @@ func rankedRows(rows []*JoinedRow, score func(*JoinedRow) int) []*JoinedRow {
 		if out[i].Rel != out[j].Rel {
 			return out[i].Rel < out[j].Rel
 		}
-		// Aggregate groups share Rel="aggregate": deterministic
-		// disk/source/direction order prevents row swapping.
+		// Aggregate groups share Rel="[REDACTED]": deterministic
+		// share/disk/source/direction order prevents swapping.
+		if out[i].Share != out[j].Share {
+			return naturalLess(out[i].Share, out[j].Share)
+		}
 		di, dj := strings.Join(out[i].Disks, ","), strings.Join(out[j].Disks, ",")
 		if di != dj {
 			return naturalLess(di, dj)

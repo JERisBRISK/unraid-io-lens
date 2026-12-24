@@ -15,17 +15,20 @@
   that live capture will also turn on. With capture off, the
   daemon scrubs at the aggregation boundary: paths are
   handled only transiently while events are classified, and
-  filename/directory/share/user/IP/pid detail never enters
-  RAM history, live metadata, SMB/process views, Mover
-  naming, overflow groups, retained records, or exports made
-  from them. Upgrading a config without `capture_filenames`
+  filename/directory detail never enters RAM history, live
+  metadata, SMB/process views, Mover naming, overflow groups,
+  retained records, or exports made from them; share, client,
+  user, source, access, and PID identity remain. Upgrading a config without `capture_filenames`
   defaults capture to on and preserves the existing
   `retained_filenames` choice. Capture sits above the Main-tab
   summary/links controls. Capture-off live views keep their
-  shape/headings and show `[REDACTED]` identity fields, collapsed
-  by disk/direction/process-source (access/type where relevant),
-  with tooltips pointing to Capture filenames; extended
-  aggregate rows point to Retain filenames.
+  shape/headings and show `[REDACTED]` for file paths/names
+  only, collapsed by disk/direction/share/source (SMB by
+  client/user/share/PID/access, metadata by
+  disk/type/source/PID), with tooltips pointing to Capture
+  filenames; extended aggregate rows point to Retain
+  filenames and present File as `[REDACTED]` with identity
+  intact.
 - Extended-history Pool dropdown is capped at 320px instead
   of consuming the full settings row; the pool free-space
   text sits beside it and wraps in the remaining space.
@@ -47,9 +50,10 @@
   (.zip / .tar.gz, optional ZIP AES-256 password) over the
   exact raw segments plus manifest when stored detail
   exists, then rewrites existing records to aggregates,
-  removing filenames/directories/share/user/IP/pid while
-  preserving timestamps, disks, process aggregates, metadata
-  counts, and SMB access counts. Segments stored while
+  removing file paths/filenames/directories while preserving
+  timestamps, disks, shares, sources, process/PID identity,
+  metadata counts, and SMB client/user/share/PID/access
+  counts. Segments stored while
   extended history is currently off are included and remain
   reachable for aggregate or purge. Turning Capture
   filenames off while Retain filenames is on follows the

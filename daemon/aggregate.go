@@ -28,21 +28,22 @@ type FileAgg struct {
 }
 
 type aggregator struct {
-	// captureFilenames=false scrubs at this aggregation
-	// boundary: files/pids stay empty and only hashed joined
-	// identities plus disk/process/source aggregates are kept
-	// for the window. newAggregator is the legacy full-capture
-	// constructor; production passes the configured policy.
+	// captureFilenames=false scrubs file paths/names at this
+	// aggregation boundary: files stay empty and only hashed
+	// joined identities plus disk/share/process/source/pid
+	// identity aggregates are kept for the window.
+	// newAggregator is the legacy full-capture constructor;
+	// production passes the configured policy.
 	captureFilenames bool
 	seed             maphash.Seed
 	files            map[string]*FileAgg
 	pids             map[int32]bool
-	// Capture-off state: hashed joined identities, bare comm
-	// labels seen, and a hashed-pid -> comm cache so /proc comm
-	// is read once per accessor per window without storing pids.
+	// Capture-off state: hashed joined identities, process
+	// comms seen, and a pid -> comm cache so /proc comm is
+	// read once per accessor per window.
 	aggregate    map[uint64]*aggJoined
 	processComms map[string]bool
-	pidComms     map[uint64]string
+	pidComms     map[int32]string
 	noise        int
 	// Diagnostics: raw events per mount, and events dropped because
 	// the accessor pid was 0/kernel (async writeback, io_uring) or
@@ -78,7 +79,7 @@ type OverflowAgg struct {
 	Distinct           int    `json:"distinct_refused"`
 	DistinctLowerBound bool   `json:"distinct_lower_bound,omitempty"`
 	// Aggregate marks capture-off (or retained aggregate)
-	// groups: disk/process/source only, no pid; Dir displays
+	// groups: disk/process/pid identity survives, Dir displays
 	// "[REDACTED]" live and is stripped in retained aggregates.
 	// Capture-on live overflow may still carry Dir; extended
 	// aggregate records strip it at the retained boundary.
@@ -107,7 +108,7 @@ func newAggregatorWithCapture(capture bool, seed maphash.Seed) *aggregator {
 		files: make(map[string]*FileAgg), pids: make(map[int32]bool),
 		aggregate:     make(map[uint64]*aggJoined),
 		processComms:  make(map[string]bool),
-		pidComms:      make(map[uint64]string),
+		pidComms:      make(map[int32]string),
 		eventsByMount: make(map[string]int), capEntries: aggregatorCap,
 		overflow:       make(map[string]*OverflowAgg),
 		overflowDirs:   make(map[string]bool),
@@ -117,36 +118,33 @@ func newAggregatorWithCapture(capture bool, seed maphash.Seed) *aggregator {
 	}
 }
 
-// sourceForPID resolves a transient accessor pid to a bare
-// comm label for capture-off aggregation. The pid->comm cache
-// is keyed by a keyed pid hash and discarded with the window;
-// the label cache (which can hold SMB client addresses) is
-// never consulted in capture-off mode.
-func (a *aggregator) sourceForPID(pid int32) string {
+// commForPID resolves an accessor pid to its bare comm for
+// process-rate scanning. Source labels are resolved
+// separately and may carry SMB client/user identity.
+func (a *aggregator) commForPID(pid int32) string {
 	if pid <= 0 {
 		return "kernel"
 	}
 	if a.pidComms == nil {
-		a.pidComms = make(map[uint64]string)
+		a.pidComms = make(map[int32]string)
 	}
-	key := hashWithSeed(a.seed, "pid", itoa(int(pid)))
-	if source, ok := a.pidComms[key]; ok {
-		return source
+	if comm, ok := a.pidComms[pid]; ok {
+		return comm
 	}
-	source := readProcComm(pid)
+	comm := readProcComm(pid)
 	if len(a.pidComms) >= 4096 {
-		a.pidComms = make(map[uint64]string)
+		a.pidComms = make(map[int32]string)
 	}
-	a.pidComms[key] = source
-	return source
+	a.pidComms[pid] = comm
+	return comm
 }
 
 // addAggregate is the capture-off aggregation boundary. The
-// event path/share/pid are transient classification inputs
-// only (production fanotify watchers pre-scrub before the
-// event channel; this path also scrubs direct events). What
-// remains for the window is a keyed-hash joined identity with
-// disk counts and bare comm sources, plus aggregate counters.
+// event file path is a transient classification input only
+// (production fanotify watchers pre-scrub before the event
+// channel; this path also scrubs direct events). Share,
+// accessor pid, source label, and comm are non-filename
+// identity and remain for the window.
 func (a *aggregator) addAggregate(e FileEvent) {
 	if a.aggregate == nil {
 		a.aggregate = make(map[uint64]*aggJoined)
@@ -154,10 +152,14 @@ func (a *aggregator) addAggregate(e FileEvent) {
 	if a.processComms == nil {
 		a.processComms = make(map[string]bool)
 	}
+	if a.pids == nil {
+		a.pids = make(map[int32]bool)
+	}
 	if a.eventsByMount == nil {
 		a.eventsByMount = make(map[string]int)
 	}
 	disk := e.disk
+	share := e.share
 	rel := ""
 	if !e.preScrubbed {
 		disk = aggregateDiskName(e.Class, e.Logical, e.Mount)
@@ -165,9 +167,13 @@ func (a *aggregator) addAggregate(e FileEvent) {
 		if isOwnRetainedRel(rel) {
 			return
 		}
+		if share == "" {
+			share = shareNameForRel(e.Class, e.Logical, rel,
+				e.Mask&fanOndir != 0)
+		}
 	}
 	a.eventsByMount[aggregateMountLabel(e.Class, e.Logical, e.Mount)]++
-	if e.droppedPID0 || (!e.preScrubbed && e.PID <= 0) {
+	if e.droppedPID0 || e.PID <= 0 {
 		a.droppedPID0++
 		return
 	}
@@ -175,13 +181,22 @@ func (a *aggregator) addAggregate(e FileEvent) {
 		a.droppedNoPath++
 		return
 	}
-	source := aggregateSource(e.source)
+	source := cleanSourceLabel(e.source)
+	comm := e.comm
 	if e.source == "" && !e.preScrubbed {
-		source = a.sourceForPID(e.PID)
+		source = cachedSourceLabel(e.PID)
 	}
-	if source != "unknown" && source != "kernel" {
-		a.processComms[source] = true
+	if comm == "" {
+		comm = processCommFromSource(source)
+		if comm == "unknown" && !e.preScrubbed {
+			comm = a.commForPID(e.PID)
+		}
 	}
+	comm = cleanComm(comm)
+	if comm != "" && comm != "unknown" && comm != "kernel" {
+		a.processComms[comm] = true
+	}
+	a.pids[e.PID] = true
 	identity := e.aggregateHash
 	if !e.preScrubbed {
 		if e.Path == "" {
@@ -211,9 +226,14 @@ func (a *aggregator) addAggregate(e FileEvent) {
 			disks:       make(map[string]*aggDiskCounts),
 			sources:     make(map[string]bool),
 			diskSources: make(map[string]bool),
+			pids:        make(map[int32]bool),
 		}
 		a.aggregate[identity] = state
 	}
+	if state.share == "" {
+		state.share = share
+	}
+	state.pids[e.PID] = true
 	if e.Time.After(state.lastSeen) {
 		state.lastSeen = e.Time
 	}
@@ -353,11 +373,10 @@ func truncateRunes(s string, n int) string {
 	return string(r[:n])
 }
 
-// addAggregateOverflow groups refused capture-off activity by
-// disk + process/source only. No directory, pid, share, or
-// filename is stored; distinct refused identities are the
-// same keyed hashes used for aggregation, bounded as in
-// full mode.
+// addAggregateOverflow groups refused capture-off activity
+// by disk + process/source + pid. Directory/file identity is
+// redacted; distinct refused identities are the same keyed
+// hashes used for aggregation, bounded as in full mode.
 func (a *aggregator) addAggregateOverflow(e FileEvent, disk, source string, identity uint64) {
 	if a.overflow == nil {
 		a.overflow = make(map[string]*OverflowAgg)
@@ -370,17 +389,19 @@ func (a *aggregator) addAggregateOverflow(e FileEvent, disk, source string, iden
 	if disk == "" {
 		disk = "unknown"
 	}
-	source = aggregateSource(source)
-	key := disk + "\x00" + source
+	source = cleanSourceLabel(source)
+	pid := e.PID
+	key := disk + "\x00" + source + "\x00" + itoa(int(pid))
 	g := a.overflow[key]
 	if g == nil {
-		if len(a.overflow) >= a.overflowCap-1 && key != "other\x00other" {
-			disk, source = "other", "other"
-			key = "other\x00other"
+		if len(a.overflow) >= a.overflowCap-1 && key != "other\x00other\x000" {
+			disk, source, pid = "other", "other", 0
+			key = "other\x00other\x000"
 			g = a.overflow[key]
 		}
 		if g == nil {
-			g = &OverflowAgg{Disk: disk, Process: source, Dir: "[REDACTED]", Aggregate: true}
+			g = &OverflowAgg{Disk: disk, Process: source, PID: pid,
+				Dir: "[REDACTED]", Aggregate: true}
 			a.overflow[key] = g
 		}
 	}
@@ -479,12 +500,10 @@ func (a *aggregator) overflowSnapshot() []OverflowAgg {
 	for _, g := range a.overflow {
 		cp := *g
 		if !a.captureFilenames {
-			// Defensive scrub: aggregate overflow is
-			// disk/process/source only, even if a group was
-			// constructed by another path.
-			cp.PID = 0
+			// Defensive scrub: aggregate overflow keeps
+			// disk/process/pid identity; only Dir is redacted.
 			cp.Dir = "[REDACTED]"
-			cp.Process = aggregateSource(cp.Process)
+			cp.Process = cleanSourceLabel(cp.Process)
 			cp.Aggregate = true
 		} else if cp.PID > 0 {
 			cp.Process = cachedSourceLabel(cp.PID)

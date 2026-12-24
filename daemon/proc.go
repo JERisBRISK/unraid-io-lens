@@ -93,8 +93,10 @@ func readProcIO(pid int32) (ProcIO, error) {
 type ProcRate struct {
 	PID  int32  `json:"pid"`
 	Comm string `json:"comm"`
-	// Aggregate marks a capture-off comm aggregate: PID is 0
-	// and Count is the number of contributing processes.
+	// Aggregate marks a filename-redacted process row. PID
+	// and comm identity survive; Count is 1 for per-process
+	// rows (older aggregate records may carry a summed count
+	// with PID 0).
 	Aggregate     bool    `json:"aggregate,omitempty"`
 	Count         int     `json:"count,omitempty"`
 	ReadMBs       float64 `json:"read_mbs"`

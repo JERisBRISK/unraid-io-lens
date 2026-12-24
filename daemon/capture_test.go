@@ -109,7 +109,13 @@ func captureOffSnapshot(t *testing.T) (Snapshot, *aggregator, *metadataStore) {
 	smbCached.mu.Lock()
 	smbCached.captureFilenames = false
 	smbCached.st = SMBStatus{}
+	smbCached.clients = map[int]SMBClient{
+		4242: {Client: "192.0.2.9", User: "alex"},
+		4243: {Client: "192.0.2.10", User: "sam"},
+	}
 	smbCached.aggregate = aggregateSMBOpen([]SMBOpenFile{
+		{Share: "media", Rel: "media/secret-title.mkv",
+			Client: "192.0.2.9", User: "alex", PID: 4242, Access: "R"},
 		{Share: "media", Rel: "media/secret-title.mkv",
 			Client: "192.0.2.9", User: "alex", PID: 4242, Access: "R"},
 		{Share: "media", Rel: "media/other-secret.mkv",
@@ -124,21 +130,16 @@ func captureOffSnapshot(t *testing.T) (Snapshot, *aggregator, *metadataStore) {
 		smbCached.captureFilenames = true
 		smbCached.st = SMBStatus{}
 		smbCached.aggregate = nil
+		smbCached.clients = nil
 		smbCached.ok = false
 		smbCached.mu.Unlock()
 	})
 
-	// Process baseline: hashed identities only.
+	// Process baseline: pid identity survives redaction.
 	baseline := newProcBaseline(seed)
-	baseline.byHash[baseline.pidHash(111)] = procBaselineEntry{
-		comm: "smbd", io: ProcIO{Comm: "smbd", RChar: 1_000_000},
-	}
-	baseline.byHash[baseline.pidHash(112)] = procBaselineEntry{
-		comm: "smbd", io: ProcIO{Comm: "smbd", RChar: 2_000_000},
-	}
-	baseline.byHash[baseline.pidHash(222)] = procBaselineEntry{
-		comm: "rsync", io: ProcIO{Comm: "rsync", WChar: 1_000_000},
-	}
+	baseline.byPID[111] = ProcIO{PID: 111, Comm: "smbd", RChar: 1_000_000}
+	baseline.byPID[112] = ProcIO{PID: 112, Comm: "smbd", RChar: 2_000_000}
+	baseline.byPID[222] = ProcIO{PID: 222, Comm: "rsync", WChar: 1_000_000}
 	scanner := func(comms map[string]bool) []procObservation {
 		var out []procObservation
 		for _, obs := range []procObservation{
@@ -161,13 +162,15 @@ func captureOffSnapshot(t *testing.T) (Snapshot, *aggregator, *metadataStore) {
 
 func TestCaptureOffSnapshotHistoryMetadataSMBProcess(t *testing.T) {
 	snap, agg, _ := captureOffSnapshot(t)
-	if len(agg.files) != 0 || len(agg.pids) != 0 {
-		t.Fatalf("capture-off aggregator stored files/pids: %d/%d",
-			len(agg.files), len(agg.pids))
+	if len(agg.files) != 0 {
+		t.Fatalf("capture-off aggregator stored files: %d", len(agg.files))
+	}
+	if len(agg.pids) == 0 {
+		t.Error("capture-off aggregator lost accessor pids")
 	}
 	for key := range agg.eventsByMount {
-		if strings.Contains(key, "/") || strings.Contains(key, "media") {
-			t.Errorf("events_by_mount key leaks mount/share: %q", key)
+		if strings.Contains(key, "secret") {
+			t.Errorf("events_by_mount key leaks filename: %q", key)
 		}
 	}
 	if snap.CaptureFilenames || snap.RetainedFilenames {
@@ -178,8 +181,8 @@ func TestCaptureOffSnapshotHistoryMetadataSMBProcess(t *testing.T) {
 		t.Errorf("noise/dropped wrong: noise=%d pid0=%d nopath=%d",
 			snap.Noise, snap.DroppedPID0, agg.droppedNoPath)
 	}
-	// Reads: disk1/read/smbd (joined disk counts, files=1) and
-	// share-only/read/smbd (empty disks). Writes: cache/rsync.
+	// Reads: disk1/read/media/SMB client (joined disk counts,
+	// files=1) and share-only sync read. Writes: cache/rsync.
 	var diskRead, shareRead *JoinedRow
 	for _, r := range snap.Reads {
 		if len(r.Disks) == 1 && r.Disks[0] == "disk1" {
@@ -190,76 +193,83 @@ func TestCaptureOffSnapshotHistoryMetadataSMBProcess(t *testing.T) {
 		}
 	}
 	if diskRead == nil || diskRead.Rel != "[REDACTED]" ||
-		diskRead.Share != "[REDACTED]" || !diskRead.Aggregate ||
+		diskRead.Share != "media" || !diskRead.Aggregate ||
 		diskRead.Direction != "read" || diskRead.Files != 1 ||
 		diskRead.Reads != 5 || len(diskRead.Sources) != 1 ||
-		diskRead.Sources[0] != "smbd" || diskRead.Dir {
+		diskRead.Sources[0] != "SMB 192.0.2.9 (alex)" || diskRead.Dir {
 		t.Errorf("disk read group wrong: %+v", diskRead)
 	}
-	if shareRead == nil || shareRead.Reads != 2 || shareRead.Files != 1 {
+	if shareRead == nil || shareRead.Share != "sync" ||
+		shareRead.Reads != 2 || shareRead.Files != 1 ||
+		len(shareRead.Sources) != 1 ||
+		shareRead.Sources[0] != "SMB 192.0.2.9 (alex)" {
 		t.Errorf("share-only read group wrong: %+v", shareRead)
 	}
 	if len(snap.Writes) != 1 || snap.Writes[0].Disks[0] != "cache" ||
+		snap.Writes[0].Share != "media" ||
 		snap.Writes[0].Sources[0] != "rsync" ||
 		snap.Writes[0].Writes != 2 || snap.Writes[0].Files != 1 ||
 		snap.Writes[0].Direction != "write" {
 		t.Errorf("write group wrong: %+v", snap.Writes)
 	}
-	// Metadata collapsed by disk/type/source, names redacted.
-	if len(snap.Metadata) != 2 {
+	// Metadata collapsed by disk/type/source/pid, names redacted.
+	// The two renames share source identity after the first
+	// event's SMB label is preserved and the second is bare
+	// smbd, so they are distinct identity groups.
+	if len(snap.Metadata) != 3 {
 		t.Fatalf("metadata groups = %+v", snap.Metadata)
 	}
 	for _, m := range snap.Metadata {
-		if !m.Aggregate || m.Dir {
+		if !m.Aggregate {
 			t.Errorf("metadata not aggregate: %+v", m)
 		}
 		if m.Type == "rename" {
 			if m.Old != "[REDACTED]" || m.New != "[REDACTED]" ||
-				m.Count != 2 || m.Source != "smbd" || m.Disk != "disk1" {
+				m.Count != 1 || m.PID != 4242 || m.Disk != "disk1" ||
+				(m.Source != "SMB 192.0.2.9 (alex)" && m.Source != "smbd") {
 				t.Errorf("rename group wrong: %+v", m)
 			}
 		}
 		if m.Type == "create" && (m.Path != "[REDACTED]" ||
-			m.Count != 1 || m.Source != "rsync") {
+			m.Count != 1 || m.Source != "rsync" || m.PID != 888 || !m.Dir) {
 			t.Errorf("create group wrong: %+v", m)
 		}
 	}
-	// SMB by access only, identity fields redacted.
-	if len(snap.SMBOpen) != 2 {
+	// SMB collapsed by client/user/share/pid/access; only
+	// the file path is redacted. Two identical media/R opens
+	// collapse to count=2; other identity rows stay distinct.
+	if len(snap.SMBOpen) != 3 {
 		t.Fatalf("smb groups = %+v", snap.SMBOpen)
 	}
 	for _, f := range snap.SMBOpen {
-		if f.Share != "[REDACTED]" || f.Rel != "[REDACTED]" ||
-			f.Client != "[REDACTED]" || f.User != "[REDACTED]" ||
-			f.PID != 0 || !f.Aggregate {
+		if f.Rel != "[REDACTED]" || f.Share == "" ||
+			f.Client == "" || f.User == "" || f.PID == 0 ||
+			!f.Aggregate {
 			t.Errorf("smb group wrong: %+v", f)
 		}
-		if f.Access == "R" && f.Count != 2 {
-			t.Errorf("smb R count = %d, want 2", f.Count)
+		if f.Client == "192.0.2.9" && f.Share == "media" &&
+			f.Access == "R" && f.Count != 2 {
+			t.Errorf("smb collapsed count = %d, want 2", f.Count)
 		}
 	}
-	// Processes by comm, pid 0, counts summed.
-	procs := map[string]ProcRate{}
+	// Processes per pid, identity preserved.
+	if len(snap.Processes) != 3 {
+		t.Fatalf("processes = %+v", snap.Processes)
+	}
+	procs := map[int32]ProcRate{}
 	for _, p := range snap.Processes {
-		procs[p.Comm] = p
-		if p.PID != 0 || !p.Aggregate {
-			t.Errorf("process not aggregate: %+v", p)
+		procs[p.PID] = p
+		if p.PID == 0 || !p.Aggregate || p.Count != 1 {
+			t.Errorf("process identity wrong: %+v", p)
 		}
 	}
-	if procs["smbd"].Count != 2 || procs["smbd"].ReadMBs != 2 {
-		t.Errorf("smbd aggregate wrong: %+v", procs["smbd"])
+	if procs[111].Comm != "smbd" || procs[111].ReadMBs != 1 ||
+		procs[112].Comm != "smbd" || procs[112].ReadMBs != 1 ||
+		procs[222].Comm != "rsync" || procs[222].WriteMBs != 2 {
+		t.Errorf("process rates wrong: %+v", procs)
 	}
-	if procs["rsync"].Count != 1 || procs["rsync"].WriteMBs != 2 {
-		t.Errorf("rsync aggregate wrong: %+v", procs["rsync"])
-	}
-	if snap.nextBaseline == nil || len(snap.nextBaseline.byPID) != 0 ||
-		len(snap.nextBaseline.byHash) != 3 {
+	if snap.nextBaseline == nil || len(snap.nextBaseline.byPID) != 3 {
 		t.Errorf("next baseline wrong: %+v", snap.nextBaseline)
-	}
-	for _, entry := range snap.nextBaseline.byHash {
-		if entry.io.PID != 0 {
-			t.Errorf("baseline stored pid: %+v", entry)
-		}
 	}
 	// History labels are redacted aggregate groups per disk.
 	snap.Disks = []DiskRate{{Device: "disk1"}, {Device: "cache"}}
@@ -268,7 +278,8 @@ func TestCaptureOffSnapshotHistoryMetadataSMBProcess(t *testing.T) {
 		hp.Files["disk1"][0].Rel != "[REDACTED]" ||
 		!hp.Files["disk1"][0].Aggregate ||
 		hp.Files["disk1"][0].Files != 1 ||
-		hp.Files["disk1"][0].Source != "smbd" ||
+		hp.Files["disk1"][0].Share != "media" ||
+		hp.Files["disk1"][0].Source != "SMB 192.0.2.9 (alex)" ||
 		hp.Files["disk1"][0].Evs != 2.5 {
 		t.Errorf("history disk1 wrong: %+v", hp.Files["disk1"])
 	}
@@ -279,15 +290,19 @@ func TestCaptureOffSnapshotHistoryMetadataSMBProcess(t *testing.T) {
 	}
 	b, _ := json.Marshal(snap)
 	assertNoLeaks(t, "snapshot", b,
-		"secret", "media/", "sync/", "192.0.2", "alex", "sam",
-		"4242", "777", "888")
+		"secret", "media/", "sync/")
+	if !strings.Contains(string(b), "192.0.2.9") ||
+		!strings.Contains(string(b), `"share":"media"`) ||
+		!strings.Contains(string(b), `"pid":4242`) {
+		t.Errorf("snapshot lost non-filename identity: %s", b)
+	}
 	if !strings.Contains(string(b), "[REDACTED]") ||
 		!strings.Contains(string(b), `"capture_filenames":false`) ||
 		!strings.Contains(string(b), `"retained_filenames":false`) {
 		t.Errorf("snapshot missing redacted/policy fields: %s", b)
 	}
 	hb, _ := json.Marshal(hp)
-	assertNoLeaks(t, "history", hb, "secret", "media/", "192.0.2", "alex")
+	assertNoLeaks(t, "history", hb, "secret", "media/", "sync/")
 }
 
 func TestCaptureOffRetainedRecordNoPseudoPaths(t *testing.T) {
@@ -301,28 +316,44 @@ func TestCaptureOffRetainedRecordNoPseudoPaths(t *testing.T) {
 	}
 	files := map[string]retainedFileAgg{}
 	for _, a := range rec.FileAgg {
-		files[a.Disk+"/"+a.Dir] = a
+		files[a.Disk+"/"+a.Dir+"/"+a.Share] = a
 	}
-	if files["disk1/read"].Files != 1 || files["disk1/read"].Events != 5 ||
-		files["cache/write"].Files != 1 || files["cache/write"].Events != 2 ||
-		files["/read"].Files != 1 || files["/read"].Events != 2 {
+	if files["disk1/read/media"].Files != 1 ||
+		files["disk1/read/media"].Events != 5 ||
+		files["disk1/read/media"].Source != "SMB 192.0.2.9 (alex)" ||
+		files["cache/write/media"].Files != 1 ||
+		files["cache/write/media"].Events != 2 ||
+		files["/read/sync"].Files != 1 ||
+		files["/read/sync"].Events != 2 {
 		t.Errorf("file_agg wrong: %+v", rec.FileAgg)
 	}
-	if rec.SMBAgg["R"] != 2 || rec.SMBAgg["RW"] != 1 {
-		t.Errorf("smb_agg wrong: %v", rec.SMBAgg)
+	if len(rec.SMBAgg) != 3 {
+		t.Errorf("smb_agg wrong: %+v", rec.SMBAgg)
 	}
-	if len(rec.MetaAgg) != 2 {
+	for _, a := range rec.SMBAgg {
+		if a.Client == "" || a.User == "" || a.Share == "" || a.PID == 0 {
+			t.Errorf("smb_agg identity lost: %+v", a)
+		}
+		if a.Client == "192.0.2.9" && a.Share == "media" &&
+			a.Access == "R" && a.Count != 2 {
+			t.Errorf("smb_agg collapsed count wrong: %+v", a)
+		}
+	}
+	if len(rec.MetaAgg) != 3 {
 		t.Errorf("meta_agg wrong: %+v", rec.MetaAgg)
 	}
 	for _, p := range rec.Processes {
-		if p.PID != 0 || !p.Aggregate {
-			t.Errorf("retained process not aggregate: %+v", p)
+		if p.PID == 0 || !p.Aggregate {
+			t.Errorf("retained process identity lost: %+v", p)
 		}
 	}
 	b, _ := json.Marshal(rec)
 	assertNoLeaks(t, "retained record", b,
-		"[REDACTED]", "secret", "media", "sync/", "192.0.2",
-		"alex", "sam", "4242")
+		"[REDACTED]", "secret", "media/", "sync/")
+	if !strings.Contains(string(b), `"share":"media"`) ||
+		!strings.Contains(string(b), `"client":"192.0.2.9"`) {
+		t.Errorf("retained record lost identity: %s", b)
+	}
 }
 
 func TestCaptureOffOverflowRedactedDir(t *testing.T) {
@@ -344,34 +375,42 @@ func TestCaptureOffOverflowRedactedDir(t *testing.T) {
 			agg.droppedSampled, agg.overflowDirs)
 	}
 	ov := agg.overflowSnapshot()
-	if len(ov) != 1 || ov[0].Disk != "disk1" ||
-		ov[0].Process != "rsync" || ov[0].Dir != "[REDACTED]" ||
-		ov[0].PID != 0 || !ov[0].Aggregate || ov[0].Events != 2 ||
-		ov[0].Distinct != 2 {
-		t.Fatalf("overflow group wrong: %+v", ov)
+	if len(ov) != 2 {
+		t.Fatalf("overflow groups wrong: %+v", ov)
+	}
+	for _, g := range ov {
+		if g.Disk != "disk1" || g.Process != "rsync" ||
+			g.Dir != "[REDACTED]" || g.PID == 0 || !g.Aggregate ||
+			g.Events != 1 || g.Distinct != 1 {
+			t.Fatalf("overflow group wrong: %+v", g)
+		}
 	}
 	// Retained aggregate strips the redacted pseudo-dir.
 	snap := buildSnapshotWithBaseline(agg, newMetadataStoreWithCapture(false, seed),
 		nil, newProcBaseline(seed), 2, 10, 0, nil,
 		func(map[string]bool) []procObservation { return nil })
 	rec := makeRetainedRecord(snap, false)
-	if len(rec.Overflow) != 1 || rec.Overflow[0].Dir != "" ||
-		rec.Overflow[0].PID != 0 || !rec.Overflow[0].Aggregate {
+	if len(rec.Overflow) != 2 {
 		t.Fatalf("retained overflow wrong: %+v", rec.Overflow)
+	}
+	for _, g := range rec.Overflow {
+		if g.Dir != "" || g.PID == 0 || !g.Aggregate {
+			t.Fatalf("retained overflow wrong: %+v", g)
+		}
 	}
 	b, _ := json.Marshal(rec)
 	assertNoLeaks(t, "retained overflow", b,
-		"[REDACTED]", "secret", "media")
+		"[REDACTED]", "secret", "secret-dir")
 }
 
-func TestCaptureOffMoverRedactedGroupsAndRetainedRateOnly(t *testing.T) {
+func TestCaptureOffMoverRedactedGroupsAndRetainedIdentity(t *testing.T) {
 	files := redactMoverFiles([]MoverFile{
 		{Rel: "media/secret-a.mkv", Share: "media", From: "cache", To: "disk1"},
 		{Rel: "media/secret-b.mkv", Share: "media", From: "cache", To: "disk1"},
 		{Rel: "sync/secret-c.bin", Share: "sync", From: "cache", To: "disk2"},
 	})
 	if len(files) != 2 || files[0].Count != 2 ||
-		files[0].Rel != "[REDACTED]" || files[0].Share != "[REDACTED]" ||
+		files[0].Rel != "[REDACTED]" || files[0].Share != "media" ||
 		files[0].From != "cache" || files[0].To != "disk1" ||
 		!files[0].Aggregate {
 		t.Fatalf("redacted mover groups wrong: %+v", files)
@@ -393,13 +432,18 @@ func TestCaptureOffMoverRedactedGroupsAndRetainedRateOnly(t *testing.T) {
 		t.Errorf("mover history wrong: %+v", hp.Files)
 	}
 	rec := makeRetainedRecord(snap, true)
-	if rec.Mover == nil || len(rec.Mover.Files) != 0 ||
-		rec.Mover.RateMBs != 40 || !rec.Mover.Aggregate {
+	if rec.Mover == nil || len(rec.Mover.Files) != 2 ||
+		rec.Mover.RateMBs != 40 || !rec.Mover.Aggregate ||
+		rec.Mover.Files[0].Rel != "" ||
+		rec.Mover.Files[0].Share != "media" ||
+		rec.Mover.Files[0].From != "cache" ||
+		rec.Mover.Files[0].To != "disk1" ||
+		rec.Mover.Files[0].Count != 2 {
 		t.Fatalf("retained mover wrong: %+v", rec.Mover)
 	}
 	b, _ := json.Marshal(rec)
 	assertNoLeaks(t, "retained mover", b,
-		"[REDACTED]", "secret", "media", `"from"`, `"to"`)
+		"[REDACTED]", "secret", "media/")
 }
 
 func TestCaptureOffWatcherAndMetadataPreScrub(t *testing.T) {
@@ -408,19 +452,19 @@ func TestCaptureOffWatcherAndMetadataPreScrub(t *testing.T) {
 	w := &watcher{
 		mount: "/mnt/user/media", captureFilenames: false, seed: seed,
 		info:     Mount{Path: "/mnt/user/media", Class: "exclusive", Logical: "media"},
-		pidComms: make(map[uint64]string),
+		pidComms: make(map[int32]string),
 	}
 	ev, ok := w.preScrub(now, fanAccess, 424242,
 		"/mnt/user/media/secret-title.mkv")
-	if !ok || !ev.preScrubbed || ev.Path != "" || ev.PID != 0 ||
-		ev.aggregateHash == 0 || ev.disk != "" ||
-		ev.Mount != "/mnt/user" || ev.Logical != "user" {
+	if !ok || !ev.preScrubbed || ev.Path != "" || ev.PID != 424242 ||
+		ev.aggregateHash == 0 || ev.disk != "" || ev.share != "media" ||
+		ev.Mount != "/mnt/user/media" || ev.Logical != "media" {
 		t.Fatalf("pre-scrubbed event wrong: %+v ok=%v", ev, ok)
 	}
 	mw := &metaWatcher{
 		mount: "/mnt/disk1", logical: "disk1",
 		captureFilenames: false, seed: seed,
-		cache: newFidCache(), pidComms: make(map[uint64]string),
+		cache: newFidCache(), pidComms: make(map[int32]string),
 	}
 	h := []byte{1, 2, 3, 4}
 	buf := buildMetaEvent(fanRename, 424242,
@@ -432,7 +476,8 @@ func TestCaptureOffWatcherAndMetadataPreScrub(t *testing.T) {
 	}
 	metaEv, ok := mw.convert(raw, now)
 	if !ok || !metaEv.Aggregate || metaEv.Old != "" ||
-		metaEv.New != "" || metaEv.Path != "" || metaEv.pid != 0 ||
+		metaEv.New != "" || metaEv.Path != "" || metaEv.pid != 424242 ||
+		metaEv.PID != 424242 ||
 		metaEv.dedupeHash == 0 || len(mw.cache.paths) != 0 {
 		t.Fatalf("aggregate metadata convert wrong: %+v ok=%v cache=%v",
 			metaEv, ok, mw.cache.paths)
@@ -488,7 +533,7 @@ func TestCaptureOffRetainedManagerAndStartupAggregate(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoLeaks(t, "startup-aggregated segment", b,
-		"[REDACTED]", "secret-title", "192.0.2.9", "alex", "media/")
+		"[REDACTED]", "secret-title", "media/", "new.mkv")
 	if m2.aggregateError != "" || m2.lastAggregate.IsZero() {
 		t.Errorf("startup aggregate stats wrong: %q %v",
 			m2.aggregateError, m2.lastAggregate)
@@ -510,7 +555,7 @@ func TestCaptureOffRetainedManagerAndStartupAggregate(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertNoLeaks(t, "capture-off segment", b,
-			"[REDACTED]", "secret", "192.0.2", "alex")
+			"[REDACTED]", "secret", "media/", "sync/")
 	}
 }
 
@@ -528,7 +573,28 @@ func TestCaptureOnRetainOffLiveFullExtendedAggregate(t *testing.T) {
 	rec := makeRetainedRecord(snap, false)
 	b, _ := json.Marshal(rec)
 	assertNoLeaks(t, "retain-off record", b, "secret-title", "media/")
-	if len(rec.FileAgg) != 1 || rec.FileAgg[0].Disk != "disk1" {
+	if len(rec.FileAgg) != 1 || rec.FileAgg[0].Disk != "disk1" ||
+		rec.FileAgg[0].Share != "media" {
 		t.Errorf("retain-off file_agg wrong: %+v", rec.FileAgg)
+	}
+}
+
+func TestRetainedSMBAggLegacyMapUnmarshal(t *testing.T) {
+	var rec retainedRecord
+	if err := json.Unmarshal([]byte(
+		`{"v":1,"aggregate_only":true,"smb_agg":{"RW":1,"R":2}}`), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.SMBAgg) != 2 || rec.SMBAgg[0].Access != "R" ||
+		rec.SMBAgg[0].Count != 2 || rec.SMBAgg[1].Access != "RW" ||
+		rec.SMBAgg[1].Count != 1 {
+		t.Fatalf("legacy smb_agg wrong: %+v", rec.SMBAgg)
+	}
+	// Aggregating a legacy record preserves access counts and
+	// rewrites to the identity-row array shape.
+	agg := aggregateRetainedRecord(rec)
+	b, _ := json.Marshal(agg)
+	if !strings.Contains(string(b), `"smb_agg":[{"access":"R","count":2}`) {
+		t.Fatalf("legacy smb_agg not rewritten as rows: %s", b)
 	}
 }

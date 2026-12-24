@@ -40,7 +40,7 @@ func testSnap(now time.Time) Snapshot {
 			Old: "media/a.mkv", New: "media/b.mkv", Disk: "disk1",
 			Source: "shfs (share)", Count: 2}},
 		Mover: &MoverState{Active: true, RateMBs: 40,
-			Files: []MoverFile{{Rel: "media/new.mkv", From: "cache", To: "disk1"}}},
+			Files: []MoverFile{{Rel: "media/new.mkv", Share: "media", From: "cache", To: "disk1"}}},
 	}
 }
 
@@ -190,18 +190,24 @@ func TestRetainedFilenamesOffStrips(t *testing.T) {
 	rec := makeRetainedRecord(testSnap(now), false)
 	b, _ := json.Marshal(rec)
 	s := string(b)
-	for _, leak := range []string{"secret-title", "192.0.2.9", "alex", "media/", "a.mkv", "b.mkv"} {
+	for _, leak := range []string{"secret-title", "media/", "a.mkv", "b.mkv", "new.mkv"} {
 		if strings.Contains(s, leak) {
 			t.Errorf("filenames-off record leaks %q: %s", leak, s)
 		}
 	}
-	if len(rec.FileAgg) != 2 || rec.SMBAgg["R"] != 1 || len(rec.MetaAgg) != 1 {
+	if len(rec.FileAgg) != 2 || len(rec.SMBAgg) != 1 ||
+		rec.SMBAgg[0].Client != "192.0.2.9" ||
+		rec.SMBAgg[0].User != "alex" || rec.SMBAgg[0].Share != "media" ||
+		rec.SMBAgg[0].PID != 42 || rec.SMBAgg[0].Access != "R" ||
+		rec.SMBAgg[0].Count != 1 || len(rec.MetaAgg) != 1 {
 		t.Errorf("aggregates wrong: %+v", rec)
 	}
-	if len(rec.Processes) != 1 || rec.Processes[0].PID != 0 {
+	if len(rec.Processes) != 1 || rec.Processes[0].PID != 42 {
 		t.Errorf("process aggregate wrong: %+v", rec.Processes)
 	}
-	if rec.Mover == nil || len(rec.Mover.Files) != 0 || rec.Mover.RateMBs != 40 {
+	if rec.Mover == nil || len(rec.Mover.Files) != 1 ||
+		rec.Mover.Files[0].Rel != "" ||
+		rec.Mover.Files[0].Share != "media" || rec.Mover.RateMBs != 40 {
 		t.Errorf("mover aggregate wrong: %+v", rec.Mover)
 	}
 }

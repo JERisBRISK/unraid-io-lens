@@ -245,10 +245,10 @@ func main() {
 }
 
 // reportAggregate prints capture-off dump mode in the same
-// sections/headings as full mode, with [REDACTED] identity
-// fields collapsed by disk/direction/process/source/access/
-// type. It builds the same aggregate snapshot serve mode
-// writes, so dump output cannot leak what state.json scrubs.
+// sections/headings as full mode, with [REDACTED] file fields
+// collapsed by disk/direction/share/source and SMB identity.
+// It builds the same aggregate snapshot serve mode writes, so
+// dump output cannot leak file paths state.json scrubs.
 func reportAggregate(agg *aggregator, meta *metadataStore,
 	prevStats map[string]DiskStat, baseline *procBaseline,
 	elapsed float64, topN, overflows int,
@@ -282,14 +282,14 @@ func reportAggregate(agg *aggregator, meta *metadataStore,
 	if shown == 0 {
 		fmt.Println("   (idle)")
 	}
-	fmt.Println("-- process byte rates (aggregate by process; syscall bytes; block bytes in parens)")
+	fmt.Println("-- process byte rates (per pid; syscall bytes; block bytes in parens)")
 	shown = 0
 	for _, r := range snap.Processes {
 		if r.ReadMBs+r.WriteMBs < 0.01 {
 			continue
 		}
-		fmt.Printf("   %-16s count=%-4d read %8.2f (%6.2f) MB/s   write %8.2f (%6.2f) MB/s\n",
-			r.Comm, r.Count, r.ReadMBs, r.BlockReadMBs, r.WriteMBs, r.BlockWriteMBs)
+		fmt.Printf("   %-16s pid=%-7d read %8.2f (%6.2f) MB/s   write %8.2f (%6.2f) MB/s\n",
+			r.Comm, r.PID, r.ReadMBs, r.BlockReadMBs, r.WriteMBs, r.BlockWriteMBs)
 		if shown++; shown >= topN {
 			break
 		}
@@ -298,13 +298,13 @@ func reportAggregate(agg *aggregator, meta *metadataStore,
 		fmt.Println("   (no measured byte movement; first window has no baseline)")
 	}
 	if len(snap.SMBOpen) > 0 {
-		fmt.Println("-- SMB open files (smbstatus, aggregate by access)")
+		fmt.Println("-- SMB open files (smbstatus, aggregate by client/user/share/pid/access)")
 		for i, f := range snap.SMBOpen {
 			if i >= topN {
 				break
 			}
-			fmt.Printf("   %s user=%s share=%s access=%s count=%d %s\n",
-				f.Client, f.User, f.Share, f.Access, f.Count, f.Rel)
+			fmt.Printf("   %s user=%s share=%s pid=%d access=%s count=%d %s\n",
+				f.Client, f.User, f.Share, f.PID, f.Access, f.Count, f.Rel)
 		}
 	}
 	printGroups := func(title string, rows []*JoinedRow, dir string) {
@@ -327,19 +327,19 @@ func reportAggregate(agg *aggregator, meta *metadataStore,
 				strings.Join(r.Sources, ","), r.Files, events, evSec)
 		}
 	}
-	printGroups("-- heaviest reads (aggregate by disk/direction/process/source)", snap.Reads, "read")
-	printGroups("-- heaviest writes (aggregate by disk/direction/process/source)", snap.Writes, "write")
+	printGroups("-- heaviest reads (aggregate by disk/direction/share/source)", snap.Reads, "read")
+	printGroups("-- heaviest writes (aggregate by disk/direction/share/source)", snap.Writes, "write")
 	if snap.Noise > 0 {
 		fmt.Printf("-- system noise: %d mount-root touches (emhttpd/shfs polling)\n", snap.Noise)
 	}
 	if len(snap.Overflow) > 0 {
-		fmt.Println("-- overflow (aggregate by disk/process)")
+		fmt.Println("-- overflow (aggregate by disk/process/pid)")
 		for i, o := range snap.Overflow {
 			if i >= topN {
 				break
 			}
-			fmt.Printf("   disk=%-12s process=%-16s dir=%s events=%d distinct=%d\n",
-				o.Disk, o.Process, o.Dir, o.Events, o.Distinct)
+			fmt.Printf("   disk=%-12s process=%-16s pid=%-7d dir=%s events=%d distinct=%d\n",
+				o.Disk, o.Process, o.PID, o.Dir, o.Events, o.Distinct)
 		}
 	}
 	printMetadata(meta, topN)

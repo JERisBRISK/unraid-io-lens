@@ -355,9 +355,9 @@ func (e *estimateState) estimate(now time.Time, minCap, maxCap int64) Estimate {
 
 // retainedRecord is one JSONL line: one serve tick. Reads/Writes
 // carry every attributed joined row (retainedRowCap bound), not
-// the live topN. With filenames off, file rows/SMB/metadata collapse to
-// per-disk/type aggregates with no rels, shares, sources, users,
-// or client addresses.
+// the live topN. With filenames off, file rows/SMB/metadata
+// collapse to identity aggregates with no file paths/names or
+// directories; share/source/client/user/pid identity survives.
 type retainedRecord struct {
 	Version int `json:"v"`
 	// AggregateOnly marks filenames-off records so mixed
@@ -392,7 +392,7 @@ type retainedRecord struct {
 	Overflow          []OverflowAgg `json:"overflow,omitempty"`
 	// Filenames-off aggregates.
 	FileAgg []retainedFileAgg `json:"file_agg,omitempty"`
-	SMBAgg  map[string]int    `json:"smb_agg,omitempty"`
+	SMBAgg  retainedSMBAggs   `json:"smb_agg,omitempty"`
 	MetaAgg []retainedMetaAgg `json:"meta_agg,omitempty"`
 	// fileAggComplete marks a capture-off snapshot whose
 	// FileAgg was computed from hashed identities; aggregate
@@ -403,14 +403,65 @@ type retainedRecord struct {
 type retainedFileAgg struct {
 	Disk   string `json:"disk"`
 	Dir    string `json:"dir"` // read|write
+	Share  string `json:"share,omitempty"`
+	Source string `json:"source,omitempty"`
 	Files  int    `json:"files"`
 	Events int    `json:"events"`
 }
 
+// retainedSMBAgg is the filenames-off SMB aggregate: open
+// files collapsed by client/user/share/pid/access, count
+// preserved, file path omitted entirely (presentation adds
+// Rel "[REDACTED]").
+type retainedSMBAgg struct {
+	Client  string `json:"client,omitempty"`
+	User    string `json:"user,omitempty"`
+	Share   string `json:"share,omitempty"`
+	PID     int    `json:"pid,omitempty"`
+	Access  string `json:"access,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
+	Count   int    `json:"count"`
+}
+
+// retainedSMBAggs accepts both the current identity-row array
+// and the legacy access-count map ({"R":2}) written by older
+// aggregate segments. Legacy rows have no identity to recover;
+// they surface with access/count only.
+type retainedSMBAggs []retainedSMBAgg
+
+func (a *retainedSMBAggs) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*a = nil
+		return nil
+	}
+	var rows []retainedSMBAgg
+	if err := json.Unmarshal(data, &rows); err == nil {
+		*a = rows
+		return nil
+	}
+	var counts map[string]int
+	if err := json.Unmarshal(data, &counts); err != nil {
+		return err
+	}
+	accesses := make([]string, 0, len(counts))
+	for access := range counts {
+		accesses = append(accesses, access)
+	}
+	sort.Strings(accesses)
+	*a = nil
+	for _, access := range accesses {
+		*a = append(*a, retainedSMBAgg{Access: access, Count: counts[access]})
+	}
+	return nil
+}
+
 type retainedMetaAgg struct {
-	Disk  string `json:"disk"`
-	Type  string `json:"type"`
-	Count int    `json:"count"`
+	Disk   string `json:"disk"`
+	Type   string `json:"type"`
+	Source string `json:"source,omitempty"`
+	PID    int32  `json:"pid,omitempty"`
+	Dir    bool   `json:"dir,omitempty"`
+	Count  int    `json:"count"`
 }
 
 func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
@@ -476,28 +527,30 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 	return aggregateRetainedRecord(rec)
 }
 
-// aggregateRetainedRecord rewrites one retained record to the
-// filenames-off form, merging any aggregates already present.
-// It is idempotent, so mixed aggregate/full segments and a
-// retried privacy switch converge instead of double-counting.
-// Timestamps, disks, counters, process rates (by comm, no pid),
-// metadata counts by disk/type, SMB access counts, Mover rate,
-// and stripped overflow counts survive; filenames, shares,
-// sources, users, client IPs, pids, and directory paths do not.
+// aggregateRetainedRecord rewrites one retained record to
+// the filenames-off form, merging any aggregates already
+// present. It is idempotent, so mixed aggregate/full segments
+// and a retried privacy switch converge instead of
+// double-counting. Timestamps, disks, counters, share/source
+// identity, process pid/comm rates, metadata source/pid
+// counts, SMB client/user/share/pid/access counts, Mover
+// share/from/to groups, and overflow process/pid counts
+// survive; file paths, filenames, and directories do not.
 func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 	agg := make(map[string]*retainedFileAgg)
-	addAgg := func(disk, dir string, files, events int) {
-		key := disk + "\x00" + dir
+	addAgg := func(disk, dir, share, source string, files, events int) {
+		key := disk + "\x00" + dir + "\x00" + share + "\x00" + source
 		a := agg[key]
 		if a == nil {
-			a = &retainedFileAgg{Disk: disk, Dir: dir}
+			a = &retainedFileAgg{Disk: disk, Dir: dir,
+				Share: share, Source: source}
 			agg[key] = a
 		}
 		a.Files += files
 		a.Events += events
 	}
 	for _, a := range rec.FileAgg {
-		addAgg(a.Disk, a.Dir, a.Files, a.Events)
+		addAgg(a.Disk, a.Dir, a.Share, a.Source, a.Files, a.Events)
 	}
 	addRows := func(rows []*JoinedRow, dir string) {
 		for _, r := range rows {
@@ -512,12 +565,17 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 			if r.Aggregate && r.Files > 0 {
 				files = r.Files
 			}
+			share := r.Share
+			if share == "[REDACTED]" {
+				share = ""
+			}
+			source := strings.Join(r.Sources, ", ")
 			disks := r.Disks
 			if len(disks) == 0 {
 				disks = []string{""}
 			}
 			for _, d := range disks {
-				addAgg(d, dir, files, events)
+				addAgg(d, dir, share, source, files, events)
 			}
 		}
 	}
@@ -533,15 +591,31 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 		if rec.FileAgg[i].Disk != rec.FileAgg[j].Disk {
 			return naturalLess(rec.FileAgg[i].Disk, rec.FileAgg[j].Disk)
 		}
-		return rec.FileAgg[i].Dir < rec.FileAgg[j].Dir
+		if rec.FileAgg[i].Dir != rec.FileAgg[j].Dir {
+			return rec.FileAgg[i].Dir < rec.FileAgg[j].Dir
+		}
+		if rec.FileAgg[i].Share != rec.FileAgg[j].Share {
+			return naturalLess(rec.FileAgg[i].Share, rec.FileAgg[j].Share)
+		}
+		return rec.FileAgg[i].Source < rec.FileAgg[j].Source
 	})
-	byComm := make(map[string]*ProcRate)
+	// Processes: per pid/comm identity survives. Older
+	// aggregate rows (pid 0, summed count) merge by comm.
+	type procKey struct {
+		comm string
+		pid  int32
+	}
+	byProc := make(map[procKey]*ProcRate)
 	for _, p := range rec.Processes {
-		comm := aggregateSource(p.Comm)
-		a := byComm[comm]
+		comm := cleanComm(p.Comm)
+		if comm == "" {
+			comm = "unknown"
+		}
+		key := procKey{comm: comm, pid: p.PID}
+		a := byProc[key]
 		if a == nil {
-			cp := ProcRate{Comm: comm, Aggregate: true}
-			byComm[comm] = &cp
+			cp := ProcRate{PID: p.PID, Comm: comm, Aggregate: true}
+			byProc[key] = &cp
 			a = &cp
 		}
 		if p.Count > 0 {
@@ -555,37 +629,98 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 		a.BlockWriteMBs += p.BlockWriteMBs
 	}
 	rec.Processes = rec.Processes[:0]
-	for _, a := range byComm {
+	for _, a := range byProc {
 		rec.Processes = append(rec.Processes, *a)
 	}
 	sortProcRates(rec.Processes)
-	if len(rec.SMBOpen) > 0 {
-		if rec.SMBAgg == nil {
-			rec.SMBAgg = make(map[string]int)
-		}
-		for _, f := range rec.SMBOpen {
-			if f.Aggregate && f.Count > 0 {
-				rec.SMBAgg[f.Access] += f.Count
-			} else {
-				rec.SMBAgg[f.Access]++
-			}
-		}
+	// SMB: identity rows, file path omitted.
+	type smbKey struct {
+		client, user, share, access string
+		pid                         int
+		deleted                     bool
 	}
+	smbAgg := make(map[smbKey]*retainedSMBAgg)
+	addSMB := func(client, user, share string, pid int, access string, deleted bool, count int) {
+		if count <= 0 {
+			count = 1
+		}
+		// Older redacted rows cannot recover identity.
+		if client == "[REDACTED]" {
+			client = ""
+		}
+		if user == "[REDACTED]" {
+			user = ""
+		}
+		if share == "[REDACTED]" {
+			share = ""
+		}
+		key := smbKey{client, user, share, access, pid, deleted}
+		a := smbAgg[key]
+		if a == nil {
+			a = &retainedSMBAgg{Client: client, User: user,
+				Share: share, PID: pid, Access: access,
+				Deleted: deleted}
+			smbAgg[key] = a
+		}
+		a.Count += count
+	}
+	for _, a := range rec.SMBAgg {
+		addSMB(a.Client, a.User, a.Share, a.PID, a.Access, a.Deleted, a.Count)
+	}
+	for _, f := range rec.SMBOpen {
+		count := 1
+		if f.Aggregate && f.Count > 0 {
+			count = f.Count
+		}
+		addSMB(f.Client, f.User, f.Share, f.PID, f.Access, f.Deleted, count)
+	}
+	rec.SMBAgg = rec.SMBAgg[:0]
+	for _, a := range smbAgg {
+		rec.SMBAgg = append(rec.SMBAgg, *a)
+	}
+	sort.Slice(rec.SMBAgg, func(i, j int) bool {
+		if rec.SMBAgg[i].Client != rec.SMBAgg[j].Client {
+			return naturalLess(rec.SMBAgg[i].Client, rec.SMBAgg[j].Client)
+		}
+		if rec.SMBAgg[i].User != rec.SMBAgg[j].User {
+			return naturalLess(rec.SMBAgg[i].User, rec.SMBAgg[j].User)
+		}
+		if rec.SMBAgg[i].Share != rec.SMBAgg[j].Share {
+			return naturalLess(rec.SMBAgg[i].Share, rec.SMBAgg[j].Share)
+		}
+		if rec.SMBAgg[i].PID != rec.SMBAgg[j].PID {
+			return rec.SMBAgg[i].PID < rec.SMBAgg[j].PID
+		}
+		if rec.SMBAgg[i].Access != rec.SMBAgg[j].Access {
+			return rec.SMBAgg[i].Access < rec.SMBAgg[j].Access
+		}
+		return !rec.SMBAgg[i].Deleted && rec.SMBAgg[j].Deleted
+	})
 	metaAgg := make(map[string]*retainedMetaAgg)
-	addMeta := func(disk, typ string, count int) {
-		key := disk + "\x00" + typ
+	addMeta := func(disk, typ, source string, pid int32, dir bool, count int) {
+		if count <= 0 {
+			count = 1
+		}
+		source = cleanSourceLabel(source)
+		key := disk + "\x00" + typ + "\x00" + source + "\x00" +
+			itoa(int(pid)) + "\x00" + map[bool]string{true: "dir", false: "file"}[dir]
 		a := metaAgg[key]
 		if a == nil {
-			a = &retainedMetaAgg{Disk: disk, Type: typ}
+			a = &retainedMetaAgg{Disk: disk, Type: typ,
+				Source: source, PID: pid, Dir: dir}
 			metaAgg[key] = a
 		}
 		a.Count += count
 	}
 	for _, a := range rec.MetaAgg {
-		addMeta(a.Disk, a.Type, a.Count)
+		addMeta(a.Disk, a.Type, a.Source, a.PID, a.Dir, a.Count)
 	}
 	for _, m := range rec.Metadata {
-		addMeta(m.Disk, m.Type, m.Count)
+		pid := m.PID
+		if pid == 0 {
+			pid = m.pid
+		}
+		addMeta(m.Disk, m.Type, m.Source, pid, m.Dir, m.Count)
 	}
 	rec.MetaAgg = rec.MetaAgg[:0]
 	for _, a := range metaAgg {
@@ -595,30 +730,40 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 		if rec.MetaAgg[i].Disk != rec.MetaAgg[j].Disk {
 			return naturalLess(rec.MetaAgg[i].Disk, rec.MetaAgg[j].Disk)
 		}
-		return rec.MetaAgg[i].Type < rec.MetaAgg[j].Type
+		if rec.MetaAgg[i].Type != rec.MetaAgg[j].Type {
+			return rec.MetaAgg[i].Type < rec.MetaAgg[j].Type
+		}
+		if rec.MetaAgg[i].Source != rec.MetaAgg[j].Source {
+			return rec.MetaAgg[i].Source < rec.MetaAgg[j].Source
+		}
+		if rec.MetaAgg[i].PID != rec.MetaAgg[j].PID {
+			return rec.MetaAgg[i].PID < rec.MetaAgg[j].PID
+		}
+		return !rec.MetaAgg[i].Dir && rec.MetaAgg[j].Dir
 	})
 	if rec.Mover != nil {
-		// Rate only in retained aggregates: redacted live
-		// from/to groups and any named files are stripped, so
-		// segments/exports carry no pseudo-path detail.
+		// Share/from/to copy groups survive; file rel omitted.
+		files := redactMoverFiles(rec.Mover.Files)
+		for i := range files {
+			files[i].Rel = ""
+			if files[i].Share == "[REDACTED]" {
+				files[i].Share = ""
+			}
+		}
 		rec.Mover = &MoverState{Active: rec.Mover.Active,
+			Files:   files,
 			RateMBs: rec.Mover.RateMBs, GapMBs: rec.Mover.GapMBs,
 			Aggregate: true}
 	}
 	if len(rec.Overflow) > 0 {
 		merged := make(map[string]*OverflowAgg)
 		for _, o := range rec.Overflow {
-			proc := o.Process
-			if strings.HasPrefix(proc, "SMB ") || proc == "smbd (SMB client)" {
-				proc = "smbd"
-			}
-			if i := strings.Index(proc, " ("); i >= 0 {
-				proc = proc[:i]
-			}
-			key := o.Disk + "\x00" + proc
+			proc := cleanSourceLabel(o.Process)
+			key := o.Disk + "\x00" + proc + "\x00" + itoa(int(o.PID))
 			m := merged[key]
 			if m == nil {
-				m = &OverflowAgg{Disk: o.Disk, Process: proc, Aggregate: true}
+				m = &OverflowAgg{Disk: o.Disk, Process: proc,
+					PID: o.PID, Aggregate: true}
 				merged[key] = m
 			}
 			m.Reads += o.Reads
@@ -639,7 +784,10 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 			if rec.Overflow[i].Disk != rec.Overflow[j].Disk {
 				return naturalLess(rec.Overflow[i].Disk, rec.Overflow[j].Disk)
 			}
-			return rec.Overflow[i].Process < rec.Overflow[j].Process
+			if rec.Overflow[i].Process != rec.Overflow[j].Process {
+				return rec.Overflow[i].Process < rec.Overflow[j].Process
+			}
+			return rec.Overflow[i].PID < rec.Overflow[j].PID
 		})
 	}
 	rec.Reads = nil

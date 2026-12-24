@@ -44,8 +44,8 @@ func TestRetainedProcessSMBFullListsAndTruncation(t *testing.T) {
 	off := makeRetainedRecord(snap, false)
 	var procTotal float64
 	for _, p := range off.Processes {
-		if p.PID != 0 {
-			t.Errorf("filenames-off process pid leaked: %+v", p)
+		if p.PID == 0 {
+			t.Errorf("filenames-off process pid lost: %+v", p)
 		}
 		procTotal += p.ReadMBs
 	}
@@ -53,9 +53,11 @@ func TestRetainedProcessSMBFullListsAndTruncation(t *testing.T) {
 		t.Errorf("filenames-off process aggregate total = %v, want %d",
 			procTotal, retainedListCap)
 	}
-	if off.SMBAgg["R"] != retainedListCap {
-		t.Errorf("filenames-off SMB aggregate = %d, want %d",
-			off.SMBAgg["R"], retainedListCap)
+	if len(off.SMBAgg) != 1 || off.SMBAgg[0].Count != retainedListCap ||
+		off.SMBAgg[0].Client != "192.0.2.9" ||
+		off.SMBAgg[0].User != "alex" || off.SMBAgg[0].Share != "media" ||
+		off.SMBAgg[0].Access != "R" {
+		t.Errorf("filenames-off SMB aggregate wrong: %+v", off.SMBAgg)
 	}
 	if off.ProcessesTruncated != 7 || off.SMBTruncated != 7 {
 		t.Errorf("filenames-off truncated = %d/%d",

@@ -50,14 +50,17 @@ type FileEvent struct {
 	PID     int32
 	Path    string
 	// Capture-off pre-scrubbed classification. When
-	// preScrubbed is set, Path is empty and PID is 0; only the
-	// keyed joined-identity hash, disk identity, and bare comm
-	// source cross the event channel. source/disk may also be
-	// set on direct events in tests to simulate classification
-	// without a live accessor process.
+	// preScrubbed is set, Path is empty: only the keyed
+	// joined-identity hash plus non-filename identity (disk,
+	// share, accessor pid/source/comm) cross the event
+	// channel. source/disk/share may also be set on direct
+	// events in tests to simulate classification without a
+	// live accessor process.
 	preScrubbed   bool
 	aggregateHash uint64
 	source        string
+	comm          string
+	share         string
 	disk          string
 	droppedPID0   bool
 	noPath        bool
@@ -109,14 +112,15 @@ type watcher struct {
 	info  Mount
 	fd    int
 	// captureFilenames=false pre-scrubs in the watcher
-	// goroutine: the resolved path and accessor pid are
-	// transient classification inputs and never queue on the
-	// event channel. seed is shared with the aggregator so
-	// share/disk layers of one file hash to one identity.
-	// pidComms is hashed-pid -> bare comm, watcher-local.
+	// goroutine: the resolved file path is a transient
+	// classification input and never queues on the event
+	// channel. Share, accessor pid, and source identity are
+	// not filenames and do queue. seed is shared with the
+	// aggregator so share/disk layers of one file hash to
+	// one identity. pidComms is pid -> bare comm, watcher-local.
 	captureFilenames bool
 	seed             maphash.Seed
-	pidComms         map[uint64]string
+	pidComms         map[int32]string
 	// markKind is "filesystem" (superblock-wide: sees bind mounts in
 	// other namespaces, e.g. Docker containers) or "mount" (only this
 	// vfsmount: container bind-mount access is invisible at this layer).
@@ -147,34 +151,34 @@ func newWatcherMount(info Mount) (*watcher, error) {
 		if errno == 0 {
 			return &watcher{mount: mount, info: info, fd: int(fd), markKind: cand.kind,
 				captureFilenames: true, seed: maphash.MakeSeed(),
-				pidComms: make(map[uint64]string)}, nil
+				pidComms: make(map[int32]string)}, nil
 		}
 	}
 	syscall.Close(int(fd))
 	return nil, fmt.Errorf("fanotify_mark %s: %w", mount, errno)
 }
 
-func (w *watcher) sourceForPID(pid int32) string {
+func (w *watcher) commForPID(pid int32) string {
 	if pid <= 0 {
 		return "kernel"
 	}
 	if w.pidComms == nil {
-		w.pidComms = make(map[uint64]string)
+		w.pidComms = make(map[int32]string)
 	}
-	key := hashWithSeed(w.seed, "pid", itoa(int(pid)))
-	if source, ok := w.pidComms[key]; ok {
-		return source
+	if comm, ok := w.pidComms[pid]; ok {
+		return comm
 	}
-	source := readProcComm(pid)
+	comm := readProcComm(pid)
 	if len(w.pidComms) >= 4096 {
-		w.pidComms = make(map[uint64]string)
+		w.pidComms = make(map[int32]string)
 	}
-	w.pidComms[key] = source
-	return source
+	w.pidComms[pid] = comm
+	return comm
 }
 
-// preScrub classifies one capture-off event by disk/source and
-// joined-identity hash. ok=false means the event is our own
+// preScrub classifies one capture-off event by disk/share/
+// source identity and joined-identity hash. The file path
+// itself never queues. ok=false means the event is our own
 // retained-history write and is dropped entirely, matching
 // full-mode aggregator exclusion.
 func (w *watcher) preScrub(now time.Time, mask uint64, pid int32, path string) (FileEvent, bool) {
@@ -183,29 +187,18 @@ func (w *watcher) preScrub(now time.Time, mask uint64, pid int32, path string) (
 		return FileEvent{}, false
 	}
 	ev := FileEvent{
-		Time: now, Class: w.info.Class,
-		Mask: mask, preScrubbed: true,
-		disk: aggregateDiskName(w.info.Class, w.info.Logical, w.mount),
-	}
-	// Logical is the disk identity only; an exclusive-share
-	// logical name is a share name and must not queue.
-	ev.Logical = ev.disk
-	if ev.Logical == "" && (w.info.Class == "share" ||
-		w.info.Class == "exclusive") {
-		ev.Logical = "user"
-	}
-	// Generic mount label only: an exclusive-share mount path
-	// would name the share.
-	if ev.disk != "" {
-		ev.Mount = "/mnt/" + ev.disk
-	} else if w.info.Class == "share" || w.info.Class == "exclusive" {
-		ev.Mount = "/mnt/user"
+		Time: now, Mount: w.mount, Class: w.info.Class,
+		Logical: w.info.Logical, Mask: mask, PID: pid,
+		preScrubbed: true,
+		disk:        aggregateDiskName(w.info.Class, w.info.Logical, w.mount),
+		share:       shareNameForRel(w.info.Class, w.info.Logical, rel, mask&fanOndir != 0),
 	}
 	if pid <= 0 {
 		ev.droppedPID0 = true
 		return ev, true
 	}
-	ev.source = w.sourceForPID(pid)
+	ev.comm = w.commForPID(pid)
+	ev.source = cachedSourceLabel(pid)
 	if path == "" {
 		ev.noPath = true
 		return ev, true

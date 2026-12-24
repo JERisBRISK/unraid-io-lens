@@ -152,8 +152,9 @@
     return isRedacted(v) ? CAPTURE_REDACTED_TITLE : (fallback || v || '');
   }
   function fileRowKey(r, dir) {
-    return [r.rel || '', arr(r.disks).join(','), dir || r.direction || '',
-      arr(r.sources).join(','), r.aggregate ? 'aggregate' : 'full',
+    return [r.rel || '', r.share || '', arr(r.disks).join(','),
+      dir || r.direction || '', arr(r.sources).join(','),
+      r.aggregate ? 'aggregate' : 'full',
       r.mover ? 'mover' : ''].join('|');
   }
   function fmtBytes(v) {
@@ -1959,6 +1960,9 @@
         copy: function (r) { return r.rel; },
         title: function (r) { return redactedTitle(r.rel); },
         sort: function (r) { return r.rel || ''; } },
+      { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '14rem',
+        value: function (r) { return r.share || '—'; },
+        sort: function (r) { return r.share || ''; } },
       { id: 'disks', label: 'Disk(s)', cls: 'iol-col-wrap', width: '18rem',
         value: function (r) { return arr(r.disks).join(', ') || '—'; },
         sort: function (r) { return arr(r.disks).join(', '); } },
@@ -1987,7 +1991,7 @@
       value: function (p) { return p.comm || ('pid ' + p.pid); },
       sort: function (p) { return p.comm || ''; } },
     { id: 'pid', label: 'PID', num: true, width: '8rem',
-      value: function (p) { return p.aggregate ? REDACTED : String(p.pid); },
+      value: function (p) { return p.pid ? String(p.pid) : '—'; },
       sort: function (p) { return p.pid || 0; } },
     { id: 'read_mbs', label: 'Read MB/s', num: true, width: '12rem',
       value: function (p) { return fmtMBs(p.read_mbs); },
@@ -2053,17 +2057,20 @@
         sort: function (m) { return m.disk || ''; } },
       { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '16rem', value: function (m) { return m.source || '—'; },
         sort: function (m) { return m.source || ''; } },
+      { id: 'pid', label: 'PID', num: true, width: '8rem',
+        value: function (m) { return m.pid ? String(m.pid) : '—'; },
+        sort: function (m) { return m.pid || 0; } },
       { id: 'count', label: 'Count', num: true, width: '8.5rem',
         value: function (m) { return String(m.count || 1); },
         sort: function (m) { return m.count || 1; } });
     return cols;
   }
   var smbColumns = [
-    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '17rem', value: function (f) { return f.client || '—'; }, title: function (f) { return redactedTitle(f.client); },
+    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '17rem', value: function (f) { return f.client || '—'; }, title: function (f) { return f.client || ''; },
       sort: function (f) { return f.client || ''; } },
-    { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.user || '—'; }, title: function (f) { return redactedTitle(f.user); },
+    { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.user || '—'; }, title: function (f) { return f.user || ''; },
       sort: function (f) { return f.user || ''; } },
-    { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '16rem', value: function (f) { return f.share || '—'; }, title: function (f) { return redactedTitle(f.share); },
+    { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '16rem', value: function (f) { return f.share || '—'; }, title: function (f) { return f.share || ''; },
       sort: function (f) { return f.share || ''; } },
     { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
       value: function (f) { return shortPath(f.rel); },
@@ -2072,7 +2079,11 @@
       sort: function (f) { return f.rel || ''; } },
     { id: 'access', label: 'Access', cls: 'iol-col-compact', width: '11rem', value: function (f) { return f.access || '—'; },
       sort: function (f) { return f.access || ''; } },
-    { id: 'pid', label: 'PID', num: true, width: '8rem', value: function (f) { return f.aggregate ? REDACTED : String(f.pid); },
+    { id: 'count', label: 'Count', num: true, width: '8.5rem',
+      value: function (f) { return String(f.count || 1); },
+      sort: function (f) { return f.count || 1; } },
+    { id: 'pid', label: 'PID', num: true, width: '8rem',
+      value: function (f) { return f.pid ? String(f.pid) : '—'; },
       sort: function (f) { return f.pid || 0; } }
   ];
 
@@ -3999,8 +4010,8 @@
             retainedDisplayValue(row, key));
           td.setAttribute('data-copy', retainedRawValue(row, key));
           td.title = row.aggregate === true &&
-              /^(file|rel|path|old|new|dir|directory|share|client|user|pid)$/
-                .test(key)
+              (/^(file|rel|path|old|new|directory)$/.test(key) ||
+               retainedRawValue(row, key) === REDACTED)
             ? RETAIN_REDACTED_TITLE
             : (retainedRawValue(row, key) || retainedLabel(key));
           makeCopyable(td, 'Copy ' + retainedLabel(key));
@@ -5451,8 +5462,9 @@
     var captureFilesLabel = el('label', 'iol-setting');
     captureFilesLabel.title = 'Capture filenames in the live ' +
       'view and 60-minute RAM history. Off shows [REDACTED] ' +
-      'instead of file, share, client, and user names; rows ' +
-      'collapse by disk, direction, and process/source. Paths ' +
+      'instead of file paths/names only; share, client, user, ' +
+      'source, and PID identity remain. Rows collapse by ' +
+      'disk, direction, share, and source. File paths ' +
       'are processed transiently to attribute activity, then ' +
       'discarded rather than stored, displayed, or exported. ' +
       'Turning this off also turns off Retain filenames, ' +
@@ -5590,14 +5602,14 @@
         'yield from this maximum down toward the guaranteed ' +
         'minimum. Changes apply after the daemon restarts.',
       pressure: RETAINED_PRESSURE_HELP,
-      filenames: 'Choose whether extended-history records include full ' +
-        'file paths, share names, usernames, and client IP ' +
-        'addresses for a detailed audit trail. This requires ' +
-        'Capture filenames in live history: filenames discarded ' +
-        'live cannot be retained later. Turn this off to keep ' +
-        'only disk, process, and source aggregates with no ' +
-        'filenames or client identities in extended history, ' +
-        'while live history can still show full detail. ' +
+      filenames: 'Choose whether extended-history records include ' +
+        'full file paths/names for a detailed audit trail. ' +
+        'This requires Capture filenames in live history: ' +
+        'filenames discarded live cannot be retained later. ' +
+        'Turn this off to store filename-redacted aggregates ' +
+        'in extended history while keeping share, client, ' +
+        'user, source, and PID identity; live history can ' +
+        'still show full detail. ' +
         'Switching off aggregates existing history in place ' +
         'after a download offer; switching back on gives full ' +
         'detail only for new records.'
@@ -5991,10 +6003,11 @@
         : '') +
         fmtBytes(r.bytes || 0) + ' of existing extended ' +
         'history across ' + (r.segments || 0) + ' segments ' +
-        'will be aggregated in place. Filenames, share names, ' +
-        'usernames, and client IPs are removed from existing ' +
-        'records; timestamps, disks, process aggregates, ' +
-        'metadata counts, and SMB access counts are preserved. ' +
+        'will be aggregated in place. File paths, filenames, ' +
+        'and directories are removed from existing records; ' +
+        'timestamps, disks, shares, sources, process/PID ' +
+        'identity, metadata counts, and SMB client/user/' +
+        'share/PID/access counts are preserved. ' +
         'This cannot be undone. Download the existing history ' +
         'first if you want to keep the full audit detail.';
     }
@@ -6789,14 +6802,15 @@
           });
         } else if (step === 2) {
           q = el('h4', '', 'Filename detail');
-          p = el('p', '', 'Choose where filenames, share names, ' +
-            'usernames, and client IPs may appear. Capture ' +
-            'filenames governs the live view and 60-minute RAM ' +
-            'history; Retain filenames governs extended history ' +
-            'on the pool and requires live capture, because ' +
-            'filenames discarded live cannot be retained later. ' +
-            'Aggregates everywhere shows [REDACTED] live and ' +
-            'stores only disk/process/source aggregates.');
+          p = el('p', '', 'Choose where file paths/names may ' +
+            'appear. Share, client, user, source, and PID ' +
+            'identity remain in every choice. Capture filenames ' +
+            'governs the live view and 60-minute RAM history; ' +
+            'Retain filenames governs extended history on the ' +
+            'pool and requires live capture, because filenames ' +
+            'discarded live cannot be retained later. ' +
+            'Aggregates everywhere shows [REDACTED] for files ' +
+            'live and stores filename-redacted aggregates.');
           body.appendChild(q); body.appendChild(p);
           var exampleCards = {};
           var filenameRadios = {};
@@ -6896,31 +6910,45 @@
                 reads: 184
               }],
               extended_file_agg: [{
-                disk: 'disk2', dir: 'read', files: 1,
-                events: 184
+                disk: 'disk2', dir: 'read', share: 'media',
+                source: 'SMB 192.0.2.25 (alex)',
+                files: 1, events: 184
               }],
-              extended_smb_agg: { R: 1 }
+              extended_smb_agg: [{
+                client: '192.0.2.25', user: 'alex',
+                share: 'media', pid: 4242,
+                access: 'R', count: 1
+              }]
             }));
           examples.appendChild(exampleCard('aggregate',
             'Aggregates everywhere', false, {
               live_reads: [{
-                rel: '[REDACTED]', share: '[REDACTED]',
-                disks: ['disk2'], sources: ['smbd'],
+                rel: '[REDACTED]', share: 'media',
+                disks: ['disk2'],
+                sources: ['SMB 192.0.2.25 (alex)'],
                 reads: 184, aggregate: true, files: 1
+              }],
+              live_smb_open: [{
+                client: '192.0.2.25', user: 'alex',
+                share: 'media', rel: '[REDACTED]',
+                access: 'R', count: 1, pid: 4242
               }],
               time: '2026-01-15T20:30:00-08:00',
               window_sec: 2,
               file_agg: [{
-                disk: 'disk2',
-                dir: 'read',
-                files: 1,
-                events: 184
+                disk: 'disk2', dir: 'read', share: 'media',
+                source: 'SMB 192.0.2.25 (alex)',
+                files: 1, events: 184
               }],
               processes: [{
-                comm: 'smbd',
+                comm: 'smbd', pid: 4242,
                 block_read_mbs: 42.5
               }],
-              smb_agg: { R: 1 }
+              smb_agg: [{
+                client: '192.0.2.25', user: 'alex',
+                share: 'media', pid: 4242,
+                access: 'R', count: 1
+              }]
             }));
           body.appendChild(examples);
           paintExampleSelection();
@@ -7299,21 +7327,26 @@
     var retainedDataDetail = el('div', 'iol-data-file-detail',
       'Extended history is off; 60 minutes in RAM only.');
     retainedDataSec.appendChild(retainedDataDetail);
+    var retainedDataActions = el('div',
+      'iol-retained-data-actions');
     retainedPurgeBtn = el('button', 'iol-purge-btn',
-      'Purge extended history');
+      'PURGE EXTENDED HISTORY');
     retainedPurgeBtn.type = 'button';
-    retainedPurgeBtn.title = 'Delete only Extended history ' +
-      'segments and buffered records (SIGUSR2 via config.php). ' +
-      'RAM history, live metadata, fid cache, the flash ' +
-      'estimate, and settings remain.';
+    retainedPurgeBtn.title = 'Purge Extended history: delete ' +
+      'only Extended history segments and buffered records ' +
+      '(SIGUSR2 via config.php). RAM history, live metadata, ' +
+      'fid cache, the flash estimate, and settings remain.';
+    retainedPurgeBtn.setAttribute('aria-label',
+      'Purge Extended history');
     retainedPurgeBtn.addEventListener('click', function (ev) {
       ev.stopPropagation();
       var r = retainedSnap || {};
-      if (!window.confirm('Purge extended history?\n\n' +
+      if (!window.confirm('Purge Extended history?\n\n' +
+          'This deletes only Extended history: ' +
           fmtBytes(r.bytes || 0) + ' across ' + (r.segments || 0) +
-          ' segments and any buffered records will be deleted. ' +
-          'RAM history, live metadata, fid cache, the flash ' +
-          'estimate, and settings remain.')) return;
+          ' segments and any buffered records. RAM history, ' +
+          'live metadata, fid cache, the flash estimate, and ' +
+          'settings remain.')) return;
       saveConfig(root, { action:'purge_extended_history' },
         function (ok, err) {
         if (ok) clearRetainedExplorerAfterPurge();
@@ -7321,16 +7354,19 @@
           : 'Purge failed: ' + err, ok ? 3000 : 4000);
       });
     });
-    retainedDataSec.appendChild(retainedPurgeBtn);
+    retainedDataActions.appendChild(retainedPurgeBtn);
     retainedAggregateBtn = el('button', 'iol-purge-btn',
-      'Aggregate stored history');
+      'AGGREGATE EXTENDED HISTORY');
     retainedAggregateBtn.type = 'button';
-    retainedAggregateBtn.title = 'Aggregate existing extended ' +
+    retainedAggregateBtn.title = 'Aggregate stored Extended ' +
       'history in place after a download offer, even while ' +
-      'extended-history collection is off. Filenames, share ' +
-      'names, usernames, and client IPs are removed; ' +
-      'timestamps, disks, process aggregates, metadata ' +
-      'counts, and SMB access counts remain.';
+      'Extended-history collection is off. File paths, ' +
+      'filenames, and directories are removed; timestamps, ' +
+      'disks, shares, sources, process/PID identity, ' +
+      'metadata counts, and SMB client/user/share/PID/' +
+      'access counts remain.';
+    retainedAggregateBtn.setAttribute('aria-label',
+      'Aggregate Extended history');
     retainedAggregateBtn.disabled = true;
     retainedAggregateBtn.addEventListener('click', function (ev) {
       ev.stopPropagation();
@@ -7356,7 +7392,8 @@
         });
       }, null, false);
     });
-    retainedDataSec.appendChild(retainedAggregateBtn);
+    retainedDataActions.appendChild(retainedAggregateBtn);
+    retainedDataSec.appendChild(retainedDataActions);
     dataControl.parentNode.classList.add('iol-setting-data');
     dataControl.appendChild(dataBox);
     function paintDataFiles() {

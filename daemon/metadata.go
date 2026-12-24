@@ -79,14 +79,15 @@ type MetadataEvent struct {
 	Path   string    `json:"path,omitempty"` // create/delete
 	Disk   string    `json:"disk"`
 	Source string    `json:"source"`
+	PID    int32     `json:"pid,omitempty"`
 	Dir    bool      `json:"dir,omitempty"`
 	Count  int       `json:"count"`
-	// Aggregate marks a capture-off disk/type/source count
-	// row: Old/New/Path "[REDACTED]", Dir false, Source bare comm
-	// (or generic "shfs (share)"), Count is occurrences.
+	// Aggregate marks a filename-redacted count row grouped
+	// by disk/type/source/pid/dir: Old/New/Path "[REDACTED]",
+	// Count is occurrences. Source/PID identity survives.
 	Aggregate bool `json:"aggregate,omitempty"`
 
-	pid int32  // internal: dedupe/source, not serialized
+	pid int32  // internal mirror of PID for dedupe/legacy paths
 	seq uint64 // internal: retained delta sequence, not serialized per-event
 	// dedupeHash is a keyed hash of the operation identity
 	// for capture-off duplicate-mount dedupe. Raw names/pid
@@ -247,12 +248,12 @@ type metaWatcher struct {
 	markKind string
 	cache    *fidCache
 	// captureFilenames=false never resolves or caches parent
-	// paths and never emits names/pid: convert returns a
-	// disk/type/source aggregate count event plus a keyed
+	// paths and never emits names: convert returns a
+	// disk/type/source/pid aggregate count event plus a keyed
 	// dedupe hash. seed is shared with the daemon policy.
 	captureFilenames bool
 	seed             maphash.Seed
-	pidComms         map[uint64]string
+	pidComms         map[int32]string
 	// resolveErrLogged dedupes parent-resolution failure logs.
 	resolveErrLogged bool
 }
@@ -285,7 +286,7 @@ func newMetaWatcherMount(info Mount) (*metaWatcher, error) {
 			return &metaWatcher{mount: mount, logical: logical, fd: int(fd),
 				markKind: cand.kind, cache: newFidCache(),
 				captureFilenames: true, seed: maphash.MakeSeed(),
-				pidComms: make(map[uint64]string)}, nil
+				pidComms: make(map[int32]string)}, nil
 		}
 	}
 	syscall.Close(int(fd))
@@ -391,31 +392,15 @@ func metaSource(pid int32) string {
 }
 
 func (w *metaWatcher) aggregateSourceForPID(pid int32) string {
-	if pid <= 0 {
-		return "kernel"
-	}
-	if w.pidComms == nil {
-		w.pidComms = make(map[uint64]string)
-	}
-	key := hashWithSeed(w.seed, "pid", itoa(int(pid)))
-	if source, ok := w.pidComms[key]; ok {
-		return source
-	}
-	source := readProcComm(pid)
-	if source == "shfs" {
-		source = "shfs (share)"
-	}
-	if len(w.pidComms) >= 4096 {
-		w.pidComms = make(map[uint64]string)
-	}
-	w.pidComms[key] = source
-	return source
+	// Source identity is not filename detail: SMB client/user
+	// labels and shfs (share) survive redaction.
+	return metaSource(pid)
 }
 
 // convertAggregate classifies a capture-off metadata event by
-// disk/type/source only. Entry names and parent handles are
-// transient dedupe-hash inputs; parent paths are not resolved
-// and the fid cache is neither read nor populated.
+// disk/type/source/pid/dir. Entry names and parent handles
+// are transient dedupe-hash inputs; parent paths are not
+// resolved and the fid cache is neither read nor populated.
 func (w *metaWatcher) convertAggregate(raw rawMetaEvent, now time.Time) (MetadataEvent, bool) {
 	var typ string
 	switch {
@@ -431,7 +416,8 @@ func (w *metaWatcher) convertAggregate(raw rawMetaEvent, now time.Time) (Metadat
 	ev := MetadataEvent{
 		Time: now, Type: typ, Disk: w.logical,
 		Source: w.aggregateSourceForPID(raw.pid),
-		Count:  1, Aggregate: true,
+		PID:    raw.pid, Dir: raw.mask&fanOndir != 0,
+		Count: 1, Aggregate: true, pid: raw.pid,
 	}
 	if len(raw.records) > 0 {
 		parts := []string{typ, itoa(int(raw.pid))}
@@ -452,7 +438,7 @@ func (w *metaWatcher) convert(raw rawMetaEvent, now time.Time) (MetadataEvent, b
 	}
 	ev := MetadataEvent{
 		Time: now, Disk: w.logical, Count: 1,
-		Dir: raw.mask&fanOndir != 0, pid: raw.pid,
+		Dir: raw.mask&fanOndir != 0, pid: raw.pid, PID: raw.pid,
 		Source: metaSource(raw.pid),
 	}
 	entry := func(typ uint8) (string, bool) {
@@ -528,7 +514,7 @@ func (w *metaWatcher) run(out chan<- MetadataEvent, overflows chan<- struct{}) {
 // windows (a rename must not vanish after one 2s window), with
 // per-window counts for diagnostics.
 type metadataStore struct {
-	// captureFilenames=false stores only disk/type/source
+	// captureFilenames=false stores only disk/type/source/pid
 	// aggregate counts (live list and retained delta queue).
 	// seed keys duplicate-operation dedupe hashes; recent
 	// holds hash -> last disk/time for the 500ms dedupe
@@ -578,8 +564,12 @@ func newMetadataStoreWithCapture(capture bool, seed maphash.Seed) *metadataStore
 }
 
 func metaPendingKey(ev MetadataEvent) string {
+	pid := ev.PID
+	if pid == 0 {
+		pid = ev.pid
+	}
 	return ev.Type + "\x00" + ev.Old + "\x00" + ev.New + "\x00" + ev.Path +
-		"\x00" + ev.Disk + "\x00" + ev.Source + "\x00" + itoa(int(ev.pid)) +
+		"\x00" + ev.Disk + "\x00" + ev.Source + "\x00" + itoa(int(pid)) +
 		"\x00" + map[bool]string{true: "dir", false: "file"}[ev.Dir]
 }
 
@@ -625,7 +615,10 @@ func (s *metadataStore) queueDelta(ev MetadataEvent) {
 	s.seqTo = s.nextSeq
 	delta := ev
 	delta.Count = count
-	delta.pid = 0
+	if delta.PID == 0 {
+		delta.PID = delta.pid
+	}
+	delta.pid = delta.PID
 	delta.dedupeHash = 0
 	delta.seq = s.nextSeq
 	s.pendingIndex[key] = len(s.pending)
@@ -644,13 +637,14 @@ func (s *metadataStore) drainPending() (events []MetadataEvent, dropped int, seq
 	return events, dropped, seqFrom, seqTo
 }
 
-// addAggregate scrubs and coalesces one capture-off metadata
-// event into disk/type/source counts. It defensively clears
-// any path/name/dir/pid a caller supplied, so the live list,
-// retained delta queue, snapshot, and exports can only carry
-// aggregates. Duplicate delivery of one operation on another
-// mount inside the dedupe window is dropped via keyed hash,
-// matching full-mode dedupe without storing the operation.
+// addAggregate scrubs file names and coalesces one
+// capture-off metadata event into disk/type/source/pid/dir
+// counts. It defensively clears any path/name a caller
+// supplied, so the live list, retained delta queue, snapshot,
+// and exports carry [REDACTED] names with identity intact.
+// Duplicate delivery of one operation on another mount inside
+// the dedupe window is dropped via keyed hash, matching
+// full-mode dedupe without storing the operation.
 func (s *metadataStore) addAggregate(ev MetadataEvent) {
 	if isOwnRetainedRel(ev.Old) || isOwnRetainedRel(ev.New) ||
 		isOwnRetainedRel(ev.Path) {
@@ -663,14 +657,19 @@ func (s *metadataStore) addAggregate(ev MetadataEvent) {
 	if count <= 0 {
 		count = 1
 	}
+	pid := ev.PID
+	if pid == 0 {
+		pid = ev.pid
+	}
 	scrubbed := MetadataEvent{
 		Time: ev.Time, Type: ev.Type, Disk: ev.Disk,
 		Source: aggregateMetadataSource(ev.Source),
-		Count:  count, Aggregate: true,
+		PID:    pid, Dir: ev.Dir,
+		Count: count, Aggregate: true, pid: pid,
 	}
 	// Preserve table shape with redacted name fields; grouping
-	// is disk/type/source and counts sum. Retained aggregates
-	// keep disk/type/count only, never these pseudo-paths.
+	// is disk/type/source/pid/dir and counts sum. Retained
+	// aggregates keep identity/count only, never pseudo-paths.
 	if scrubbed.Type == "rename" {
 		scrubbed.Old, scrubbed.New = "[REDACTED]", "[REDACTED]"
 	} else {
@@ -683,14 +682,11 @@ func (s *metadataStore) addAggregate(ev MetadataEvent) {
 	hash := ev.dedupeHash
 	if hash == 0 && (ev.Old != "" || ev.New != "" || ev.Path != "") {
 		hash = hashWithSeed(s.seed, ev.Type, ev.Old, ev.New, ev.Path,
-			itoa(int(ev.pid)))
+			itoa(int(pid)))
 	}
 	if s.recent == nil {
 		s.recent = make(map[uint64]metaRecent)
 	}
-	// Prune dedupe hashes outside the window on every add;
-	// the map is bounded by operations inside 500ms in
-	// practice and by the hard clear below.
 	for h, recent := range s.recent {
 		if ev.Time.Sub(recent.time) > metaDedupeIn {
 			delete(s.recent, h)
@@ -711,7 +707,8 @@ func (s *metadataStore) addAggregate(ev MetadataEvent) {
 	for i := len(s.events) - 1; i >= 0; i-- {
 		e := s.events[i]
 		if e.Type == scrubbed.Type && e.Disk == scrubbed.Disk &&
-			e.Source == scrubbed.Source && e.Aggregate {
+			e.Source == scrubbed.Source && e.PID == scrubbed.PID &&
+			e.Dir == scrubbed.Dir && e.Aggregate {
 			e.Count += count
 			e.Time = scrubbed.Time
 			s.events = append(append(s.events[:i], s.events[i+1:]...), e)

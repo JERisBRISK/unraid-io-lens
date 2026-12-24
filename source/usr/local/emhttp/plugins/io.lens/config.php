@@ -588,19 +588,36 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
         return isset($rec[$key]) && is_array($rec[$key])
             ? array_values($rec[$key]) : [];
     };
+    $str = function ($row, $key) {
+        return is_array($row) && is_string($row[$key] ?? null)
+            ? $row[$key] : '';
+    };
     if ($table === 'reads' || $table === 'writes') {
         $dir = $table === 'reads' ? 'read' : 'write';
         $agg = [];
+        $addAgg = function ($disk, $share, $source, $files, $events)
+            use (&$agg, $dir, $table) {
+            if ($share === '[REDACTED]') $share = '';
+            $key = $disk . "\0" . $share . "\0" . $source;
+            if (!isset($agg[$key])) {
+                $agg[$key] = ['aggregate' => true,
+                    'rel' => '[REDACTED]', 'share' => $share,
+                    'disk' => $disk,
+                    'disks' => $disk === '' ? [] : [$disk],
+                    'dir' => $dir, 'direction' => $dir,
+                    'sources' => $source === '' ? [] : [$source],
+                    'files' => 0, 'events' => 0,
+                    'reads' => 0, 'writes' => 0];
+            }
+            $agg[$key]['files'] += intval($files);
+            $agg[$key]['events'] += intval($events);
+            $agg[$key][$table] += intval($events);
+        };
         foreach ($list('file_agg') as $a) {
             if (!is_array($a) || ($a['dir'] ?? '') !== $dir) continue;
-            $disk = is_string($a['disk'] ?? null) ? $a['disk'] : '';
-            if (!isset($agg[$disk])) {
-                $agg[$disk] = ['disk' => $disk, 'dir' => $dir,
-                    'files' => 0, 'events' => 0,
-                    'aggregate' => true];
-            }
-            $agg[$disk]['files'] += intval($a['files'] ?? 0);
-            $agg[$disk]['events'] += intval($a['events'] ?? 0);
+            $addAgg($str($a, 'disk'), $str($a, 'share'),
+                $str($a, 'source'), $a['files'] ?? 0,
+                $a['events'] ?? 0);
         }
         $out = [];
         foreach ($list($table) as $row) {
@@ -611,17 +628,19 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
                 continue;
             }
             $events = intval($row[$table] ?? 0);
+            $files = (!empty($row['aggregate'])
+                && intval($row['files'] ?? 0) > 0)
+                ? intval($row['files']) : 1;
+            $sources = isset($row['sources'])
+                && is_array($row['sources'])
+                ? array_values(array_filter($row['sources'],
+                    'is_string')) : [];
             $disks = isset($row['disks']) && is_array($row['disks'])
                 && $row['disks'] ? $row['disks'] : [''];
             foreach ($disks as $disk) {
                 if (!is_string($disk)) continue;
-                if (!isset($agg[$disk])) {
-                    $agg[$disk] = ['disk' => $disk, 'dir' => $dir,
-                        'files' => 0, 'events' => 0,
-                        'aggregate' => true];
-                }
-                $agg[$disk]['files']++;
-                $agg[$disk]['events'] += $events;
+                $addAgg($disk, $str($row, 'share'),
+                    implode(', ', $sources), $files, $events);
             }
         }
         foreach ($agg as $a) $out[] = $a;
@@ -629,15 +648,32 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
     }
     if ($table === 'metadata') {
         $agg = [];
+        $addAgg = function ($disk, $type, $source, $pid, $isDir, $count)
+            use (&$agg) {
+            $pid = intval($pid);
+            $isDir = !empty($isDir);
+            $key = $disk . "\0" . $type . "\0" . $source . "\0"
+                . $pid . "\0" . ($isDir ? 'dir' : 'file');
+            if (!isset($agg[$key])) {
+                $row = ['aggregate' => true, 'disk' => $disk,
+                    'type' => $type, 'source' => $source,
+                    'pid' => $pid, 'dir' => $isDir, 'count' => 0];
+                if ($type === 'rename') {
+                    $row['old'] = '[REDACTED]';
+                    $row['new'] = '[REDACTED]';
+                } else {
+                    $row['path'] = '[REDACTED]';
+                }
+                $agg[$key] = $row;
+            }
+            $count = intval($count);
+            $agg[$key]['count'] += $count > 0 ? $count : 1;
+        };
         foreach ($list('meta_agg') as $a) {
             if (!is_array($a)) continue;
-            $key = ($a['disk'] ?? '') . "\0" . ($a['type'] ?? '');
-            if (!isset($agg[$key])) {
-                $agg[$key] = ['disk' => $a['disk'] ?? '',
-                    'type' => $a['type'] ?? '', 'count' => 0,
-                    'aggregate' => true];
-            }
-            $agg[$key]['count'] += intval($a['count'] ?? 0);
+            $addAgg($str($a, 'disk'), $str($a, 'type'),
+                $str($a, 'source'), $a['pid'] ?? 0,
+                $a['dir'] ?? false, $a['count'] ?? 0);
         }
         $out = [];
         foreach ($list('metadata') as $row) {
@@ -647,23 +683,49 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
                 $out[] = $row;
                 continue;
             }
-            $key = ($row['disk'] ?? '') . "\0" . ($row['type'] ?? '');
-            if (!isset($agg[$key])) {
-                $agg[$key] = ['disk' => $row['disk'] ?? '',
-                    'type' => $row['type'] ?? '', 'count' => 0,
-                    'aggregate' => true];
-            }
-            $agg[$key]['count'] += intval($row['count'] ?? 0);
+            $addAgg($str($row, 'disk'), $str($row, 'type'),
+                $str($row, 'source'), $row['pid'] ?? 0,
+                $row['dir'] ?? false, $row['count'] ?? 0);
         }
         foreach ($agg as $a) $out[] = $a;
         return $out;
     }
     if ($table === 'smb') {
-        $agg = isset($rec['smb_agg']) && is_array($rec['smb_agg'])
+        $agg = [];
+        $addAgg = function ($client, $user, $share, $pid, $access,
+                            $deleted, $count) use (&$agg) {
+            if ($client === '[REDACTED]') $client = '';
+            if ($user === '[REDACTED]') $user = '';
+            if ($share === '[REDACTED]') $share = '';
+            $pid = intval($pid);
+            $deleted = !empty($deleted);
+            $key = $client . "\0" . $user . "\0" . $share . "\0"
+                . $pid . "\0" . $access . "\0"
+                . ($deleted ? 'deleted' : 'open');
+            if (!isset($agg[$key])) {
+                $agg[$key] = ['aggregate' => true,
+                    'client' => $client, 'user' => $user,
+                    'share' => $share, 'rel' => '[REDACTED]',
+                    'access' => $access, 'pid' => $pid,
+                    'deleted' => $deleted, 'count' => 0];
+            }
+            $count = intval($count);
+            $agg[$key]['count'] += $count > 0 ? $count : 1;
+        };
+        $stored = isset($rec['smb_agg']) && is_array($rec['smb_agg'])
             ? $rec['smb_agg'] : [];
-        $counts = [];
-        foreach ($agg as $access => $count) {
-            $counts[(string) $access] = intval($count);
+        foreach ($stored as $k => $v) {
+            if (is_array($v)) {
+                /* Current identity-row array. */
+                $addAgg($str($v, 'client'), $str($v, 'user'),
+                    $str($v, 'share'), $v['pid'] ?? 0,
+                    $str($v, 'access'), $v['deleted'] ?? false,
+                    $v['count'] ?? 0);
+            } else {
+                /* Legacy access-count map {"R":2}: identity
+                 * was not stored and cannot be recovered. */
+                $addAgg('', '', '', 0, (string) $k, false, $v);
+            }
         }
         $out = [];
         foreach ($list('smb_open') as $row) {
@@ -673,15 +735,15 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
                 $out[] = $row;
                 continue;
             }
-            $access = is_string($row['access'] ?? null)
-                ? $row['access'] : '';
-            $counts[$access] = ($counts[$access] ?? 0) + 1;
+            $count = (!empty($row['aggregate'])
+                && intval($row['count'] ?? 0) > 0)
+                ? intval($row['count']) : 1;
+            $addAgg($str($row, 'client'), $str($row, 'user'),
+                $str($row, 'share'), $row['pid'] ?? 0,
+                $str($row, 'access'), $row['deleted'] ?? false,
+                $count);
         }
-        ksort($counts, SORT_STRING);
-        foreach ($counts as $access => $count) {
-            $out[] = ['aggregate' => true, 'access' => $access,
-                      'count' => $count];
-        }
+        foreach ($agg as $a) $out[] = $a;
         return $out;
     }
     if ($table === 'processes') {
@@ -690,29 +752,32 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
             foreach ($list('processes') as $row) {
                 if (!is_array($row)) continue;
                 $row['aggregate'] = $recordAggregate;
-                if ($recordAggregate) unset($row['pid']);
                 $out[] = $row;
             }
             return $out;
         }
-        $byComm = [];
+        $byProc = [];
         foreach ($list('processes') as $row) {
             if (!is_array($row)) continue;
-            $comm = is_string($row['comm'] ?? null)
-                ? $row['comm'] : '';
-            if (!isset($byComm[$comm])) {
-                $byComm[$comm] = ['comm' => $comm,
+            $comm = $str($row, 'comm');
+            $pid = intval($row['pid'] ?? 0);
+            $key = $comm . "\0" . $pid;
+            if (!isset($byProc[$key])) {
+                $byProc[$key] = ['comm' => $comm, 'pid' => $pid,
+                    'count' => 0,
                     'read_mbs' => 0.0, 'write_mbs' => 0.0,
                     'block_read_mbs' => 0.0,
                     'block_write_mbs' => 0.0,
                     'aggregate' => true];
             }
+            $count = intval($row['count'] ?? 0);
+            $byProc[$key]['count'] += $count > 0 ? $count : 1;
             foreach (['read_mbs', 'write_mbs', 'block_read_mbs',
                       'block_write_mbs'] as $k) {
-                $byComm[$comm][$k] += floatval($row[$k] ?? 0);
+                $byProc[$key][$k] += floatval($row[$k] ?? 0);
             }
         }
-        return array_values($byComm);
+        return array_values($byProc);
     }
     if ($table === 'overflow') {
         if (!$forceAggregate) {
@@ -720,9 +785,7 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
             foreach ($list('overflow') as $row) {
                 if (!is_array($row)) continue;
                 $row['aggregate'] = $recordAggregate;
-                if ($recordAggregate) {
-                    unset($row['pid'], $row['dir']);
-                }
+                if ($recordAggregate) $row['dir'] = '[REDACTED]';
                 $out[] = $row;
             }
             return $out;
@@ -730,22 +793,19 @@ function iolens_retained_rows($rec, $table, $forceAggregate = null) {
         $merged = [];
         foreach ($list('overflow') as $row) {
             if (!is_array($row)) continue;
-            $proc = is_string($row['process'] ?? null)
-                ? $row['process'] : '';
-            if (strpos($proc, 'SMB ') === 0
-                || $proc === 'smbd (SMB client)') {
-                $proc = 'smbd';
+            $proc = $str($row, 'process');
+            if (strpos($proc, 'smbd[') === 0) {
+                $proc = 'smbd (SMB client)';
             }
-            $paren = strpos($proc, ' (');
-            if ($paren !== false) $proc = substr($proc, 0, $paren);
-            $disk = is_string($row['disk'] ?? null)
-                ? $row['disk'] : '';
-            $key = $disk . "\0" . $proc;
+            $disk = $str($row, 'disk');
+            $pid = intval($row['pid'] ?? 0);
+            $key = $disk . "\0" . $proc . "\0" . $pid;
             if (!isset($merged[$key])) {
                 $merged[$key] = ['disk' => $disk,
-                    'process' => $proc, 'reads' => 0,
-                    'writes' => 0, 'opens' => 0, 'events' => 0,
-                    'distinct_refused' => 0,
+                    'process' => $proc, 'pid' => $pid,
+                    'dir' => '[REDACTED]',
+                    'reads' => 0, 'writes' => 0, 'opens' => 0,
+                    'events' => 0, 'distinct_refused' => 0,
                     'aggregate' => true];
             }
             foreach (['reads', 'writes', 'opens', 'events',

@@ -106,18 +106,18 @@ func TestOverflowSnapshotAndRetained(t *testing.T) {
 	}
 	off := makeRetainedRecord(snap, false)
 	if len(off.Overflow) != 1 || off.Overflow[0].Dir != "" ||
-		off.Overflow[0].PID != 0 || off.Overflow[0].Disk != "disk1" {
+		off.Overflow[0].PID != 42 || off.Overflow[0].Disk != "disk1" {
 		t.Fatalf("filenames-off overflow %+v", off.Overflow)
 	}
 	snap.Overflow[0].Process = "SMB 192.0.2.25 (alex)"
 	off2 := makeRetainedRecord(snap, false)
-	if len(off2.Overflow) != 1 || off2.Overflow[0].Process != "smbd" {
-		t.Fatalf("filenames-off process not stripped: %+v", off2.Overflow)
+	if len(off2.Overflow) != 1 ||
+		off2.Overflow[0].Process != "SMB 192.0.2.25 (alex)" ||
+		off2.Overflow[0].PID != 42 {
+		t.Fatalf("filenames-off process identity lost: %+v", off2.Overflow)
 	}
 	ob, _ := json.Marshal(off2)
-	if strings.Contains(string(ob), "secret-dir") ||
-		strings.Contains(string(ob), "192.0.2.25") ||
-		strings.Contains(string(ob), "alex") {
+	if strings.Contains(string(ob), "secret-dir") {
 		t.Fatalf("filenames-off leaked directory: %s", ob)
 	}
 }
