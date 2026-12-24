@@ -853,10 +853,14 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   current segment, with bounded write/fsync frequency. The
   daemon must exclude its own history writes from attribution
   so retention does not create a feedback loop on the cache.
-  Privacy fidelity is a simple filenames on/off choice for the
-  retained history: on keeps full-fidelity file attribution;
-  off keeps disk/process/source aggregates without filenames.
-  No obfuscation mode in the first version. Retained tables
+  Privacy fidelity was originally planned as a simple filenames
+  on/off choice for the retained history; that binary model is
+  superseded by the contextual filename policy recorded with the
+  wizard design below (Aggregates everywhere / Full detail live,
+  aggregates in extended history / Full detail everywhere, driven
+  by `capture_filenames` for live history and
+  `retained_filenames` for extended history). No obfuscation mode
+  in the first version. Retained tables
   need pagination before this ships, especially metadata and
   SMB events, which can be noisy during client housekeeping.
   Cache-pressure policy is two sliders, not a checkbox
@@ -935,8 +939,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   measured-versus-attributed provenance. Generate the zip in
   the browser so export writes nothing on the server; escape
   CSV/TSV correctly, guard spreadsheet formula injection,
-  and warn that exports can contain filenames, share names,
-  usernames, and client IPs. Export snapshot opens a dialog
+  and warn that full-detail exports can contain filenames, share
+  names, usernames, and client IPs (aggregate-policy exports
+  contain none of that detail; see the contextual filename
+  policy below). Export snapshot opens a dialog
   offering .zip or .tar.gz and an optional password checkbox
   with password entry. Password is used only in the browser,
   never sent to or stored on the server. ZIP encryption must
@@ -1042,8 +1048,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   live snapshot Processes/SMB rows remain capped at 200;
   retained records carry the full lists bounded at 5,000 each
   per tick, excess counted as processes_truncated /
-  smb_truncated in the record. Filenames-off aggregates are
-  built from the full retained lists. Pool selection is
+  smb_truncated in the record. Aggregate retained records
+  (`retained_filenames=no`, which includes every
+  `capture_filenames=no` configuration) are built from the full
+  retained lists before scrubbing, so counts stay complete even
+  though names do not survive. Pool selection is
   retained_pool=auto (default, prefer cache) or a logical
   pool name ([A-Za-z0-9_-]{1,64}, matching logical name or
   mount path base); a missing selected pool is unavailable
@@ -1060,45 +1069,108 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   data" when prior capture existed (enabled or retained
   bytes/segments present), or "begin" only for first-time
   setup. Buttons focus the pool picker or open a guided
-  "Set up extended history" wizard: pool, depth, filenames
-  privacy, guaranteed/opportunistic per-day caps, Pressure
+  "Set up extended history" wizard: pool, depth, filename-detail
+  policy, guaranteed/opportunistic per-day caps, Pressure
   Point, summary (step 6 of 7) with total cap/estimate, then
   apply/restart/verify (step 7 of 7).
-  The filenames step shows two synthetic record excerpts from
-  the same window (full share/path/client detail versus
-  disk/process/source aggregates) so the privacy tradeoff is
-  concrete. Either excerpt card is clickable and keyboard
-  selectable, staying in sync with its radio button and
-  highlight; dragging to select excerpt text does not change
-  the choice. Switching Retain filenames -> Aggregates only with
-  existing data inserts Step 3.b: existing history will be
-  aggregated in place (filenames/share/user/IP removed;
-  timestamps, disks, process aggregates, metadata counts, SMB
-  access counts preserved), with DOWNLOAD EXISTING HISTORY,
-  CONTINUE WITHOUT DOWNLOAD, and Back. Download opens the
-  usual export dialog (.zip / .tar.gz, optional ZIP AES-256
-  password, browser compression) over the exact raw segments
-  plus manifest, fetched from config.php and repackaged in
-  the browser with no row/page bounds; closing the dialog
-  returns to Step 3.b. After a successful download, Step 3.b
-  notes that existing history was downloaded and the forward
-  button reads CONTINUE; cancelling or failing the export
-  keeps CONTINUE WITHOUT DOWNLOAD. The direct Settings
-  toggle gets the same modal, dialog, and label change. Apply
-  signals the daemon (SIGWINCH) to rewrite segments + RAM batch:
-  all transformed temp segments are fsynced before any rename,
-  so parse/write failure leaves originals untouched, removes
+  Contextual filename policy (feature branch, unreleased;
+  supersedes the earlier binary retained-filenames model):
+  filename detail is a three-state choice, not two independent
+  toggles. `capture_filenames` governs live history and
+  `retained_filenames` governs extended history, giving exactly
+  Aggregates everywhere (capture off, retain off), Full detail
+  live with aggregates in extended history (capture on, retain
+  off), and Full detail everywhere (capture on, retain on).
+  Capture off with retain on is invalid: extended history cannot
+  retain detail live capture never collects, so that combination
+  is normalized to retain off rather than silently turning live
+  capture on. Migration: a config with no `capture_filenames`
+  key defaults capture to yes and preserves the existing
+  `retained_filenames` value, so an upgrade changes neither live
+  nor extended behavior. Settings shows Capture filenames in
+  live history as the primary control, always available — with
+  no pool and with extended history off, the live choice still
+  works on its own. Retain filenames lives in the Extended
+  history settings, grouped under Keep extended history, and is
+  enabled only when extended history is enabled with a pool
+  available; when live capture is off it is disabled with an
+  explanation saying so. Asking to retain filenames while
+  capture is off (choosing Full detail everywhere in the wizard)
+  confirms first that live capture will also turn on; it never
+  creates the invalid combination silently.
+  Daemon boundary: with `capture_filenames=no` the daemon
+  scrubs at the aggregation boundary. Paths from fanotify event
+  fds, metadata parent resolution, `smbstatus`, and Mover fd
+  pairing exist only transiently while an event is classified
+  by disk/process/source; filename, directory, share, username,
+  client-IP, and pid detail is removed before anything reaches
+  RAM history/state, the live metadata list, SMB/process views,
+  Mover naming, overflow groups (disk/process/source only, no
+  directory), the retained batch/segments, or copy/export made
+  from any of those. Disk/process/source aggregates and
+  metadata/SMB access counts remain. Presentation keeps the
+  existing table/tile/graph shapes and Heaviest Reads/Writes
+  headings: identity fields show `[REDACTED]`, indistinguishable
+  redacted rows collapse by disk+direction+process/source (SMB by
+  access, metadata by disk/type/source) with counts summed, and
+  tooltips read "To see file names, enable Capture filenames in
+  Settings" live or point to Retain filenames for extended
+  aggregate rows. Capture sits above Show summary on Main tab
+  and Main READS/WRITES links. With capture on and retain
+  off, the same scrub applies only at the retained-history
+  boundary, so live views keep full detail and extended records
+  are aggregates. With both on, both keep full detail subject
+  to the existing caps and truncation counters.
+  Wizard Step 3 shows three cards, one per state, with synthetic
+  record excerpts from the same window (aggregates everywhere;
+  full live excerpt beside an aggregate extended excerpt; full
+  detail everywhere) so the privacy tradeoff is concrete. Each
+  card is clickable and keyboard selectable, staying in sync
+  with its radio button and highlight; dragging to select
+  excerpt text does not change the choice. Any Step 3 choice
+  that reduces detail relative to the current state — Full
+  detail everywhere to either lower state, or Full detail live
+  to Aggregates everywhere — inserts Step 3.b, which states
+  what will be aggregated or scrubbed before anything is
+  applied. When existing extended records carry stored detail,
+  Step 3.b offers DOWNLOAD EXISTING HISTORY, CONTINUE WITHOUT
+  DOWNLOAD, and Back; download opens the usual export dialog
+  (.zip / .tar.gz, optional ZIP AES-256 password, browser
+  compression) over the exact raw segments plus manifest,
+  fetched from config.php and repackaged in the browser with no
+  row/page bounds, and closing the dialog returns to Step 3.b.
+  After a successful download, Step 3.b notes that existing
+  history was downloaded and the forward button reads CONTINUE;
+  cancelling or failing the export keeps CONTINUE WITHOUT
+  DOWNLOAD. The direct Settings controls get the same modal,
+  dialog, and label change. Reducing detail then aggregates
+  existing extended history in place (filenames, directories,
+  share/user/IP/pid removed; timestamps, disks, process
+  aggregates, metadata counts, SMB access counts preserved) —
+  including stored segments left behind while extended history
+  is currently off, which remain reachable for aggregate or
+  purge instead of being stranded with detail the new policy
+  forbids. Turning Capture filenames off while Retain filenames
+  is on runs that same download/aggregate path, then turns
+  both off and scrubs filename detail from daemon RAM (history,
+  live metadata, fid cache, retained batch) and from the
+  browser Pause snapshot in localStorage, so no frozen
+  full-detail copy survives the switch. Apply signals the
+  daemon (SIGWINCH) to rewrite segments + RAM batch: all
+  transformed temp segments are fsynced before any rename, so
+  parse/write failure leaves originals untouched, removes
   temps, records aggregate_error, and blocks finalizing the
   switch with export/purge guidance. Renames are same-directory
   with directory fsync and preserved segment mtimes; a crash
-  mid-rename leaves a mixed set that startup with filenames
-  configured off finishes idempotently before the first tick.
-  Query/export enforce aggregates whenever config says
-  filenames off, so a pending/failed transform cannot leak
-  through the explorer. Reverse switch (Aggregates -> Retain)
-  warns existing aggregates cannot recover filenames; only new
-  records are full detail. Mixed datasets label every row
-  aggregate true/false (aggregate_only record marker covers
+  mid-rename leaves a mixed set that startup under an
+  aggregate policy finishes idempotently before the first tick.
+  Query/export enforce aggregates whenever the applicable
+  policy says aggregate (capture off, or retain off for
+  extended records), so a pending/failed transform cannot leak
+  through the explorer. Increasing detail warns existing
+  aggregates cannot recover filenames; only new records are
+  full detail. Mixed datasets label every row aggregate
+  true/false (aggregate_only record marker covers
   process/overflow rows), columns union across pages, and
   search/sort/export/graph handle both kinds. Applying the wizard saves all retained settings
   through the existing path, enables the toggle, advances to
@@ -1111,15 +1183,19 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   saving failed), and Close. Direct sliders remain.
   Each direct Extended history sub-setting (enable, setup
   wizard, pool, depth, guaranteed minimum, opportunistic
-  maximum, Pressure Point, filenames) has its own detailed
+  maximum, Pressure Point, Retain filenames) and the primary
+  Capture filenames in live history control have their own detailed
   plain-English title tooltip plus an aria-describedby help
   text; the settings row itself carries no shared title, so
   hovering a control explains that control. Extended history
   and Accumulated data labels are top-justified against their
   multi-line controls, while single-line settings stay centered.
   The Retain filenames checkbox is grouped directly under
-  Keep extended history. Unchecking Keep while retained bytes,
-  segments, or buffered records exist opens a modal with Keep
+  Keep extended history, enabled only when extended history is
+  enabled with a pool available and live capture is on, and
+  disabled with an explanation when capture is off (see the
+  contextual filename policy above). Unchecking Keep while
+  retained bytes, segments, or buffered records exist opens a modal with Keep
   history, Clear history, and Cancel (Cancel focused/default);
   Cancel reverts the checkbox and saves nothing, Keep saves
   disabled capture and preserves segments, Clear saves disabled
@@ -1279,5 +1355,9 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Earlier whole-set cap, 500 MB ceiling, greater-of-reserve, and
   open page-size wording in the planning notes is superseded by the
   per-day/Pressure Point/flash page-size decisions recorded at the end
-  of this section. Merge gates remain live Erebor verification, PHP
+  of this section; the binary retained-filenames wording is likewise
+  superseded by the contextual filename policy above (three Step 3
+  cards, Step 3.b on any reduction in detail). Merge gates remain
+  live Erebor verification (including all three filename-detail
+  states and the capture-off RAM/Pause scrub), PHP
   runtime execution, and Jer approval; no public version is claimed.

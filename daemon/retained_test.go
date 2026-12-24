@@ -137,7 +137,7 @@ func TestDiscoverPool(t *testing.T) {
 func TestRetainedDisabledWritesNothingButEstimates(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: false, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true}, 1_000_000_000, 500_000_000)
 	st := m.tick(testSnap(now), nil)
 	if st.Enabled || !st.Available || st.Bytes != 0 || st.Segments != 0 {
 		t.Errorf("disabled stats wrong: %+v", st)
@@ -156,7 +156,7 @@ func TestRetainedDisabledWritesNothingButEstimates(t *testing.T) {
 func TestRetainedAppendAndStats(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true}, 1_000_000_000, 500_000_000)
 	st := m.tick(testSnap(now), nil)
 	if st.LastError != "" || st.Segments != 0 || st.BufferedBytes <= 0 ||
 		st.Bytes != st.BufferedBytes {
@@ -211,7 +211,7 @@ func TestRetainedPressureYieldsToFloorAndPauses(t *testing.T) {
 	// total 1e9, 24h: max total cap 100000.
 	// Use percents giving min=1200, max=100000 via overrides below.
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.00009, MaxPercent: 0.01, PressurePercent: 2, Filenames: true}, 1_000_000_000, 500_000_000)
+		MinPercent: 0.00009, MaxPercent: 0.01, PressurePercent: 2, CaptureFilenames: true, Filenames: true}, 1_000_000_000, 500_000_000)
 	// Write several segments under no pressure.
 	for i := 0; i < 8; i++ {
 		m.now = func() time.Time { return now.Add(time.Duration(i) * time.Minute) }
@@ -257,7 +257,7 @@ func TestRetainedPressureYieldsToFloorAndPauses(t *testing.T) {
 func TestRetainedDepthAndCapPrune(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true}, 1_000_000_000, 500_000_000)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestRetainedDepthAndCapPrune(t *testing.T) {
 func TestRetainedPurgeClearsSegmentsAndEstimate(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true}, 1_000_000_000, 500_000_000)
 	m.tick(testSnap(now), nil)
 	if err := m.purge(nil); err != nil {
 		t.Fatal(err)
@@ -380,7 +380,7 @@ func TestRetainedRecordCarriesEveryRowBeyondTopN(t *testing.T) {
 	// Estimate observes the full record, not the topN slice:
 	// disabled tick still tracks would-be bytes for all rows.
 	m, _ := testRetained(t, retainedConfig{Enabled: false, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true},
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true},
 		1_000_000_000, 500_000_000)
 	st := m.tick(snap, nil)
 	full, _ := json.Marshal(rec)
@@ -418,7 +418,7 @@ func TestRetainedPressurePointZeroDisablesYielding(t *testing.T) {
 	// no yielding; only the ordinary max cap applies.
 	m, _ := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
 		MinPercent: 0.005, MaxPercent: 0.01, PressurePercent: 0,
-		Filenames: true}, 1_000_000_000, 1000)
+		CaptureFilenames: true, Filenames: true}, 1_000_000_000, 1000)
 	st := m.tick(testSnap(now), nil)
 	if st.Pressure || st.Reserve != 0 || st.PressurePercent != 0 {
 		t.Errorf("pressure point 0 must disable pressure: %+v", st)
@@ -429,7 +429,7 @@ func TestRetainedPressurePointZeroDisablesYielding(t *testing.T) {
 	// Same pool at default 2%: pressure, reserve exposed.
 	m2, _ := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
 		MinPercent: 0.005, MaxPercent: 0.01, PressurePercent: 2,
-		Filenames: true}, 1_000_000_000, 1000)
+		CaptureFilenames: true, Filenames: true}, 1_000_000_000, 1000)
 	st2 := m2.tick(testSnap(now), nil)
 	if !st2.Pressure || st2.Reserve != 20_000_000 || st2.PressurePercent != 2 {
 		t.Errorf("pressure point 2%% stats wrong: %+v", st2)
@@ -438,7 +438,7 @@ func TestRetainedPressurePointZeroDisablesYielding(t *testing.T) {
 	// less than the Pressure Point).
 	m3, _ := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
 		MinPercent: 0.005, MaxPercent: 0.01, PressurePercent: 2,
-		Filenames: true}, 1_000_000_000, 20_000_000)
+		CaptureFilenames: true, Filenames: true}, 1_000_000_000, 20_000_000)
 	if st3 := m3.tick(testSnap(now), nil); st3.Pressure {
 		t.Errorf("free == reserve must not be pressure: %+v", st3)
 	}
@@ -447,7 +447,7 @@ func TestRetainedPressurePointZeroDisablesYielding(t *testing.T) {
 func TestPurgeExtendedOnlySegmentsAndBuffer(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true}, 1_000_000_000, 500_000_000)
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true}, 1_000_000_000, 500_000_000)
 	m.tick(testSnap(now), nil)
 	if err := m.close(nil); err != nil { // flush one segment
 		t.Fatal(err)

@@ -425,9 +425,28 @@ function iolens_normalize_retained_pool($v) {
     return ($v === 'auto' || preg_match('/^[A-Za-z0-9_-]{1,64}$/', $v))
         ? $v : 'auto';
 }
+/* Contextual filename policy normalization/migration.
+ * capture_filenames governs live history, retained_filenames
+ * governs extended history: no/no aggregates everywhere,
+ * yes/no full live with aggregate extended, yes/yes full
+ * everywhere. Missing capture defaults to yes and preserves
+ * retained_filenames (upgrade changes neither behavior).
+ * Only exact "no" turns either policy off. Capture off with
+ * retain on is invalid and normalizes retain to no; it never
+ * silently turns live capture on. */
+function iolens_normalize_filename_policy($cfg) {
+    $cfg['capture_filenames'] =
+        (($cfg['capture_filenames'] ?? 'yes') === 'no') ? 'no' : 'yes';
+    $cfg['retained_filenames'] =
+        (($cfg['retained_filenames'] ?? 'yes') === 'no') ? 'no' : 'yes';
+    if ($cfg['capture_filenames'] === 'no') {
+        $cfg['retained_filenames'] = 'no';
+    }
+    return $cfg;
+}
 function iolens_normalize_retained($cfg) {
     $cfg['retained_enabled'] = (($cfg['retained_enabled'] ?? 'no') === 'yes') ? 'yes' : 'no';
-    $cfg['retained_filenames'] = (($cfg['retained_filenames'] ?? 'yes') === 'no') ? 'no' : 'yes';
+    $cfg = iolens_normalize_filename_policy($cfg);
     $d = intval($cfg['retained_depth_hours'] ?? 24);
     $cfg['retained_depth_hours'] = in_array($d, IOLENS_RETAINED_DEPTHS, true) ? (string)$d : '24';
     foreach (['retained_min_pct'=>'0.005','retained_max_pct'=>'0.01'] as $k=>$def) {
@@ -531,11 +550,15 @@ function iolens_retained_cursor_decode($v, $fingerprint) {
     }
     return $c;
 }
-/* True when config says filenames off. Query/export then
- * enforce aggregates even if a segment still holds filename
- * records (transform pending/failed, config edited while the
- * daemon was stopped), so the privacy switch cannot leak
- * through the explorer while it is being finalized. */
+/* True when config says aggregate for extended history:
+ * capture off OR retained filenames off (after policy
+ * normalization, capture off already forces retain off).
+ * Query/export then enforce aggregates even if a segment
+ * still holds filename records (transform pending/failed,
+ * config edited while the daemon was stopped), so the
+ * privacy switch cannot leak through the explorer while it
+ * is being finalized. Missing capture defaults to yes and
+ * preserves retained_filenames. */
 function iolens_retained_aggregate_only() {
     static $cached = null;
     if ($cached !== null) return $cached;
@@ -543,14 +566,17 @@ function iolens_retained_aggregate_only() {
     $cfg = @parse_ini_file($pluginDir . '/default.cfg') ?: [];
     $user = @parse_ini_file($cfgFile);
     if (is_array($user)) $cfg = array_merge($cfg, $user);
-    $cached = (($cfg['retained_filenames'] ?? 'yes') === 'no');
+    $cfg = iolens_normalize_filename_policy($cfg);
+    $cached = ($cfg['capture_filenames'] === 'no'
+        || $cfg['retained_filenames'] === 'no');
     return $cached;
 }
 /* Rows for one table from one record. Mixed aggregate/full
  * datasets (privacy switch in either direction) return both
  * kinds, each labelled aggregate=true/false, so columns union
  * cleanly and aggregate rows are never mistaken for full rows.
- * With $forceAggregate (config filenames off) full rows are
+ * With $forceAggregate (capture off or retained filenames
+ * off) full rows are
  * collapsed to the same aggregates the daemon writes. */
 function iolens_retained_rows($rec, $table, $forceAggregate = null) {
     if ($forceAggregate === null) {
@@ -2280,7 +2306,7 @@ if (isset($_POST['interval'])) {
     }
     $cfg['interval'] = (string) $n;
 }
-foreach (['retained_enabled','retained_filenames'] as $k) {
+foreach (['retained_enabled','capture_filenames','retained_filenames'] as $k) {
     if (isset($_POST[$k])) $cfg[$k] = $_POST[$k] === 'yes' ? 'yes' : 'no';
 }
 if (isset($_POST['retained_depth_hours'])) {
@@ -2407,7 +2433,7 @@ foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'graph_span',
           'section_states', 'retained_enabled', 'retained_depth_hours',
           'retained_min_pct', 'retained_max_pct', 'retained_pressure_pct',
-          'retained_filenames', 'retained_pool'] as $k) {
+          'capture_filenames', 'retained_filenames', 'retained_pool'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';

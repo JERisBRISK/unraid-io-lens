@@ -86,7 +86,12 @@ type retainedConfig struct {
 	// total free space below which pressure yielding begins.
 	// 0 disables pressure yielding (caps still apply).
 	PressurePercent float64
-	Filenames       bool
+	// CaptureFilenames governs live detail; Filenames is
+	// retained_filenames for extended history. Zero value is
+	// aggregates everywhere. Capture off forces Filenames
+	// off in newRetainedManager (defensive normalization).
+	CaptureFilenames bool
+	Filenames        bool
 	// Pool selects the retained-history pool by logical name:
 	// "auto" (default) prefers cache, otherwise the named pool
 	// must exist; a missing selected pool is unavailable, never
@@ -157,7 +162,12 @@ type RetainedStats struct {
 	Newest       time.Time      `json:"newest,omitempty"`
 	SpanSec      float64        `json:"span_sec"`
 	DepthHours   int            `json:"depth_hours"`
-	Filenames    bool           `json:"filenames"`
+	// CaptureFilenames/Filenames expose the contextual
+	// policy; Filenames is retained filenames, also spelled
+	// RetainedFilenames for unambiguous UI consumption.
+	CaptureFilenames  bool `json:"capture_filenames"`
+	Filenames         bool `json:"filenames"`
+	RetainedFilenames bool `json:"retained_filenames"`
 	// MinPercent/MaxPercent are percent of pool per day.
 	MinPercent       float64 `json:"min_percent"`
 	MaxPercent       float64 `json:"max_percent"`
@@ -384,6 +394,10 @@ type retainedRecord struct {
 	FileAgg []retainedFileAgg `json:"file_agg,omitempty"`
 	SMBAgg  map[string]int    `json:"smb_agg,omitempty"`
 	MetaAgg []retainedMetaAgg `json:"meta_agg,omitempty"`
+	// fileAggComplete marks a capture-off snapshot whose
+	// FileAgg was computed from hashed identities; aggregate
+	// conversion must not re-derive it from redacted rows.
+	fileAggComplete bool
 }
 
 type retainedFileAgg struct {
@@ -400,6 +414,13 @@ type retainedMetaAgg struct {
 }
 
 func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
+	// Capture-off snapshots are aggregate-only even if a
+	// caller passes filenames=true: the invalid policy state
+	// must never materialize redacted pseudo-path rows (or
+	// any filename detail) in retained records/exports.
+	if snap.captureSet && !snap.CaptureFilenames {
+		filenames = false
+	}
 	// Every attributed joined row for the window, not the live
 	// snapshot's topN slice. Fall back to the snapshot lists when
 	// full rows are absent (tests, older construction paths).
@@ -445,6 +466,10 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 	rec.SMBOpen = smbOpen
 	rec.Metadata = metadata
 	rec.Mover = snap.Mover
+	if snap.fileAgg != nil {
+		rec.FileAgg = append([]retainedFileAgg(nil), snap.fileAgg...)
+		rec.fileAggComplete = true
+	}
 	if filenames {
 		return rec
 	}
@@ -483,17 +508,23 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 			if dir == "write" {
 				events = r.Writes
 			}
+			files := 1
+			if r.Aggregate && r.Files > 0 {
+				files = r.Files
+			}
 			disks := r.Disks
 			if len(disks) == 0 {
 				disks = []string{""}
 			}
 			for _, d := range disks {
-				addAgg(d, dir, 1, events)
+				addAgg(d, dir, files, events)
 			}
 		}
 	}
-	addRows(rec.Reads, "read")
-	addRows(rec.Writes, "write")
+	if !rec.fileAggComplete {
+		addRows(rec.Reads, "read")
+		addRows(rec.Writes, "write")
+	}
 	rec.FileAgg = rec.FileAgg[:0]
 	for _, a := range agg {
 		rec.FileAgg = append(rec.FileAgg, *a)
@@ -506,11 +537,17 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 	})
 	byComm := make(map[string]*ProcRate)
 	for _, p := range rec.Processes {
-		a := byComm[p.Comm]
+		comm := aggregateSource(p.Comm)
+		a := byComm[comm]
 		if a == nil {
-			cp := ProcRate{Comm: p.Comm}
-			byComm[p.Comm] = &cp
+			cp := ProcRate{Comm: comm, Aggregate: true}
+			byComm[comm] = &cp
 			a = &cp
+		}
+		if p.Count > 0 {
+			a.Count += p.Count
+		} else {
+			a.Count++
 		}
 		a.ReadMBs += p.ReadMBs
 		a.WriteMBs += p.WriteMBs
@@ -527,7 +564,11 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 			rec.SMBAgg = make(map[string]int)
 		}
 		for _, f := range rec.SMBOpen {
-			rec.SMBAgg[f.Access]++
+			if f.Aggregate && f.Count > 0 {
+				rec.SMBAgg[f.Access] += f.Count
+			} else {
+				rec.SMBAgg[f.Access]++
+			}
 		}
 	}
 	metaAgg := make(map[string]*retainedMetaAgg)
@@ -557,8 +598,12 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 		return rec.MetaAgg[i].Type < rec.MetaAgg[j].Type
 	})
 	if rec.Mover != nil {
+		// Rate only in retained aggregates: redacted live
+		// from/to groups and any named files are stripped, so
+		// segments/exports carry no pseudo-path detail.
 		rec.Mover = &MoverState{Active: rec.Mover.Active,
-			RateMBs: rec.Mover.RateMBs, GapMBs: rec.Mover.GapMBs}
+			RateMBs: rec.Mover.RateMBs, GapMBs: rec.Mover.GapMBs,
+			Aggregate: true}
 	}
 	if len(rec.Overflow) > 0 {
 		merged := make(map[string]*OverflowAgg)
@@ -573,7 +618,7 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 			key := o.Disk + "\x00" + proc
 			m := merged[key]
 			if m == nil {
-				m = &OverflowAgg{Disk: o.Disk, Process: proc}
+				m = &OverflowAgg{Disk: o.Disk, Process: proc, Aggregate: true}
 				merged[key] = m
 			}
 			m.Reads += o.Reads
@@ -666,6 +711,8 @@ type retainedManager struct {
 }
 
 func newRetainedManager(cfg retainedConfig) *retainedManager {
+	cfg.CaptureFilenames, cfg.Filenames =
+		normalizeFilenamePolicy(cfg.CaptureFilenames, cfg.Filenames)
 	return &retainedManager{cfg: cfg, statfs: realStatfs, now: time.Now}
 }
 
@@ -1106,7 +1153,9 @@ func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string
 		SelectedPool: m.cfg.poolSelection(),
 		Pools:        m.poolList(statuses),
 		DepthHours:   m.cfg.DepthHours, Filenames: m.cfg.Filenames,
-		MinPercent: m.cfg.MinPercent, MaxPercent: m.cfg.MaxPercent,
+		CaptureFilenames:  m.cfg.CaptureFilenames,
+		RetainedFilenames: m.cfg.Filenames,
+		MinPercent:        m.cfg.MinPercent, MaxPercent: m.cfg.MaxPercent,
 		MinPercentPerDay: m.cfg.MinPercent,
 		MaxPercentPerDay: m.cfg.MaxPercent,
 		DepthDays:        m.depthDays(),
@@ -1177,7 +1226,8 @@ func (m *retainedManager) trimBuffer() {
 func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedStats {
 	now := m.now()
 	m.loadEstimateOnce(statuses)
-	rec := makeRetainedRecord(snap, m.cfg.Filenames)
+	rec := makeRetainedRecord(snap,
+		m.cfg.CaptureFilenames && m.cfg.Filenames)
 	line, err := json.Marshal(rec)
 	if err != nil {
 		line = nil
@@ -1568,13 +1618,16 @@ func (m *retainedManager) aggregateExistingInner(statuses []MountStatus) error {
 }
 
 // aggregateOnStartup finishes a privacy switch after restart:
-// with filenames configured off, any filename records left by a
-// crash mid-rename (or a config edited while stopped) are
-// aggregated before the first tick. Failure is recorded in
-// stats; new records still aggregate and the query endpoint
-// enforces aggregates while config says filenames off.
+// with capture off or retained filenames off, any filename
+// records left by a crash mid-rename (or a config edited while
+// stopped) are aggregated before the first tick, including
+// segments stored while extended history is currently off.
+// Failure is recorded in stats; new records still aggregate
+// and the query endpoint enforces aggregates while config
+// says aggregate. Increasing detail later affects only new
+// records; existing aggregates are never un-aggregated.
 func (m *retainedManager) aggregateOnStartup(statuses []MountStatus) {
-	if m.cfg.Filenames {
+	if m.cfg.CaptureFilenames && m.cfg.Filenames {
 		return
 	}
 	if err := m.aggregateExisting(statuses); err != nil {

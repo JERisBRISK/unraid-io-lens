@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"hash/maphash"
 	"os"
 	"strings"
 	"syscall"
@@ -48,6 +49,18 @@ type FileEvent struct {
 	Mask    uint64
 	PID     int32
 	Path    string
+	// Capture-off pre-scrubbed classification. When
+	// preScrubbed is set, Path is empty and PID is 0; only the
+	// keyed joined-identity hash, disk identity, and bare comm
+	// source cross the event channel. source/disk may also be
+	// set on direct events in tests to simulate classification
+	// without a live accessor process.
+	preScrubbed   bool
+	aggregateHash uint64
+	source        string
+	disk          string
+	droppedPID0   bool
+	noPath        bool
 }
 
 func (e FileEvent) IsRead() bool  { return e.Mask&fanAccess != 0 }
@@ -95,6 +108,15 @@ type watcher struct {
 	mount string
 	info  Mount
 	fd    int
+	// captureFilenames=false pre-scrubs in the watcher
+	// goroutine: the resolved path and accessor pid are
+	// transient classification inputs and never queue on the
+	// event channel. seed is shared with the aggregator so
+	// share/disk layers of one file hash to one identity.
+	// pidComms is hashed-pid -> bare comm, watcher-local.
+	captureFilenames bool
+	seed             maphash.Seed
+	pidComms         map[uint64]string
 	// markKind is "filesystem" (superblock-wide: sees bind mounts in
 	// other namespaces, e.g. Docker containers) or "mount" (only this
 	// vfsmount: container bind-mount access is invisible at this layer).
@@ -123,11 +145,75 @@ func newWatcherMount(info Mount) (*watcher, error) {
 			fd, cand.flags, uintptr(eventMask), uintptr(atFdcwd),
 			uintptr(unsafe.Pointer(path)), 0)
 		if errno == 0 {
-			return &watcher{mount: mount, info: info, fd: int(fd), markKind: cand.kind}, nil
+			return &watcher{mount: mount, info: info, fd: int(fd), markKind: cand.kind,
+				captureFilenames: true, seed: maphash.MakeSeed(),
+				pidComms: make(map[uint64]string)}, nil
 		}
 	}
 	syscall.Close(int(fd))
 	return nil, fmt.Errorf("fanotify_mark %s: %w", mount, errno)
+}
+
+func (w *watcher) sourceForPID(pid int32) string {
+	if pid <= 0 {
+		return "kernel"
+	}
+	if w.pidComms == nil {
+		w.pidComms = make(map[uint64]string)
+	}
+	key := hashWithSeed(w.seed, "pid", itoa(int(pid)))
+	if source, ok := w.pidComms[key]; ok {
+		return source
+	}
+	source := readProcComm(pid)
+	if len(w.pidComms) >= 4096 {
+		w.pidComms = make(map[uint64]string)
+	}
+	w.pidComms[key] = source
+	return source
+}
+
+// preScrub classifies one capture-off event by disk/source and
+// joined-identity hash. ok=false means the event is our own
+// retained-history write and is dropped entirely, matching
+// full-mode aggregator exclusion.
+func (w *watcher) preScrub(now time.Time, mask uint64, pid int32, path string) (FileEvent, bool) {
+	rel := strings.TrimPrefix(strings.TrimPrefix(path, w.mount), "/")
+	if path != "" && isOwnRetainedRel(rel) {
+		return FileEvent{}, false
+	}
+	ev := FileEvent{
+		Time: now, Class: w.info.Class,
+		Mask: mask, preScrubbed: true,
+		disk: aggregateDiskName(w.info.Class, w.info.Logical, w.mount),
+	}
+	// Logical is the disk identity only; an exclusive-share
+	// logical name is a share name and must not queue.
+	ev.Logical = ev.disk
+	if ev.Logical == "" && (w.info.Class == "share" ||
+		w.info.Class == "exclusive") {
+		ev.Logical = "user"
+	}
+	// Generic mount label only: an exclusive-share mount path
+	// would name the share.
+	if ev.disk != "" {
+		ev.Mount = "/mnt/" + ev.disk
+	} else if w.info.Class == "share" || w.info.Class == "exclusive" {
+		ev.Mount = "/mnt/user"
+	}
+	if pid <= 0 {
+		ev.droppedPID0 = true
+		return ev, true
+	}
+	ev.source = w.sourceForPID(pid)
+	if path == "" {
+		ev.noPath = true
+		return ev, true
+	}
+	if rel != "" {
+		ev.aggregateHash = aggregateIdentityHash(w.seed, w.info.Class, w.mount, rel)
+	}
+	return ev, true
 }
 
 // run drains events until the fd is closed, resolving paths via the
@@ -153,7 +239,13 @@ func (w *watcher) run(out chan<- FileEvent) {
 				}
 				syscall.Close(int(efd))
 			}
-			out <- FileEvent{Time: now, Mount: w.mount, Class: w.info.Class, Logical: w.info.Logical, Mask: mask, PID: pid, Path: path}
+			if !w.captureFilenames {
+				if ev, ok := w.preScrub(now, mask, pid, path); ok {
+					out <- ev
+				}
+			} else {
+				out <- FileEvent{Time: now, Mount: w.mount, Class: w.info.Class, Logical: w.info.Logical, Mask: mask, PID: pid, Path: path}
+			}
 			off += eventLen
 		}
 	}

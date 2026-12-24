@@ -101,15 +101,44 @@ async writes produce no accessor event:
   manifest as `.zip` or `.tar.gz`. ZIP password protection uses
   WinZip AES-256 in the browser (filenames inside the archive remain
   visible; tar.gz has no native password encryption, so it is plain).
-  Exports can contain filenames, share names, usernames, and client
-  IPs, and CSV cells are guarded against spreadsheet formula
-  injection.
+  Exports reflect the filename-detail policy below: full-detail
+  exports can contain filenames, share names, usernames, and client
+  IPs, while aggregate exports contain none of that detail. CSV
+  cells are guarded against spreadsheet formula injection.
 Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is data going down onto it.
 
 - **Color presets and custom colors** for read/write accents, stored in
   plugin config on flash. Save As stores your own named presets
   beside the built-ins; Delete removes a saved preset and keeps its
   colors as Custom.
+- **Filename detail is contextual, with three choices**:
+  **Aggregates everywhere** (no filenames in live history or
+  extended history), **Full detail live, aggregates in extended
+  history**, or **Full detail everywhere**. Settings always shows
+  the primary **Capture filenames in live history** control, even
+  with no pool or with extended history off, so the live choice is
+  usable on its own. **Retain filenames** sits in the Extended
+  history settings and is enabled only when extended history is
+  enabled with a pool available; if live capture is off it stays
+  disabled with an explanation, because extended history cannot
+  retain detail that live capture does not collect. Asking to
+  retain filenames while capture is off (for example, choosing
+  Full detail everywhere in the setup wizard) first confirms that
+  live capture will also turn on. Reducing detail offers a
+  download of existing extended history first (below), aggregates
+  existing extended records in place, and — when turning live
+  capture off — scrubs filename detail from daemon RAM and from
+  any browser Pause snapshot. Increasing detail cannot recover
+  filenames from existing aggregates; only new records carry full
+  detail, and mixed aggregate/full rows are labelled. With
+  capture off, live views keep their usual shape and headings;
+  file/share/client/user identity fields show `[REDACTED]`,
+  indistinguishable rows collapse by disk, direction, and
+  process/source (or access/type where that is the grouping),
+  and redacted-row tooltips say to enable Capture filenames in
+  Settings. Extended aggregate rows point to Retain filenames
+  instead. The Capture checkbox sits above the Main-tab summary
+  and Main READS/WRITES links in primary Settings.
 - **Extended history** (opt-in, **off by default**, cache
   pool required): keep 1, 2, 4, 8, 12, or 24 hours, or 3 or 7 days,
   of history in append-only JSONL segments under the selected pool's
@@ -117,8 +146,8 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   Mover does not move it onto array disks. A guided setup wizard and
   direct sliders cover pool choice (Auto prefers cache; a missing
   selected pool warns visibly and never silently falls back),
-  filenames on/off, guaranteed/opportunistic size caps as percent of
-  pool **per day of depth** (defaults 0.005%/day and 0.01%/day, stops
+  the filename-detail choice above, guaranteed/opportunistic size
+  caps as percent of pool **per day of depth** (defaults 0.005%/day and 0.01%/day, stops
   to 0.1%/day; total cap scales with depth), and a **Pressure Point**
   slider (default 2% of pool free; 0 disables pressure yielding).
   When free space falls below the Pressure Point, I/O Lens pauses
@@ -127,18 +156,26 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   RAM aggregation window → bounded RAM batch → cache-pool segment,
   flushing every 15 seconds or 256 KiB, with `fsync` every 60 seconds
   and on rotation, purge, and clean stop; a crash or power loss can
-  lose roughly the last minute of retained samples. Switching from
-  Retain filenames to Aggregates only offers a download first
-  through the usual export dialog (.zip / .tar.gz, optional ZIP
-  AES-256 password) over the exact raw segments plus manifest
-  (wizard Step 3.b or the direct Settings toggle), then aggregates
-  existing history in place: filenames, share names, usernames, and
-  client IPs are removed while timestamps, disks, process
+  lose roughly the last minute of retained samples. The setup
+  wizard's Step 3 presents the three filename-detail choices as
+  cards; Step 3.b appears whenever a change reduces detail.
+  Reducing detail offers a download first through the usual export
+  dialog (.zip / .tar.gz, optional ZIP AES-256 password) over the
+  exact raw segments plus manifest (wizard Step 3.b or the direct
+  Settings controls), then aggregates existing extended history in
+  place: filenames, directories, share names, usernames, client
+  IPs, and pids are removed while timestamps, disks, process
   aggregates, metadata counts, and SMB access counts survive.
-  Failure leaves originals unchanged and blocks the switch.
-  Switching back cannot recover filenames from existing aggregates;
-  only new records carry full detail, and mixed aggregate/full rows
-  are labelled in the explorer, search, sort, and export.
+  That applies to stored segments even if extended history is
+  currently off; those segments can still be aggregated or purged
+  rather than becoming unreachable. Turning Capture filenames off
+  while Retain filenames is on follows the same
+  download/aggregate path, then turns both off and scrubs RAM and
+  Pause detail. Failure leaves originals unchanged and blocks the
+  switch. Switching back cannot recover filenames from existing
+  aggregates; only new records carry full detail, and mixed
+  aggregate/full rows are labelled in the explorer, search, sort,
+  and export.
 - **Settings data readout and file viewer**: exact paths and sizes for
   the plugin's own files (RAM state/log/pidfile, flash config and
   aggregate estimate, and retained-history segments when enabled), a
@@ -196,12 +233,20 @@ Privacy and safety properties, by design:
   aggregate size-estimate file beside them (hourly would-be retained
   bytes, no filenames, written at most hourly and on clean stop so
   size estimates work before you opt in), and any retained segments
-  you enabled. Filenames-off retained mode stores disk/process/source
-  aggregates without filenames, directories, pids, or SMB client
-  detail. One browser exception: Pause stores the frozen snapshot
-  (filenames, SMB user/client) in that browser's localStorage until
-  you Resume, so every view shows the same frozen data. Export
-  archives are generated in the browser; export passwords never leave
+  you enabled. With Capture filenames off, the daemon scrubs paths
+  at its aggregation boundary: a path is handled only transiently
+  while an event is classified, and filename, directory, share,
+  username, client-IP, and pid detail never enters RAM history,
+  live metadata, SMB/process views, Mover naming, overflow groups,
+  retained records, or exports made from them; disk/process/source
+  aggregates and metadata/SMB counts remain. With capture on but
+  Retain filenames off, live views keep full detail and only the
+  retained records are aggregated that way. One browser exception:
+  Pause stores the frozen snapshot (which, in a full-detail live
+  mode, includes filenames and SMB user/client) in that browser's
+  localStorage until you Resume, so every view shows the same
+  frozen data; turning live capture off scrubs that snapshot too.
+  Export archives are generated in the browser; export passwords never leave
   the tab. Redact state/log/export copies before posting them
   publicly.
 - **Sleeping disks stay asleep.** The daemon never opens, stats, or
@@ -219,10 +264,12 @@ Privacy and safety properties, by design:
   when daemon-read settings such as collection interval or retained
   history options change.
 - Aggregation is bounded: 20,000 distinct file/process entries per
-  window, with overflow aggregated by disk/process/directory and
-  shown in Diagnostics and retained records instead of silently
-  dropped. Retained metadata is per-tick new-event deltas, not the
-  live recent-50 list repeated.
+  window, with overflow aggregated by disk/process/directory in
+  full-detail live mode (disk/process/source only when live
+  capture is off, so no directory survives the scrub) and shown in
+  Diagnostics and retained records instead of silently dropped.
+  Retained metadata is per-tick new-event deltas, not the live
+  recent-50 list repeated.
 
 Attribution limits, honestly: SMB clients and Mover copies are named;
 NFS clients, Docker containers, and VMs are not yet identified beyond
@@ -296,9 +343,19 @@ on flash, so they survive reboots and plugin updates:
   saved presets via Save As.
 - **Graph type** (jagged/smoothed lines, stacked bars, stacked area),
   **table sort** column/direction, and **page size** per table.
+- **Capture filenames in live history** — the primary
+  filename-detail control, always available in Settings, with or
+  without a pool. Combined with **Retain filenames** under
+  Extended history it gives Aggregates everywhere, Full detail
+  live with aggregates in extended history, or Full detail
+  everywhere; capture off with retain on is not a valid
+  combination and is normalized to retain off. Upgrading a config
+  that predates the capture setting defaults capture to on and
+  preserves the existing Retain filenames choice, so neither live
+  nor extended behavior changes silently.
 - **Extended history** — wizard or direct controls for pool,
-  depth, filenames on/off, guaranteed/opportunistic per-day caps, and
-  Pressure Point; daemon restart applies changes.
+  depth, Retain filenames, guaranteed/opportunistic per-day caps,
+  and Pressure Point; daemon restart applies changes.
 - **File viewer** preferences (wrap, auto-refresh, open/closed, last
   viewed file).
 

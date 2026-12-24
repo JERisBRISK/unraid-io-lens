@@ -58,13 +58,14 @@ io_start() {
     echo "io-lensd binary missing or not executable: ${BIN}" >&2
     return 1
   fi
-  local interval top pid tries retained_enabled retained_depth retained_min retained_max retained_pressure retained_filenames retained_pool
+  local interval top pid tries retained_enabled retained_depth retained_min retained_max retained_pressure capture_filenames retained_filenames retained_pool
   interval=$(cfg_get interval); top=$(cfg_get top)
   retained_enabled=$(cfg_get retained_enabled)
   retained_depth=$(cfg_get retained_depth_hours)
   retained_min=$(cfg_get retained_min_pct)
   retained_max=$(cfg_get retained_max_pct)
   retained_pressure=$(cfg_get retained_pressure_pct)
+  capture_filenames=$(cfg_get capture_filenames)
   retained_filenames=$(cfg_get retained_filenames)
   retained_pool=$(cfg_get retained_pool)
   # Config values are data, never shell: accept digits only.
@@ -85,12 +86,21 @@ io_start() {
     *) [ "${#retained_pool}" -le 64 ] || retained_pool=auto ;;
   esac
   [ "$retained_enabled" = "yes" ] && retained_enabled=true || retained_enabled=false
+  # Contextual filename policy migration/normalization:
+  # missing or invalid capture_filenames defaults to yes,
+  # preserving retained_filenames exactly as configured.
+  # Only exact "no" turns a filename policy off. Capture off
+  # with retain on is invalid and defensively forces retain
+  # off; it never silently turns live capture on.
+  [ "$capture_filenames" = "no" ] && capture_filenames=false || capture_filenames=true
   [ "$retained_filenames" = "no" ] && retained_filenames=false || retained_filenames=true
+  [ "$capture_filenames" = "false" ] && retained_filenames=false
   mkdir -p "$STATE_DIR" || return 1
   nohup "$BIN" -serve -state "$STATE" -interval "$interval" -top "$top" \
     -retained="$retained_enabled" -retained-depth-hours "$retained_depth" \
     -retained-min-percent "$retained_min" -retained-max-percent "$retained_max" \
     -retained-pressure-percent "$retained_pressure" \
+    -capture-filenames="$capture_filenames" \
     -retained-filenames="$retained_filenames" \
     -retained-pool "$retained_pool" \
     >>"$LOG" 2>&1 &

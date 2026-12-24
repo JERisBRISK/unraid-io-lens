@@ -89,6 +89,12 @@
   function clearFrozen() {
     try { localStorage.removeItem(FROZEN_KEY); } catch (e) {}
   }
+  function scrubFrozenForCaptureOff() {
+    var f = loadFrozen();
+    if (f && f.snap && f.snap.capture_filenames !== false) {
+      clearFrozen();
+    }
+  }
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -134,6 +140,22 @@
       ' ' + zone;
   }
   function arr(v) { return Array.isArray(v) ? v : []; }
+  var REDACTED = '[REDACTED]';
+  var CAPTURE_REDACTED_TITLE =
+    'To see file names, enable Capture filenames in Settings.';
+  var RETAIN_REDACTED_TITLE =
+    'To see file names in extended history, enable Retain ' +
+    'filenames in Settings. Existing aggregate rows cannot ' +
+    'recover filenames.';
+  function isRedacted(v) { return v === REDACTED; }
+  function redactedTitle(v, fallback) {
+    return isRedacted(v) ? CAPTURE_REDACTED_TITLE : (fallback || v || '');
+  }
+  function fileRowKey(r, dir) {
+    return [r.rel || '', arr(r.disks).join(','), dir || r.direction || '',
+      arr(r.sources).join(','), r.aggregate ? 'aggregate' : 'full',
+      r.mover ? 'mover' : ''].join('|');
+  }
   function fmtBytes(v) {
     v = +v || 0;
     if (v <= 0) return '0 B';
@@ -305,6 +327,9 @@
       .then(function (r) { return r.json(); })
       .then(function (cfg) {
         cfg = cfg || {};
+        if (cfg.capture_filenames === 'no') {
+          scrubFrozenForCaptureOff();
+        }
         var preset = (PRESETS[cfg.color_preset]
           || /^saved:[A-Za-z0-9_-]+$/.test(cfg.color_preset || ''))
           ? cfg.color_preset : 'classic';
@@ -1932,7 +1957,7 @@
       { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
         value: function (r) { return (r.dir ? '📁 ' : '') + shortPath(r.rel); },
         copy: function (r) { return r.rel; },
-        title: function (r) { return r.rel; },
+        title: function (r) { return redactedTitle(r.rel); },
         sort: function (r) { return r.rel || ''; } },
       { id: 'disks', label: 'Disk(s)', cls: 'iol-col-wrap', width: '18rem',
         value: function (r) { return arr(r.disks).join(', ') || '—'; },
@@ -1962,7 +1987,7 @@
       value: function (p) { return p.comm || ('pid ' + p.pid); },
       sort: function (p) { return p.comm || ''; } },
     { id: 'pid', label: 'PID', num: true, width: '8rem',
-      value: function (p) { return String(p.pid); },
+      value: function (p) { return p.aggregate ? REDACTED : String(p.pid); },
       sort: function (p) { return p.pid || 0; } },
     { id: 'read_mbs', label: 'Read MB/s', num: true, width: '12rem',
       value: function (p) { return fmtMBs(p.read_mbs); },
@@ -2013,7 +2038,7 @@
           var p = metaOld(m); return p ? shortPath(p) : '';
         },
         copy: function (m) { return metaOld(m); },
-        title: function (m) { return metaOld(m); },
+        title: function (m) { return redactedTitle(metaOld(m)); },
         sort: function (m) { return metaOld(m); } });
     }
     cols.push(
@@ -2022,7 +2047,7 @@
           var p = metaNew(m); return p ? shortPath(p) : '';
         },
         copy: function (m) { return metaNew(m); },
-        title: function (m) { return metaNew(m); },
+        title: function (m) { return redactedTitle(metaNew(m)); },
         sort: function (m) { return metaNew(m); } },
       { id: 'disk', label: 'Disk', cls: 'iol-col-compact', width: '11rem', value: function (m) { return m.disk || '—'; },
         sort: function (m) { return m.disk || ''; } },
@@ -2034,20 +2059,20 @@
     return cols;
   }
   var smbColumns = [
-    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '17rem', value: function (f) { return f.client || '—'; },
+    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '17rem', value: function (f) { return f.client || '—'; }, title: function (f) { return redactedTitle(f.client); },
       sort: function (f) { return f.client || ''; } },
-    { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.user || '—'; },
+    { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.user || '—'; }, title: function (f) { return redactedTitle(f.user); },
       sort: function (f) { return f.user || ''; } },
-    { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '16rem', value: function (f) { return f.share || '—'; },
+    { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '16rem', value: function (f) { return f.share || '—'; }, title: function (f) { return redactedTitle(f.share); },
       sort: function (f) { return f.share || ''; } },
     { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
       value: function (f) { return shortPath(f.rel); },
       copy: function (f) { return f.rel; },
-      title: function (f) { return f.rel; },
+      title: function (f) { return redactedTitle(f.rel); },
       sort: function (f) { return f.rel || ''; } },
     { id: 'access', label: 'Access', cls: 'iol-col-compact', width: '11rem', value: function (f) { return f.access || '—'; },
       sort: function (f) { return f.access || ''; } },
-    { id: 'pid', label: 'PID', num: true, width: '8rem', value: function (f) { return String(f.pid); },
+    { id: 'pid', label: 'PID', num: true, width: '8rem', value: function (f) { return f.aggregate ? REDACTED : String(f.pid); },
       sort: function (f) { return f.pid || 0; } }
   ];
 
@@ -2064,7 +2089,8 @@
         sources: ['Mover (shfs copy)'], reads: 0, writes: 0,
         dir: false, mover: true, moverFrom: f.from || '',
         moverRate: f.rate_mbs || m.rate_mbs || 0,
-        last_seen: snap.time };
+        aggregate: !!f.aggregate, files: f.count || f.files || 1,
+        direction: 'write', last_seen: snap.time };
     });
   }
   function moverText(snap) {
@@ -2079,8 +2105,10 @@
         fmtMBs(m.rate_mbs || 0) + ' MB/s (process-level)';
     }
     if (m.gap_mbs > 0) {
-      return '~' + fmtMBs(m.gap_mbs) +
-        ' MB/s — file unnamed (no open-fd pair this window)';
+      return '~' + fmtMBs(m.gap_mbs) + ' MB/s — ' +
+        (snap.capture_filenames === false ? REDACTED +
+          ' (Capture filenames off)'
+          : 'file unnamed (no open-fd pair this window)');
     }
     return 'Running — no copy in flight this window';
   }
@@ -2449,6 +2477,7 @@
     var statusValue = null, statusStartBtn = null,
         statusStopBtn = null, statusRestartBtn = null;
     var purgeBtn = null, retainedPurgeBtn = null,
+        retainedAggregateBtn = null,
         updateNotice = null, dataSections = null,
         dataFileStats = null;
     function paintDaemonState() {
@@ -2486,6 +2515,11 @@
         retainedPurgeBtn.disabled = updateInProgress || stopped ||
           !(typeof retainedSnap !== 'undefined' && retainedSnap &&
             retainedSnap.bytes > 0);
+      }
+      if (retainedAggregateBtn) {
+        retainedAggregateBtn.disabled = updateInProgress ||
+          stopped || !(retainedSnap && retainedSnap.bytes > 0) ||
+          retainedSnap.filenames === false;
       }
       if (updateNotice) {
         updateNotice.style.display = updateInProgress ? '' : 'none';
@@ -3964,8 +3998,11 @@
             retainedColumnLayout(key, retainedTableSel.value).cls,
             retainedDisplayValue(row, key));
           td.setAttribute('data-copy', retainedRawValue(row, key));
-          td.title = retainedRawValue(row, key) ||
-            retainedLabel(key);
+          td.title = row.aggregate === true &&
+              /^(file|rel|path|old|new|dir|directory|share|client|user|pid)$/
+                .test(key)
+            ? RETAIN_REDACTED_TITLE
+            : (retainedRawValue(row, key) || retainedLabel(key));
           makeCopyable(td, 'Copy ' + retainedLabel(key));
           tr.appendChild(td);
         });
@@ -5411,6 +5448,29 @@
     saveAsForm.appendChild(saveAsCancel);
     presetControl.appendChild(saveAsForm);
     var savedPresets = [];
+    var captureFilesLabel = el('label', 'iol-setting');
+    captureFilesLabel.title = 'Capture filenames in the live ' +
+      'view and 60-minute RAM history. Off shows [REDACTED] ' +
+      'instead of file, share, client, and user names; rows ' +
+      'collapse by disk, direction, and process/source. Paths ' +
+      'are processed transiently to attribute activity, then ' +
+      'discarded rather than stored, displayed, or exported. ' +
+      'Turning this off also turns off Retain filenames, ' +
+      'aggregates existing extended history after a download ' +
+      'offer, clears any frozen Pause snapshot, and restarts ' +
+      'the daemon to scrub RAM history.';
+    captureFilesLabel.appendChild(el('span', 'iol-setting-label',
+      'Capture filenames in live history'));
+    var captureFilesBox = document.createElement('input');
+    captureFilesBox.type = 'checkbox';
+    captureFilesBox.checked = true;
+    captureFilesBox.disabled = true;
+    captureFilesBox.setAttribute('aria-label',
+      'Capture filenames in live history');
+    var captureFilesControl = el('span', 'iol-setting-control');
+    captureFilesControl.appendChild(captureFilesBox);
+    captureFilesLabel.appendChild(captureFilesControl);
+    setForm.appendChild(captureFilesLabel);
     var mainSummaryLabel = el('label', 'iol-setting');
     mainSummaryLabel.title = 'Show the compact I/O Lens summary ' +
       'section at the bottom of the Main tab. Turn off to remove it ' +
@@ -5532,11 +5592,14 @@
       pressure: RETAINED_PRESSURE_HELP,
       filenames: 'Choose whether extended-history records include full ' +
         'file paths, share names, usernames, and client IP ' +
-        'addresses for a detailed audit trail. Turn this off to ' +
-        'keep only disk, process, and source aggregates with no ' +
-        'filenames or client identities. Switching off ' +
-        'aggregates existing history in place after a ' +
-        'download offer; switching back on gives full ' +
+        'addresses for a detailed audit trail. This requires ' +
+        'Capture filenames in live history: filenames discarded ' +
+        'live cannot be retained later. Turn this off to keep ' +
+        'only disk, process, and source aggregates with no ' +
+        'filenames or client identities in extended history, ' +
+        'while live history can still show full detail. ' +
+        'Switching off aggregates existing history in place ' +
+        'after a download offer; switching back on gives full ' +
         'detail only for new records.'
     };
     function retainedHelp(id, text) {
@@ -5554,6 +5617,7 @@
     }
     var retainedCfg = { retained_enabled:'no', retained_depth_hours:'24',
       retained_min_pct:'0.005', retained_max_pct:'0.01',
+      capture_filenames:'yes',
       retained_pressure_pct:'2', retained_filenames:'yes',
       retained_pool:'auto' };
     var retainedSnap = null;
@@ -5604,6 +5668,9 @@
     retainedBox.appendChild(setRetainedHelp(retainedFiles,
       retainedFilesLabel, 'iol-retained-filenames-help',
       RETAINED_HELP.filenames));
+    var retainedFilesNote = el('div', 'iol-retained-note');
+    retainedFilesNote.style.display = 'none';
+    retainedBox.appendChild(retainedFilesNote);
     var retainedSetupBtn = el('button', 'iol-pager-btn iol-retained-setup',
       'SET UP EXTENDED HISTORY');
     retainedSetupBtn.type = 'button';
@@ -5759,12 +5826,29 @@
       var available = !retainedSnap || retainedSnap.available;
       retainedToggle.checked = retainedCfg.retained_enabled === 'yes';
       retainedToggle.disabled = !available && !retainedToggle.checked;
-      retainedFiles.checked = retainedCfg.retained_filenames !== 'no';
+      var captureOn = retainedCfg.capture_filenames !== 'no';
+      captureFilesBox.checked = captureOn;
+      captureFilesBox.disabled = !retainedCfgLoaded;
+      retainedFiles.checked = captureOn &&
+        retainedCfg.retained_filenames !== 'no';
       var on = retainedToggle.checked && available;
       [retainedDepth, retainedMin, retainedMax, retainedPressure].forEach(function (x) {
         x.input.disabled = !on;
       });
-      retainedFiles.disabled = !on;
+      retainedFiles.disabled = !on || !captureOn;
+      retainedFilesNote.textContent = !captureOn
+        ? 'Turn on live filename capture first. Filenames ' +
+          'discarded live cannot be retained later.'
+        : !available
+          ? 'Retain filenames requires a cache pool. Live ' +
+            'filename capture above remains available.'
+          : !retainedToggle.checked
+            ? 'Retain filenames applies when extended history ' +
+              'is enabled. Existing stored history can be ' +
+              'aggregated or purged in Accumulated data.'
+            : '';
+      retainedFilesNote.style.display =
+        retainedFilesNote.textContent ? '' : 'none';
       retainedDepth.input.value = String(Math.max(0,
         RETAINED_DEPTHS.indexOf(parseInt(retainedCfg.retained_depth_hours,10))));
       var dh = RETAINED_DEPTHS[+retainedDepth.input.value];
@@ -5812,7 +5896,12 @@
     }
     function saveRetained(done, quiet) {
       retainedCfg.retained_enabled = retainedToggle.checked ? 'yes' : 'no';
-      retainedCfg.retained_filenames = retainedFiles.checked ? 'yes' : 'no';
+      retainedCfg.capture_filenames =
+        captureFilesBox.checked ? 'yes' : 'no';
+      retainedCfg.retained_filenames =
+        captureFilesBox.checked && retainedFiles.checked
+          ? 'yes' : 'no';
+      if (!captureFilesBox.checked) retainedFiles.checked = false;
       retainedCfg.retained_depth_hours =
         String(RETAINED_DEPTHS[+retainedDepth.input.value]);
       retainedCfg.retained_min_pct =
@@ -5892,9 +5981,15 @@
           })();
         });
     }
-    function aggregateSwitchBody() {
+    function aggregateSwitchBody(captureOff) {
       var r = retainedSnap || {};
-      return fmtBytes(r.bytes || 0) + ' of existing extended ' +
+      return (captureOff
+        ? 'Capture filenames will turn off, so live history ' +
+          'will show [REDACTED], any frozen Pause snapshot ' +
+          'will be cleared, and the daemon will restart to ' +
+          'scrub RAM history. '
+        : '') +
+        fmtBytes(r.bytes || 0) + ' of existing extended ' +
         'history across ' + (r.segments || 0) + ' segments ' +
         'will be aggregated in place. Filenames, share names, ' +
         'usernames, and client IPs are removed from existing ' +
@@ -5903,7 +5998,7 @@
         'This cannot be undone. Download the existing history ' +
         'first if you want to keep the full audit detail.';
     }
-    function confirmAggregateSwitch(onContinue, onCancel) {
+    function confirmAggregateSwitch(onContinue, onCancel, captureOff) {
       var overlay = el('div', 'iol-dialog-overlay');
       var box = el('div', 'iol-dialog');
       box.setAttribute('role', 'alertdialog');
@@ -5916,7 +6011,7 @@
         'Aggregate existing history?');
       title.id = 'iol-aggregate-switch-title';
       var body = el('p', 'iol-dialog-body',
-        aggregateSwitchBody());
+        aggregateSwitchBody(captureOff));
       body.id = 'iol-aggregate-switch-body';
       var downloadStatus = el('p', 'iol-dialog-body');
       downloadStatus.setAttribute('role', 'status');
@@ -6092,7 +6187,106 @@
       }
       saveRetained();
     });
+    function restartDaemonAfterCaptureChange(message) {
+      saveConfig(root, { action: 'restart_daemon' },
+        function (ok, err) {
+          toast(root, ok ? message
+            : message + ' Restarting the daemon to apply ' +
+              'failed: ' + err, ok ? 5000 : 7000);
+        });
+    }
+    function finishCaptureOff() {
+      captureFilesBox.checked = false;
+      retainedFiles.checked = false;
+      clearFrozen();
+      saveRetained(function (saved, saveErr) {
+        if (!saved) {
+          captureFilesBox.checked = true;
+          retainedFiles.checked =
+            retainedCfg.retained_filenames !== 'no';
+          paintRetained();
+          toast(root, 'Save failed: ' + saveErr, 5000);
+          return;
+        }
+        paintRetained();
+        restartDaemonAfterCaptureChange(
+          'Capture filenames off; live rows will show ' +
+          '[REDACTED] and RAM/Pause detail is scrubbed.');
+      }, true);
+    }
+    captureFilesBox.addEventListener('change', function () {
+      if (captureFilesBox.checked) {
+        saveRetained(function (saved, saveErr) {
+          if (!saved) {
+            captureFilesBox.checked = false;
+            paintRetained();
+            toast(root, 'Save failed: ' + saveErr, 5000);
+            return;
+          }
+          paintRetained();
+          restartDaemonAfterCaptureChange(
+            'Capture filenames on for new live activity; ' +
+            'existing aggregates cannot recover filenames.');
+        }, true);
+        return;
+      }
+      var needsAggregate =
+        retainedCfg.retained_filenames !== 'no' &&
+        retainedDataExists() &&
+        (!retainedSnap || retainedSnap.filenames !== false);
+      if (!needsAggregate) {
+        finishCaptureOff();
+        return;
+      }
+      captureFilesBox.checked = true;
+      paintRetained();
+      confirmAggregateSwitch(function () {
+        toast(root, 'Aggregating existing extended ' +
+          'history in place…', 5000);
+        aggregateExistingHistory(function (ok, err, stopped) {
+          if (ok || stopped) {
+            finishCaptureOff();
+            return;
+          }
+          captureFilesBox.checked = true;
+          paintRetained();
+          toast(root, 'Aggregation failed; originals ' +
+            'unchanged and Capture filenames still on: ' +
+            err + '. Download/export the history or purge ' +
+            'it, then retry.', 7000);
+        });
+      }, function () {
+        captureFilesBox.checked = true;
+        paintRetained();
+        captureFilesBox.focus();
+      }, true);
+    });
     retainedFiles.addEventListener('change', function () {
+      if (retainedFiles.checked && !captureFilesBox.checked) {
+        if (!window.confirm(
+            'Retaining filenames also turns on Capture ' +
+            'filenames in live history. Filenames discarded ' +
+            'live cannot be retained later. Turn both on?')) {
+          retainedFiles.checked = false;
+          paintRetained();
+          return;
+        }
+        captureFilesBox.checked = true;
+        saveRetained(function (saved, saveErr) {
+          if (!saved) {
+            captureFilesBox.checked = false;
+            retainedFiles.checked = false;
+            paintRetained();
+            toast(root, 'Save failed: ' + saveErr, 5000);
+            return;
+          }
+          paintRetained();
+          restartDaemonAfterCaptureChange(
+            'Capture and Retain filenames on for new ' +
+            'records; existing aggregates stay aggregate.');
+        }, true);
+        return;
+      }
       var switchingOff = !retainedFiles.checked &&
         retainedCfg.retained_filenames !== 'no' &&
         retainedDataExists() &&
@@ -6208,7 +6402,9 @@
       var state = {
         pool: retainedCfg.retained_pool || 'auto',
         depth: parseInt(retainedCfg.retained_depth_hours, 10) || 24,
-        filenames: retainedCfg.retained_filenames !== 'no',
+        capture: retainedCfg.capture_filenames !== 'no',
+        filenames: retainedCfg.capture_filenames !== 'no' &&
+          retainedCfg.retained_filenames !== 'no',
         minIdx: retainedPctIndex(retainedCfg.retained_min_pct),
         maxIdx: retainedPctIndex(retainedCfg.retained_max_pct),
         pressureIdx: Math.max(0, RETAINED_PRESSURE_PCTS.indexOf(
@@ -6218,8 +6414,25 @@
       var step = 0;
       var step3b = false;
       var existingHistoryDownloaded = false;
-      var originalFilenames =
+      var originalCapture =
+        retainedCfg.capture_filenames !== 'no';
+      var originalFilenames = originalCapture &&
         retainedCfg.retained_filenames !== 'no';
+      function policyLabel(capture, retain) {
+        return !capture ? 'aggregates everywhere'
+          : retain ? 'full detail everywhere'
+          : 'full detail live, aggregates in extended history';
+      }
+      function reducingDetail() {
+        return (originalCapture && !state.capture) ||
+          (originalFilenames && !state.filenames);
+      }
+      function needsStep3b() {
+        return reducingDetail() &&
+          ((originalCapture && !state.capture) ||
+           (retainedDataExists() &&
+            (!retainedSnap || retainedSnap.filenames !== false)));
+      }
       var applyState = 'idle'; // aggregating|saving|restarting|polling|success|error
       var applyError = '';
       var applyRetry = 'restart'; // apply|restart
@@ -6296,6 +6509,8 @@
           near(r.pressure_percent,
             RETAINED_PRESSURE_PCTS[state.pressureIdx]) &&
           !!r.filenames === state.filenames &&
+          (r.capture_filenames == null ||
+           !!r.capture_filenames === state.capture) &&
           !r.aggregate_error &&
           (r.selected_pool || 'auto') === state.pool;
       }
@@ -6397,8 +6612,11 @@
         }
         retainedCfg.retained_pool = state.pool;
         retainedCfg.retained_depth_hours = String(state.depth);
+        retainedCfg.capture_filenames =
+          state.capture ? 'yes' : 'no';
         retainedCfg.retained_filenames =
-          state.filenames ? 'yes' : 'no';
+          state.capture && state.filenames ? 'yes' : 'no';
+        if (!state.capture) clearFrozen();
         retainedCfg.retained_min_pct =
           String(RETAINED_PCTS[state.minIdx]);
         retainedCfg.retained_max_pct =
@@ -6407,7 +6625,8 @@
           String(RETAINED_PRESSURE_PCTS[state.pressureIdx]);
         retainedCfg.retained_enabled = 'yes';
         retainedToggle.checked = true;
-        retainedFiles.checked = state.filenames;
+        captureFilesBox.checked = state.capture;
+        retainedFiles.checked = state.capture && state.filenames;
         paintRetainedPoolOptions();
         retainedPoolSel.value = state.pool;
         paintRetained();
@@ -6475,7 +6694,8 @@
           applyState !== 'error' ? 'none' : '';
         nextBtn.disabled = applyBusy;
         nextBtn.textContent = step3b
-          ? (existingHistoryDownloaded
+          ? (existingHistoryDownloaded ||
+             !(originalFilenames && retainedDataExists())
              ? 'CONTINUE' : 'CONTINUE WITHOUT DOWNLOAD')
           : step === 5 ? 'APPLY AND ENABLE'
           : step === 6
@@ -6484,19 +6704,31 @@
             : 'NEXT';
         var q, p;
         if (step3b) {
-          q = el('h4', '', 'Aggregate existing history?');
-          p = el('p', '', aggregateSwitchBody());
+          var canDownload = originalFilenames &&
+            retainedDataExists() &&
+            (!retainedSnap || retainedSnap.filenames !== false);
+          q = el('h4', '', 'Reduce filename detail?');
+          p = el('p', '', canDownload
+            ? aggregateSwitchBody(originalCapture && !state.capture)
+            : 'Capture filenames will turn off. Live history ' +
+              'will show [REDACTED], any frozen Pause snapshot ' +
+              'will be cleared, and applying the wizard restarts ' +
+              'the daemon to scrub RAM history. Existing ' +
+              'extended history is already aggregate, so there ' +
+              'is no full-detail history to download.');
           body.appendChild(q); body.appendChild(p);
-          var downloadBtn = el('button', 'iol-pager-btn',
-            'DOWNLOAD EXISTING HISTORY');
-          downloadBtn.type = 'button';
-          downloadBtn.addEventListener('click', function () {
-            downloadExistingHistory(function () {
-              existingHistoryDownloaded = true;
-              if (step3b) renderStep();
+          if (canDownload) {
+            var downloadBtn = el('button', 'iol-pager-btn',
+              'DOWNLOAD EXISTING HISTORY');
+            downloadBtn.type = 'button';
+            downloadBtn.addEventListener('click', function () {
+              downloadExistingHistory(function () {
+                existingHistoryDownloaded = true;
+                if (step3b) renderStep();
+              });
             });
-          });
-          body.appendChild(downloadBtn);
+            body.appendChild(downloadBtn);
+          }
           if (existingHistoryDownloaded) {
             var downloadStatus = el('p',
               'iol-retained-wizard-example-note',
@@ -6504,14 +6736,16 @@
             downloadStatus.setAttribute('role', 'status');
             body.appendChild(downloadStatus);
           }
-          body.appendChild(el('p',
-            'iol-retained-wizard-example-note',
-            'The download opens the usual export dialog: ' +
-            'raw segment files plus a manifest as .zip or ' +
-            '.tar.gz, optionally password-protected (ZIP ' +
-            'AES-256). Aggregation runs when you apply the ' +
-            'wizard; if it fails, originals stay unchanged ' +
-            'and the switch does not finalize.'));
+          if (canDownload) {
+            body.appendChild(el('p',
+              'iol-retained-wizard-example-note',
+              'The download opens the usual export dialog: ' +
+              'raw segment files plus a manifest as .zip or ' +
+              '.tar.gz, optionally password-protected (ZIP ' +
+              'AES-256). Aggregation runs when you apply the ' +
+              'wizard; if it fails, originals stay unchanged ' +
+              'and the switch does not finalize.'));
+          }
         } else if (step === 0) {
           q = el('h4', '', 'Which pool should hold historical data?');
           p = el('p', '', 'Extended history lives in a hidden ' +
@@ -6554,57 +6788,57 @@
               function (v) { state.depth = parseInt(v, 10); }));
           });
         } else if (step === 2) {
-          q = el('h4', '', 'Retain filenames?');
-          p = el('p', '', 'Filenames make the audit useful: which ' +
-            'file, which share, which client. They also mean ' +
-            'extended history on the pool contains filenames, ' +
-            'share names, usernames, and client IPs. Turning ' +
-            'filenames off keeps disk/process/source aggregates ' +
-            'only.');
+          q = el('h4', '', 'Filename detail');
+          p = el('p', '', 'Choose where filenames, share names, ' +
+            'usernames, and client IPs may appear. Capture ' +
+            'filenames governs the live view and 60-minute RAM ' +
+            'history; Retain filenames governs extended history ' +
+            'on the pool and requires live capture, because ' +
+            'filenames discarded live cannot be retained later. ' +
+            'Aggregates everywhere shows [REDACTED] live and ' +
+            'stores only disk/process/source aggregates.');
           body.appendChild(q); body.appendChild(p);
           var exampleCards = {};
           var filenameRadios = {};
-          function paintExampleSelection() {
-            exampleCards.full.classList.toggle(
-              'iol-retained-wizard-example-selected',
-              state.filenames);
-            exampleCards.aggregate.classList.toggle(
-              'iol-retained-wizard-example-selected',
-              !state.filenames);
-            exampleCards.full.setAttribute('aria-pressed',
-              state.filenames ? 'true' : 'false');
-            exampleCards.aggregate.setAttribute('aria-pressed',
-              state.filenames ? 'false' : 'true');
+          function policyKey() {
+            return !state.capture ? 'aggregate'
+              : state.filenames ? 'full' : 'live';
           }
-          function selectFilenames(retain) {
-            state.filenames = retain;
-            filenameRadios.full.checked = retain;
-            filenameRadios.aggregate.checked = !retain;
+          function paintExampleSelection() {
+            ['full', 'live', 'aggregate'].forEach(function (key) {
+              var selected = policyKey() === key;
+              exampleCards[key].classList.toggle(
+                'iol-retained-wizard-example-selected', selected);
+              exampleCards[key].setAttribute('aria-pressed',
+                selected ? 'true' : 'false');
+              filenameRadios[key].checked = selected;
+            });
+          }
+          function selectPolicy(key) {
+            state.capture = key !== 'aggregate';
+            state.filenames = key === 'full';
             paintExampleSelection();
           }
-          var fullChoice = radio('iol-wiz-files', 'yes',
-            'Retain filenames (full audit detail)',
-            state.filenames, function () {
-              selectFilenames(true);
+          [['full', 'Full detail everywhere'],
+           ['live', 'Full detail live, aggregates in extended history'],
+           ['aggregate', 'Aggregates everywhere']]
+            .forEach(function (pair) {
+              var choice = radio('iol-wiz-files', pair[0],
+                pair[1], policyKey() === pair[0], function () {
+                  selectPolicy(pair[0]);
+                });
+              filenameRadios[pair[0]] =
+                choice.querySelector('input');
+              body.appendChild(choice);
             });
-          filenameRadios.full =
-            fullChoice.querySelector('input');
-          body.appendChild(fullChoice);
-          var aggregateChoice = radio('iol-wiz-files', 'no',
-            'Aggregates only (no filenames)',
-            !state.filenames, function () {
-              selectFilenames(false);
-            });
-          filenameRadios.aggregate =
-            aggregateChoice.querySelector('input');
-          body.appendChild(aggregateChoice);
           body.appendChild(el('p',
             'iol-retained-wizard-example-note',
-            'Synthetic example — the same 2-second window, ' +
-            'shown as a record excerpt under each choice. ' +
-            'Other record fields are omitted from both.'));
+            'Synthetic examples — the same 2-second window ' +
+            'under each choice. Other record fields are ' +
+            'omitted.'));
           var examples = el('div',
-            'iol-retained-wizard-examples');
+            'iol-retained-wizard-examples ' +
+            'iol-retained-wizard-examples-3');
           function exampleCard(key, title, retain, record) {
             var card = el('section',
               'iol-retained-wizard-example');
@@ -6622,19 +6856,19 @@
                 window.getSelection();
               if (selection && !selection.isCollapsed &&
                   selection.toString()) return;
-              selectFilenames(retain);
+              selectPolicy(key);
             });
             card.addEventListener('keydown', function (ev) {
               if (ev.key !== 'Enter' && ev.key !== ' ' &&
                   ev.key !== 'Spacebar') return;
               ev.preventDefault();
-              selectFilenames(retain);
+              selectPolicy(key);
             });
             exampleCards[key] = card;
             return card;
           }
           examples.appendChild(exampleCard('full',
-            'With filenames', true, {
+            'Full detail everywhere', true, {
               time: '2026-01-15T20:30:00-08:00',
               window_sec: 2,
               reads: [{
@@ -6653,8 +6887,27 @@
                 access: 'R'
               }]
             }));
+          examples.appendChild(exampleCard('live',
+            'Full live, aggregate extended', false, {
+              live_reads: [{
+                rel: 'media/Movies/Example Movie (2026).mkv',
+                disks: ['disk2'],
+                sources: ['SMB 192.0.2.25 (alex)'],
+                reads: 184
+              }],
+              extended_file_agg: [{
+                disk: 'disk2', dir: 'read', files: 1,
+                events: 184
+              }],
+              extended_smb_agg: { R: 1 }
+            }));
           examples.appendChild(exampleCard('aggregate',
-            'Aggregates only', false, {
+            'Aggregates everywhere', false, {
+              live_reads: [{
+                rel: '[REDACTED]', share: '[REDACTED]',
+                disks: ['disk2'], sources: ['smbd'],
+                reads: 184, aggregate: true, files: 1
+              }],
               time: '2026-01-15T20:30:00-08:00',
               window_sec: 2,
               file_agg: [{
@@ -6675,10 +6928,10 @@
             body.appendChild(el('p',
               'iol-retained-warning-callout',
               'Existing aggregate history cannot recover ' +
-              'filenames. Switching back to Retain ' +
-              'filenames gives full detail only for new ' +
-              'records; older rows stay labelled aggregate ' +
-              'in the explorer, search, sort, and export.'));
+              'filenames. Increasing detail gives full ' +
+              'detail only for new records; older rows stay ' +
+              'labelled aggregate in the explorer, search, ' +
+              'sort, and export.'));
           }
         } else if (step === 3) {
           q = el('h4', '', 'How much pool space may history use?');
@@ -6762,16 +7015,19 @@
           [
             ['Pool', state.pool],
             ['Depth', depthLabel(state.depth)],
-            ['Filenames', state.filenames
-              ? 'retained' +
-                (!originalFilenames && retainedDataExists()
-                  ? ' for new records; existing aggregates ' +
-                    'stay aggregate'
-                  : '')
-              : 'aggregates only' +
-                (originalFilenames && retainedDataExists()
-                  ? '; existing history aggregated in place'
-                  : '')],
+            ['Filename detail',
+              policyLabel(state.capture, state.filenames) +
+              (!originalFilenames && state.filenames &&
+               retainedDataExists()
+                ? '; full detail for new records, existing ' +
+                  'aggregates stay aggregate'
+                : '') +
+              (reducingDetail() && retainedDataExists()
+                ? '; existing full history aggregated in place'
+                : '') +
+              (originalCapture && !state.capture
+                ? '; RAM and Pause detail scrubbed'
+                : '')],
             ['Guaranteed minimum',
               capLabel(RETAINED_PCTS[state.minIdx], false)],
             ['Opportunistic maximum',
@@ -6833,8 +7089,8 @@
             [
               ['Pool', successRetained.pool || state.pool],
               ['Depth', depthLabel(state.depth)],
-              ['Filenames', state.filenames
-                ? 'retained' : 'aggregates only'],
+              ['Filename detail',
+                policyLabel(state.capture, state.filenames)],
               ['Guaranteed minimum',
                 capLabel(RETAINED_PCTS[state.minIdx], false) +
                 (successRetained.min_cap_bytes
@@ -6910,10 +7166,7 @@
         if (step3b) {
           step3b = false; step = 3; renderStep(); return;
         }
-        if (step === 2 && originalFilenames &&
-            !state.filenames && retainedDataExists() &&
-            (!retainedSnap ||
-             retainedSnap.filenames !== false)) {
+        if (step === 2 && needsStep3b()) {
           step3b = true; renderStep(); return;
         }
         if (step < 5) { step++; renderStep(); return; }
@@ -7069,6 +7322,41 @@
       });
     });
     retainedDataSec.appendChild(retainedPurgeBtn);
+    retainedAggregateBtn = el('button', 'iol-purge-btn',
+      'Aggregate stored history');
+    retainedAggregateBtn.type = 'button';
+    retainedAggregateBtn.title = 'Aggregate existing extended ' +
+      'history in place after a download offer, even while ' +
+      'extended-history collection is off. Filenames, share ' +
+      'names, usernames, and client IPs are removed; ' +
+      'timestamps, disks, process aggregates, metadata ' +
+      'counts, and SMB access counts remain.';
+    retainedAggregateBtn.disabled = true;
+    retainedAggregateBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      if (retainedAggregateBtn.disabled) return;
+      confirmAggregateSwitch(function () {
+        toast(root, 'Aggregating existing extended ' +
+          'history in place…', 5000);
+        aggregateExistingHistory(function (ok, err, stopped) {
+          if (ok || stopped) {
+            retainedFiles.checked = false;
+            saveRetained(function (saved, saveErr) {
+              toast(root, saved
+                ? 'Stored history aggregated; Retain ' +
+                  'filenames off'
+                : 'History aggregated, but saving failed: ' +
+                  saveErr, saved ? 4000 : 5000);
+            }, true);
+            return;
+          }
+          toast(root, 'Aggregation failed; originals ' +
+            'unchanged: ' + err + '. Download/export or ' +
+            'purge the history, then retry.', 7000);
+        });
+      }, null, false);
+    });
+    retainedDataSec.appendChild(retainedAggregateBtn);
     dataControl.parentNode.classList.add('iol-setting-data');
     dataControl.appendChild(dataBox);
     function paintDataFiles() {
@@ -7132,11 +7420,27 @@
               ')' : '') +
             (r.pressure ? ' · cache pressure' : '') +
             (r.paused ? ' · paused above floor' : '') +
+            (r.bytes > 0
+              ? ' · stored detail: ' +
+                (r.filenames === false
+                  ? 'aggregates only'
+                  : 'filenames retained (may include older ' +
+                    'aggregate rows)') +
+                (!r.enabled
+                  ? '; collection off, aggregate/purge ' +
+                    'available here'
+                  : '')
+              : '') +
             (r.last_error ? ' · ' + r.last_error : '') +
             (snap.sampled_dropped ? ' · overflow ' +
               snap.sampled_dropped + ' refused events aggregated' : '');
         retainedPurgeBtn.disabled = updateInProgress ||
           daemonState === 'stopped' || !(r.bytes > 0);
+        if (retainedAggregateBtn) {
+          retainedAggregateBtn.disabled = updateInProgress ||
+            daemonState === 'stopped' || !(r.bytes > 0) ||
+            r.filenames === false;
+        }
       }
       if (!dataSections) return;
       var sec = dataSections.state;
@@ -7898,11 +8202,16 @@
         mainLinksBox.checked = cfg.main_links === 'yes';
         mainLinksBox.disabled = false;
         mainSummaryBox.checked = cfg.main_summary !== 'no';
-        ['retained_enabled','retained_depth_hours','retained_min_pct',
+        ['capture_filenames','retained_enabled',
+         'retained_depth_hours','retained_min_pct',
          'retained_max_pct','retained_pressure_pct',
          'retained_filenames','retained_pool'].forEach(function (k) {
           if (cfg[k] != null) retainedCfg[k] = String(cfg[k]);
         });
+        if (retainedCfg.capture_filenames === 'no') {
+          retainedCfg.retained_filenames = 'no';
+          scrubFrozenForCaptureOff();
+        }
         retainedCfgLoaded = true;
         paintRetained();
         mainSummaryBox.disabled = false;
@@ -8382,9 +8691,11 @@
           badge.style.background = 'color-mix(in srgb, ' +
             att.color + ' 18%, transparent)';
           var name = el('span', 'iol-graph-file-name', shortPath(f.rel));
-          name.title = f.rel;
+          name.title = redactedTitle(f.rel);
           var meta = el('div', 'iol-graph-file-meta',
-            (f.source || '—') + ' · ' + (f.rate_mbs
+            (f.source || '—') +
+            (f.aggregate && f.files ? ' · ' + f.files + ' files' : '') +
+            ' · ' + (f.rate_mbs
               ? '~' + fmtMBs(f.rate_mbs) + ' MB/s (process)'
               : fmtAxis(f.evs || 0) + ' ev/s'));
           row.appendChild(dot); row.appendChild(badge);
@@ -9066,7 +9377,7 @@
       arr(snap.reads).concat(arr(snap.writes)).concat(moverRows(snap))
         .forEach(function (row) {
         arr(row.disks).forEach(function (d) {
-          (byDisk[d] = byDisk[d] || {})[row.rel] = row;
+          (byDisk[d] = byDisk[d] || {})[fileRowKey(row)] = row;
         });
       });
       /* Every named disk is listed, activity or not (Jer
@@ -9123,7 +9434,9 @@
           (expanded[name] ? 'Collapse ' : 'Expand ') + name +
           ', ' + rows.length + ' files');
         g._head.textContent = headText(name, rows.length);
-        renderRows(g._table, rows, function (r) { return r.rel; },
+        renderRows(g._table, rows, function (r) {
+          return fileRowKey(r);
+        },
           'No attributed files on this disk in the window.');
         if (name === wantDisk && !scrolled && !hashAnchorId()) {
           scrolled = true;
@@ -9781,15 +10094,18 @@
         paintMover('', false, null);
       }
       renderRows(readsTable, arr(snap.reads).slice().sort(rowSort),
-        function (r) { return r.rel; }, 'No reads attributed in this window.');
+        function (r) { return fileRowKey(r, 'read'); },
+        'No reads attributed in this window.');
       renderRows(writesTable,
         moverRows(snap).concat(arr(snap.writes).slice().sort(rowSort)
           .filter(function (r) {
             return !moverRows(snap).some(function (m) {
-              return m.rel === r.rel;
+              return fileRowKey(m, 'write') ===
+                fileRowKey(r, 'write');
             });
           })),
-        function (r) { return r.rel; }, 'No writes attributed in this window.');
+        function (r) { return fileRowKey(r, 'write'); },
+        'No writes attributed in this window.');
       renderByDisk(snap);
       var metaRows = arr(snap.metadata);
       setTableColumns(metaTable, metaColumns(metaRows.some(
@@ -9804,7 +10120,8 @@
           }),
         function (m) {
           return m.type + '|' + (m.old || '') + '|' + (m.new || '') +
-            '|' + (m.path || '') + '|' + (m.source || '');
+            '|' + (m.path || '') + '|' + (m.disk || '') + '|' +
+            (m.source || '') + '|' + (m.aggregate ? 'aggregate' : '');
         },
         'No renames, creates, or deletes captured yet.');
       renderRows(procTable, arr(snap.processes).slice().sort(
@@ -9815,7 +10132,10 @@
             var c = naturalCmp(a.comm || '', b.comm || '');
             return c || ((a.pid || 0) - (b.pid || 0));
           }),
-        function (p) { return 'pid' + p.pid; },
+        function (p) {
+          return (p.comm || '') + '|pid' + p.pid + '|' +
+            (p.aggregate ? 'aggregate' : '');
+        },
         'No process byte activity in this window.');
       renderRows(smbTable, arr(snap.smb_open).slice().sort(
           function (a, b) {
@@ -9824,7 +10144,11 @@
             return ((a.pid || 0) - (b.pid || 0)) ||
               naturalCmp(a.access || '', b.access || '');
           }),
-        function (f) { return f.rel + '|' + f.pid + '|' + (f.access || ''); },
+        function (f) {
+          return [f.rel || '', f.share || '', f.client || '',
+            f.user || '', f.pid || 0, f.access || '',
+            f.aggregate ? 'aggregate' : ''].join('|');
+        },
         'No SMB files open.');
       renderDiagnostics(snap);
       if (!firstSnapshotAnchorDone) {
@@ -10070,17 +10394,18 @@
       return disks;
     }
     function topFiles(snap) {
-      var byRel = {};
+      var byKey = {};
       arr(snap.reads).concat(arr(snap.writes)).forEach(function (r) {
-        var cur = byRel[r.rel];
+        var key = fileRowKey(r);
+        var cur = byKey[key];
         if (!cur || (r.reads + r.writes) > (cur.reads + cur.writes)) {
-          byRel[r.rel] = r;
+          byKey[key] = r;
         }
       });
-      var rows = Object.keys(byRel).map(function (k) { return byRel[k]; })
+      var rows = Object.keys(byKey).map(function (k) { return byKey[k]; })
         .sort(rowSort);
       var mRows = moverRows(snap).filter(function (m) {
-        return !byRel[m.rel];
+        return !byKey[fileRowKey(m, 'write')];
       });
       if (mRows.length) rows = rows.slice(0, 4 - mRows.length)
         .concat(mRows);
@@ -10091,8 +10416,9 @@
       var win = +snap.window_sec || 2;
       var seen = {};
       rows.forEach(function (r, i) {
-        seen[r.rel] = true;
-        var tr = fileRows[r.rel];
+        var rowKey = fileRowKey(r);
+        seen[rowKey] = true;
+        var tr = fileRows[rowKey];
         if (!tr) {
           tr = el('tr');
           tr._badge = el('span', 'iol-badge');
@@ -10104,7 +10430,7 @@
           tr.appendChild(tdB); tr.appendChild(tr._name);
           tr.appendChild(tr._disk); tr.appendChild(tr._src);
           tr.appendChild(tr._rate);
-          fileRows[r.rel] = tr;
+          fileRows[rowKey] = tr;
         }
         if (filesBody.children[i] !== tr) {
           filesBody.insertBefore(tr, filesBody.children[i] || null);
@@ -10116,7 +10442,7 @@
         tr._badge.className = 'iol-badge ' +
           (isRead ? 'iol-badge-r' : 'iol-badge-w');
         tr._name.textContent = (r.dir ? '📁 ' : '') + shortPath(r.rel);
-        tr._name.title = r.rel;
+        tr._name.title = redactedTitle(r.rel);
         tr._disk.textContent = arr(r.disks).join(', ') || '—';
         tr._src.textContent = arr(r.sources).join(', ') || '—';
         tr._src.title = tr._src.textContent;

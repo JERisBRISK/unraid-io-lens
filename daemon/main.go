@@ -13,6 +13,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"hash/maphash"
 	"os"
 	"os/signal"
 	"sort"
@@ -35,7 +36,8 @@ func main() {
 	retainedMin := flag.Float64("retained-min-percent", 0.005, "guaranteed minimum, percent of pool per day")
 	retainedMax := flag.Float64("retained-max-percent", 0.01, "opportunistic maximum, percent of pool per day")
 	retainedPressure := flag.Float64("retained-pressure-percent", 2, "Pressure Point: percent of pool free space below which retained history yields; 0 disables")
-	retainedNames := flag.Bool("retained-filenames", true, "retain filenames (off = aggregates only)")
+	captureNames := flag.Bool("capture-filenames", true, "capture filenames in live history (off = redacted aggregates everywhere)")
+	retainedNames := flag.Bool("retained-filenames", true, "retain filenames in extended history (off = aggregates only; forced off when capture is off)")
 	retainedPool := flag.String("retained-pool", "auto", "retained pool: auto or logical pool name")
 	flag.Parse()
 	if *interval < 1 || *interval > 3600 {
@@ -50,9 +52,15 @@ func main() {
 		fmt.Fprintln(os.Stderr, "seconds must be >= 0")
 		os.Exit(2)
 	}
+	// Contextual filename policy: capture off/retain on is
+	// invalid and normalizes to retain off, defensively here
+	// as well as in config.php, rc, and the retained manager.
+	captureFilenames, retainedFilenames :=
+		normalizeFilenamePolicy(*captureNames, *retainedNames)
 	retainedCfg := retainedConfig{Enabled: *retained, DepthHours: *retainedDepth,
 		MinPercent: *retainedMin, MaxPercent: *retainedMax,
-		PressurePercent: *retainedPressure, Filenames: *retainedNames,
+		PressurePercent:  *retainedPressure,
+		CaptureFilenames: captureFilenames, Filenames: retainedFilenames,
 		Pool: *retainedPool}
 	if err := retainedCfg.validate(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -72,20 +80,28 @@ func main() {
 			fixed = append(fixed, Mount{Path: strings.TrimSpace(p), Watch: true})
 		}
 	}
+	// One keyed-hash seed for the daemon lifetime: watchers,
+	// aggregator windows, metadata dedupe, and hashed process
+	// baselines agree on identities without storing raw
+	// paths/pids in capture-off mode.
+	seed := maphash.MakeSeed()
 	events := make(chan FileEvent, 8192)
-	meta := newMetadataStore()
+	meta := newMetadataStoreWithCapture(captureFilenames, seed)
 	metaEvents := make(chan MetadataEvent, 4096)
 	metaOverflows := make(chan struct{}, 16)
 	mgr := newMountManager(fixed, events, metaEvents, metaOverflows, meta)
+	mgr.captureFilenames = captureFilenames
+	mgr.seed = seed
 	mgr.reconcile()
 	// Load flash estimate (and merge any legacy pool copy) at
 	// startup, retained enabled or not, pool or no pool.
 	retainedMgr.loadEstimateOnce(mgr.statuses())
-	// Privacy switch after restart: filenames configured off
-	// aggregates any filename records left behind before the
-	// first tick writes or state is served.
+	// Privacy switch after restart: capture off or retained
+	// filenames off aggregates any filename records left
+	// behind before the first tick writes or state is served.
 	retainedMgr.aggregateOnStartup(mgr.statuses())
 	defer mgr.close()
+	smbCached.setCapture(captureFilenames)
 	smbStop := make(chan struct{})
 	defer close(smbStop)
 	go smbCached.refreshLoop(smbStop)
@@ -123,9 +139,9 @@ func main() {
 	reconcileTicker := time.NewTicker(5 * time.Second)
 	defer reconcileTicker.Stop()
 
-	agg := newAggregator()
+	agg := newAggregatorWithCapture(captureFilenames, seed)
 	prevStats, _ := parseDiskstats("/proc/diskstats")
-	prevProc := make(map[int32]ProcIO)
+	baseline := newProcBaseline(seed)
 	lastReport := time.Now()
 	overflows := 0
 	var history []HistoryPoint
@@ -163,7 +179,7 @@ func main() {
 			if err := retainedMgr.aggregateExisting(mgr.statuses()); err != nil {
 				fmt.Fprintln(os.Stderr, "aggregate existing history:", err)
 			} else {
-				fmt.Println("aggregated existing extended history in place; filenames off")
+				fmt.Println("aggregated existing extended history in place; aggregate policy")
 			}
 		case <-stop:
 			if err := retainedMgr.close(mgr.statuses()); err != nil {
@@ -175,8 +191,17 @@ func main() {
 			elapsed := now.Sub(lastReport).Seconds()
 			lastReport = now
 			if *serve {
-				snap := buildSnapshot(agg, meta, prevStats, prevProc, elapsed, *topN, overflows, mgr.deviceName)
+				snap := buildSnapshotWithBaseline(agg, meta, prevStats, baseline, elapsed, *topN, overflows, mgr.deviceName, nil)
+				snap.RetainedFilenames = retainedMgr.cfg.Filenames
 				snap.Mounts = mgr.statuses()
+				if !captureFilenames {
+					snap.Mounts = scrubMountStatuses(snap.Mounts)
+				}
+				if snap.nextBaseline != nil {
+					baseline = snap.nextBaseline
+				} else {
+					baseline = nextProcBaseline(baseline, agg, nil)
+				}
 				tickCount++
 				if tickCount%historyEvery(*interval) == 0 || len(history) == 0 {
 					history = trimHistory(append(history, historyPoint(snap)), *interval)
@@ -202,11 +227,10 @@ func main() {
 					lastStateBytes = n
 				}
 			} else {
-				report(agg, meta, prevStats, prevProc, elapsed, *topN, overflows, mgr.deviceName, *raw)
+				baseline = report(agg, meta, prevStats, baseline, elapsed, *topN, overflows, mgr.deviceName, *raw)
 			}
 			prevStats, _ = parseDiskstats("/proc/diskstats")
-			prevProc = snapshotProcs(agg)
-			agg = newAggregator()
+			agg = newAggregatorWithCapture(captureFilenames, seed)
 			meta.resetWindow()
 			meta.overflows = 0
 			overflows = 0
@@ -220,19 +244,132 @@ func main() {
 	}
 }
 
-func snapshotProcs(agg *aggregator) map[int32]ProcIO {
-	out := make(map[int32]ProcIO)
-	for pid := range agg.pids {
-		if p, err := readProcIO(pid); err == nil {
-			out[pid] = p
+// reportAggregate prints capture-off dump mode in the same
+// sections/headings as full mode, with [REDACTED] identity
+// fields collapsed by disk/direction/process/source/access/
+// type. It builds the same aggregate snapshot serve mode
+// writes, so dump output cannot leak what state.json scrubs.
+func reportAggregate(agg *aggregator, meta *metadataStore,
+	prevStats map[string]DiskStat, baseline *procBaseline,
+	elapsed float64, topN, overflows int,
+	deviceName map[string]string) *procBaseline {
+
+	snap := buildSnapshotWithBaseline(agg, meta, prevStats, baseline,
+		elapsed, topN, overflows, deviceName, nil)
+	fmt.Printf("\n== %s  window %.0fs  aggregate groups reads=%d writes=%d overflows=%d dropped(pid0=%d nopath=%d) ==\n",
+		time.Now().Format("15:04:05"), elapsed, len(snap.allReads),
+		len(snap.allWrites), overflows, agg.droppedPID0, agg.droppedNoPath)
+	if len(agg.eventsByMount) > 0 {
+		var parts []string
+		for m, n := range agg.eventsByMount {
+			parts = append(parts, fmt.Sprintf("%s=%d", m, n))
+		}
+		sort.Strings(parts)
+		fmt.Printf("   events: %s\n", strings.Join(parts, " "))
+	}
+	fmt.Println("-- disk rates (physical devices; md* excluded)")
+	shown := 0
+	for _, r := range append(append([]DiskRate(nil), snap.Disks...), snap.OtherDisks...) {
+		if r.ReadMBs+r.WriteMBs < 0.01 && r.ReadIOPS+r.WriteIOPS < 1 {
+			continue
+		}
+		fmt.Printf("   %-16s read %8.2f MB/s %6.0f iops   write %8.2f MB/s %6.0f iops   util %5.1f%%\n",
+			r.Device, r.ReadMBs, r.ReadIOPS, r.WriteMBs, r.WriteIOPS, r.UtilPct)
+		if shown++; shown >= topN {
+			break
 		}
 	}
-	return out
+	if shown == 0 {
+		fmt.Println("   (idle)")
+	}
+	fmt.Println("-- process byte rates (aggregate by process; syscall bytes; block bytes in parens)")
+	shown = 0
+	for _, r := range snap.Processes {
+		if r.ReadMBs+r.WriteMBs < 0.01 {
+			continue
+		}
+		fmt.Printf("   %-16s count=%-4d read %8.2f (%6.2f) MB/s   write %8.2f (%6.2f) MB/s\n",
+			r.Comm, r.Count, r.ReadMBs, r.BlockReadMBs, r.WriteMBs, r.BlockWriteMBs)
+		if shown++; shown >= topN {
+			break
+		}
+	}
+	if shown == 0 {
+		fmt.Println("   (no measured byte movement; first window has no baseline)")
+	}
+	if len(snap.SMBOpen) > 0 {
+		fmt.Println("-- SMB open files (smbstatus, aggregate by access)")
+		for i, f := range snap.SMBOpen {
+			if i >= topN {
+				break
+			}
+			fmt.Printf("   %s user=%s share=%s access=%s count=%d %s\n",
+				f.Client, f.User, f.Share, f.Access, f.Count, f.Rel)
+		}
+	}
+	printGroups := func(title string, rows []*JoinedRow, dir string) {
+		fmt.Println(title)
+		if len(rows) == 0 {
+			fmt.Println("   (none)")
+			return
+		}
+		for _, r := range rows {
+			events := r.Reads
+			if dir == "write" {
+				events = r.Writes
+			}
+			evSec := 0.0
+			if elapsed > 0 {
+				evSec = float64(events) / elapsed
+			}
+			fmt.Printf("   %s share=%s disks=%-18s source=%-22s files=%-4d events=%-4d %.1f ev/s\n",
+				r.Rel, r.Share, strings.Join(r.Disks, ","),
+				strings.Join(r.Sources, ","), r.Files, events, evSec)
+		}
+	}
+	printGroups("-- heaviest reads (aggregate by disk/direction/process/source)", snap.Reads, "read")
+	printGroups("-- heaviest writes (aggregate by disk/direction/process/source)", snap.Writes, "write")
+	if snap.Noise > 0 {
+		fmt.Printf("-- system noise: %d mount-root touches (emhttpd/shfs polling)\n", snap.Noise)
+	}
+	if len(snap.Overflow) > 0 {
+		fmt.Println("-- overflow (aggregate by disk/process)")
+		for i, o := range snap.Overflow {
+			if i >= topN {
+				break
+			}
+			fmt.Printf("   disk=%-12s process=%-16s dir=%s events=%d distinct=%d\n",
+				o.Disk, o.Process, o.Dir, o.Events, o.Distinct)
+		}
+	}
+	printMetadata(meta, topN)
+	if snap.Mover != nil && snap.Mover.Active {
+		if len(snap.Mover.Files) == 0 {
+			fmt.Printf("-- mover active, file [REDACTED] (shfs block write %.1f MB/s)\n", snap.Mover.RateMBs)
+		}
+		for _, f := range snap.Mover.Files {
+			fmt.Printf("-- mover copy %s -> %s %s share=%s count=%d (shfs block write %.1f MB/s, process-level)\n",
+				f.From, f.To, f.Rel, f.Share, f.Count, f.RateMBs)
+		}
+	}
+	if snap.nextBaseline != nil {
+		return snap.nextBaseline
+	}
+	return nextProcBaseline(baseline, agg, nil)
 }
 
 func report(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
-	prevProc map[int32]ProcIO, elapsed float64, topN, overflows int,
-	deviceName map[string]string, raw bool) {
+	baseline *procBaseline, elapsed float64, topN, overflows int,
+	deviceName map[string]string, raw bool) *procBaseline {
+
+	if !agg.captureFilenames {
+		return reportAggregate(agg, meta, prevStats, baseline,
+			elapsed, topN, overflows, deviceName)
+	}
+	var prevProc map[int32]ProcIO
+	if baseline != nil {
+		prevProc = baseline.byPID
+	}
 
 	fmt.Printf("\n== %s  window %.0fs  files=%d pids=%d overflows=%d dropped(pid0=%d nopath=%d) ==\n",
 		time.Now().Format("15:04:05"), elapsed, len(agg.files), len(agg.pids), overflows,
@@ -313,7 +450,7 @@ func report(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
 			func(f *FileAgg) int { return f.Reads })
 		printFiles("-- heaviest writes (raw, per mount)",
 			func(f *FileAgg) int { return f.Writes })
-		return
+		return nextProcBaseline(baseline, agg, nil)
 	}
 
 	rows, noise := joinFiles(agg, cachedSourceLabel)
@@ -366,6 +503,7 @@ func report(agg *aggregator, meta *metadataStore, prevStats map[string]DiskStat,
 				f.From, f.To, f.Rel, f.RateMBs)
 		}
 	}
+	return nextProcBaseline(baseline, agg, nil)
 }
 
 // printMetadata shows recent rename/create/delete events (retained

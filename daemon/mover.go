@@ -38,6 +38,13 @@ type MoverFile struct {
 	From    string  `json:"from"` // source mount base, e.g. cache
 	To      string  `json:"to"`   // destination mount base, e.g. disk5
 	RateMBs float64 `json:"rate_mbs,omitempty"`
+	// Aggregate marks a capture-off redacted copy group:
+	// Rel/Share are "[REDACTED]", From/To/Rate are retained,
+	// and Count is copies collapsed into this from/to group.
+	// Retained aggregates strip files entirely (rate only),
+	// so no redacted pseudo-path is stored in segments.
+	Aggregate bool `json:"aggregate,omitempty"`
+	Count     int  `json:"count,omitempty"`
 }
 
 // MoverState is the additive snapshot field. Present only while
@@ -48,6 +55,9 @@ type MoverState struct {
 	Files   []MoverFile `json:"files,omitempty"`
 	GapMBs  float64     `json:"gap_mbs,omitempty"`
 	RateMBs float64     `json:"rate_mbs,omitempty"` // shfs block write
+	// Aggregate marks capture-off Mover state: redacted
+	// from/to copy groups plus rate, or unnamed rate only.
+	Aggregate bool `json:"aggregate,omitempty"`
 }
 
 // openFD is one shfs fd resolved to a mount-relative path.
@@ -119,6 +129,36 @@ func pairMoverFiles(fds []openFD) []MoverFile {
 	return files
 }
 
+// redactMoverFiles collapses paired copies into
+// indistinguishable [REDACTED] rows by from/to, summing
+// counts. Paths/shares were transient pairing inputs only.
+func redactMoverFiles(files []MoverFile) []MoverFile {
+	groups := make(map[string]*MoverFile)
+	for _, f := range files {
+		key := f.From + "\x00" + f.To
+		g := groups[key]
+		if g == nil {
+			g = &MoverFile{
+				Rel: "[REDACTED]", Share: "[REDACTED]",
+				From: f.From, To: f.To, Aggregate: true,
+			}
+			groups[key] = g
+		}
+		g.Count++
+	}
+	out := make([]MoverFile, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].From != out[j].From {
+			return naturalLess(out[i].From, out[j].From)
+		}
+		return naturalLess(out[i].To, out[j].To)
+	})
+	return out
+}
+
 // fdWriteMode parses /proc/<pid>/fdinfo/<fd> flags (octal); the low
 // two bits are the access mode (0=O_RDONLY, 1=O_WRONLY, 2=O_RDWR).
 func fdWriteMode(fdinfo string) bool {
@@ -137,6 +177,15 @@ const maxFDScan = 8192
 // Mover is running, samples shfs fd readlinks to name in-flight
 // copies. Rate fields are filled by the caller from process rates.
 func detectMover() *MoverState {
+	return detectMoverCapture(true)
+}
+
+// detectMoverCapture is detectMover under the filename
+// policy. Capture-off pairs shfs fds transiently only to
+// retain from/to disks and copy counts; rel/share display as
+// [REDACTED] and no actual path is stored. With no pair, the
+// caller fills the unnamed rate.
+func detectMoverCapture(capture bool) *MoverState {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
@@ -167,7 +216,7 @@ func detectMover() *MoverState {
 	if !active {
 		return nil
 	}
-	st := &MoverState{Active: true}
+	st := &MoverState{Active: true, Aggregate: !capture}
 	var fds []openFD
 	scanned := 0
 	for _, pid := range shfsPIDs {
@@ -198,6 +247,9 @@ func detectMover() *MoverState {
 		}
 	}
 	st.Files = pairMoverFiles(fds)
+	if !capture {
+		st.Files = redactMoverFiles(st.Files)
+	}
 	return st
 }
 

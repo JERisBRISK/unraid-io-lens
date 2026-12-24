@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"hash/maphash"
 	"os"
 	"path"
 	"sort"
@@ -80,9 +81,17 @@ type MetadataEvent struct {
 	Source string    `json:"source"`
 	Dir    bool      `json:"dir,omitempty"`
 	Count  int       `json:"count"`
+	// Aggregate marks a capture-off disk/type/source count
+	// row: Old/New/Path "[REDACTED]", Dir false, Source bare comm
+	// (or generic "shfs (share)"), Count is occurrences.
+	Aggregate bool `json:"aggregate,omitempty"`
 
 	pid int32  // internal: dedupe/source, not serialized
 	seq uint64 // internal: retained delta sequence, not serialized per-event
+	// dedupeHash is a keyed hash of the operation identity
+	// for capture-off duplicate-mount dedupe. Raw names/pid
+	// are transient hash inputs only.
+	dedupeHash uint64
 }
 
 // fidRecord is one parsed fanotify_event_info_fid record.
@@ -237,6 +246,13 @@ type metaWatcher struct {
 	fd       int
 	markKind string
 	cache    *fidCache
+	// captureFilenames=false never resolves or caches parent
+	// paths and never emits names/pid: convert returns a
+	// disk/type/source aggregate count event plus a keyed
+	// dedupe hash. seed is shared with the daemon policy.
+	captureFilenames bool
+	seed             maphash.Seed
+	pidComms         map[uint64]string
 	// resolveErrLogged dedupes parent-resolution failure logs.
 	resolveErrLogged bool
 }
@@ -267,7 +283,9 @@ func newMetaWatcherMount(info Mount) (*metaWatcher, error) {
 				logical = mountBase(mount)
 			}
 			return &metaWatcher{mount: mount, logical: logical, fd: int(fd),
-				markKind: cand.kind, cache: newFidCache()}, nil
+				markKind: cand.kind, cache: newFidCache(),
+				captureFilenames: true, seed: maphash.MakeSeed(),
+				pidComms: make(map[uint64]string)}, nil
 		}
 	}
 	syscall.Close(int(fd))
@@ -372,9 +390,66 @@ func metaSource(pid int32) string {
 	return sourceLabel(pid)
 }
 
+func (w *metaWatcher) aggregateSourceForPID(pid int32) string {
+	if pid <= 0 {
+		return "kernel"
+	}
+	if w.pidComms == nil {
+		w.pidComms = make(map[uint64]string)
+	}
+	key := hashWithSeed(w.seed, "pid", itoa(int(pid)))
+	if source, ok := w.pidComms[key]; ok {
+		return source
+	}
+	source := readProcComm(pid)
+	if source == "shfs" {
+		source = "shfs (share)"
+	}
+	if len(w.pidComms) >= 4096 {
+		w.pidComms = make(map[uint64]string)
+	}
+	w.pidComms[key] = source
+	return source
+}
+
+// convertAggregate classifies a capture-off metadata event by
+// disk/type/source only. Entry names and parent handles are
+// transient dedupe-hash inputs; parent paths are not resolved
+// and the fid cache is neither read nor populated.
+func (w *metaWatcher) convertAggregate(raw rawMetaEvent, now time.Time) (MetadataEvent, bool) {
+	var typ string
+	switch {
+	case raw.mask&fanRename != 0:
+		typ = "rename"
+	case raw.mask&fanCreate != 0:
+		typ = "create"
+	case raw.mask&fanDelete != 0:
+		typ = "delete"
+	default:
+		return MetadataEvent{}, false
+	}
+	ev := MetadataEvent{
+		Time: now, Type: typ, Disk: w.logical,
+		Source: w.aggregateSourceForPID(raw.pid),
+		Count:  1, Aggregate: true,
+	}
+	if len(raw.records) > 0 {
+		parts := []string{typ, itoa(int(raw.pid))}
+		for _, r := range raw.records {
+			parts = append(parts, itoa(int(r.typ)),
+				string(r.fsid[:]), string(r.handle), r.name)
+		}
+		ev.dedupeHash = hashWithSeed(w.seed, parts...)
+	}
+	return ev, true
+}
+
 // convert turns a raw event into a MetadataEvent, resolving parent
 // paths promptly (deleted parents go stale fast).
 func (w *metaWatcher) convert(raw rawMetaEvent, now time.Time) (MetadataEvent, bool) {
+	if !w.captureFilenames {
+		return w.convertAggregate(raw, now)
+	}
 	ev := MetadataEvent{
 		Time: now, Disk: w.logical, Count: 1,
 		Dir: raw.mask&fanOndir != 0, pid: raw.pid,
@@ -453,12 +528,20 @@ func (w *metaWatcher) run(out chan<- MetadataEvent, overflows chan<- struct{}) {
 // windows (a rename must not vanish after one 2s window), with
 // per-window counts for diagnostics.
 type metadataStore struct {
-	events       []*MetadataEvent // oldest first, capped
-	windowCounts map[string]int
-	totalCounts  map[string]int
-	overflows    int
-	mounts       []string // mounts with a live metadata group
-	failed       []string // mounts that refused fid marks
+	// captureFilenames=false stores only disk/type/source
+	// aggregate counts (live list and retained delta queue).
+	// seed keys duplicate-operation dedupe hashes; recent
+	// holds hash -> last disk/time for the 500ms dedupe
+	// window and is pruned on add/purge.
+	captureFilenames bool
+	seed             maphash.Seed
+	recent           map[uint64]metaRecent
+	events           []*MetadataEvent // oldest first, capped
+	windowCounts     map[string]int
+	totalCounts      map[string]int
+	overflows        int
+	mounts           []string // mounts with a live metadata group
+	failed           []string // mounts that refused fid marks
 	// Retained-history delta queue: accepted events since the last
 	// serve tick, coalesced by identity so Count is this tick's
 	// delta, never the live recent-list total repeated.
@@ -471,8 +554,22 @@ type metadataStore struct {
 	seqTo        uint64 // last seq queued since last tick
 }
 
+type metaRecent struct {
+	disk string
+	time time.Time
+}
+
 func newMetadataStore() *metadataStore {
+	return newMetadataStoreWithCapture(true, maphash.Seed{})
+}
+
+func newMetadataStoreWithCapture(capture bool, seed maphash.Seed) *metadataStore {
+	if seed == (maphash.Seed{}) {
+		seed = maphash.MakeSeed()
+	}
 	return &metadataStore{
+		captureFilenames: capture, seed: seed,
+		recent:       make(map[uint64]metaRecent),
 		windowCounts: make(map[string]int),
 		totalCounts:  make(map[string]int),
 		pendingIndex: make(map[string]int),
@@ -497,33 +594,39 @@ func (s *metadataStore) queueDelta(ev MetadataEvent) {
 	if s.pendingCap <= 0 {
 		s.pendingCap = metaPendingCap
 	}
+	count := ev.Count
+	if count <= 0 {
+		count = 1
+	}
 	key := metaPendingKey(ev)
 	if i, ok := s.pendingIndex[key]; ok {
-		s.pending[i].Count++
+		s.pending[i].Count += count
 		s.pending[i].Time = ev.Time
-		s.nextSeq++
+		s.nextSeq += uint64(count)
 		s.seqTo = s.nextSeq
 		if s.seqFrom == 0 {
-			s.seqFrom = s.seqTo
+			s.seqFrom = s.seqTo - uint64(count) + 1
 		}
 		return
 	}
 	if len(s.pending) >= s.pendingCap {
-		s.pendingDrop++
-		s.nextSeq++
+		s.pendingDrop += count
+		s.nextSeq += uint64(count)
 		s.seqTo = s.nextSeq
 		if s.seqFrom == 0 {
-			s.seqFrom = s.seqTo
+			s.seqFrom = s.seqTo - uint64(count) + 1
 		}
 		return
 	}
-	s.nextSeq++
+	s.nextSeq += uint64(count)
 	if s.seqFrom == 0 {
-		s.seqFrom = s.nextSeq
+		s.seqFrom = s.nextSeq - uint64(count) + 1
 	}
 	s.seqTo = s.nextSeq
 	delta := ev
-	delta.Count = 1
+	delta.Count = count
+	delta.pid = 0
+	delta.dedupeHash = 0
 	delta.seq = s.nextSeq
 	s.pendingIndex[key] = len(s.pending)
 	s.pending = append(s.pending, delta)
@@ -541,7 +644,92 @@ func (s *metadataStore) drainPending() (events []MetadataEvent, dropped int, seq
 	return events, dropped, seqFrom, seqTo
 }
 
+// addAggregate scrubs and coalesces one capture-off metadata
+// event into disk/type/source counts. It defensively clears
+// any path/name/dir/pid a caller supplied, so the live list,
+// retained delta queue, snapshot, and exports can only carry
+// aggregates. Duplicate delivery of one operation on another
+// mount inside the dedupe window is dropped via keyed hash,
+// matching full-mode dedupe without storing the operation.
+func (s *metadataStore) addAggregate(ev MetadataEvent) {
+	if isOwnRetainedRel(ev.Old) || isOwnRetainedRel(ev.New) ||
+		isOwnRetainedRel(ev.Path) {
+		return
+	}
+	if ev.Type != "rename" && ev.Type != "create" && ev.Type != "delete" {
+		return
+	}
+	count := ev.Count
+	if count <= 0 {
+		count = 1
+	}
+	scrubbed := MetadataEvent{
+		Time: ev.Time, Type: ev.Type, Disk: ev.Disk,
+		Source: aggregateMetadataSource(ev.Source),
+		Count:  count, Aggregate: true,
+	}
+	// Preserve table shape with redacted name fields; grouping
+	// is disk/type/source and counts sum. Retained aggregates
+	// keep disk/type/count only, never these pseudo-paths.
+	if scrubbed.Type == "rename" {
+		scrubbed.Old, scrubbed.New = "[REDACTED]", "[REDACTED]"
+	} else {
+		scrubbed.Path = "[REDACTED]"
+	}
+	// Window/total counters include duplicate-mount delivery,
+	// matching full mode; live/retained counts below dedupe it.
+	s.windowCounts[scrubbed.Type] += count
+	s.totalCounts[scrubbed.Type] += count
+	hash := ev.dedupeHash
+	if hash == 0 && (ev.Old != "" || ev.New != "" || ev.Path != "") {
+		hash = hashWithSeed(s.seed, ev.Type, ev.Old, ev.New, ev.Path,
+			itoa(int(ev.pid)))
+	}
+	if s.recent == nil {
+		s.recent = make(map[uint64]metaRecent)
+	}
+	// Prune dedupe hashes outside the window on every add;
+	// the map is bounded by operations inside 500ms in
+	// practice and by the hard clear below.
+	for h, recent := range s.recent {
+		if ev.Time.Sub(recent.time) > metaDedupeIn {
+			delete(s.recent, h)
+		}
+	}
+	if hash != 0 {
+		if recent, ok := s.recent[hash]; ok &&
+			recent.disk != ev.Disk &&
+			ev.Time.Sub(recent.time) <= metaDedupeIn {
+			return
+		}
+		if len(s.recent) >= 8192 {
+			s.recent = make(map[uint64]metaRecent)
+		}
+		s.recent[hash] = metaRecent{disk: ev.Disk, time: ev.Time}
+	}
+	s.queueDelta(scrubbed)
+	for i := len(s.events) - 1; i >= 0; i-- {
+		e := s.events[i]
+		if e.Type == scrubbed.Type && e.Disk == scrubbed.Disk &&
+			e.Source == scrubbed.Source && e.Aggregate {
+			e.Count += count
+			e.Time = scrubbed.Time
+			s.events = append(append(s.events[:i], s.events[i+1:]...), e)
+			return
+		}
+	}
+	e := scrubbed
+	s.events = append(s.events, &e)
+	if len(s.events) > metaCap {
+		s.events = s.events[len(s.events)-metaCap:]
+	}
+}
+
 func (s *metadataStore) add(ev MetadataEvent) {
+	if !s.captureFilenames {
+		s.addAggregate(ev)
+		return
+	}
 	if isOwnRetainedRel(ev.Old) || isOwnRetainedRel(ev.New) ||
 		isOwnRetainedRel(ev.Path) {
 		return
@@ -606,6 +794,7 @@ func (s *metadataStore) purgePendingRetained() {
 // stay. Main-loop only, like add/snapshotEvents.
 func (s *metadataStore) purge() {
 	s.events = nil
+	s.recent = make(map[uint64]metaRecent)
 	s.windowCounts = make(map[string]int)
 	s.totalCounts = make(map[string]int)
 	s.pending = nil

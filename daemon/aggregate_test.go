@@ -29,7 +29,7 @@ func writeSegment(t *testing.T, dir, name string, lines []string, mtime time.Tim
 func TestAggregateExistingMixedSegmentsAndBuffer(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true},
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true},
 		1_000_000_000, 500_000_000)
 	full, _ := json.Marshal(makeRetainedRecord(testSnap(now), true))
 	agg, _ := json.Marshal(makeRetainedRecord(testSnap(now.Add(time.Minute)), false))
@@ -108,7 +108,7 @@ func TestAggregateExistingMixedSegmentsAndBuffer(t *testing.T) {
 func TestAggregateExistingFailureLeavesOriginals(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true},
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true},
 		1_000_000_000, 500_000_000)
 	full, _ := json.Marshal(makeRetainedRecord(testSnap(now), true))
 	good := writeSegment(t, dir, "segment-20261223T110000.001.jsonl",
@@ -144,7 +144,7 @@ func TestAggregateExistingFailureLeavesOriginals(t *testing.T) {
 func TestAggregateExistingDropsIncompleteTail(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true},
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true},
 		1_000_000_000, 500_000_000)
 	full, _ := json.Marshal(makeRetainedRecord(testSnap(now), true))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -175,7 +175,7 @@ func TestAggregateOnStartupOnlyWhenFilenamesOff(t *testing.T) {
 	full, _ := json.Marshal(makeRetainedRecord(testSnap(now), true))
 	// Filenames on: startup leaves history alone.
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true},
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true},
 		1_000_000_000, 500_000_000)
 	path := writeSegment(t, dir, "segment-20261223T110000.001.jsonl",
 		[]string{string(full)}, time.Time{})

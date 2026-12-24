@@ -91,8 +91,12 @@ func readProcIO(pid int32) (ProcIO, error) {
 
 // ProcRate is a process's byte rates over an interval.
 type ProcRate struct {
-	PID           int32   `json:"pid"`
-	Comm          string  `json:"comm"`
+	PID  int32  `json:"pid"`
+	Comm string `json:"comm"`
+	// Aggregate marks a capture-off comm aggregate: PID is 0
+	// and Count is the number of contributing processes.
+	Aggregate     bool    `json:"aggregate,omitempty"`
+	Count         int     `json:"count,omitempty"`
 	ReadMBs       float64 `json:"read_mbs"`
 	WriteMBs      float64 `json:"write_mbs"`
 	BlockReadMBs  float64 `json:"block_read_mbs"`

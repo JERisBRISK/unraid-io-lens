@@ -49,7 +49,12 @@ shouldn't accept.
 4. **config.php output normalization**: every value written is
    normalized (yes/no, clamped ints), including values read back from
    an existing hand-edited cfg, so cfg contents can't inject extra
-   lines/keys. Non-string CSRF token fails closed cleanly.
+   lines/keys. Non-string CSRF token fails closed cleanly. The
+   filename-detail keys follow the same rule: a missing
+   `capture_filenames` defaults to yes and preserves
+   `retained_filenames`; the invalid `capture_filenames=no` +
+   `retained_filenames=yes` combination is normalized to retain
+   off, never by silently turning live capture on.
 5. **Package directory modes** (`scripts/build-package.sh`): the
    staged tree inherited workspace directory modes (2770); a root tar
    extraction could have applied those to existing system directories
@@ -79,11 +84,11 @@ shouldn't accept.
 | `MkdirAll` state dir, `CreateTemp` + `Rename` state JSON, `Remove` temp on error | snapshot.go | (a) | Path confined by `validateStatePath` to plugin RAM dir or `/tmp`. Atomic replace of our own state file only. |
 | Print to stdout/stderr (→ `/var/log/io-lensd.log` via rc) | main.go | (a) | RAM log; error dedupe prevents unbounded growth. |
 | Signal handling SIGINT/SIGTERM | main.go | (b) | Clean exit; watcher fds closed by defer. |
-| SIGWINCH aggregate existing history | main.go, retained.go | (a), intended rewrite | Rewrites only I/O Lens extended-history segments + RAM batch to aggregates (filenames/share/user/IP/pid/dir removed; timestamps/disks/process/metadata/SMB counts preserved). All temp segments fsynced before any same-directory rename; failure leaves originals, removes temps, records aggregate_error. Startup with filenames off finishes a crash-interrupted switch before first tick. Only config.php sends it, after pid/argv0 verification and update-lock gate. |
+| SIGWINCH aggregate existing history | main.go, retained.go | (a), intended rewrite | Reducing filename detail (see contextual policy below) rewrites only I/O Lens extended-history segments + RAM batch to aggregates (filenames/share/user/IP/pid/dir removed; timestamps/disks/process/metadata/SMB counts preserved), including stored segments left while extended history is off, which stay reachable for aggregate/purge. Turning live capture off additionally scrubs filename detail from daemon RAM (history, live metadata, fid cache). All temp segments fsynced before any same-directory rename; failure leaves originals, removes temps, records aggregate_error, and blocks finalizing the switch. Startup under an aggregate policy finishes a crash-interrupted switch before first tick. Only config.php sends it, after pid/argv0 verification and update-lock gate. |
 | SIGUSR1 accumulated purge / SIGUSR2 extended-only purge | main.go, snapshot.go, metadata.go, retained.go | (a), intended deletion | SIGUSR1 clears daemon RAM history, live metadata list/delta queue/counts, and fid caches, and deletes only I/O Lens extended-history segment files in its validated hidden pool directory plus flash/legacy estimate files. SIGUSR2 deletes only those segment files and clears the extended-history RAM batch and queued retained metadata deltas; RAM history, live metadata/counts, fid caches, estimate, and settings remain. Collection continues; no restart. Only config.php sends either signal, after pid/argv0 verification and update-lock gate. If the selected pool is absent, on-disk segments cannot be deleted until it returns. |
 | Retained-history segment writes/pruning (opt-in, default off) | retained.go | (a), intended | Append-only JSONL under `/mnt/<selected-pool>/.io-lens/history/` (0700/0600), never inside a user share, so Mover does not move it to array disks. RAM batch flushes every 15s or 256 KiB; fsync every 60s and on rotation/purge/clean stop; crash/power loss can lose roughly the last minute. Per-day caps scale with depth; Pressure Point pruning deletes oldest own segments down to guaranteed floor and pauses above it. Own `.io-lens/` events excluded from attribution. Missing selected pool is unavailable, never silent fallback. |
 | Aggregate estimate flash write | retained.go | (a) | `/boot/config/plugins/io.lens/estimate.json`: hourly would-be retained byte buckets + observed window seconds + first/last seen, no filenames. Bounded/validated, atomic temp+rename, at most hourly and on clean stop, loaded whether retained history is enabled or a pool exists. Accumulated purge deletes it; extended-history-only purge leaves it. |
-| Aggregation overflow accounting | aggregate.go | (b) | 20,000 distinct `(mount,path,pid)` entries/window cap remains; refused activity aggregates by disk/process/directory with strict group/directory/hash bounds and explicit lower-bound flags, shown in Diagnostics and retained records. |
+| Aggregation overflow accounting | aggregate.go | (b) | 20,000 distinct `(mount,path,pid)` entries/window cap remains; refused activity aggregates by disk/process/directory with strict group/directory/hash bounds and explicit lower-bound flags, shown in Diagnostics and retained records. With `capture_filenames=no` the scrub runs at the aggregation boundary, so overflow groups are disk/process/source only and no directory is stored; paths are handled only transiently while an event is classified. |
 
 Not present: network code (no sockets, no HTTP client, no telemetry)
 and no daemon writes outside its own RAM state/log/pidfile, flash
@@ -94,10 +99,13 @@ byte-trimmed on many-disk systems); points also carry bounded
 diagnostics counters (fanotify overflows/dropped/noise, events
 by mount, metadata by type — counts and mount paths already in
 the snapshot, no new data classes); retained history persists only
-when enabled. Browser Pause stores the frozen snapshot (filenames,
-SMB user/client) in that browser's localStorage until Resume; it is
-never sent anywhere. Export archives are generated in the browser;
-passwords never leave the tab.
+when enabled. Browser Pause stores the frozen snapshot in that
+browser's localStorage until Resume — in a full-detail live mode
+that includes filenames and SMB user/client; under Aggregates
+everywhere it holds only aggregates, and turning live capture off
+scrubs any existing Pause snapshot so no frozen full-detail copy
+survives. It is never sent anywhere. Export archives are
+generated in the browser; passwords never leave the tab.
 
 Residual notes: event channel is bounded (8192); under extreme load
 watcher goroutines block and the kernel coalesces/overflows — counts
@@ -148,8 +156,8 @@ cached `.txz`) and the plugin manager's own registration of
 | `config.php` POST `action=start_daemon|stop_daemon|restart_daemon` | (a), intended | Web-triggered start/stop/restart of our OWN daemon (restart added 2026.12.22j so a changed collection interval can be applied from Settings; start added 2026.12.22o for the daemon-down banner; stop added 2026.12.23p behind a warning dialog with Cancel as the default choice). Same dual-field CSRF + `hash_equals` fail-closed check runs first; `action` is whitelist-mapped (`start_daemon`->`start`, `stop_daemon`->`stop`, `restart_daemon`->`restart`, anything else 400); command is `/etc/rc.d/rc.io.lens <fixed verb>` with no user input interpolated; rc start/stop are idempotent; rc stop only signals a verified-pid daemon (numeric pidfile + argv[0] exactly our binary, identity re-verified before any kill -9) and removes only our RAM pidfile + state.json so views show the stopped state instead of a stale snapshot. No other action exists. |
 | `config.php` POST `action=purge_data` / `action=purge_extended_history` | (a), intended deletion | Same dual CSRF fail-closed check; update-lock gate first (fresh lock -> 409 `update_in_progress`, also for start/stop/restart; GET reports the flag read-only, never persisted). Pid from fixed pidfile, numeric + argv[0] exactly our daemon binary (mirrors rc `daemon_pid`), then `posix_kill(SIGUSR1)` for accumulated purge or `posix_kill(SIGUSR2)` for extended-only purge (fixed `/bin/kill -USR1|-USR2 <verified pid>` fallback only if posix missing). No user input reaches the signal. Accumulated purge clears RAM history/live metadata/fid cache and deletes only extended-history segment/estimate files; extended-only purge deletes only segment files and clears its RAM batch/queued retained metadata deltas. Settings remain either way. |
 | `config.php` POST `action=get_file` | (b), intended | Settings file viewer. Same dual CSRF fail-closed check; `file` enum whitelist-maps to own state/config/log/pidfile/estimate paths or a bounded retained segment manifest — no arbitrary path input, so no traversal. Retained path comes only from daemon state and must match the hidden pool history shape. Read-only, capped at 2 MiB (log tail, others head) with truncated flag; absent file returns clean `exists:false`. Viewer renders via `textContent` only. |
-| `config.php` POST `action=retained_query` / `action=retained_disk_series` | (b), intended | Retained explorer/export-range query (chronological cursor walk for export; page/sort/count mode for the explorer) and disk-activity time-bucket aggregate. Dual CSRF; table/filter/cursor/page/sort/direction/range/bucket inputs strictly validated (page 1..1000000, sort key shape-checked, series range capped at 31 days, buckets 60/120/240/360, disk filter is a comma list of at most 64 shape-checked, deduplicated names (legacy single `disk` accepted and unioned; empty entries or an over-cap list are rejected, never trimmed), series aggregates at most 64 disks); retained directory only from daemon state matching `^/mnt/[A-Za-z0-9_-]+/.io-lens/history$`, non-symlink, realpath-checked; segment names shape-checked and non-symlink. All stream line-by-line and never load a whole range into memory: cursor query caps at 10,000 records / 16 MiB / 2.5s per request with resumable truncated-scan cursors; paged sort/count and series aggregate cap at 400,000 records / 1 GiB / 12s (sized for 7 days at 2s). Paged mode counts every matching row, keeps only row locators (page window for chronological sorts, at most 250,000 locators for other sorts, then fetches just the requested page), returns sort_truncated with exact totals past the locator cap, and complete=false when a scan cap makes totals cover the scanned prefix only; series returns complete=false with scanned_through likewise. Partial data is labelled, never silent. Mixed aggregate/full rows are labelled aggregate true/false; when config says filenames off, query/export collapse full rows to aggregates so a pending/failed in-place transform cannot leak. Read-only. |
-| `config.php` POST `action=retained_download` | (b), user-initiated | Streams manifest + raw segment JSONL as a tar stream that the browser fetches and repackages through the usual export dialog (.zip / .tar.gz / ZIP AES password; password never leaves the tab) for the pre-aggregate download offer; not a direct user-facing .tar download. Dual CSRF; same validated directory/segment checks as retained_query; no path input; segment count bounded; sizes snapshotted, shrink zero-padded to keep tar valid. Contents can contain filenames/share/user/IP, served only to the authenticated session that asked. Read-only. |
+| `config.php` POST `action=retained_query` / `action=retained_disk_series` | (b), intended | Retained explorer/export-range query (chronological cursor walk for export; page/sort/count mode for the explorer) and disk-activity time-bucket aggregate. Dual CSRF; table/filter/cursor/page/sort/direction/range/bucket inputs strictly validated (page 1..1000000, sort key shape-checked, series range capped at 31 days, buckets 60/120/240/360, disk filter is a comma list of at most 64 shape-checked, deduplicated names (legacy single `disk` accepted and unioned; empty entries or an over-cap list are rejected, never trimmed), series aggregates at most 64 disks); retained directory only from daemon state matching `^/mnt/[A-Za-z0-9_-]+/.io-lens/history$`, non-symlink, realpath-checked; segment names shape-checked and non-symlink. All stream line-by-line and never load a whole range into memory: cursor query caps at 10,000 records / 16 MiB / 2.5s per request with resumable truncated-scan cursors; paged sort/count and series aggregate cap at 400,000 records / 1 GiB / 12s (sized for 7 days at 2s). Paged mode counts every matching row, keeps only row locators (page window for chronological sorts, at most 250,000 locators for other sorts, then fetches just the requested page), returns sort_truncated with exact totals past the locator cap, and complete=false when a scan cap makes totals cover the scanned prefix only; series returns complete=false with scanned_through likewise. Partial data is labelled, never silent. Mixed aggregate/full rows are labelled aggregate true/false; when the applicable filename policy says aggregate (capture off, or retain off for extended records), query/export collapse full rows to aggregates so a pending/failed in-place transform cannot leak. Read-only. |
+| `config.php` POST `action=retained_download` | (b), user-initiated | Streams manifest + raw segment JSONL as a tar stream that the browser fetches and repackages through the usual export dialog (.zip / .tar.gz / ZIP AES password; password never leaves the tab) for the pre-aggregate download offer; not a direct user-facing .tar download. Dual CSRF; same validated directory/segment checks as retained_query; no path input; segment count bounded; sizes snapshotted, shrink zero-padded to keep tar valid. Contents can contain filenames/share/user/IP — this is the explicit pre-aggregate download offered before a reduction in detail — served only to the authenticated session that asked. Read-only. |
 | Browser copy/export | (a), user-initiated | Copy view, Export table, Export snapshot, and retained Export range generate TSV/CSV/ZIP/tar.gz in the browser. ZIP password uses WinZip AES-256; password never leaves the tab, archive filenames remain visible, tar.gz is plain. Formula-injection guard and privacy warning included. No server write. |
 | Pages poll `state.php`/`config.php` on the same origin | (b) | Only network requests in the UI; no external URLs, CDNs, fonts, or telemetry (the two `http://www.w3.org/2000/svg` strings are XML namespace identifiers, not requests). |
 | Full page / tile / Main tab render into their own containers | (a) | All daemon strings inserted via `textContent` — a hostile filename cannot inject HTML/JS. Clipboard writes only on explicit click. |
@@ -207,11 +215,43 @@ falls back. A setup wizard applies the same settings as the direct
 sliders. Retained records carry every attributed file row subject to
 the 20,000-entry aggregation cap plus overflow aggregates, metadata
 per-tick deltas, and full process/SMB lists bounded at 5,000 each with
-explicit truncated counts. Filenames-off stores aggregates only.
+explicit truncated counts. Filename detail follows the contextual
+three-state policy: Aggregates everywhere (`capture_filenames=no`,
+`retained_filenames=no`), Full detail live with aggregates in
+extended history (capture on, retain off), or Full detail
+everywhere (both on); capture off with retain on is invalid and
+normalizes to retain off, and a config missing `capture_filenames`
+defaults capture to yes while preserving `retained_filenames`.
+Settings always offers Capture filenames in live history (usable
+with no pool and extended history off); Retain filenames is enabled
+only with extended history enabled and a pool available, and is
+disabled with an explanation when live capture is off — asking to
+retain while capture is off confirms that live capture also turns
+on. With capture off, the daemon scrubs at the aggregation
+boundary: paths from fanotify, metadata resolution, `smbstatus`,
+and Mover fd pairing are transient classification inputs only, and
+filename/directory/share/user/IP/pid detail never reaches RAM
+history, live metadata, SMB/process views, Mover naming, overflow
+groups, retained records, or exports from them. Wizard Step 3
+shows the three states as cards; Step 3.b appears on any reduction
+in detail, offers the raw-segment download first when stored
+detail exists, then aggregates existing extended history in place
+(including segments stored while extended history is off, which
+remain aggregate/purge reachable); capture-off live identity
+fields render `[REDACTED]` in the preserved table/tile/graph
+shapes, collapsed by disk/direction/process-source or
+access/type, with Capture/Retain tooltip guidance as applicable;
+turning capture off with retain
+on ends with both off and RAM/Pause detail scrubbed. Increasing
+detail affects only new records; existing aggregates cannot
+recover filenames and mixed rows stay labelled.
 Explorer query is server-side paged sort/count with strict scan and
 locator caps (cursor walk retained for chronological export);
 export-by-range and snapshot export are browser-generated, with ZIP
 WinZip AES-256 password support and passwords never leaving the tab.
 Purge deletes retained segments and estimate statistics while settings
 remain. This branch is not released until Jer verifies and approves
-merge; live Erebor and PHP-runtime verification remain merge gates.
+merge; live Erebor and PHP-runtime verification — including the
+three filename-detail states, the capture-off scrub of RAM/Pause,
+no-pool live capture, and config migration — remain merge gates,
+and no live verification of the filename policy is claimed here.

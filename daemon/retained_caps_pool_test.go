@@ -109,7 +109,7 @@ func TestRetainedPoolStatsListAndMissing(t *testing.T) {
 	}
 	m := newRetainedManager(retainedConfig{Enabled: true, DepthHours: 24,
 		MinPercent: 0.005, MaxPercent: 0.01, PressurePercent: 2,
-		Filenames: true, Pool: "fast"})
+		CaptureFilenames: true, Filenames: true, Pool: "fast"})
 	m.estimatePath = t.TempDir() + "/estimate.json"
 	m.statfs = func(path string) (int64, int64, error) {
 		if path == "/mnt/fast" || path == "/mnt/fast/.io-lens/history" {
@@ -133,7 +133,7 @@ func TestRetainedPoolStatsListAndMissing(t *testing.T) {
 	// no silent fallback to cache.
 	m2 := newRetainedManager(retainedConfig{Enabled: true, DepthHours: 24,
 		MinPercent: 0.005, MaxPercent: 0.01, PressurePercent: 2,
-		Filenames: true, Pool: "gone"})
+		CaptureFilenames: true, Filenames: true, Pool: "gone"})
 	m2.estimatePath = t.TempDir() + "/estimate.json"
 	m2.statfs = m.statfs
 	m2.now = func() time.Time { return now }

@@ -1,29 +1,67 @@
 ### Unreleased - feature/extended-history
+- Contextual filename policy replaces the binary
+  retained-filenames switch with three states: Aggregates
+  everywhere, Full detail live with aggregates in extended
+  history, and Full detail everywhere (`capture_filenames`
+  for live history, `retained_filenames` for extended
+  history; capture off with retain on is invalid and
+  normalizes to retain off). Settings always shows the
+  primary Capture filenames in live history control, usable
+  with no pool and extended history off. Retain filenames
+  sits under Keep extended history and is enabled only when
+  extended history is enabled with a pool available; with
+  live capture off it is disabled with an explanation, and
+  asking to retain filenames while capture is off confirms
+  that live capture will also turn on. With capture off, the
+  daemon scrubs at the aggregation boundary: paths are
+  handled only transiently while events are classified, and
+  filename/directory/share/user/IP/pid detail never enters
+  RAM history, live metadata, SMB/process views, Mover
+  naming, overflow groups, retained records, or exports made
+  from them. Upgrading a config without `capture_filenames`
+  defaults capture to on and preserves the existing
+  `retained_filenames` choice. Capture sits above the Main-tab
+  summary/links controls. Capture-off live views keep their
+  shape/headings and show `[REDACTED]` identity fields, collapsed
+  by disk/direction/process-source (access/type where relevant),
+  with tooltips pointing to Capture filenames; extended
+  aggregate rows point to Retain filenames.
 - Extended-history Pool dropdown is capped at 320px instead
   of consuming the full settings row; the pool free-space
   text sits beside it and wraps in the remaining space.
 - Wizard Step 7 success shows Close only, without a disabled
   Back button. Failure keeps Back to the summary alongside
   Retry and Close.
-- Wizard Step 3 filename example cards are clickable and
-  keyboard selectable, syncing the radio buttons and selected
-  highlight without preventing text selection in the excerpts.
+- Wizard Step 3 shows three filename-detail cards (Aggregates
+  everywhere; Full detail live, aggregates in extended
+  history; Full detail everywhere) with synthetic excerpts.
+  The cards are clickable and keyboard selectable, syncing
+  the radio buttons and selected highlight without
+  preventing text selection in the excerpts.
   Step 6 summary labels and values no longer overlap; the
   definition list stacks on narrow screens.
-- Privacy switch aggregates existing extended history in
-  place: wizard Step 3.b (and the direct Settings toggle)
+- Reducing filename detail aggregates existing extended
+  history in place: wizard Step 3.b appears on any reduction
+  (and the direct Settings controls get the same modal),
   offers a download first through the usual export dialog
   (.zip / .tar.gz, optional ZIP AES-256 password) over the
-  exact raw segments plus manifest, then rewrites existing
-  records to aggregates, removing filenames/share/user/IP
-  while preserving timestamps, disks, process aggregates,
-  metadata counts, and SMB access counts. After a successful
-  download the forward button reads CONTINUE and notes the
-  download; cancelling or failing keeps CONTINUE WITHOUT
-  DOWNLOAD. Aggregation failure leaves originals unchanged
-  and blocks the switch. Switching back
-  to Retain filenames cannot recover existing aggregates;
-  mixed aggregate/full rows are labelled in explorer, search,
+  exact raw segments plus manifest when stored detail
+  exists, then rewrites existing records to aggregates,
+  removing filenames/directories/share/user/IP/pid while
+  preserving timestamps, disks, process aggregates, metadata
+  counts, and SMB access counts. Segments stored while
+  extended history is currently off are included and remain
+  reachable for aggregate or purge. Turning Capture
+  filenames off while Retain filenames is on follows the
+  same download/aggregate path, then turns both off and
+  scrubs filename detail from daemon RAM and the browser
+  Pause snapshot. After a successful download the forward
+  button reads CONTINUE and notes the download; cancelling
+  or failing keeps CONTINUE WITHOUT DOWNLOAD. Aggregation
+  failure leaves originals unchanged and blocks the switch.
+  Increasing detail cannot recover existing aggregates;
+  only new records carry full detail, and mixed
+  aggregate/full rows are labelled in explorer, search,
   sort, and export.
 - Support copy spells out Functional Neurological Disorder
   (FND), links Elly's GoFundMe directly, and says bug reports
@@ -132,7 +170,8 @@
 - Extended-history records carry full process and SMB open-file lists
   (live view still caps at 200 rows each), bounded at 5,000
   rows each per tick with explicit truncated counts in the
-  record; filenames-off aggregates use the full lists. Pool
+  record; aggregate retained records are built from the
+  full lists before scrubbing. Pool
   picker: Auto (prefer cache) or a named logical pool; a
   missing selected pool is unavailable and never silently
   falls back to another pool.
@@ -141,10 +180,12 @@
   is disabled, with "Select a new pool to resume capturing
   historical data" after interrupted capture ("begin" only
   for first-time setup). A guided Set up extended history
-  wizard walks pool, depth, filenames privacy (with synthetic
-  full-detail versus aggregates-only record examples from the
-  same window), per-day caps, and Pressure Point. Summary is
-  step 6 of 7; Apply and enable saves the settings, advances
+  wizard walks pool, depth, filename-detail policy (Step 3:
+  three cards with synthetic excerpts for Aggregates
+  everywhere, Full detail live with aggregate extended
+  history, and Full detail everywhere; Step 3.b on any
+  reduction in detail), per-day caps, and Pressure Point.
+  Summary is step 6 of 7; Apply and enable saves the settings, advances
   to step 7, restarts the daemon, and verifies extended
   history is enabled/available before showing success with
   pool/depth/caps and Close only. Restart or verification
@@ -152,9 +193,10 @@
 - Extended history settings now carry a detailed plain-English
   tooltip and accessible description on each sub-setting
   (enable, setup wizard, pool, depth, guaranteed minimum,
-  opportunistic maximum, Pressure Point, and filenames)
-  instead of one shared section tooltip. The Extended history
-  and Accumulated data row labels are top-justified against
+  opportunistic maximum, Pressure Point, and Retain
+  filenames), as does the primary Capture filenames in live
+  history control, instead of one shared section tooltip.
+  The Extended history and Accumulated data row labels are top-justified against
   their multi-line controls. EXPORT SNAPSHOT now matches the
   PAUSE button height and all-caps toolbar styling. SET UP
   EXTENDED HISTORY and pager buttons (COPY VIEW, EXPORT TABLE,
@@ -198,7 +240,8 @@
   graph_type preference with the per-disk graph. With no data
   the graph block collapses to its title, selector, and status
   instead of reserving blank canvas height. Aggregation overflow past the 20,000-entry cap is aggregated
-  by disk/process/directory and shown in Diagnostics/extended-history records.
+  by disk/process/directory in full-detail live mode (disk/process/source only when live capture is off)
+  and shown in Diagnostics/extended-history records.
   Extended-history metadata is per-tick new-event deltas with sequence ranges
   and explicit truncation counts.
 - Pagination for all full-page tables (page sizes persist in flash;
@@ -217,7 +260,10 @@
   all-caps button height/padding; its close button is a
   matching 34px square.
 - Extended history checkboxes are grouped: Retain filenames
-  sits directly under Keep extended history. Turning Keep off
+  sits directly under Keep extended history, enabled only
+  when extended history is enabled with a pool available and
+  live capture is on, disabled with an explanation when
+  capture is off. Turning Keep off
   when extended-history data exists asks Keep history, Clear
   history, or Cancel; Cancel leaves capture enabled, Keep
   disables capture after daemon restart while preserving the

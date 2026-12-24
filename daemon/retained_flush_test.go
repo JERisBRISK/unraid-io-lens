@@ -12,7 +12,7 @@ func flushTestManager(t *testing.T) (*retainedManager, string, *time.Time, *int)
 	t.Helper()
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true},
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true},
 		1_000_000_000, 500_000_000)
 	m.segmentMax = 1 << 20
 	cur := now
@@ -191,7 +191,7 @@ func TestRetainedWriteErrorBufferBounded(t *testing.T) {
 func TestRetainedPoolDisappearanceBuffersBounded(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m := newRetainedManager(retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true})
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true})
 	m.bufferCap = 2500
 	m.estimatePath = filepath.Join(t.TempDir(), "estimate.json")
 	cur := now

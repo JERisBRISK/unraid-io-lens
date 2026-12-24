@@ -85,6 +85,14 @@ Key CA rules that shape this repo:
       URL, confirm daemon starts, tile renders, settings save,
       uninstall removes cleanly and keeps config. Do this **before**
       submitting — CA reviewers will install it.
+- [ ] Before merging/releasing the extended-history branch, verify
+      the filename-detail policy live: all three states, Step 3.b
+      reduction with download/aggregate, capture-off scrub of RAM
+      and Pause, Retain disabled explanation with capture off,
+      live capture with no pool, old segments aggregate/purge while
+      extended history is off, and config migration (missing
+      capture defaults on preserving retain; capture-off/retain-on
+      normalizes retain off). Not yet verified live.
 - [ ] Run Validate + Scan at https://ca.unraid.net/submit/new and fix
       anything flagged.
 - [ ] Submit, then answer manual-review questions.
@@ -185,9 +193,17 @@ Body sections:
      is off by default, cache-pool-only, per-day capped, Pressure
      Point yielding, and stored in a hidden pool directory Mover does
      not move. A tiny aggregate estimate file persists on flash so
-     sizing works before opt-in. Pause stores the frozen snapshot in
-     browser localStorage until Resume. Exports are browser-generated;
-     ZIP AES passwords never leave the tab.
+     sizing works before opt-in. Filename detail is a three-state
+     choice — Aggregates everywhere, Full detail live with
+     aggregates in extended history, or Full detail everywhere:
+     Capture filenames in live history is always available in
+     Settings (no pool needed), Retain filenames only with extended
+     history enabled on a pool and live capture on, and reducing
+     detail offers a download, aggregates existing extended history
+     in place, and scrubs RAM/Pause detail when live capture turns
+     off. Pause stores the frozen snapshot in browser localStorage
+     until Resume. Exports are browser-generated and reflect the
+     chosen detail policy; ZIP AES passwords never leave the tab.
    - **Main tab READS/WRITES link injection is opt-in and off by
      default.** The Main summary block and dashboard tile use native
      Dynamix mechanisms.
@@ -236,7 +252,7 @@ Body sections:
 | Injecting into stock pages | Main READS/WRITES links are opt-in, default off, disclosed. Tile/Main summary use native Dynamix hooks. |
 | File viewer / retained query reading arbitrary files | Fixed own-file enum and retained-path regex/realpath/symlink checks, dual CSRF, caps, read-only, streaming paged/cursor query. |
 | Extended history filling cache | Opt-in/default off, per-day caps, Pressure Point yielding to guaranteed floor, usage meter, purge, missing-pool warning/no silent fallback, wizard explains tradeoffs. |
-| Privacy / telemetry | No network calls; default RAM history, opt-in extended history with filenames-off aggregates (switching off aggregates existing history in place after an export-dialog download offer (.zip/.tar.gz/ZIP AES over exact raw segments); failure leaves originals and blocks the switch; switching back cannot recover filenames from aggregates), flash estimate has no filenames, Pause snapshot in browser localStorage until Resume, browser-generated exports/AES passwords stay in tab. Never opens/stats/lists user files. |
+| Privacy / telemetry | No network calls; default RAM history; contextual filename policy with three states (Aggregates everywhere / Full detail live, aggregates in extended history / Full detail everywhere) — Capture filenames in live history always available, Retain filenames only when extended history is enabled with a pool and capture is on (disabled with explanation otherwise; retaining while capture is off confirms live capture also turns on), wizard Step 3 three cards and Step 3.b on any reduction in detail. Capture off scrubs at the daemon aggregation boundary (paths transient only; no filename/dir/share/user/IP/pid in RAM, metadata, SMB/process, Mover, overflow, retained records, or exports from them; live identity fields show [REDACTED] in preserved shapes, collapsed by disk/direction/process-source or access/type, with Capture/Retain tooltips). Reducing detail aggregates existing extended history in place after an export-dialog download offer (.zip/.tar.gz/ZIP AES over exact raw segments), including segments stored while extended history is off; turning capture off with retain on ends with both off and RAM/Pause scrubbed; failure leaves originals and blocks the switch; increasing detail affects only new records. Config migration: missing capture defaults on, preserving retain; capture-off/retain-on normalizes retain off. Flash estimate has no filenames, Pause snapshot in browser localStorage until Resume, browser-generated exports/AES passwords stay in tab. Never opens/stats/lists user files. |
 | Spinning up sleeping disks | Event-driven only; no polling of array files. |
 | Hash mismatch / broken install | Single build produces `.txz` + `.plg`; CI release syncs hashes to `main` after asset upload; `.plg` XML validated at build time. |
 | Version confusion | Date-version scheme with lexical rule documented above. |

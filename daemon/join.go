@@ -20,6 +20,15 @@ type JoinedRow struct {
 	Writes   int       `json:"writes"`
 	Dir      bool      `json:"dir"`
 	LastSeen time.Time `json:"last_seen"`
+	// Aggregate marks a capture-off activity group by
+	// disk + direction + process/source. Rel and Share are
+	// "[REDACTED]", Dir is false, Sources
+	// holds one bare comm label, Files is the distinct-file
+	// count for the group/direction, and Direction is
+	// "read"|"write". Full rows leave these unset.
+	Aggregate bool   `json:"aggregate,omitempty"`
+	Files     int    `json:"files,omitempty"`
+	Direction string `json:"direction,omitempty"`
 	// PIDs are the accessor pids seen for this row (internal only):
 	// smbstatus enrichment resolves them to SMB clients even when
 	// the file itself is not in open_files.
@@ -140,7 +149,20 @@ func rankedRows(rows []*JoinedRow, score func(*JoinedRow) int) []*JoinedRow {
 		if !out[i].LastSeen.Equal(out[j].LastSeen) {
 			return out[i].LastSeen.After(out[j].LastSeen)
 		}
-		return out[i].Rel < out[j].Rel
+		if out[i].Rel != out[j].Rel {
+			return out[i].Rel < out[j].Rel
+		}
+		// Aggregate groups share Rel="aggregate": deterministic
+		// disk/source/direction order prevents row swapping.
+		di, dj := strings.Join(out[i].Disks, ","), strings.Join(out[j].Disks, ",")
+		if di != dj {
+			return naturalLess(di, dj)
+		}
+		si, sj := strings.Join(out[i].Sources, ","), strings.Join(out[j].Sources, ",")
+		if si != sj {
+			return si < sj
+		}
+		return out[i].Direction < out[j].Direction
 	})
 	return out
 }

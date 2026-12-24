@@ -12,7 +12,7 @@ import (
 func estimateTestManager(t *testing.T, enabled bool, flashPath string, now *time.Time) *retainedManager {
 	t.Helper()
 	m := newRetainedManager(retainedConfig{Enabled: enabled, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true})
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true})
 	m.estimatePath = flashPath
 	m.now = func() time.Time { return *now }
 	return m
@@ -90,7 +90,7 @@ func TestEstimateSaveCadenceHourlyAndShutdown(t *testing.T) {
 func TestEstimatePurgeDeletesFlashAndPool(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	m, dir := testRetained(t, retainedConfig{Enabled: false, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true},
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true},
 		1_000_000_000, 500_000_000)
 	m.now = func() time.Time { return now }
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -179,7 +179,7 @@ func TestEstimateMergePoolWithoutDoubleCounting(t *testing.T) {
 	// End to end: legacy pool file merges into a fresh manager
 	// and is then persisted to flash on shutdown.
 	m, dir := testRetained(t, retainedConfig{Enabled: false, DepthHours: 24,
-		MinPercent: 0.005, MaxPercent: 0.01, Filenames: true},
+		MinPercent: 0.005, MaxPercent: 0.01, CaptureFilenames: true, Filenames: true},
 		1_000_000_000, 500_000_000)
 	m.now = func() time.Time { return now }
 	if err := os.MkdirAll(dir, 0o700); err != nil {

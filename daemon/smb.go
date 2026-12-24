@@ -39,6 +39,11 @@ type SMBOpenFile struct {
 	PID     int    `json:"pid"`
 	Access  string `json:"access,omitempty"` // access_mask text, e.g. "R", "RW"
 	Deleted bool   `json:"deleted"`
+	// Aggregate marks a capture-off access-count row: Share,
+	// Rel, Client, User are "[REDACTED]", PID is 0, Count is the
+	// number of open files with this access mask.
+	Aggregate bool `json:"aggregate,omitempty"`
+	Count     int  `json:"count,omitempty"`
 }
 
 // flexInt accepts a JSON number or a numeric string. Samba 4.22 emits
@@ -296,23 +301,62 @@ func enrichWithSMB(rows []*JoinedRow, st SMBStatus) {
 // blocks on a subprocess (3s timeout) while fanotify queues fill.
 type smbCache struct {
 	mu sync.Mutex
-	st SMBStatus
-	ok bool
-	at time.Time
+	// captureFilenames=false caches only access-count
+	// aggregate rows. The full smbstatus result (share, path,
+	// client, user, pid) is transient refresh-loop processing
+	// and is scrubbed before it reaches this RAM cache.
+	captureFilenames bool
+	st               SMBStatus
+	aggregate        []SMBOpenFile
+	ok               bool
+	at               time.Time
 }
 
-var smbCached smbCache
+var smbCached = smbCache{captureFilenames: true}
+
+func (c *smbCache) setCapture(capture bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.captureFilenames = capture
+	if !capture {
+		// Defensive: no full status may survive the switch.
+		c.aggregate = aggregateSMBOpen(c.st.Open)
+		c.st = SMBStatus{}
+	}
+}
 
 func (c *smbCache) get() (SMBStatus, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.st, c.ok
 }
+
+// getAggregate returns capture-off access-count rows. If a
+// full status is somehow present (tests, mode switch race),
+// it is collapsed transiently and never returned as-is.
+func (c *smbCache) getAggregate() ([]SMBOpenFile, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.ok {
+		return nil, false
+	}
+	if c.aggregate != nil {
+		return append([]SMBOpenFile(nil), c.aggregate...), true
+	}
+	return aggregateSMBOpen(c.st.Open), true
+}
+
 func (c *smbCache) refreshLoop(stop <-chan struct{}) {
 	for {
 		if st, err := fetchSMBStatus(); err == nil {
 			c.mu.Lock()
-			c.st, c.ok, c.at = st, true, time.Now()
+			if c.captureFilenames {
+				c.st, c.aggregate = st, nil
+			} else {
+				c.st = SMBStatus{}
+				c.aggregate = aggregateSMBOpen(st.Open)
+			}
+			c.ok, c.at = true, time.Now()
 			c.mu.Unlock()
 		}
 		select {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"hash/maphash"
 	"sort"
 	"time"
 )
@@ -12,23 +13,30 @@ import (
 // without a daemon restart; zero mounts is a live, honest state
 // (Diagnostics says so), never an exit.
 type mountManager struct {
-	fixed      []Mount // explicit -mounts list; nil = discover
-	events     chan FileEvent
-	metaEvents chan MetadataEvent
-	metaOver   chan struct{}
-	meta       *metadataStore
-	watchers   map[string]*watcher
-	metas      map[string]*metaWatcher
-	status     map[string]MountStatus
-	failedAt   map[string]time.Time
-	deviceName map[string]string
-	disks      []DiskInfo
+	// captureFilenames/seed are the filename policy shared
+	// with every watcher and the aggregator. Production sets
+	// them before the first reconcile; the constructor
+	// defaults to full capture for existing callers/tests.
+	captureFilenames bool
+	seed             maphash.Seed
+	fixed            []Mount // explicit -mounts list; nil = discover
+	events           chan FileEvent
+	metaEvents       chan MetadataEvent
+	metaOver         chan struct{}
+	meta             *metadataStore
+	watchers         map[string]*watcher
+	metas            map[string]*metaWatcher
+	status           map[string]MountStatus
+	failedAt         map[string]time.Time
+	deviceName       map[string]string
+	disks            []DiskInfo
 }
 
 func newMountManager(fixed []Mount, events chan FileEvent,
 	metaEvents chan MetadataEvent, metaOver chan struct{},
 	meta *metadataStore) *mountManager {
-	return &mountManager{fixed: fixed, events: events, metaEvents: metaEvents,
+	return &mountManager{captureFilenames: true, seed: maphash.MakeSeed(),
+		fixed: fixed, events: events, metaEvents: metaEvents,
 		metaOver: metaOver, meta: meta,
 		watchers: make(map[string]*watcher), metas: make(map[string]*metaWatcher),
 		status: make(map[string]MountStatus), failedAt: make(map[string]time.Time),
@@ -95,6 +103,10 @@ func (mm *mountManager) reconcile() {
 				st.Watch = w.markKind
 			} else if time.Since(mm.failedAt[key]) > 30*time.Second {
 				w, err := newWatcherMount(m)
+				if err == nil {
+					w.captureFilenames = mm.captureFilenames
+					w.seed = mm.seed
+				}
 				if err != nil {
 					st.Watch = "failed"
 					st.Degraded = err.Error()
