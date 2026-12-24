@@ -281,8 +281,8 @@ function iolens_normalize_colors($cfg) {
 // cfg, so the value can never inject cfg lines.
 const IOLENS_TABLE_SORT_COLUMNS = [
     'file' => ['time', 'correlation_id', 'file', 'share',
-               'disks', 'source', 'events', 'other',
-               'last_seen'],
+               'disks', 'source', 'windows', 'events',
+               'other', 'last_seen'],
     'meta' => ['time', 'correlation_id', 'event_sequence',
                'type', 'file_old', 'file_new', 'disk',
                'source', 'pid', 'count',
@@ -413,7 +413,8 @@ function iolens_normalize_table_sorts($v) {
 // in its tooltip/export fields.
 const IOLENS_TABLE_LAYOUT_COLUMNS = [
     'file' => ['correlation_id', 'time', 'disks', 'share',
-               'source', 'file', 'events', 'other', 'last_seen'],
+               'source', 'file', 'windows', 'events', 'other',
+               'last_seen'],
     'meta' => ['correlation_id', 'time', 'event_sequence',
                'type', 'disk', 'source', 'pid', 'file_old',
                'file_new', 'count'],

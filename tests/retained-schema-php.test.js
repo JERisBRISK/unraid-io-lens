@@ -147,6 +147,11 @@ const layout = code.slice(
   code.indexOf('function iolens_validate_table_columns'));
 assert.doesNotMatch(layout, /'time_utc'|'capture_time'/,
   'layout columns exclude duplicate time displays');
+assert.match(layout, /'windows'/,
+  'Heaviest Windows column persists in layout whitelist');
+assert.match(code,
+  /'disks', 'source', 'windows', 'events'/,
+  'Heaviest Windows column persists in sort whitelist');
 console.log('ok table column layout whitelist');
 
 console.log('retained-schema-php tests passed');

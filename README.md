@@ -48,7 +48,11 @@ collected range (historical Extended History in greytones,
 current RAM in read/write colors, with a boundary marker).
 Drag-select any range and every view below restricts to it,
 aggregated across its capture windows, while capture
-continues live:
+continues live. Heaviest reads/writes therefore show range
+totals with a Windows column counting the distinct capture
+windows summed into each row; History Reads/Writes show the
+raw per-capture rows behind those totals, so one History row
+normally has a smaller event count than the Heaviest aggregate:
 
 ![I/O Lens snapshots timeline with synthetic data](docs/screenshots/snapshots.png)
 
@@ -135,7 +139,12 @@ filename-detail choice:
     were active at that moment.
   - **Heaviest Reads / Heaviest Writes**: the files generating the most
     attributed file events, with share-relative path (full path on
-    hover), disk, and source.
+    hover), disk, and source. Under a Snapshots range or element
+    filter each row aggregates the same file/share/disk/source
+    across the selected capture windows; **Windows** shows how
+    many distinct windows were summed (live view: 1), and the
+    event count is that range total. History Reads/Writes are
+    raw per-capture rows, not aggregates.
   - Activity grouped **by disk**, a **Metadata events** list (renames
     with old and new name in separate columns, creates, deletes, with
     disk and source), a **Processes** table, and **SMB open files**

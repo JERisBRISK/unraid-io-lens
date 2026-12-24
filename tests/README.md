@@ -39,8 +39,9 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
 - `table-columns.test.js` drives default general-to-specific
   order, persisted order/widths, header drag reorder with
   sort-click suppression, edge resize, Alt-arrow move/resize,
-  RESET COLUMNS, and duplicate `time_utc`/`capture_time`
-  scrubbing in History.
+  RESET COLUMNS, duplicate `time_utc`/`capture_time`
+  scrubbing in History, and the Heaviest Windows column /
+  aggregate-versus-raw History wording (live Windows=1).
 - `purge-refresh-correlation.test.js` drives purge success
   (accumulated, extended, disable-and-clear) and failure,
   asserting reload-at-same-URL with Pause/selection state
@@ -64,7 +65,9 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   chips dismiss independently; flyover × clears all;
   element-only filters live-requery over the sliding domain
   with Pause freezing them, while explicit capture/range
-  terms stay fixed).
+  terms stay fixed), and Heaviest aggregation across distinct
+  capture windows (Windows count + tooltip versus History
+  raw per-capture rows).
 - `color-presets.test.js` pins the built-in preset ids and
   exact read/write colors (including Christmas, UW,
   Seahawks, WWU, and Evergreen variants) and asserts the

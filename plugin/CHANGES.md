@@ -354,6 +354,12 @@
   filtered legend files; graph dots are hover/tap/keyboard
   inspection-only, not persistent markers). Cell pivots preserve scroll
   position/section, with the flyover showing the filter.
+  Heaviest reads/writes and By-disk rows now carry a Windows
+  column counting distinct capture windows aggregated into
+  each row (live: 1); section text and Windows/event
+  tooltips explain that their event counts are selected-range
+  totals, while History Reads/Writes show raw per-capture
+  rows with per-capture counts.
 - History explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Explorer columns use one normalized schema:

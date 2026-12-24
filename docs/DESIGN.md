@@ -1657,6 +1657,13 @@ marker plus legend/tooltip source label where RAM begins.
 Selecting an absolute range restricts every view to it,
 aggregated across the selected windows (sums for
 events/counts, window-weighted averages for rates), while
+Heaviest reads/writes and By-disk file rows expose that
+aggregation explicitly: a Windows column counts distinct
+capture windows folded into each file/share/disk/source row
+(live view: 1), event counts are range totals, and section
+text plus Windows/event tooltips contrast them with History
+Reads/Writes raw per-capture rows. History section text
+states the same distinction from the raw-record side, while
 capture continues live; the fixed selection slides
 right-to-left inside the advancing actual domain.
 Ctrl/Cmd+Click a Correlation cell in any table (or

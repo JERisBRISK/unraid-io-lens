@@ -141,7 +141,19 @@ function pointer(window, type, x, y) {
     assert.deepStrictEqual(colIds(tableByTitle(
       document, 'Heaviest reads')),
       ['correlation_id', 'time', 'disks', 'share', 'source',
-       'file', 'events', 'other', 'last_seen']);
+       'file', 'windows', 'events', 'other', 'last_seen']);
+    const heaviest = tableByTitle(document, 'Heaviest reads');
+    const windowsCell = heaviest.querySelector(
+      'tbody td[data-copy="1"]');
+    assert.ok(windowsCell, 'live Heaviest row shows Windows=1');
+    assert.match(windowsCell.title,
+      /Aggregated from 1 capture window/);
+    assert.match(document.body.textContent,
+      /Read events is a range total/);
+    assert.match(document.body.textContent,
+      /History Reads instead shows one raw row per capture window/);
+    assert.match(document.body.textContent,
+      /History rows are raw per-capture records/);
     assert.deepStrictEqual(colIds(tableByTitle(
       document, 'Metadata events')),
       ['correlation_id', 'time', 'event_sequence', 'type',

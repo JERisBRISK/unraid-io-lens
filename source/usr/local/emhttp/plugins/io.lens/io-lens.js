@@ -3097,6 +3097,10 @@
   }
 
   /* ---------- shared column sets ---------- */
+  function captureWindowCount(r) {
+    var n = +((r && (r.capture_windows || r._windows)) || 0);
+    return n > 0 ? n : 1;
+  }
   function fileColumns(dir) {
     return [
       correlationColumn(), timeColumn(),
@@ -3114,14 +3118,43 @@
         copy: function (r) { return r.rel; },
         title: function (r) { return redactedTitle(r.rel); },
         sort: function (r) { return r.rel || ''; } },
+      { id: 'windows', label: 'Windows', num: true, width: '10rem',
+        value: function (r) {
+          return String(captureWindowCount(r)); },
+        title: function (r) {
+          var n = captureWindowCount(r);
+          return n === 1
+            ? 'Aggregated from 1 capture window. History ' +
+              'shows the raw row for that capture.'
+            : 'Aggregated across ' + n + ' capture windows ' +
+              'in the selected range/filter. History shows ' +
+              'one raw row per capture window, so its event ' +
+              'counts are per capture, not this total.';
+        },
+        sort: function (r) { return captureWindowCount(r); } },
       { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true, width: '11.5rem',
         value: function (r) { return r.mover ? '—'
           : String(dir === 'read' ? r.reads : r.writes); },
+        title: function (r) {
+          var n = captureWindowCount(r);
+          return (dir === 'read' ? 'Read' : 'Write') +
+            ' events summed across ' + n + ' capture ' +
+            (n === 1 ? 'window' : 'windows') +
+            '. History Reads/Writes rows are raw per-capture ' +
+            'rows, so one History row will normally be ' +
+            'smaller than this aggregate.';
+        },
         sort: function (r) {
           return (dir === 'read' ? r.reads : r.writes) || 0; } },
       { id: 'other', label: 'Other dir', num: true, width: '10.5rem',
         value: function (r) { return r.mover ? '—'
           : String(dir === 'read' ? r.writes : r.reads); },
+        title: function (r) {
+          var n = captureWindowCount(r);
+          return 'Other-direction events summed across ' + n +
+            ' capture ' + (n === 1 ? 'window' : 'windows') +
+            ' in the selected range/filter.';
+        },
         sort: function (r) {
           return (dir === 'read' ? r.writes : r.reads) || 0; } },
       { id: 'last_seen', label: function () {
@@ -3131,11 +3164,18 @@
         value: function (r) {
           return r.last_seen ? fmtInstant(r.last_seen) : '—';
         },
-        sub: function () { return 'last event in window'; },
+        sub: function (r) {
+          return captureWindowCount(r) > 1
+            ? 'latest aggregated window'
+            : 'last event in window'; },
         copy: function (r) {
           return normalizeInstantUTC(r.last_seen) || ''; },
         title: function (r) {
-          return 'Last seen UTC: ' + fmtInstantUTC(r.last_seen); },
+          return 'Last seen UTC: ' + fmtInstantUTC(r.last_seen) +
+            ' (latest of ' + captureWindowCount(r) +
+            ' aggregated capture ' +
+            (captureWindowCount(r) === 1 ? 'window' : 'windows') +
+            ')'; },
         sortValue: function (r) {
           return instantSortKey(r.last_seen); } }
     ];
@@ -4367,17 +4407,28 @@
       'hue-shifted per additional disk so lines stay distinct).',
       'iol-disks', ICONS.disks);
     var readsHolder = section('Heaviest reads',
-      'Attributed — fanotify/smbstatus join; Time is the capture window. The heaviest files by ' +
-      'coalesced read events in the window (not bytes; see Processes ' +
-      'for measured rates). Click any table column header to sort ' +
-      'by it, again to invert; the choice is remembered.', 'iol-reads', ICONS.reads);
+      'Attributed — fanotify/smbstatus join. Each row aggregates ' +
+      'the same file/share/disk/source across the capture windows ' +
+      'in the selected range or filter (Windows shows how many; ' +
+      'live view is one window), so Read events is a range total. ' +
+      'History Reads instead shows one raw row per capture window. ' +
+      'Events are not bytes; see Processes for measured rates. ' +
+      'Click any table column header to sort by it, again to ' +
+      'invert; the choice is remembered.', 'iol-reads', ICONS.reads);
     var writesHolder = section('Heaviest writes',
-      'Attributed — fanotify/smbstatus join; Time is the capture window. The heaviest files by ' +
-      'coalesced write events in the window (not bytes; see Processes ' +
-      'for measured rates).', 'iol-writes', ICONS.writes);
+      'Attributed — fanotify/smbstatus join. Each row aggregates ' +
+      'the same file/share/disk/source across the capture windows ' +
+      'in the selected range or filter (Windows shows how many; ' +
+      'live view is one window), so Write events is a range total. ' +
+      'History Writes instead shows one raw row per capture window. ' +
+      'Events are not bytes; see Processes for measured rates.',
+      'iol-writes', ICONS.writes);
     var byDiskHolder = section('By disk',
-      'Attributed — Time is the capture window. Same rows grouped by the disk(s) they touched. ' +
-      'A directory browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
+      'Attributed — same aggregated rows as Heaviest reads/writes, ' +
+      'grouped by the disk(s) they touched; Windows is the number ' +
+      'of capture windows summed into each row. History shows the ' +
+      'raw per-capture rows behind those totals. A directory ' +
+      'browse can touch every disk at once.', 'iol-by-disk', ICONS.byDisk);
     var metaHolder = section('Metadata events',
       'Measured — Time is event receipt time. Fanotify directory-entry events at the disk layer: ' +
       'renames (old and new name in separate columns), ' +
@@ -4407,7 +4458,11 @@
       'table (disk/process/SMB measured, file rows attributed). ' +
       'Correlation comes first, then one Time column: event ' +
       'receipt for Metadata, capture window for every other ' +
-      'table, with capture provenance in the Time tooltip.',
+      'table, with capture provenance in the Time tooltip. ' +
+      'History rows are raw per-capture records; Heaviest ' +
+      'reads/writes aggregate those rows across the selected ' +
+      'range/filter and show the summed capture-window count ' +
+      'in Windows.',
       'iol-history', ICONS.retained);
     var supportIcon =
       '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" ' +
@@ -8085,13 +8140,27 @@
         var out = by[key];
         if (!out) {
           out = by[key] = Object.assign({}, row,
-            { reads: 0, writes: 0, events: 0, _windows: 0 });
+            { reads: 0, writes: 0, events: 0, _windows: 0,
+              capture_windows: 0, _windowKeys: {} });
         }
         out.reads += +row.reads || 0;
         out.writes += +row.writes || 0;
         out.events += +row.events || 0;
         out.files = Math.max(out.files || 0, row.files || 0);
-        out._windows++;
+        /* Windows is distinct capture windows folded into
+           this aggregate, not raw row count: duplicate rows
+           from one capture must not inflate it. */
+        var windowKey = row.correlation_id ||
+          row.capture_correlation_id ||
+          ((row.window_start_utc || '') + '/' +
+           (row.window_end_utc || '')) ||
+          row.capture_time_utc || row.time_utc || row.time ||
+          ('row-' + out._windows);
+        if (!out._windowKeys[windowKey]) {
+          out._windowKeys[windowKey] = true;
+          out._windows++;
+          out.capture_windows = out._windows;
+        }
         if ((row.capture_time_utc || '') >
             (out.capture_time_utc || '')) {
           out.capture_time_utc = row.capture_time_utc;
@@ -8108,7 +8177,11 @@
         out.time_kind = 'capture_window';
         out._correlation_legacy = !!row.correlation_legacy;
       });
-      return Object.keys(by).map(function (k) { return by[k]; })
+      return Object.keys(by).map(function (k) {
+          var out = by[k];
+          delete out._windowKeys;
+          return out;
+        })
         .sort(function (a, b) {
           return (dir === 'reads' ? b.reads - a.reads
             : b.writes - a.writes);

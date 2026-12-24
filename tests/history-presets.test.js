@@ -1067,6 +1067,15 @@ function series(calls) {
     assert.match(page.document.querySelector(
       'table[data-iol-title="Heaviest reads"]').textContent, /15/,
       'filtered table aggregates new matching records');
+    const windowsCell = page.document.querySelector(
+      'table[data-iol-title="Heaviest reads"] ' +
+      'tbody td[data-copy="2"]');
+    assert.ok(windowsCell,
+      'Heaviest aggregate shows Windows=2');
+    assert.match(windowsCell.title,
+      /Aggregated across 2 capture windows/);
+    assert.match(windowsCell.title,
+      /History shows one raw row per capture window/);
     assert.match(page.document.querySelector(
       '.iol-graph-range').textContent, /filtered history/,
       'Disks graph stays on filtered domain');
