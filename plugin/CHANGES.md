@@ -8,7 +8,9 @@
   explain the Fanotify section, each counter, events by mount,
   metadata counts, and mounts watched/degraded. Graphs settle
   at the bottom of their diagnostics box with text rows
-  justified to the top.
+  justified to the top. The Mounts (watched / degraded) list
+  now lives inside the Plugin box under the version row,
+  instead of claiming its own diagnostics box.
 - Table columns use fixed layout with explicit colgroups:
   compact time/type/source/disk/numeric columns keep one
   best-fit width across sorts and pages, file/path columns

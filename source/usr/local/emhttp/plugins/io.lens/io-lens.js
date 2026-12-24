@@ -8148,6 +8148,20 @@
       g._body = body;
       return g;
     }
+    /* Subsection inside a diagnostics box (Mounts under
+       Plugin): its own head with help tooltip plus a chip body,
+       without claiming a whole grid box. */
+    function diagSubgroup(parent, title, helpText) {
+      var sub = el('div', 'iol-diag-subgroup');
+      var head = el('div', 'iol-diag-subgroup-head', title);
+      var help = diagHelp(head, helpText);
+      sub.appendChild(head);
+      if (help) sub.appendChild(help);
+      var body = el('div', 'iol-diag-group-body');
+      sub.appendChild(body);
+      parent.appendChild(sub);
+      return body;
+    }
     function diagRow(body, label, value, helpText) {
       var row = el('div', 'iol-diag-row');
       var lab = el('span', 'iol-diag-label', label);
@@ -8423,6 +8437,25 @@
       var plug = diagGroup('Plugin');
       diagRow(plug._body, 'Version',
         pluginVersion() ? 'v' + pluginVersion() : 'unknown');
+      /* Mounts watched/degraded lives inside the Plugin box
+         (Jer 2026-12-23): version on top, mounts subsection
+         below, instead of a separate mostly-empty grid box. */
+      var mountBody = diagSubgroup(plug,
+        'Mounts (watched / degraded)', DIAG_HELP.mounts);
+      var mountRows = arr(snap.mounts);
+      if (mountRows.length) {
+        mountRows.forEach(function (m) {
+          diagChip(mountBody, m.path + ' [' + (m.class || '?') +
+            ' -> ' + (m.logical || '?') + '] watch=' + m.watch +
+            ' metadata=' + (m.metadata || 'n/a') +
+            (m.degraded ? ' — ' + m.degraded : ''),
+            DIAG_HELP.mounts);
+        });
+      } else {
+        mountBody.appendChild(el('span', 'iol-diag-none',
+          'No mounts watched. Array stopped? The daemon keeps ' +
+          'checking and will pick mounts up when they appear.'));
+      }
       grid.appendChild(plug);
       var fan = diagGroup('Fanotify', DIAG_HELP.fanotify);
       diagRow(fan._body, 'Overflows', snap.overflows || 0,
@@ -8472,23 +8505,6 @@
           'Overflow groups shown', '50 of ' + overflowRows.length);
         grid.appendChild(ov);
       }
-      var mountGroup = diagGroup('Mounts (watched / degraded)',
-        DIAG_HELP.mounts);
-      var mountRows = arr(snap.mounts);
-      if (mountRows.length) {
-        mountRows.forEach(function (m) {
-          diagChip(mountGroup._body, m.path + ' [' + (m.class || '?') +
-            ' -> ' + (m.logical || '?') + '] watch=' + m.watch +
-            ' metadata=' + (m.metadata || 'n/a') +
-            (m.degraded ? ' — ' + m.degraded : ''),
-            DIAG_HELP.mounts);
-        });
-      } else {
-        mountGroup._body.appendChild(el('span', 'iol-diag-none',
-          'No mounts watched. Array stopped? The daemon keeps ' +
-          'checking and will pick mounts up when they appear.'));
-      }
-      grid.appendChild(mountGroup);
       var ev = snap.events_by_mount || {};
       var evKeys = Object.keys(ev).sort(naturalCmp);
       var evGroup = diagGroup('Events by mount (this window)',

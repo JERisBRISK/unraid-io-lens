@@ -218,6 +218,10 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   rows/chips stay justified to the top and the graph block
   settles at the bottom (`margin-top: auto`), so negative
   space collects between text and graph instead of below it.
+  The Plugin box also carries the Mounts (watched / degraded)
+  list as a subsection under the version row (Jer,
+  2026-12-23), with its help tooltip preserved, instead of a
+  separate grid box.
 - Section pop-outs (Jer, 2026-12-23): every full-page section
   title except Support (the page footer, no pop-out) carries
   an external-link button at its right edge
