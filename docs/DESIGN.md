@@ -1053,11 +1053,15 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   clears RAM history/metadata/fid cache, Extended history
   segments, and the flash estimate, with settings remaining;
   PURGE EXTENDED HISTORY copy states the narrower scope.
-  Wide Settings layout is a two-column grid: general settings/Accumulated data/refresh
-  left, Extended history top-right, file viewer below it on
-  the Accumulated-data grid row (tops aligned, viewer sticky).
-  Narrow widths stack in DOM order: general, Extended history,
-  Accumulated data, viewer, refresh. Extended history and
+  Wide Settings layout is a two-column grid: general settings
+  (with View refresh directly after Daemon collection interval)
+  and Accumulated data left, Extended history top-right, file
+  viewer below it on the Accumulated-data grid row (tops
+  aligned, viewer sticky). Narrow widths stack in DOM order:
+  general, Extended history, Accumulated data, viewer. The
+  Extended history ON/OFF badge uses the neutral theme/header
+  foreground (white in dark mode, black in light mode), never
+  the user's read/write colors. Extended history and
   Accumulated data headers are whole-header collapse toggles
   with chevrons and aria-expanded/controls, persisted as
   iol-settings-extended/iol-settings-data in section_states,

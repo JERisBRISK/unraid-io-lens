@@ -2101,7 +2101,8 @@
       'to that disk. Off by default because it modifies Unraid\'s ' +
       'Main tab; fail-silent if that layout changes.';
     /* Pause + status sit just above Disks (near the data view);
-       View refresh slider is the last Settings row. Toolbar
+       View refresh slider sits beside Daemon collection
+       interval in Settings. Toolbar
        remains as the version-banner fallback anchor. */
     root.appendChild(toolbar);
     showVersionInBanner(root);
@@ -3444,8 +3445,9 @@
       'disk, \u2193 write is data going down onto it. Read/write ' +
       'colors apply to LEDs, disk fills, badges, sparklines ' +
       'and util bars everywhere (tile, this page, Main tab); changes ' +
-      'preview live and save immediately. View refresh (last row) ' +
-      'repaints all I/O Lens views; daemon collection interval is ' +
+      'preview live and save immediately. View refresh, beside ' +
+      'Daemon collection interval, repaints all I/O Lens views; ' +
+      'daemon collection interval is ' +
       'the measurement window and needs a daemon restart to apply.',
       'iol-settings', ICONS.settings);
     var setForm = el('div', 'iol-settings');
@@ -4968,7 +4970,8 @@
         }
       });
     });
-    /* View refresh: last Settings row (Jer). Shared localStorage
+    /* View refresh: directly after Daemon collection interval
+       in the left Settings column (Jer). Shared localStorage
        rate governing all views; 0 = paused. */
     var refreshControl = settingRow('View refresh',
       'How often I/O Lens views refresh from the daemon ' +
@@ -4976,6 +4979,10 @@
       'tab summary. 0 = paused. View refresh only; the daemon ' +
       'keeps collecting at its own interval either way.');
     refreshControl.appendChild(refreshLabel);
+    /* settingRow appended View refresh at the end of setForm;
+       move its row up so it directly follows Daemon collection
+       interval in the general/left column. */
+    collectControl.parentNode.after(refreshControl.parentNode);
     /* Settings two columns (Jer): general settings and
        Accumulated data left; Extended history top-right with
        the file viewer below it, aligned with Accumulated data.
@@ -5002,10 +5009,10 @@
     var viewerMeta = el('div', 'iol-viewer-meta', '…');
     viewer.appendChild(viewerMeta);
     var viewerBar = el('div', 'iol-viewer-bar');
-    var viewerRefreshBtn = el('button', 'iol-viewer-btn', 'Refresh');
+    var viewerRefreshBtn = el('button', 'iol-viewer-btn', 'REFRESH');
     viewerRefreshBtn.type = 'button';
     viewerRefreshBtn.title = 'Re-read this file from disk';
-    var viewerCopyBtn = el('button', 'iol-viewer-btn', 'Copy');
+    var viewerCopyBtn = el('button', 'iol-viewer-btn', 'COPY');
     viewerCopyBtn.type = 'button';
     viewerCopyBtn.title = 'Copy the displayed contents';
     var wrapLabel = el('label', 'iol-viewer-check');
@@ -5086,20 +5093,18 @@
       'iol-settings-extended', 'Extended history');
     var dataRow = makeSettingsSubsection(dataControl,
       'iol-settings-data', 'Accumulated data');
-    var refreshRow = refreshControl.parentNode;
-    refreshRow.classList.add('iol-settings-refresh-row');
     setForm.classList.add('iol-settings-general');
-    /* DOM order is the narrow single-column order: general,
-       Extended history, Accumulated data, viewer, refresh.
-       Wide grid areas place general/data/refresh left and
-       Extended history/viewer right, with the viewer top on
-       the Accumulated-data row. Collapsing either subsection
+    /* DOM order is the narrow single-column order: general
+       (including View refresh after Daemon collection
+       interval), Extended history, Accumulated data, viewer.
+       Wide grid areas place general/data left and Extended
+       history/viewer right, with the viewer top on the
+       Accumulated-data row. Collapsing either subsection
        only changes its own grid row height. */
     settingsLayout.appendChild(setForm);
     settingsLayout.appendChild(retainedRow);
     settingsLayout.appendChild(dataRow);
     settingsLayout.appendChild(viewer);
-    settingsLayout.appendChild(refreshRow);
     settingsHolder.appendChild(settingsLayout);
 
     var viewerFile = 'state';

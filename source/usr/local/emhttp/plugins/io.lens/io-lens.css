@@ -483,13 +483,11 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   grid-template-columns: minmax(0, 820px) minmax(320px, 1fr);
   grid-template-areas:
     "general extended"
-    "data viewer"
-    "refresh viewer";
+    "data viewer";
   align-items: start; max-width: 100%; }
 .iolens .iol-settings-general { grid-area: general; min-width: 0; }
 .iolens .iol-setting-retained { grid-area: extended; }
 .iolens .iol-setting-data { grid-area: data; }
-.iolens .iol-settings-refresh-row { grid-area: refresh; }
 .iolens .iol-settings-subsection { display: block;
   min-width: 0; max-width: 100%; }
 .iolens .iol-subsection-toggle { display: flex; align-items: center;
@@ -499,13 +497,17 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   font-weight: 700; letter-spacing: inherit;
   text-transform: none; text-align: left; cursor: pointer; }
 .iolens .iol-subsection-title { min-width: 0; }
+/* Neutral state badge: inherit the theme/header foreground
+   (white in dark mode, black in light mode), never the user's
+   read/write colors. Border/background are subtle tints of
+   that same foreground. */
 .iolens .iol-subsection-state-badge { flex: none;
-  padding: 1px 7px; border: 1px solid var(--iol-border);
+  padding: 1px 7px; color: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 55%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
   border-radius: 999px; font-size: 11px; font-weight: 700;
   line-height: 1.35; letter-spacing: .06em; opacity: .75; }
-.iolens .iol-subsection-state-badge.iol-on {
-  border-color: var(--iol-read, #4caf7d);
-  color: var(--iol-read, #4caf7d); opacity: 1; }
+.iolens .iol-subsection-state-badge.iol-on { opacity: 1; }
 .iolens .iol-subsection-toggle .iol-section-chevron {
   margin-left: auto; }
 .iolens .iol-subsection-toggle:focus-visible {
@@ -523,8 +525,8 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
    min-width:86px, margins and a gradient background; override
    every one so close is a small square, not a gradient bar. */
 .iolens .iol-viewer-close { box-sizing: border-box;
-  flex: 0 0 28px; width: 28px; height: 28px;
-  min-width: 28px; min-height: 28px; margin: 0; padding: 0;
+  flex: 0 0 34px; width: 34px; height: 34px;
+  min-width: 34px; min-height: 34px; margin: 0; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 18px; font-weight: 400; line-height: 1;
   background: transparent; background-image: none; box-shadow: none;
@@ -538,11 +540,19 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   outline: 2px solid var(--iol-accent); outline-offset: 1px; }
 /* Viewer closed: Extended history keeps the right column and
    the left settings keep their 820px cap. */
-.iolens .iol-viewer-tabs { display: inline-flex; flex-wrap: wrap; margin-left: auto; max-width: 100%; }
-.iolens .iol-viewer-tab { border: 1px solid var(--iol-border);
-  background: none; color: inherit; padding: 3px 10px; margin: 0;
-  min-width: 0;
-  font-size: 12px; text-transform: none; letter-spacing: normal; }
+/* File-viewer tabs/buttons use the peer action-button height,
+   padding, and all-caps type. Tabs keep segmented borders and
+   no 86px minimum so the six labels can wrap cleanly. */
+.iolens .iol-viewer-tabs { display: inline-flex; flex-wrap: wrap;
+  margin-left: auto; max-width: 100%; }
+.iolens .iol-viewer-tab { display: inline-flex; align-items: center;
+  justify-content: center; flex: none;
+  border: 1px solid var(--iol-border);
+  background: none; background-image: none; color: inherit;
+  height: 34px; padding: 8px; margin: 0; min-width: 0;
+  font-size: 11px; font-weight: 700; line-height: 1;
+  text-transform: uppercase; letter-spacing: 1.2px;
+  white-space: nowrap; }
 .iolens .iol-viewer-tab + .iol-viewer-tab { border-left: none; }
 .iolens .iol-viewer-tab:first-child { border-radius: 4px 0 0 4px; }
 .iolens .iol-viewer-tab:last-child { border-radius: 0 4px 4px 0; }
@@ -553,9 +563,10 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   text-transform: none; }
 .iolens .iol-viewer-bar { display: flex; gap: 12px;
   align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
-.iolens .iol-viewer-btn { font-size: 12px; padding: 2px 10px;
-  text-transform: none; letter-spacing: normal; }
 .iolens .iol-viewer-btn:disabled { opacity: .5; cursor: default; }
+.iolens .iol-viewer-tab:focus-visible,
+.iolens .iol-viewer-btn:focus-visible {
+  outline: 2px solid var(--iol-accent); outline-offset: 1px; }
 .iolens .iol-viewer-check { font-size: 12px; cursor: pointer;
   display: inline-flex; gap: 4px; align-items: center; }
 .iolens .iol-viewer-trunc { font-size: 12px; font-weight: 600;
@@ -578,8 +589,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
       "general"
       "extended"
       "data"
-      "viewer"
-      "refresh"; }
+      "viewer"; }
   .iolens .iol-viewer { position: static; width: 100%;
     min-width: 0; }
 }
@@ -633,9 +643,9 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-pause-bar { margin: 14px 0 2px; }
 /* Peer action buttons share one normalized height/padding and
    all-caps label style: PAUSE, EXPORT SNAPSHOT, SET UP
-   EXTENDED HISTORY, pager buttons, and settings action buttons
-   align as the same button size instead of a mix of native and
-   small variants. */
+   EXTENDED HISTORY, pager buttons, settings action buttons, and
+   file-viewer REFRESH/COPY align as the same button size
+   instead of a mix of native and small variants. */
 .iolens .iol-pause-bar .iol-pause-btn,
 .iolens .iol-pause-bar .iol-export-snap-btn,
 .iolens .iol-pager-btn,
@@ -647,7 +657,8 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-setting-control .iol-start-btn,
 .iolens .iol-setting-control .iol-stop-btn,
 .iolens .iol-setting-control .iol-restart-btn,
-.iolens .iol-purge-btn {
+.iolens .iol-purge-btn,
+.iolens .iol-viewer-btn {
   display: inline-flex; align-items: center;
   justify-content: center; flex: none; margin: 0;
   min-width: 86px; height: 34px; padding: 8px;

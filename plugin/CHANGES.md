@@ -75,6 +75,13 @@
   fid cache, extended-history segments, and estimate statistics;
   PURGE EXTENDED HISTORY deletes only extended-history segments
   and buffered records. Settings remain either way.
+- View refresh sits directly after Daemon collection interval
+  in the left Settings column. The Extended history ON/OFF
+  badge uses neutral theme foreground (white in dark mode,
+  black in light mode), not the user's read/write colors.
+  File-viewer REFRESH/COPY and tabs use the same normalized
+  all-caps button height/padding; its close button is a
+  matching 34px square.
 - Extended history checkboxes are grouped: Retain filenames
   sits directly under Keep extended history. Turning Keep off
   when extended-history data exists asks Keep history, Clear
