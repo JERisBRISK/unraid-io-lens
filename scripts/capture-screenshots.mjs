@@ -370,7 +370,7 @@ async function main() {
       'dashboard tile to render');
     await waitFor(
       `document.querySelector('#iol-history-body') &&
-       document.body.textContent.includes('Extended history on cache')`,
+       document.body.textContent.includes('History · RAM last hour')`,
       'extended-history state to render');
     await evaluate('document.fonts ? document.fonts.ready.then(() => true) : true');
     await sleep(600);
@@ -533,7 +533,7 @@ async function main() {
     await sleep(350);
     await capture('snapshots.png', sectionRect('iol-snapshots'));
 
-    /* 6. Extended history explorer. Scrolling into view is
+    /* 6. History explorer (default RAM 1H). Scrolling into view is
        what triggers the auto-query, like a real user. */
     await scrollTo('#iol-history');
     await waitFor(
@@ -543,14 +543,14 @@ async function main() {
            .textContent) &&
        document.querySelectorAll(
          '.iol-retained-table tbody tr').length >= 10`,
-      'extended-history query rows');
+      'history query rows');
     await waitFor(
       `document.querySelector('.iol-retained-graph-status') &&
        document.querySelector('.iol-retained-graph-status')
          .textContent.includes('complete range')`,
-      'extended-history disk graph');
+      'history disk graph');
     await scrollTo('#iol-history');
-    await capture('extended-history.png',
+    await capture('history.png',
       sectionRect('iol-history'));
 
     /* 7. Extended history settings subsection */

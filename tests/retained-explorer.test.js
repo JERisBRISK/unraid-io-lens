@@ -351,7 +351,7 @@ async function settle() {
     };
     const page = await makePage({ rows: [metaRow] });
     const sel = page.document.querySelector(
-      'select[aria-label="Extended history table"]');
+      'select[aria-label="History table"]');
     sel.value = 'metadata';
     sel.dispatchEvent(new page.window.Event('change',
       { bubbles: true }));

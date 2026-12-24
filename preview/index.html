@@ -390,7 +390,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     ['sync', 'sync/Projects/field-notes.pdf',
       'disk4', 'SMB 192.0.2.25 (alex)']
   ];
-  function previewRetainedRows(table, from, to) {
+  function previewRetainedRows(table, from, to, source) {
     if (previewPurged || previewRetainedPurged) return [];
     var span = Math.max(60, to - from);
     var counts = { reads: 73, writes: 49, metadata: 37,
@@ -407,7 +407,11 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       var f = PREVIEW_FILES[(i * 5 + (table === 'writes' ? 7 : 0)) %
         PREVIEW_FILES.length];
       var row = { time: iso, record_time: iso, time_unix: t,
-        window_sec: 2, aggregate: false };
+        window_sec: 2, aggregate: false,
+        correlation_id: (t - 2) + '000000000-abcd-' +
+          String(t % 1000000000000).padStart(12, '0'),
+        window_start_utc: new Date((t - 2) * 1000).toISOString(),
+        window_end_utc: iso, capture_time_utc: iso };
       if (table === 'reads' || table === 'writes') {
         row.rel = f[1]; row.share = f[0]; row.disks = [f[2]];
         row.sources = [f[3]]; row.dir = false;
@@ -460,9 +464,9 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       }
       rows.push(row);
     }
-    if (previewAggregated ||
-        previewCfg.capture_filenames === 'no' ||
-        previewCfg.retained_filenames === 'no') {
+    if (previewCfg.capture_filenames === 'no' ||
+        (source !== 'ram' && (previewAggregated ||
+          previewCfg.retained_filenames === 'no'))) {
       rows.forEach(function (r) {
         if (table === 'processes' || table === 'disks') return;
         r.aggregate = true;
@@ -505,6 +509,60 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         Math.min(1, span / PREVIEW_RETAINED_SPAN_SEC))
     };
   }
+  function previewFilters(params) {
+    try {
+      var parsed = JSON.parse(params.get('filters') || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) { return []; }
+  }
+  function previewFilterMatch(row, filters) {
+    var result = null;
+    filters.forEach(function (f) {
+      var matched = (function () {
+      var values = f.values || [f.value];
+      return values.some(function (value) {
+        switch (f.field) {
+        case 'disk':
+          return previewRowDisks(row).indexOf(value) >= 0;
+        case 'file':
+          return [row.rel, row.path, row.old, row.new]
+            .indexOf(value) >= 0;
+        case 'source':
+          return (row.sources || []).indexOf(value) >= 0 ||
+            row.source === value;
+        case 'process':
+          return row.comm === value || row.process === value ||
+            (row.sources || []).indexOf(value) >= 0 ||
+            row.source === value;
+        case 'share':
+          return row.share === value ||
+            String(row.rel || row.path || '')
+              .indexOf(value + '/') === 0;
+        case 'client':
+          return row.client === value ||
+            (row.sources || []).some(function (src) {
+              return src.indexOf('SMB ' + value) === 0;
+            });
+        case 'user':
+          return row.user === value ||
+            (row.sources || []).some(function (src) {
+              return src.slice(-(value.length + 2)) ===
+                '(' + value + ')';
+            });
+        case 'detail':
+          return value === (row.aggregate ? 'aggregate' : 'full');
+        default:
+          return row[f.field] !== undefined &&
+            String(row[f.field]) === String(value);
+        }
+      });
+      })();
+      result = result === null ? matched
+        : (f.op === 'OR' ? (result || matched)
+                         : (result && matched));
+    });
+    return result === null ? true : result;
+  }
   function previewRetainedQuery(params) {
     var table = params.get('table') || 'reads';
     var now = Math.floor(Date.now() / 1000);
@@ -514,22 +572,33 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       Math.min(50000, parseInt(params.get('limit'), 10) || 25));
     var diskNames = previewDiskFilter(params);
     var q = (params.get('q') || '').toLowerCase();
-    var rows = previewRetainedRows(table, from, to).filter(
+    var corr = params.get('correlation_id') || '';
+    var filters = previewFilters(params);
+    var rows = previewRetainedRows(table, from, to,
+      params.get('source') || 'extended').filter(
       function (row) {
         if (diskNames.length && !previewRowDisks(row).some(
             function (d) { return diskNames.indexOf(d) >= 0; })) {
           return false;
         }
+        if (!previewFilterMatch(row, filters)) return false;
         return !q ||
           JSON.stringify(row).toLowerCase().indexOf(q) >= 0;
       });
+    if (corr) {
+      /* Exact-focus mock: the scoped record exists in range. */
+      rows = rows.slice(0, 1);
+      if (rows[0]) rows[0].correlation_id = corr;
+    }
     var scanned = previewScanned(from, to);
-    var base = { ok: true, table: table, limit: limit,
+    var base = { ok: true, source: params.get('source') ||
+        'extended', table: table, limit: limit,
       from: from, to: to,
       disk: diskNames.length === 1 ? diskNames[0] : '',
       disks: diskNames.length ? diskNames : null,
       q: params.get('q') || '',
       scanned_records: scanned.records,
+      records_in_range: scanned.records,
       scanned_bytes: scanned.bytes,
       truncated_scan: false, malformed_records: 0,
       retained: previewRetainedStats(Date.now()) };
@@ -558,6 +627,27 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       base.dir = dir > 0 ? 'asc' : 'desc';
       base.complete = true;
       base.sort_truncated = false;
+      base.table_counts = {};
+      ['reads', 'writes', 'metadata', 'processes', 'smb',
+       'overflow', 'disks'].forEach(function (name) {
+        base.table_counts[name] = previewRetainedRows(
+          name, from, to, params.get('source') || 'extended')
+          .filter(function (row) {
+            if (diskNames.length &&
+                !previewRowDisks(row).some(function (d) {
+                  return diskNames.indexOf(d) >= 0;
+                })) return false;
+            if (!previewFilterMatch(row, filters)) return false;
+            return !q || JSON.stringify(row).toLowerCase()
+              .indexOf(q) >= 0;
+          }).length;
+      });
+      if (corr) {
+        Object.keys(base.table_counts).forEach(function (name) {
+          base.table_counts[name] = 1;
+        });
+      }
+      base.table_counts_complete = true;
       base.rows = rows.slice((page - 1) * limit, page * limit);
       base.next_cursor = null;
       return previewJson(base);
@@ -584,7 +674,8 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       ['disk3', 64, 28], ['disk4', 12, 9], ['disk5', 48, 14],
       ['cache', 120, 145]
     ];
-    var empty = previewPurged || previewRetainedPurged;
+    var empty = previewPurged ||
+      (params.get('source') !== 'ram' && previewRetainedPurged);
     var series = empty ? [] : all.filter(function (spec) {
       return !diskNames.length || diskNames.indexOf(spec[0]) >= 0;
     }).map(function (spec, di) {
@@ -609,7 +700,9 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         samples: samples };
     });
     var scanned = previewScanned(from, to);
-    return previewJson({ ok: true, from: from, to: to,
+    return previewJson({ ok: true,
+      source: params.get('source') || 'extended',
+      from: from, to: to,
       disk: diskNames.length === 1 ? diskNames[0] : '',
       disks: diskNames.length ? diskNames : null,
       bucket_sec: bucketSec, buckets: bucketCount,
@@ -651,6 +744,13 @@ document.getElementById('preview-fold').addEventListener('click', function () {
               span * i / (copy.history.length - 1)).toISOString();
           });
         }
+        copy.ram_history = previewPurged
+          ? { path: '/var/local/emhttp/plugins/io.lens/ram-history',
+              bytes: 0, segments: 0 }
+          : { path: '/var/local/emhttp/plugins/io.lens/ram-history',
+              bytes: 7340032, segments: 2,
+              oldest: new Date(Date.now() - 3600000).toISOString(),
+              newest: new Date().toISOString() };
         copy.capture_filenames =
           previewCfg.capture_filenames !== 'no';
         copy.retained_filenames = copy.capture_filenames &&

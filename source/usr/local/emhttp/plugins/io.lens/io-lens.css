@@ -909,11 +909,12 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-meter-min{position:absolute;top:0;bottom:0;width:2px;background:var(--iol-read,#4caf7d)}
 @media(max-width:700px){.iolens .iol-retained-slider-row{grid-template-columns:1fr}.iolens .iol-retained-slider-value{overflow-wrap:anywhere}}
 
-/* Extended history explorer: server-cursor query controls. */
+/* History explorer (RAM + Extended History): server-cursor query controls. */
 .iolens .iol-retained-explorer-state { opacity: .8; font-size: 12px; margin: 0 0 8px; }
 .iolens .iol-retained-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 0 0 10px; }
 .iolens .iol-retained-presets { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .iolens .iol-retained-preset[aria-pressed="true"] { outline: 2px solid var(--iol-accent); outline-offset: 1px; }
+.iolens .iol-retained-preset.iol-preset-unavailable { opacity: .38; cursor: not-allowed; }
 .iolens .iol-retained-control { display: inline-flex; flex-direction: column; gap: 3px; font-size: 12px; margin: 0; }
 .iolens .iol-retained-control input,
 .iolens .iol-retained-control select { margin: 0; padding: 4px 6px; font-size: 12px; color: inherit; background: none; border: 1px solid var(--iol-border); border-radius: 4px; min-width: 0; height: 34px; box-sizing: border-box; }
@@ -1154,15 +1155,25 @@ body.iol-popout-page #content {
   cursor: crosshair; touch-action: none; }
 .iolens .iol-snap-graph:focus { outline: 2px solid
   var(--iol-read, #4caf7d); outline-offset: -2px; }
-.iolens .iol-snap-sel { position: absolute;
-  background: rgba(86,180,233,0.22);
-  border-left: 1px solid rgba(86,180,233,0.9);
-  border-right: 1px solid rgba(86,180,233,0.9);
+.iolens .iol-snap-sel { position: absolute; z-index: 3;
+  background: rgba(86,180,233,0.30);
+  border-left: 2px solid rgba(86,180,233,1);
+  border-right: 2px solid rgba(86,180,233,1);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.35);
   pointer-events: none; }
+.iolens .iol-snap-focus-line { position: absolute; z-index: 4;
+  width: 3px; background: #ffdf00;
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.85),
+    0 0 6px rgba(255,223,0,0.9);
+  pointer-events: none; }
+.iolens .iol-snap-focus-line.iol-snap-focus-exact {
+  background: #ffffff;
+  box-shadow: 0 0 0 1.5px rgba(0,0,0,0.9),
+    0 0 8px rgba(255,255,255,0.95); }
 .iolens .iol-snap-tip { position: absolute; z-index: 5;
-  max-width: 280px; white-space: pre-line;
-  background: rgba(20,22,25,0.92); color: #f2f2f2;
-  border-radius: 6px; padding: 6px 8px; font-size: 12px;
+  max-width: 240px; white-space: pre-line; line-height: 1.35;
+  background: rgba(20,22,25,0.82); color: #f2f2f2;
+  border-radius: 6px; padding: 5px 7px; font-size: 12px;
   pointer-events: none; }
 .iolens .iol-snap-legend { display: flex; flex-wrap: wrap;
   gap: 4px 14px; margin-top: 5px; font-size: 11px;
@@ -1175,38 +1186,64 @@ body.iol-popout-page #content {
   align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .iolens .iol-snap-readout { flex: 1 1 320px; }
 /* Active-filter flyover: compact fixed pill centered just
-   below the Unraid menu strip (the 76px anchor offset clears
-   it), visible while scrolling filtered views without
+   below the Unraid menu strip (top:52px, a small gap),
+   visible while scrolling filtered views without
    covering more than one line. Popouts hide the menu strip,
    so there it sits at the very top instead. */
-.iolens .iol-filter-flyover { position: fixed; top: 72px;
+.iolens .iol-filter-flyover { position: fixed; top: 52px;
   left: 50%; transform: translateX(-50%); z-index: 9000;
   display: flex; align-items: center; gap: 8px;
-  max-width: min(92vw, 760px); padding: 5px 6px 5px 12px;
+  max-width: min(96vw, 1100px); padding: 5px 6px 5px 12px;
+  flex-wrap: wrap; justify-content: center;
   border: 1px solid var(--iol-accent); border-radius: 999px;
   background: var(--background-color, Canvas);
   color: var(--text-color, CanvasText);
   box-shadow: 0 4px 18px rgba(0, 0, 0, .35);
   font-size: 12px; font-weight: 600;
   font-variant-numeric: tabular-nums; }
-.iolens.iol-popout .iol-filter-flyover { top: 10px; }
+.iolens.iol-popout .iol-filter-flyover { top: 6px; }
 .iolens .iol-filter-flyover-icon { display: inline-flex;
   flex: none; width: 15px; height: 15px;
-  color: var(--iol-accent); }
+  color: var(--text-color, CanvasText); }
 .iolens .iol-filter-flyover-icon svg { display: block;
   width: 100%; height: 100%; }
 .iolens .iol-filter-flyover-text { min-width: 0;
   overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
-.iolens .iol-filter-flyover-clear { flex: none;
-  width: 24px; height: 24px; margin: 0; padding: 0;
+.iolens .iol-filter-flyover-clear { position: relative;
+  flex: none; min-width: 34px; height: 24px;
+  margin: 0; padding: 0 9px;
   border: 1px solid var(--iol-border); border-radius: 999px;
-  background: none; color: inherit; font-size: 15px;
+  background: none; color: var(--text-color, CanvasText);
+  font-size: 14px; line-height: 1; cursor: pointer; }
+.iolens .iol-filter-flyover-chips { display: inline-flex;
+  flex-wrap: wrap; gap: 4px; align-items: center; }
+.iolens .iol-filter-chip { display: inline-flex;
+  align-items: center; gap: 4px; max-width: 320px;
+  padding: 2px 4px 2px 9px; border-radius: 999px;
+  border: 1px solid var(--text-color, CanvasText);
+  font-size: 11px; font-weight: 600; }
+.iolens .iol-filter-chip-text { overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.iolens .iol-filter-chip-and { font-size: 10px;
+  font-weight: 700; opacity: .75; }
+.iolens .iol-filter-chip-x { position: relative; flex: none;
+  width: 18px; height: 18px; margin: 0; padding: 0;
+  border: none; border-radius: 999px; background: none;
+  color: var(--text-color, CanvasText); font-size: 13px;
   line-height: 1; cursor: pointer; }
+.iolens .iol-filter-chip-x::after { content: '';
+  position: absolute; inset: -7px; }
+.iolens .iol-filter-chip-x:focus-visible {
+  outline: 2px solid var(--text-color, CanvasText);
+  outline-offset: 1px; }
+.iolens .iol-filter-flyover-clear::after {
+  content: ''; position: absolute; inset: -5px; }
 .iolens .iol-filter-flyover-clear:hover {
-  border-color: var(--iol-accent); }
+  border-color: var(--text-color, CanvasText); }
 .iolens .iol-filter-flyover-clear:focus-visible {
-  outline: 2px solid var(--iol-accent); outline-offset: 2px; }
+  outline: 2px solid var(--text-color, CanvasText);
+  outline-offset: 2px; }
 
 /* Column reorder/resize: drag a header to move it, drag its
    right-edge handle to resize. Plain click still sorts. */

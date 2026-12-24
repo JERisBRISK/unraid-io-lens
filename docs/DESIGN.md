@@ -1423,12 +1423,46 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   regenerated against this schema (Correlation, one Time,
   unified Disk/Sources, badge/Detail) whenever it is refreshed.
 
-  Explorer auto-query and disk graph (Jer, 2026-12-23): the
-  Extended history explorer auto-runs its default 24H query once
-  when the section first becomes visible (IntersectionObserver,
-  fallback first data snapshot) and extended history has data,
-  refreshing preset From/To to the query moment; preset clicks
-  query immediately. Disk activity in range is independent of
+  History presets/layout/counts (Jer, 2026-12-24): the
+  explorer section is **History** (Settings/Accumulated keep
+  Extended History storage terminology). Default 1H queries
+  the always-available RAM ring and auto-runs once when first
+  visible; 24H/3D/7D are dimmed with a reason tooltip until
+  Extended History storage is enabled on an available pool
+  and the actual persisted span exceeds 1H/24H/3D
+  respectively, and a selected preset that becomes
+  unavailable falls back to 1H. CUSTOM represents a manual
+  range or Snapshots selection (RAM inside the last hour,
+  Extended beyond it; exact Correlation focus keeps the
+  source store the clicked row came from and clears leftover
+  search/disk filters so the scoped record shows). The
+  generic Disk activity graph sits above the
+  time/filter/search controls row, table below. The table
+  dropdown carries per-table counts in the current range
+  from the same bounded paged scan (range/disk/search/
+  correlation/source respected, metadata by event time with
+  lookahead; partial scans show ≥ lower bounds). Snapshots
+  hover is a compact ≤3-line translucent tooltip (time/source,
+  R/W, short correlation) with full UTC/window/bucket detail
+  in the status line below; dragging shows the range summary
+  only, and a high-contrast vertical line plus selection
+  overlay mark the exact capture/range. The filter flyover
+  sits at top:52px (6px in pop-outs) with theme-foreground
+  funnel/X and a compact pill X with an expanded hit area.
+  Element filter expression (Jer, 2026-12-24):
+  Ctrl/Cmd+Click pivots (replaces element filters; e.g.
+  File -> Correlation pivots from the file to its exact
+  capture), Shift+Ctrl/Cmd+Click ANDs a dimension,
+  Alt+Ctrl/Cmd+Click ORs across dimensions, and multiple
+  values in one dimension always OR (Share media/nfk via
+  either modifier). Terms carry an explicit op and evaluate
+  strictly left-to-right in backend, History counts, and
+  live/Snapshots aggregation alike; flyover chips render
+  the parenthesized expression, e.g.
+  `(((Share: media OR nfk) AND (Client: 192.0.2.25)) OR
+  (Access: RW))`, each chip dismissible, × clears to Live.
+  Plain click copies; Ctrl/Cmd+Enter (+Shift/Alt) is the
+  keyboard form; cell tooltips spell the modifiers out. Disk activity in range is independent of
   the selected table: POST action=retained_disk_series streams
   the segments under the same dual-CSRF and validated-directory
   rules as retained_query and returns bounded time buckets

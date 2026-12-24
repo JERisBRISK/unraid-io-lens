@@ -337,7 +337,7 @@ function assertPurgeReloaded(page, flash) {
     assert.match(document.querySelector('.iol-snap-readout')
       .textContent, /Focused capture/);
     const corrInput = document.querySelector(
-      'input[aria-label="Filter extended history by ' +
+      'input[aria-label="Filter history by ' +
       'correlation ID"]');
     assert.strictEqual(corrInput.value, CORR,
       'explorer correlation filter set exact');
@@ -360,7 +360,7 @@ function assertPurgeReloaded(page, flash) {
     const flyoverClear = flyover.querySelector(
       '.iol-filter-flyover-clear');
     assert.strictEqual(flyoverClear.getAttribute('aria-label'),
-      'Clear filter and return to Live');
+      'Clear all filters and return to Live');
 
     flyoverClear.click();
     await settle();

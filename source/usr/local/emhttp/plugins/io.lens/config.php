@@ -809,17 +809,20 @@ function iolens_retained_cursor_decode($v, $fingerprint) {
  * privacy switch cannot leak through the explorer while it
  * is being finalized. Missing capture defaults to yes and
  * preserves retained_filenames. */
-function iolens_retained_aggregate_only() {
-    static $cached = null;
-    if ($cached !== null) return $cached;
+function iolens_retained_aggregate_only($source = 'extended') {
+    static $cached = [];
+    if (isset($cached[$source])) return $cached[$source];
     global $pluginDir, $cfgFile;
     $cfg = @parse_ini_file($pluginDir . '/default.cfg') ?: [];
     $user = @parse_ini_file($cfgFile);
     if (is_array($user)) $cfg = array_merge($cfg, $user);
     $cfg = iolens_normalize_filename_policy($cfg);
-    $cached = ($cfg['capture_filenames'] === 'no'
-        || $cfg['retained_filenames'] === 'no');
-    return $cached;
+    /* RAM follows live capture policy only; Extended History
+       also follows the retain policy. */
+    $cached[$source] = $cfg['capture_filenames'] === 'no'
+        || ($source !== 'ram'
+            && $cfg['retained_filenames'] === 'no');
+    return $cached[$source];
 }
 /* Normalized retained-row schema (explorer columns).
  *
@@ -1132,6 +1135,192 @@ function iolens_retained_correlation_param() {
         iolens_retained_error(400, 'bad_correlation_id');
     }
     return $v;
+}
+
+/* Exact element filters (Ctrl/Cmd+Click a cell): POST
+ * filters = JSON array of {field, value} or
+ * {field, values:[...], op}, at most 12 terms, whitelisted
+ * fields, bounded values. Values within a dimension always
+ * OR together. Shift+Ctrl+Click ANDs a dimension;
+ * Alt+Ctrl+Click ORs across dimensions. The expression
+ * evaluates strictly left-to-right, matching the
+ * parenthesized flyover chips: (((A) AND (B)) OR (C)).
+ * Matching is exact on
+ * the normalized/decorated row, with identity semantics
+ * across tables (client/user also match SMB source strings,
+ * process also matches source identity, share also matches
+ * the share/ path prefix, file matches rel/path/old/new).
+ * Tables with no such identity simply have no matching
+ * rows, which the dropdown counts then show honestly. */
+const IOLENS_RETAINED_FILTER_FIELDS = [
+    'client', 'user', 'share', 'access', 'file', 'disk',
+    'source', 'process', 'pid', 'type', 'detail', 'direction',
+    'deleted', 'dir', 'event_sequence', 'count', 'events',
+    'reads', 'writes', 'files', 'read_mbs', 'write_mbs',
+    'block_read_mbs', 'block_write_mbs', 'read_iops',
+    'write_iops', 'util_pct', 'distinct_refused', 'opens'];
+function iolens_retained_filters_param() {
+    $raw = $_POST['filters'] ?? '';
+    if ($raw === null || $raw === '') return [];
+    if (!is_string($raw) || strlen($raw) > 8192) {
+        iolens_retained_error(400, 'bad_filters');
+    }
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded) || count($decoded) > 12) {
+        iolens_retained_error(400, 'bad_filters');
+    }
+    $out = [];
+    foreach ($decoded as $f) {
+        $values = null;
+        if (is_array($f) && isset($f['values'])
+                && is_array($f['values'])) {
+            $values = array_values($f['values']);
+        } elseif (is_array($f) && isset($f['value'])) {
+            $values = [$f['value']];
+        }
+        if (!is_array($f)
+            || !in_array($f['field'] ?? '',
+                IOLENS_RETAINED_FILTER_FIELDS, true)
+            || $values === null || !$values
+            || count($values) > 12) {
+            iolens_retained_error(400, 'bad_filters');
+        }
+        foreach ($values as $value) {
+            if (!is_string($value) || $value === ''
+                || strlen($value) > 512
+                || preg_match('//u', $value) !== 1
+                || preg_match('/[\x00-\x1F\x7F]/', $value)) {
+                iolens_retained_error(400, 'bad_filters');
+            }
+        }
+        $op = strtoupper(is_string($f['op'] ?? null)
+            ? $f['op'] : 'AND');
+        if ($op !== 'AND' && $op !== 'OR') {
+            iolens_retained_error(400, 'bad_filters');
+        }
+        $out[] = ['field' => $f['field'], 'op' => $op,
+                  'values' => array_values(array_unique($values))];
+    }
+    return $out;
+}
+function iolens_retained_filter_match($row, $filters) {
+    $result = null;
+    foreach ($filters as $f) {
+        $field = $f['field'];
+        $anyValue = false;
+        foreach ($f['values'] as $value) {
+        $values = array_map('trim', explode(',', $value));
+        $match = false;
+        $str = function ($key) use ($row) {
+            return isset($row[$key]) && is_string($row[$key])
+                ? $row[$key] : null;
+        };
+        $sources = isset($row['sources'])
+            && is_array($row['sources']) ? $row['sources'] : [];
+        if ($str('source') !== null) $sources[] = $str('source');
+        switch ($field) {
+        case 'disk':
+            $disks = isset($row['disks']) && is_array($row['disks'])
+                ? $row['disks'] : [];
+            foreach (['disk', 'device'] as $k) {
+                if ($str($k) !== null) $disks[] = $str($k);
+            }
+            $match = (bool) array_intersect($values, $disks);
+            break;
+        case 'source':
+            $match = (bool) array_intersect($values, $sources);
+            break;
+        case 'process':
+            $candidates = $sources;
+            foreach (['comm', 'process'] as $k) {
+                if ($str($k) !== null) $candidates[] = $str($k);
+            }
+            $match = in_array($value, $candidates, true);
+            break;
+        case 'client':
+            $match = $str('client') === $value;
+            if (!$match) {
+                foreach ($sources as $src) {
+                    if (strpos($src, 'SMB ' . $value) === 0) {
+                        $match = true; break;
+                    }
+                }
+            }
+            break;
+        case 'user':
+            $match = $str('user') === $value;
+            if (!$match) {
+                foreach ($sources as $src) {
+                    if (substr($src, -strlen('(' . $value . ')'))
+                            === '(' . $value . ')') {
+                        $match = true; break;
+                    }
+                }
+            }
+            break;
+        case 'share':
+            $match = $str('share') === $value;
+            if (!$match) {
+                foreach (['rel', 'path', 'old', 'new'] as $k) {
+                    $v = $str($k);
+                    if ($v !== null
+                        && strpos($v, $value . '/') === 0) {
+                        $match = true; break;
+                    }
+                }
+            }
+            break;
+        case 'file':
+            foreach (['rel', 'path', 'old', 'new'] as $k) {
+                if ($str($k) === $value) { $match = true; break; }
+            }
+            break;
+        case 'detail':
+            $match = (($row['detail'] ?? null) === $value)
+                || (!empty($row['aggregate'])
+                    && $value === 'aggregate')
+                || (empty($row['aggregate'])
+                    && $value === 'full');
+            break;
+        case 'deleted':
+        case 'dir':
+            $want = $value === 'true' || $value === '1';
+            $match = isset($row[$field])
+                && (bool) $row[$field] === $want;
+            break;
+        case 'event_sequence':
+            $first = $row['event_sequence'] ?? null;
+            $last = $row['event_sequence_last'] ?? $first;
+            $match = is_numeric($first)
+                && intval($value) >= intval($first)
+                && intval($value) <= intval($last);
+            break;
+        default:
+            if (isset($row[$field])) {
+                $actual = $row[$field];
+                if (is_bool($actual)) {
+                    $match = ($actual ? 'true' : 'false') === $value;
+                } elseif (is_numeric($actual)
+                        && is_numeric($value)) {
+                    $match = abs(floatval($actual)
+                        - floatval($value)) < 0.000001;
+                } else {
+                    $match = (string) $actual === $value;
+                }
+            }
+        }
+        if ($match) { $anyValue = true; break; }
+        }
+        /* Left-to-right, no operator precedence. */
+        if ($result === null) {
+            $result = $anyValue;
+        } elseif (($f['op'] ?? 'AND') === 'OR') {
+            $result = $result || $anyValue;
+        } else {
+            $result = $result && $anyValue;
+        }
+    }
+    return $result === null ? true : $result;
 }
 
 /* Rows for one table from one record. Mixed aggregate/full
@@ -1832,6 +2021,57 @@ function iolens_retained_record_in_range($range, $recTime) {
         && ($range['to'] === null || $recTime <= $range['to']);
 }
 
+/* Per-table counts for the History table dropdown, computed
+ * in the same bounded paged scan as the selected table (no
+ * extra pass over the segments): every other table's rows in
+ * this record that match range/disk/search/correlation.
+ * Metadata matches by event time with the same lookahead as
+ * selecting it; other tables only count records inside the
+ * range. Counts cover the scanned prefix when the scan cap
+ * truncates, flagged table_counts_complete=false. */
+function iolens_retained_count_other_tables(
+        $rec, $selected, $range, $recTime, $window, $disks,
+        $correlation, $q, $segment, $offset, $forceAggregate,
+        &$counts, $filters = []) {
+    $inRange = iolens_retained_record_in_range($range, $recTime);
+    foreach (IOLENS_RETAINED_TABLES as $table) {
+        if ($table === $selected) continue;
+        if ($table !== 'metadata' && !$inRange) continue;
+        $rows = iolens_retained_rows($rec, $table,
+            $forceAggregate);
+        foreach ($rows as $row) {
+            if (!is_array($row)) continue;
+            if ($table === 'metadata'
+                && !iolens_retained_metadata_row_in_range(
+                    $row, $range, $recTime, $window)) {
+                continue;
+            }
+            if (!iolens_retained_disk_match($row, $disks)) {
+                continue;
+            }
+            if ($correlation !== null || $q !== '' || $filters) {
+                $probe = iolens_retained_decorate_row(
+                    $row, $table, $rec, $segment, $offset);
+                if (!iolens_retained_correlation_match(
+                        $probe, $correlation)
+                    || !iolens_retained_filter_match(
+                        $probe, $filters)) {
+                    continue;
+                }
+                if ($q !== '') {
+                    $hay = json_encode($probe,
+                        JSON_INVALID_UTF8_SUBSTITUTE);
+                    if ($hay === false
+                        || stripos($hay, $q) === false) {
+                        continue;
+                    }
+                }
+            }
+            $counts[$table]++;
+        }
+    }
+}
+
 function iolens_retained_query() {
     $deadline = microtime(true) + IOLENS_RETAINED_SCAN_SECONDS;
     $table = $_POST['table'] ?? '';
@@ -1849,6 +2089,7 @@ function iolens_retained_query() {
     $disks = iolens_retained_disks_param();
     list($disk, $diskList) = iolens_retained_disks_echo($disks);
     $correlation = iolens_retained_correlation_param();
+    $filters = iolens_retained_filters_param();
     $q = $_POST['q'] ?? '';
     if ($q === null) $q = '';
     if (!is_string($q) || strlen($q) > 200
@@ -1856,12 +2097,14 @@ function iolens_retained_query() {
         || preg_match('/[\x00-\x1F\x7F]/', $q)) {
         iolens_retained_error(400, 'bad_q');
     }
+    $source = iolens_retained_source_param();
     /* A single selected disk fingerprints as the bare name, so
      * cursors issued before multi-disk support stay valid. */
     $fingerprint = substr(hash('sha256', json_encode(
         [$table, $range['from'], $range['to'],
          $diskList === null || count($diskList) === 1
-             ? $disk : $diskList, $q, $correlation, $source])), 0, 16);
+             ? $disk : $diskList, $q, $correlation, $source,
+         $filters])), 0, 16);
     $cursor = null;
     if (isset($_POST['cursor']) && $_POST['cursor'] !== ''
         && $_POST['cursor'] !== null) {
@@ -1872,9 +2115,9 @@ function iolens_retained_query() {
         }
     }
 
-    $source = iolens_retained_source_param();
     list($available, $path, $segments, $retainedInfo) =
         iolens_retained_context($source);
+    $forceAggregate = iolens_retained_aggregate_only($source);
     $respond = function ($rows, $nextCursor, $scannedRecords,
                          $scannedBytes, $truncated, $malformed,
                          $recordsInRange = 0)
@@ -2046,7 +2289,8 @@ function iolens_retained_query() {
             if (iolens_retained_record_in_range($range, $recTime)) {
                 $recordsInRange++;
             }
-            $rawRows = iolens_retained_rows($rec, $table);
+            $rawRows = iolens_retained_rows($rec, $table,
+                    $forceAggregate);
             $rowStart = $firstRecord ? $startRow : 0;
             if ($rowStart > count($rawRows)) {
                 fclose($fh);
@@ -2077,7 +2321,9 @@ function iolens_retained_query() {
                 $row = iolens_retained_decorate_row(
                     $row, $table, $rec, $seg['name'], $lineStart);
                 if (!iolens_retained_correlation_match(
-                        $row, $correlation)) {
+                        $row, $correlation)
+                    || !iolens_retained_filter_match(
+                        $row, $filters)) {
                     continue;
                 }
                 if ($q !== '') {
@@ -2261,6 +2507,7 @@ function iolens_retained_query_paged() {
     $disks = iolens_retained_disks_param();
     list($disk, $diskList) = iolens_retained_disks_echo($disks);
     $correlation = iolens_retained_correlation_param();
+    $filters = iolens_retained_filters_param();
     $q = $_POST['q'] ?? '';
     if ($q === null) $q = '';
     if (!is_string($q) || strlen($q) > 200
@@ -2271,6 +2518,8 @@ function iolens_retained_query_paged() {
     $source = iolens_retained_source_param();
     list($available, $path, $segments, $retainedInfo) =
         iolens_retained_context($source);
+    $forceAggregate = iolens_retained_aggregate_only($source);
+    $tableCounts = array_fill_keys(IOLENS_RETAINED_TABLES, 0);
 
     $offset = ($page - 1) * $limit;
     /* Capture-time order is segment order. Primary `time`
@@ -2301,7 +2550,10 @@ function iolens_retained_query_paged() {
     $truncated = false;
     $ioError = false;
     $done = false;
-    $scanEnd = iolens_retained_scan_end($table, $range);
+    /* Always scan the metadata lookahead so dropdown counts
+       match selecting Metadata; non-metadata rows are range-
+       checked below, so the lookahead never inflates them. */
+    $scanEnd = iolens_retained_scan_end('metadata', $range);
     $segCount = count($segments);
     if ($available) {
         for ($si = 0; $si < $segCount && !$done; $si++) {
@@ -2402,7 +2654,18 @@ function iolens_retained_query_paged() {
                     $recordsInRange++;
                 }
                 $window = iolens_retained_record_window($rec);
-                $rawRows = iolens_retained_rows($rec, $table);
+                iolens_retained_count_other_tables(
+                    $rec, $table, $range, $recTime, $window,
+                    $disks, $correlation, $q, $seg['name'],
+                    $lineStart, $forceAggregate, $tableCounts,
+                    $filters);
+                if ($table !== 'metadata'
+                    && !iolens_retained_record_in_range(
+                        $range, $recTime)) {
+                    continue;
+                }
+                $rawRows = iolens_retained_rows($rec, $table,
+                    $forceAggregate);
                 foreach ($rawRows as $ri => $row) {
                     if (!is_array($row)) continue;
                     if ($table === 'metadata'
@@ -2417,7 +2680,9 @@ function iolens_retained_query_paged() {
                         $row, $table, $rec, $seg['name'],
                         $lineStart);
                     if (!iolens_retained_correlation_match(
-                            $probe, $correlation)) {
+                            $probe, $correlation)
+                        || !iolens_retained_filter_match(
+                            $probe, $filters)) {
                         continue;
                     }
                     if ($q !== '') {
@@ -2522,7 +2787,8 @@ function iolens_retained_query_paged() {
                 iolens_retained_error(409, 'page_expired');
             }
         }
-        $rawRows = iolens_retained_rows($cacheRec, $table);
+        $rawRows = iolens_retained_rows($cacheRec, $table,
+            $forceAggregate);
         $row = $rawRows[$loc[4]] ?? null;
         if (!is_array($row)) {
             iolens_retained_error(409, 'page_expired');
@@ -2548,9 +2814,17 @@ function iolens_retained_query_paged() {
          * complete=false, like total_rows. */
         'detail' => ['aggregate' => $detailAggregate,
                      'full' => $detailFull],
+        /* Dropdown counts for every table under the same
+         * range/disk/search/correlation/source, from this
+         * same bounded scan; complete=false means the counts
+         * cover the scanned prefix (lower bounds). */
+        'table_counts' => array_merge($tableCounts,
+            [$table => $total]),
+        'table_counts_complete' => !$truncated && !$ioError,
         'from' => $range['from'], 'to' => $range['to'],
         'disk' => $disk, 'disks' => $diskList,
         'correlation_id' => $correlation,
+        'filters' => $filters,
         'q' => $q, 'rows' => $rows,
         'next_cursor' => null,
         'scanned_records' => $scannedRecords,

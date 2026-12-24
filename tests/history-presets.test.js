@@ -1,0 +1,519 @@
+/* History preset availability / rename / Snapshots tooltip
+ * tests (node + jsdom). Run like the other tests; see
+ * tests/README.md. */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+let JSDOM;
+try { ({ JSDOM } = require('jsdom')); } catch (e) {
+  ({ JSDOM } = require('/tmp/iolens-test/node_modules/jsdom'));
+}
+const repo = path.join(__dirname, '..');
+const pluginDir = path.join(repo,
+  'source/usr/local/emhttp/plugins/io.lens');
+const jsSource = fs.readFileSync(
+  path.join(pluginDir, 'io-lens.js'), 'utf8');
+const cssSource = fs.readFileSync(
+  path.join(pluginDir, 'io-lens.css'), 'utf8');
+const defaultCfg = {};
+fs.readFileSync(path.join(pluginDir, 'default.cfg'), 'utf8')
+  .split('\n').forEach((line) => {
+    const m = /^([a-z_]+)="([^"]*)"/.exec(line.trim());
+    if (m) defaultCfg[m[1]] = m[2];
+  });
+const NOW = Math.floor(Date.now() / 1000);
+const CORR = (NOW - 60) + '000000000-abcd-000000000042';
+
+function snapshot(scenario) {
+  const span = scenario.span || 0;
+  return {
+    time: new Date(NOW * 1000).toISOString(), window_sec: 2,
+    mounts: [], disks: [], other_disks: [], processes: [],
+    reads: [], writes: [], smb_open: [], metadata: [],
+    metadata_counts: {}, metadata_mounts: [],
+    history: [{ time: new Date((NOW - 60) * 1000).toISOString(),
+      window_sec: 2, correlation_id: CORR,
+      window_start: new Date((NOW - 62) * 1000).toISOString(),
+      window_end: new Date((NOW - 60) * 1000).toISOString(),
+      disks: { disk1: [12, 3] } }],
+    extended_series: span > 3600 ? [{ t: NOW - span, r: 4, w: 1,
+      bucket_sec: 3600, disks: {} }] : [],
+    events_by_mount: {}, system_noise: 0, overflows: 0,
+    dropped_pid0: 0, sampled_dropped: 0,
+    mover: { active: false, files: [] },
+    data: { state_bytes: 1, history_points: 1,
+      history_span_sec: 60, history_bytes: 10,
+      metadata_count: 0, fid_cache_count: 0 },
+    capture_filenames: true,
+    ram_history: { bytes: 1024, segments: 1,
+      oldest: new Date((NOW - 3600) * 1000).toISOString(),
+      newest: new Date(NOW * 1000).toISOString() },
+    retained: { available: scenario.available !== false,
+      enabled: scenario.enabled !== false, pool: 'cache',
+      bytes: span ? 4096 : 0, segments: span ? 2 : 0,
+      span_sec: span,
+      oldest: span ? new Date((NOW - span) * 1000).toISOString()
+        : null,
+      newest: span ? new Date(NOW * 1000).toISOString() : null,
+      filenames: true, stored_detail: 'full',
+      pools: [{ logical: 'cache' }] }
+  };
+}
+
+async function settle() {
+  for (let i = 0; i < 12; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+async function makePage(scenario) {
+  scenario = scenario || {};
+  const dom = new JSDOM(
+    '<!DOCTYPE html><body><div id="root"></div></body>',
+    { url: 'http://localhost/Settings/IOLens',
+      runScripts: 'outside-only', pretendToBeVisual: true });
+  const { window } = dom;
+  const calls = { posts: [], opened: [] };
+  window.localStorage.setItem('iolens.refreshSec', '0');
+  window.HTMLCanvasElement.prototype.getContext = () => null;
+  calls.copied = [];
+  Object.defineProperty(window.navigator, 'clipboard', {
+    value: { writeText: (t) => {
+      calls.copied.push(t); return Promise.resolve();
+    } } });
+  window.open = (url, name) => {
+    calls.opened.push({ url, name }); return {};
+  };
+  window.fetch = (url, opts) => {
+    const respond = (body) => Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve(body),
+      text: () => Promise.resolve(JSON.stringify(body)) });
+    if (String(url).includes('state.php')) {
+      return respond(snapshot(scenario));
+    }
+    if (opts && opts.method === 'POST') {
+      const params = {};
+      new window.URLSearchParams(opts.body.toString())
+        .forEach((v, k) => { params[k] = v; });
+      calls.posts.push(params);
+      if (params.action === 'retained_disk_series') {
+        const ext = params.buckets === '360' && scenario.span
+          ? [{ disk: 'disk1',
+              points: [[NOW - scenario.span, 4, 1]] }] : [];
+        return respond({ ok: true, series: ext,
+          buckets: ext.length, bucket_sec: 3600,
+          complete: true });
+      }
+      if (params.action === 'retained_query') {
+        const scoped = params.correlation_id === CORR;
+        const rows = scoped || scenario.focusRow ? [{
+          time: new Date((NOW - 60) * 1000).toISOString(),
+          time_utc: new Date((NOW - 60) * 1000).toISOString(),
+          time_kind: 'capture_window', window_sec: 2,
+          correlation_id: CORR,
+          window_start_utc:
+            new Date((NOW - 62) * 1000).toISOString(),
+          window_end_utc:
+            new Date((NOW - 60) * 1000).toISOString(),
+          capture_time_utc:
+            new Date((NOW - 60) * 1000).toISOString(),
+          aggregate: false, detail: 'full',
+          rel: 'media/Movies/example.mkv', share: 'media',
+          disks: ['disk3'], sources: ['plex'],
+          direction: 'read', dir: false, reads: 10, writes: 0,
+          events: 10 }].concat(scoped ? [] : [{
+          time: new Date((NOW - 58) * 1000).toISOString(),
+          time_utc: new Date((NOW - 58) * 1000).toISOString(),
+          time_kind: 'capture_window', window_sec: 2,
+          correlation_id: CORR.replace(/42$/, '43'),
+          window_start_utc:
+            new Date((NOW - 60) * 1000).toISOString(),
+          window_end_utc:
+            new Date((NOW - 58) * 1000).toISOString(),
+          capture_time_utc:
+            new Date((NOW - 58) * 1000).toISOString(),
+          aggregate: false, detail: 'full',
+          rel: 'nfk/Docs/notes.txt', share: 'nfk',
+          disks: ['disk1'], sources: ['rsync'],
+          direction: 'read', dir: false, reads: 4, writes: 0,
+          events: 4 }]) : [];
+        return respond({ ok: true, rows,
+          total_rows: rows.length,
+          total_pages: 1, page: 1, complete: true,
+          scanned_records: 1, records_in_range: 0,
+          scanned_bytes: 10, truncated_scan: false,
+          detail: { aggregate: 0, full: 0 },
+          table_counts: scoped
+            ? { reads: 1, writes: 1, metadata: 1, processes: 1,
+                smb: 1, overflow: 1, disks: 1 }
+            : { reads: 12, writes: 0, metadata: 3,
+                processes: 44, smb: 1365, overflow: 0,
+                disks: 16 },
+          table_counts_complete: true });
+      }
+      return respond({ ok: true, cfg: {} });
+    }
+    return respond(Object.assign({}, defaultCfg, {
+      ok: true, retained_enabled: 'yes',
+      capture_filenames: 'yes', retained_filenames: 'yes',
+      display_time_zone: 'UTC' }));
+  };
+  window.eval(jsSource);
+  window.IOLens.initFull(window.document.getElementById('root'));
+  await settle();
+  return { window, document: window.document, calls, scenario };
+}
+function preset(document, label) {
+  return Array.from(document.querySelectorAll(
+    '.iol-retained-preset')).find(
+      (b) => b.textContent === label);
+}
+function queries(calls) {
+  return calls.posts.filter(
+    (p) => p.action === 'retained_query');
+}
+function series(calls) {
+  return calls.posts.filter(
+    (p) => p.action === 'retained_disk_series' &&
+      p.buckets === '240');
+}
+
+(async () => {
+  /* Default 1H RAM; longer presets dimmed with reasons while
+   * persisted span is under an hour. Rename: History section,
+   * Extended History storage terminology retained. */
+  {
+    const { document, calls } = await makePage({ span: 1800 });
+    assert.strictEqual(preset(document, '1h')
+      .getAttribute('aria-pressed'), 'true');
+    for (const label of ['24h', '3d', '7d']) {
+      const b = preset(document, label);
+      assert.strictEqual(b.getAttribute('aria-disabled'),
+        'true', label + ' dimmed');
+      assert.ok(b.classList.contains('iol-preset-unavailable'));
+      assert.match(b.title, /more than/);
+    }
+    assert.match(preset(document, '24h').title,
+      /currently 30m 0s/);
+    assert.ok(queries(calls).length >= 1);
+    assert.ok(queries(calls).every((p) => p.source === 'ram'),
+      'default table source RAM');
+    assert.ok(series(calls).every((p) => p.source === 'ram'),
+      'default graph source RAM');
+    const before = queries(calls).length;
+    preset(document, '24h').click();
+    await settle();
+    assert.strictEqual(queries(calls).length, before,
+      'unavailable preset click does not query');
+    assert.strictEqual(preset(document, '1h')
+      .getAttribute('aria-pressed'), 'true');
+    assert.ok(Array.from(document.querySelectorAll(
+      '.iol-section-title')).some(
+        (e) => e.textContent === 'History'),
+      'section renamed History');
+    assert.match(document.body.textContent,
+      /Extended history storage|Extended History/,
+      'storage terminology remains');
+    assert.match(document.querySelector(
+      '.iol-retained-explorer-state').textContent,
+      /History · RAM last hour/);
+    const options = Array.from(document.querySelectorAll(
+      '[aria-label="History table"] option'))
+      .map((o) => o.textContent);
+    assert.ok(options.includes('Writes (0 in range)'),
+      'dropdown zero count: ' + options);
+    assert.ok(options.includes('SMB (1365 in range)'),
+      'dropdown count: ' + options);
+    const graph = document.querySelector(
+      '.iol-retained-graph-wrap');
+    const controls = document.querySelector(
+      '.iol-retained-controls');
+    const tableWrap = document.querySelector(
+      '.iol-retained-table').closest('.iol-table-scroll');
+    const FOLLOWING = 4; // Node.DOCUMENT_POSITION_FOLLOWING
+    assert.ok(graph.compareDocumentPosition(controls) &
+      FOLLOWING, 'controls below graph');
+    assert.ok(controls.compareDocumentPosition(tableWrap) &
+      FOLLOWING, 'table below controls');
+    console.log('ok default 1H RAM + dimmed longer presets');
+  }
+
+  /* Strict > thresholds. */
+  for (const [span, label, enabled] of [
+    [3600, '24h', false], [3601, '24h', true],
+    [86400, '3d', false], [86401, '3d', true],
+    [259200, '7d', false], [259201, '7d', true]
+  ]) {
+    const { document } = await makePage({ span });
+    assert.strictEqual(preset(document, label)
+      .getAttribute('aria-disabled'), enabled ? 'false' : 'true',
+      label + ' at span ' + span);
+  }
+  console.log('ok strict preset span thresholds');
+
+  /* Enabled longer preset queries Extended; disabled storage
+   * keeps them dimmed even with old segments. */
+  {
+    const page = await makePage({ span: 90000 });
+    preset(page.document, '24h').click();
+    await settle();
+    assert.strictEqual(queries(page.calls).at(-1).source,
+      'extended');
+    assert.strictEqual(series(page.calls).at(-1).source,
+      'extended');
+    const off = await makePage({ span: 90000, enabled: false });
+    assert.strictEqual(preset(off.document, '24h')
+      .getAttribute('aria-disabled'), 'true');
+    assert.match(preset(off.document, '24h').title,
+      /needs Extended History storage/);
+    console.log('ok longer preset source + disabled storage gate');
+  }
+
+  /* Fallback to 1H when selected preset becomes unavailable. */
+  {
+    const page = await makePage({ span: 90000 });
+    preset(page.document, '3d').click();
+    await settle();
+    assert.strictEqual(preset(page.document, '3d')
+      .getAttribute('aria-pressed'), 'true');
+    page.scenario.span = 1800;
+    const resume = Array.from(page.document.querySelectorAll(
+      'button')).find((b) => /Resume/.test(b.textContent));
+    assert.ok(resume, 'resume button');
+    resume.click();
+    await settle();
+    assert.strictEqual(preset(page.document, '1h')
+      .getAttribute('aria-pressed'), 'true',
+      'falls back to 1H');
+    assert.strictEqual(queries(page.calls).at(-1).source, 'ram');
+    console.log('ok fallback to 1H');
+  }
+
+  /* Manual CUSTOM ranges pick RAM inside the last hour and
+   * Extended beyond it. */
+  {
+    const page = await makePage({ span: 90000 });
+    const from = page.document.querySelector(
+      '[aria-label="History from"]');
+    const to = page.document.querySelector('[aria-label="History to"]');
+    const fmt = (t) => new Date(t * 1000).toISOString()
+      .slice(0, 16);
+    from.value = fmt(NOW - 7200);
+    to.value = fmt(NOW);
+    from.dispatchEvent(new page.window.Event('change',
+      { bubbles: true }));
+    await settle();
+    assert.strictEqual(preset(page.document, 'CUSTOM')
+      .getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(series(page.calls).at(-1).source,
+      'extended');
+    Array.from(page.document.querySelectorAll('button'))
+      .find((b) => b.textContent === 'QUERY').click();
+    await settle();
+    assert.strictEqual(queries(page.calls).at(-1).source,
+      'extended');
+    from.value = fmt(NOW - 1800);
+    from.dispatchEvent(new page.window.Event('change',
+      { bubbles: true }));
+    await settle();
+    assert.strictEqual(series(page.calls).at(-1).source, 'ram');
+    console.log('ok CUSTOM source inference');
+  }
+
+  /* Snapshots tooltip: max 3 short lines, full detail in the
+   * status line; drag shows range summary only. */
+  {
+    const page = await makePage({ span: 90000 });
+    const graph = page.document.querySelector('.iol-snap-graph');
+    graph.dispatchEvent(new page.window.MouseEvent('mousemove',
+      { bubbles: true, clientX: 895 }));
+    const tip = page.document.querySelector('.iol-snap-tip');
+    const lines = tip.textContent.split('\n');
+    assert.ok(lines.length <= 3, 'tooltip <=3 lines: ' + lines);
+    assert.match(lines[0], /RAM/);
+    assert.match(lines[1], /MB\/s/);
+    assert.ok(!tip.textContent.includes(CORR),
+      'full correlation not in tooltip');
+    assert.match(page.document.querySelector(
+      '.iol-snap-readout').textContent,
+      new RegExp('Correlation ID: ' + CORR));
+    graph.dispatchEvent(new page.window.MouseEvent('mousedown',
+      { bubbles: true, clientX: 500 }));
+    graph.dispatchEvent(new page.window.MouseEvent('mousemove',
+      { bubbles: true, clientX: 700 }));
+    assert.ok(tip.textContent.split('\n').length <= 2);
+    assert.match(tip.textContent, /release to apply/);
+    page.document.dispatchEvent(new page.window.MouseEvent(
+      'mouseup', { bubbles: true }));
+    await settle();
+    assert.strictEqual(preset(page.document, 'CUSTOM')
+      .getAttribute('aria-pressed'), 'true',
+      'Snapshots selection uses CUSTOM');
+    console.log('ok compact Snapshots tooltip + CUSTOM');
+  }
+
+  /* Exact Correlation focus from History: recent Extended
+   * row must query Extended (not age-guessed RAM), leftover
+   * search must not hide the scoped record, counts reflect
+   * the capture, and Snapshots shows the focus line. */
+  {
+    const page = await makePage({ span: 90000, focusRow: true });
+    preset(page.document, '24h').click();
+    await settle();
+    const cell = page.document.querySelector(
+      '.iol-retained-table td[data-correlation-id="' + CORR + '"]');
+    assert.ok(cell, 'History correlation cell');
+    assert.strictEqual(cell.getAttribute('data-history-source'),
+      'extended');
+    const search = page.document.querySelector(
+      '[aria-label="Search history"]');
+    search.value = 'no-such-thing';
+    const before = queries(page.calls).length;
+    cell.dispatchEvent(new page.window.MouseEvent('click',
+      { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    const focusQueries = queries(page.calls).slice(before)
+      .filter((p) => p.correlation_id === CORR);
+    assert.ok(focusQueries.length >= 1, 'focus queries issued');
+    assert.ok(focusQueries.every((p) => p.source === 'extended'),
+      'focus source extended: ' +
+        JSON.stringify(focusQueries.map((p) => p.source)));
+    const historyQuery = focusQueries.at(-1);
+    assert.strictEqual(historyQuery.q, '',
+      'leftover search cleared for exact focus');
+    assert.strictEqual(historyQuery.disks, '',
+      'leftover disk filter cleared for exact focus');
+    assert.ok(page.document.querySelector(
+      '.iol-retained-table td[data-correlation-id="' + CORR + '"]'),
+      'scoped record shows in History');
+    const options = Array.from(page.document.querySelectorAll(
+      '[aria-label="History table"] option'))
+      .map((o) => o.textContent);
+    assert.ok(options.includes('Reads (1 in range)'),
+      'focused counts: ' + options);
+    const line = page.document.querySelector(
+      '.iol-snap-focus-line');
+    assert.notStrictEqual(line.style.display, 'none',
+      'focus line visible');
+    assert.ok(line.classList.contains('iol-snap-focus-exact'));
+    assert.notStrictEqual(page.document.querySelector(
+      '.iol-snap-sel').style.display, 'none',
+      'selection overlay visible');
+    console.log('ok exact correlation focus from History');
+  }
+
+  /* Element pivot/add/OR semantics + chips + plain copy. */
+  {
+    const page = await makePage({ span: 90000, focusRow: true });
+    preset(page.document, '24h').click();
+    await settle();
+    const cell = (field, value) => page.document.querySelector(
+      '.iol-retained-table td[data-filter-field="' + field +
+      '"][data-filter-value="' + value + '"]');
+    assert.ok(cell('share', 'media'), 'share cell filterable');
+    assert.ok(cell('share', 'nfk'), 'nfk share cell');
+    assert.match(cell('share', 'media').title, /pivot filter/);
+    assert.match(cell('share', 'media').title, /Alt\+Ctrl\/Cmd\+Click: OR/);
+    // Plain click copies, does not filter.
+    cell('share', 'media').dispatchEvent(
+      new page.window.MouseEvent('click', { bubbles: true }));
+    await settle();
+    assert.ok(page.calls.copied.includes('media'),
+      'plain click copies');
+    assert.strictEqual(page.document.querySelector(
+      '.iol-filter-flyover').style.display, 'none');
+    // Ctrl+Click pivots to Share=media.
+    cell('share', 'media').dispatchEvent(
+      new page.window.MouseEvent('click',
+        { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    let last = queries(page.calls).at(-1);
+    assert.deepStrictEqual(JSON.parse(last.filters),
+      [{ field: 'share', values: ['media'], op: 'AND' }]);
+    assert.match(page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent,
+      /\(Share: media\)/);
+    // Alt+Ctrl+Click ORs Share=nfk within the dimension.
+    cell('share', 'nfk').dispatchEvent(
+      new page.window.MouseEvent('click',
+        { bubbles: true, ctrlKey: true, altKey: true }));
+    await settle(); await settle();
+    last = queries(page.calls).at(-1);
+    assert.deepStrictEqual(JSON.parse(last.filters),
+      [{ field: 'share', values: ['media', 'nfk'], op: 'AND' }]);
+    assert.match(page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent,
+      /\(Share: media OR nfk\)/);
+    // Shift+Ctrl+Enter ANDs Disk=disk3 as another dimension.
+    cell('disk', 'disk3').dispatchEvent(
+      new page.window.KeyboardEvent('keydown',
+        { bubbles: true, key: 'Enter', ctrlKey: true,
+          shiftKey: true }));
+    await settle(); await settle();
+    last = queries(page.calls).at(-1);
+    assert.deepStrictEqual(JSON.parse(last.filters), [
+      { field: 'share', values: ['media', 'nfk'], op: 'AND' },
+      { field: 'disk', values: ['disk3'], op: 'AND' }]);
+    assert.match(page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent,
+      /\(\(Share: media OR nfk\)×AND\(Disk: disk3\)×\)/);
+    // Alt+Ctrl+Click ORs across dimensions, left-to-right.
+    cell('source', 'rsync').dispatchEvent(
+      new page.window.MouseEvent('click',
+        { bubbles: true, ctrlKey: true, altKey: true }));
+    await settle(); await settle();
+    last = queries(page.calls).at(-1);
+    assert.deepStrictEqual(JSON.parse(last.filters), [
+      { field: 'share', values: ['media', 'nfk'], op: 'AND' },
+      { field: 'disk', values: ['disk3'], op: 'AND' },
+      { field: 'source', values: ['rsync'], op: 'OR' }]);
+    assert.match(page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent,
+      /OR\(Source: rsync\)/);
+    // Ctrl+Click Correlation pivots away from element filters.
+    const corrCell = page.document.querySelector(
+      '.iol-retained-table td[data-correlation-id="' + CORR + '"]');
+    corrCell.dispatchEvent(new page.window.MouseEvent('click',
+      { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    last = queries(page.calls).at(-1);
+    assert.strictEqual(last.correlation_id, CORR);
+    assert.strictEqual(last.filters, '',
+      'pivot to Correlation replaces element filters');
+    // Dismissing the last element chip returns to Live.
+    cell('share', 'media').dispatchEvent(
+      new page.window.MouseEvent('click',
+        { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    const chipX = page.document.querySelector(
+      '.iol-filter-chip-x');
+    assert.ok(chipX, 'chip dismiss button');
+    chipX.click();
+    await settle(); await settle();
+    assert.strictEqual(page.document.querySelector(
+      '.iol-filter-flyover').style.display, 'none',
+      'last chip dismiss returns to Live');
+    console.log('ok element pivot/add/OR/chips');
+  }
+
+  /* Flyover CSS: nudged up, theme-foreground funnel/X,
+   * compact pill X with expanded hit area. */
+  assert.match(cssSource,
+    /\.iol-filter-flyover \{ position: fixed; top: 52px;/);
+  assert.match(cssSource,
+    /\.iol-popout \.iol-filter-flyover \{ top: 6px; \}/);
+  assert.match(cssSource,
+    /iol-filter-flyover-icon \{[^}]*color: var\(--text-color/);
+  assert.match(cssSource,
+    /iol-filter-flyover-clear \{[^}]*min-width: 34px; height: 24px;/);
+  assert.match(cssSource,
+    /iol-filter-flyover-clear::after \{[^}]*inset: -5px;/);
+  assert.match(cssSource,
+    /\.iol-snap-tip \{[^}]*pointer-events: none;/);
+  assert.match(cssSource,
+    /\.iol-snap-tip \{[^}]*rgba\(20,22,25,0\.82\)/);
+  console.log('ok flyover + tooltip CSS');
+  console.log('history-presets: all ok');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

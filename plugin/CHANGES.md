@@ -282,13 +282,38 @@
   EXTENDED HISTORY and pager buttons (COPY VIEW, EXPORT TABLE,
   EXPORT RANGE, QUERY, PREV/NEXT) use the same normalized
   all-caps button height/padding.
-- Extended history now sits below Diagnostics and above
-  Support: the always-available recent-data sections come
-  first, then the optional explorer that can view historical
-  versions of them, with Support last, set off as the page
-  footer by a subtle horizontal rule above it. Dashboard-tile
-  footer links follow the same order.
-- Extended history explorer with server-side pagination,
+- History (renamed from Extended history; Settings and
+  Accumulated keep Extended History storage terminology) sits
+  below Diagnostics and above Support, with Support last, set
+  off as the page footer by a subtle horizontal rule above
+  it. Dashboard-tile footer links follow the same order.
+  Default 1H is the always-available RAM ring; 24H/3D/7D
+  light up only after Extended History storage has persisted
+  more than 1H/24H/3D, dimmed with a reason tooltip until
+  then, with fallback to 1H if a selected preset becomes
+  unavailable. CUSTOM covers manual ranges and Snapshots
+  selections. The generic disk-activity graph is above the
+  time/filter/search controls and table, and the table
+  dropdown shows per-table counts in the current range from
+  the same bounded scan. Exact Correlation focus queries the
+  store the clicked row came from and clears leftover
+  search/disk filters so the scoped record shows; Snapshots
+  marks it with a high-contrast line/overlay, its hover
+  tooltip is a compact three lines with full detail in the
+  status line, and the filter flyover is nudged up with
+  theme-foreground funnel/X. Ctrl/Cmd+Click any data cell
+  pivots all views to that element (Time, Correlation,
+  Client, User, Share, Access, File, Disk, Source, Process,
+  Type, …; Ctrl+Click File then Correlation pivots from
+  file to exact capture), Shift+Ctrl/Cmd+Click ANDs a
+  dimension, Alt+Ctrl/Cmd+Click ORs across dimensions, and
+  same-dimension values always OR (Share media OR nfk).
+  Flyover chips show the left-to-right parenthesized
+  expression, e.g. `(((Share: media OR nfk) AND
+  (Client: 192.0.2.25)) OR (Access: RW))`, and dismiss
+  individually; plain click copies, keyboard equivalent
+  included, backend exact field filters respect counts.
+- History explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Explorer columns use one normalized schema:
   Correlation then one Time column in the display zone
@@ -309,13 +334,13 @@
   per table); sorting more than 250,000 matching rows reports
   sort-truncated with exact totals instead of silently sorting a
   prefix, and scan-capped totals are labelled partial. Every
-  table footer, Extended history included, shows Rows per page
+  table footer, History included, shows Rows per page
   (persisted), the row range, and Page X / Y with an editable
   page number: Enter jumps, invalid or out-of-range input
   cancels and restores the current page. The explorer auto-queries once when the section first
   becomes visible with data (preset From/To refreshed to now at
   query time; preset clicks query immediately), so the default
-  24H view is never empty until another window is picked.
+  1H RAM view is never empty until another window is picked.
   Disk activity in range draws for the selected range and disk
   filter regardless of the table below, from a bounded
   server-side time-bucket aggregate (240 buckets, complete

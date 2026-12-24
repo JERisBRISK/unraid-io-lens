@@ -52,11 +52,15 @@ continues live:
 
 ![I/O Lens snapshots timeline with synthetic data](docs/screenshots/snapshots.png)
 
-Extended history explorer (opt-in, off by default) — query a time
-range across reads, writes, metadata, processes, SMB, overflow, and
+History — the last hour from RAM is always available (the default
+1H preset); longer presets light up only once Extended History
+storage (opt-in, off by default) has actually persisted past the
+previous threshold (24H after >1H, 3D after >24H, 7D after >3D),
+so a preset never zooms into mostly-empty time. Query a time range
+across reads, writes, metadata, processes, SMB, overflow, and
 disks, with per-disk activity graphed for the selected range:
 
-![I/O Lens extended history explorer with synthetic data](docs/screenshots/extended-history.png)
+![I/O Lens History with synthetic data](docs/screenshots/history.png)
 
 Extended history settings — pool, depth, filename-detail choice,
 per-day size caps, and Pressure Point:
@@ -141,14 +145,51 @@ filename-detail choice:
   - **Section pop-outs**: an external-link button at the right of
     every section title except Support opens that section alone in a
     new minimal-chrome window (`?popout=<section>`, e.g.
-    `?popout=history` for extended history) for passive monitoring on
+    `?popout=history` for History) for passive monitoring on
     a second monitor or in tiled windows. The pop-out keeps live
     polling and the shared Pause state, stays expanded, drops the
     Unraid banner/nav/footer, and carries an OPEN FULL PAGE link back;
     sections inside a pop-out have no pop-out buttons of their own.
-  - **Extended history explorer** (below Diagnostics, above
-    Support) for opt-in extended history (below):
-    time presets or a custom range, a checkbox disk filter
+  - **History** (below Diagnostics, above Support): the
+    generic Disk activity graph first, then the
+    time/filter/search controls row, then the table. The
+    default 1H preset queries the always-available RAM ring;
+    24H/3D/7D stay dimmed with a reason tooltip until Extended
+    History storage is enabled and has persisted more than
+    1H/24H/3D respectively (a selected preset that becomes
+    unavailable falls back to 1H), and CUSTOM represents a
+    manual range or a Snapshots selection, querying RAM inside
+    the last hour and Extended History beyond it. The table
+    dropdown shows per-table counts in the current range.
+    Ctrl/Cmd+Click any data cell (Time, Correlation, Client,
+    User, Share, Access, File, Disk, Source, Process, Type,
+    and other identity/count cells) pivots every view to that
+    element, replacing other element filters;
+    Shift+Ctrl/Cmd+Click ANDs another dimension and
+    Alt+Ctrl/Cmd+Click ORs across dimensions; multiple values
+    in the same dimension always OR together, whichever
+    modifier added them. The flyover chips show the
+    parenthesized expression, evaluated strictly
+    left-to-right with no operator precedence; each chip
+    dismisses individually and the flyover × returns to
+    Live. Plain click still copies, and Ctrl/Cmd+Enter is the
+    keyboard equivalent (Shift/Alt variants included).
+    Backend History filtering is exact per field and the
+    counts respect it. Worked example: Ctrl+Click a File cell
+    pivots to `(File: media/Movies/harbor-lights.mkv)`; then
+    Ctrl+Click that row's Correlation cell pivots from File
+    to the exact capture, replacing the File filter. To build
+    an expression instead, Ctrl+Click Share `media`, then
+    Shift- or Alt+Ctrl+Click Share `nfk` for
+    `(Share: media OR nfk)`, Shift+Ctrl+Click Client
+    `192.0.2.25` for `((Share: media OR nfk) AND
+    (Client: 192.0.2.25))`, then Alt+Ctrl+Click Access `RW`
+    for `(((Share: media OR nfk) AND (Client: 192.0.2.25))
+    OR (Access: RW))` — read left to right, exactly as the
+    chips parenthesize it
+    (e.g. `Writes (0 in range)`, `SMB (1365 in range)`) from
+    the same bounded scan, respecting range, disk, search,
+    correlation, and source. Time presets or a custom range, a checkbox disk filter
     (All disks or any subset), server-side pagination over
     reads, writes, metadata deltas, processes, SMB, overflow, and disks
     with sortable columns (sorted across the full matching range,
@@ -167,7 +208,7 @@ filename-detail choice:
     zero other-direction counts, Events duplicating Reads)
     hide instead of taking width. Copy view and CSV export use
     exactly the displayed columns. It auto-queries the
-    default 24H range when first visible, and Disk activity in range
+    default 1H RAM range when first visible, and Disk activity in range
     graphs per-disk read/write averages for the selected range
     regardless of the table below. A multi-day audit is
     never loaded into the browser at once.

@@ -66,7 +66,7 @@ Key CA rules that shape this repo:
       `docs/screenshots/smb-open-files.png`,
       `docs/screenshots/diagnostics.png` (diagnostics graphs),
       `docs/screenshots/full-page.png` — plus new
-      `docs/screenshots/extended-history.png`,
+      `docs/screenshots/history.png`,
       `docs/screenshots/extended-history-settings.png`, and
       `docs/screenshots/extended-history-wizard.png`.
       Shots are reproducible with
@@ -272,7 +272,7 @@ Body sections:
      plugin's own files/manifests, fixed whitelist, CSRF-protected,
      2 MiB cap, plus accumulated-data readout, extended-history usage meter,
      setup wizard, missing-pool warning, and Purge.
-   - Extended history explorer uses CSRF-gated server-side paged
+   - History explorer uses CSRF-gated server-side paged
      sort/count (bounded scan/locators, labelled partials), cursor
      export, and
      disk-series aggregate queries with strict path validation and

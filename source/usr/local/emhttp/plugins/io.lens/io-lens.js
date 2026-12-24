@@ -523,7 +523,8 @@
               'not stored with the record.' : '') +
           '\nClick to copy.' +
           '\nCtrl/Cmd+Click to focus all views on this capture.' +
-          '\nKeyboard: Ctrl/Cmd+Enter focuses this capture.';
+          '\nKeyboard: Ctrl/Cmd+Enter pivots; ' +
+                  'Shift+Ctrl/Cmd+Enter adds.';
       },
       sortValue: function (r) {
         return r._correlation_id || r.correlation_id || null;
@@ -884,22 +885,122 @@
   // Event delegation: cell click copies the cell, row button copies the
   // record as TSV, table-corner button copies the whole table as TSV
   // with a provenance/timestamp header.
-  function wireCopy(root, getSnapshot, onCorrelationFocus) {
+  /* Element filters: Ctrl/Cmd+Click a data cell pivots all
+     views to that element (replacing other element filters);
+     Shift+Ctrl/Cmd+Click adds it as another dimension
+     (replacing only the same dimension). Plain click copies.
+     Keyboard: Ctrl/Cmd+Enter pivots, Shift+Ctrl/Cmd+Enter adds. */
+  var FILTER_FIELD_BY_COLUMN = {
+    correlation_id: 'correlation_id', time: 'time',
+    last_seen: 'time', disks: 'disk', disk: 'disk',
+    device: 'disk', share: 'share', source: 'source',
+    sources: 'source', file: 'file', rel: 'file', path: 'file',
+    file_old: 'file', file_new: 'file', process: 'process',
+    comm: 'process', pid: 'pid', client: 'client',
+    user: 'user', access: 'access', type: 'type',
+    detail: 'detail', direction: 'direction', dir: 'dir',
+    deleted: 'deleted', event_sequence: 'event_sequence',
+    count: 'count', events: 'events', reads: 'reads',
+    writes: 'writes', files: 'files', read_mbs: 'read_mbs',
+    write_mbs: 'write_mbs', block_read: 'block_read_mbs',
+    block_write: 'block_write_mbs',
+    block_read_mbs: 'block_read_mbs',
+    block_write_mbs: 'block_write_mbs',
+    read_iops: 'read_iops', write_iops: 'write_iops',
+    util_pct: 'util_pct', opens: 'opens',
+    distinct_refused: 'distinct_refused'
+  };
+  var FILTER_LABELS = {
+    correlation_id: 'Correlation', time: 'Time', disk: 'Disk',
+    share: 'Share', source: 'Source', file: 'File',
+    process: 'Process', pid: 'PID', client: 'Client',
+    user: 'User', access: 'Access', type: 'Type',
+    detail: 'Detail', direction: 'Direction', dir: 'Directory',
+    deleted: 'Deleted', event_sequence: 'Event seq',
+    count: 'Count', events: 'Events', reads: 'Reads',
+    writes: 'Writes', files: 'Files'
+  };
+  function filterValueClean(value) {
+    var v = String(value === null || value === undefined
+      ? '' : value).trim()
+      .replace(/^📁\s*/, '').replace(/^#/, '');
+    if (!v || v === '—' || v === '[REDACTED]') return '';
+    return v;
+  }
+  function markFilterCell(td, columnId, value, row) {
+    var field = FILTER_FIELD_BY_COLUMN[columnId];
+    var v = filterValueClean(value);
+    if (!field || !v) {
+      td.removeAttribute('data-filter-field');
+      return;
+    }
+    td.setAttribute('data-filter-field', field);
+    td.setAttribute('data-filter-value', v);
+    td.setAttribute('data-filter-label',
+      FILTER_LABELS[field] || columnId);
+    if (row) {
+      td.setAttribute('data-window-start',
+        row._window_start_utc || row.window_start_utc || '');
+      td.setAttribute('data-window-end',
+        row._window_end_utc || row.window_end_utc || '');
+      td.setAttribute('data-capture-time',
+        row._capture_time_utc || row.capture_time_utc ||
+        row.capture_time || row.time_utc || row.time || '');
+      if (row._history_source) {
+        td.setAttribute('data-history-source',
+          row._history_source);
+      }
+      if (row._scope_from) {
+        td.setAttribute('data-scope-from', row._scope_from);
+        td.setAttribute('data-scope-to', row._scope_to);
+      }
+    }
+    var hint = '\nCtrl/Cmd+Click: pivot filter to this ' +
+      (FILTER_LABELS[field] || field) +
+      '. Shift+Ctrl/Cmd+Click: AND a dimension. ' +
+      'Alt+Ctrl/Cmd+Click: OR (same dimension values ' +
+      'always OR; expression is left-to-right). ' +
+      'Plain click copies.';
+    if (td.title && td.title.indexOf('pivot filter') < 0) {
+      td.title += hint;
+    }
+  }
+  function wireCopy(root, getSnapshot, onCorrelationFocus,
+                    onElementFilter) {
     root.addEventListener('click', function (ev) {
-      var corr = ev.target.closest
-        ? ev.target.closest('[data-correlation-id]') : null;
-      if (corr && (ev.ctrlKey || ev.metaKey) &&
-          onCorrelationFocus) {
-        ev.preventDefault(); ev.stopPropagation();
-        onCorrelationFocus({
-          correlationId: corr.getAttribute('data-correlation-id'),
-          windowStart: corr.getAttribute('data-window-start'),
-          windowEnd: corr.getAttribute('data-window-end'),
-          captureTime: corr.getAttribute('data-capture-time'),
-          legacy: corr.getAttribute('data-correlation-legacy') ===
-            'true'
-        });
-        return;
+      if ((ev.ctrlKey || ev.metaKey) && ev.target.closest) {
+        var ftd = ev.target.closest('[data-filter-field]');
+        var corr0 = ev.target.closest('[data-correlation-id]');
+        var cell = ftd || corr0;
+        if (cell && (onElementFilter || onCorrelationFocus)) {
+          ev.preventDefault(); ev.stopPropagation();
+          var facts = {
+            field: cell.getAttribute('data-filter-field') ||
+              'correlation_id',
+            value: cell.getAttribute('data-filter-value') || '',
+            label: cell.getAttribute('data-filter-label') || '',
+            correlationId:
+              cell.getAttribute('data-correlation-id') || '',
+            windowStart: cell.getAttribute('data-window-start'),
+            windowEnd: cell.getAttribute('data-window-end'),
+            captureTime: cell.getAttribute('data-capture-time'),
+            legacy:
+              cell.getAttribute('data-correlation-legacy') ===
+                'true',
+            source: cell.getAttribute('data-history-source') || '',
+            scopeFrom: cell.getAttribute('data-scope-from'),
+            scopeTo: cell.getAttribute('data-scope-to'),
+            add: !!ev.shiftKey,
+            or: !!ev.altKey
+          };
+          if ((facts.field === 'correlation_id' ||
+               facts.field === 'time') && onCorrelationFocus) {
+            onCorrelationFocus(facts);
+          } else if (onElementFilter) {
+            onElementFilter(facts);
+          }
+          return;
+        }
       }
       var btn = ev.target.closest ? ev.target.closest('[data-iol-copy]') : null;
       if (btn) {
@@ -921,20 +1022,39 @@
     });
     root.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Enter' && ev.key !== ' ') return;
-      var corr = ev.target.closest
-        ? ev.target.closest('[data-correlation-id]') : null;
-      if (corr && ev.key === 'Enter' &&
-          (ev.ctrlKey || ev.metaKey) && onCorrelationFocus) {
-        ev.preventDefault(); ev.stopPropagation();
-        onCorrelationFocus({
-          correlationId: corr.getAttribute('data-correlation-id'),
-          windowStart: corr.getAttribute('data-window-start'),
-          windowEnd: corr.getAttribute('data-window-end'),
-          captureTime: corr.getAttribute('data-capture-time'),
-          legacy: corr.getAttribute('data-correlation-legacy') ===
-            'true'
-        });
-        return;
+      if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) &&
+          ev.target.closest) {
+        var cell = ev.target.closest('[data-filter-field]') ||
+          ev.target.closest('[data-correlation-id]');
+        if (cell && (onElementFilter || onCorrelationFocus)) {
+          ev.preventDefault(); ev.stopPropagation();
+          var facts = {
+            field: cell.getAttribute('data-filter-field') ||
+              'correlation_id',
+            value: cell.getAttribute('data-filter-value') || '',
+            label: cell.getAttribute('data-filter-label') || '',
+            correlationId:
+              cell.getAttribute('data-correlation-id') || '',
+            windowStart: cell.getAttribute('data-window-start'),
+            windowEnd: cell.getAttribute('data-window-end'),
+            captureTime: cell.getAttribute('data-capture-time'),
+            legacy:
+              cell.getAttribute('data-correlation-legacy') ===
+                'true',
+            source: cell.getAttribute('data-history-source') || '',
+            scopeFrom: cell.getAttribute('data-scope-from'),
+            scopeTo: cell.getAttribute('data-scope-to'),
+            add: !!ev.shiftKey,
+            or: !!ev.altKey
+          };
+          if ((facts.field === 'correlation_id' ||
+               facts.field === 'time') && onCorrelationFocus) {
+            onCorrelationFocus(facts);
+          } else if (onElementFilter) {
+            onElementFilter(facts);
+          }
+          return;
+        }
       }
       var td = ev.target.closest ? ev.target.closest('[data-copy]') : null;
       if (!td || ev.target.closest('button, a, input, select, textarea'))
@@ -966,6 +1086,16 @@
     td.setAttribute('data-correlation-legacy',
       (row._correlation_legacy || row.correlation_legacy)
         ? 'true' : 'false');
+    /* Which store this row came from (ram|extended): exact
+       focus must query that same store, not guess by age —
+       a recent Extended row may no longer be in the RAM ring
+       after a restart, and vice versa. */
+    if (row._history_source) {
+      td.setAttribute('data-history-source',
+        row._history_source);
+    } else {
+      td.removeAttribute('data-history-source');
+    }
   }
   function rowCells(tr) {
     var out = [];
@@ -2894,13 +3024,16 @@
           markCorrelationCell(td, row);
           makeCopyable(td, 'Copy Correlation ID: ' +
             (c.copy ? c.copy(row) : v) +
-            '. Ctrl or Cmd plus Enter focuses all views ' +
-            'on this capture');
+            '. Ctrl or Cmd plus Enter pivots all views ' +
+            'to this capture; Shift adds it as a dimension');
         } else {
           td.removeAttribute('data-correlation-id');
           makeCopyable(td, 'Copy ' + colLabel(c) + ': ' +
-            (c.copy ? c.copy(row) : v));
+            (c.copy ? c.copy(row) : v) +
+            '. Ctrl or Cmd plus Enter pivots the filter ' +
+            'to this value; Shift adds another dimension');
         }
+        markFilterCell(td, c.id, c.copy ? c.copy(row) : v, row);
       });
       var ref = tbody.children[idx];
       if (ref !== tr) tbody.insertBefore(tr, ref || null);
@@ -3713,7 +3846,7 @@
        keeps changing height above the target afterwards:
        config arrives async and applies saved collapse states,
        the first snapshot fills every table/graph, and landing
-       on Support makes Extended history visible, whose
+       on Support makes History visible, whose
        auto-query then expands above Support. A single
        scrollIntoView 50ms after the first render therefore
        lands at a scroll offset the layout immediately
@@ -4155,14 +4288,15 @@
       'Measured — daemon counters for this window, grouped so the ' +
       'numbers can be read (and copied) without word salad.',
       'iol-diagnostics', ICONS.diagnostics);
-    /* Extended history sits below Diagnostics and above
-       Support (Jer): the always-available recent-data sections
-       come first, then this optional explorer, which can view
-       historical versions of the others; Support stays last. */
-    var retainedHolder = section('Extended history',
-      'Opt-in cache-pool history, queried server-side by cursor so ' +
-      'multi-day ranges are never loaded into the browser at once. ' +
-      'Rows are extended-history samples; provenance follows the selected ' +
+    /* History sits below Diagnostics and above Support
+       (Jer): RAM last hour always, plus opt-in Extended
+       History storage when it has actually accumulated. */
+    var retainedHolder = section('History',
+      'RAM last hour always; longer ranges use opt-in Extended ' +
+      'History storage on a cache pool when enough has actually ' +
+      'been persisted. Queried server-side so multi-day ranges ' +
+      'are never loaded into the browser at once. Provenance ' +
+      'follows the selected ' +
       'table (disk/process/SMB measured, file rows attributed). ' +
       'Correlation comes first, then one Time column: event ' +
       'receipt for Metadata, capture window for every other ' +
@@ -4235,7 +4369,7 @@
     /* Graph type is shared by the per-disk graph and Extended
        history (flash config graph_type): one preference, two
        selectors kept in sync by setGraphType below. Declared
-       here because the Extended history selector is built
+       here because the History selector is built
        before the per-disk graph panel. */
     var GRAPH_TYPES = [
       ['lines', 'Lines (jagged)'],
@@ -4251,11 +4385,14 @@
       seq: 0, exporting: false, exportCancel: false, exportSeq: 0,
       purgedAwaitingEmpty: purgeGateAtLoad,
       scannedRecords: 0, scannedBytes: 0, truncated: false,
-      preset: '24h', presetSeconds: 86400,
+      preset: '1h', presetSeconds: 3600,
+      source: 'ram', presetAvailability: {},
+      extendedSpanSec: 0,
       autoQueried: purgeGateAtLoad,
       page: 1, totalRows: 0, totalPages: 1,
       sort: { col: 'time', dir: 1 }, complete: true,
       columnsTable: null, columnsKey: '', detailCounts: null,
+      tableCounts: null, tableCountsComplete: true,
       sortTruncated: false,
       hasData: false, graphSeries: [], graphMeta: null,
       graphLoading: false, graphError: '', graphSeq: 0,
@@ -4264,12 +4401,15 @@
       graphDrag: null, graphSelection: null
     };
     /* Auto-query once when the section first becomes visible
-       with data (Jer): the default 24H preset must not sit empty
-       until another window is clicked. IntersectionObserver is
+       (Jer): default 1H is RAM and always available, so it
+       must not sit empty until another window is clicked.
+       IntersectionObserver is
        the visibility signal; without it we fall back to querying
        on the first snapshot that reports data. */
     var retainedVisible =
       typeof IntersectionObserver === 'undefined';
+    /* Active element filters (pivot/add): [{field,value,label}] */
+    var activeElementFilters = [];
     var openRetainedWizard = null;
     var focusRetainedPool = null;
     function retainedWarningInfo(r) {
@@ -4343,8 +4483,11 @@
       'Waiting for daemon snapshot…');
     retainedStateEl.setAttribute('aria-live', 'polite');
     retainedHolder.appendChild(retainedStateEl);
+    /* Controls live below the graph (Jer): the graph is
+       generic disk activity for the range, then the
+       time/filter/search row, then the table it filters.
+       appended after retainedGraphWrap below. */
     var retainedControls = el('div', 'iol-retained-controls');
-    retainedHolder.appendChild(retainedControls);
     function retainedControl(labelText, control) {
       var label = el('label', 'iol-retained-control');
       label.appendChild(el('span', '', labelText));
@@ -4355,14 +4498,14 @@
     var retainedPresetWrap = el('div', 'iol-retained-presets');
     retainedPresetWrap.setAttribute('role', 'group');
     retainedPresetWrap.setAttribute('aria-label',
-      'Extended history time range presets');
+      'History time range presets');
     var retainedPresetBtns = {};
     [['1h', 3600], ['24h', 86400], ['3d', 259200],
      ['7d', 604800], ['custom', 0]].forEach(function (pair) {
       var b = el('button', 'iol-pager-btn iol-retained-preset',
         pair[0] === 'custom' ? 'CUSTOM' : pair[0]);
       b.type = 'button';
-      b.setAttribute('aria-pressed', pair[0] === '24h' ? 'true' : 'false');
+      b.setAttribute('aria-pressed', pair[0] === '1h' ? 'true' : 'false');
       b.addEventListener('click', function () {
         setRetainedPreset(pair[0], pair[1], pair[0] !== 'custom');
       });
@@ -4372,21 +4515,53 @@
     retainedControls.appendChild(retainedPresetWrap);
     var retainedFrom = document.createElement('input');
     retainedFrom.type = 'datetime-local';
-    retainedFrom.setAttribute('aria-label', 'Extended history from');
+    retainedFrom.setAttribute('aria-label', 'History from');
     retainedControl('From', retainedFrom);
     var retainedTo = document.createElement('input');
     retainedTo.type = 'datetime-local';
-    retainedTo.setAttribute('aria-label', 'Extended history to');
+    retainedTo.setAttribute('aria-label', 'History to');
     retainedControl('To', retainedTo);
     var retainedTableSel = document.createElement('select');
-    retainedTableSel.setAttribute('aria-label', 'Extended history table');
-    [['reads', 'Reads'], ['writes', 'Writes'],
-     ['metadata', 'Metadata'], ['processes', 'Processes'],
-     ['smb', 'SMB'], ['overflow', 'Overflow'],
-     ['disks', 'Disks']].forEach(function (pair) {
-      var o = el('option', '', pair[1]); o.value = pair[0];
+    retainedTableSel.setAttribute('aria-label', 'History table');
+    var retainedTableLabels = {
+      reads: 'Reads', writes: 'Writes', metadata: 'Metadata',
+      processes: 'Processes', smb: 'SMB', overflow: 'Overflow',
+      disks: 'Disks'
+    };
+    Object.keys(retainedTableLabels).forEach(function (name) {
+      var o = el('option', '', retainedTableLabels[name]);
+      o.value = name;
       retainedTableSel.appendChild(o);
     });
+    /* Dropdown counts (Jer): "Writes (0 in range)",
+       "SMB (1365 in range)" for the current
+       range/disk/search/correlation/source, from the same
+       bounded backend scan as the table. A partial scan
+       shows lower bounds with ≥. Cleared when filters change
+       so stale counts never pose as current. */
+    function paintRetainedTableCounts() {
+      var counts = retainedExplorer.tableCounts;
+      Array.prototype.forEach.call(retainedTableSel.options,
+        function (o) {
+          var base = retainedTableLabels[o.value] || o.value;
+          o.textContent = counts &&
+              typeof counts[o.value] === 'number'
+            ? base + ' (' +
+              (retainedExplorer.tableCountsComplete
+                ? '' : '≥') +
+              counts[o.value] + ' in range)'
+            : base;
+        });
+      retainedTableSel.title = counts
+        ? 'Rows per table in the current range' +
+          (retainedExplorer.tableCountsComplete
+            ? '' : ' (partial scan: lower bounds)')
+        : 'History table';
+    }
+    function clearRetainedTableCounts() {
+      retainedExplorer.tableCounts = null;
+      paintRetainedTableCounts();
+    }
     retainedControl('Table', retainedTableSel);
     /* Multi-disk filter (Jer): a checkbox-list popover, since
        one disk at a time cannot answer "these three disks".
@@ -4406,18 +4581,18 @@
       'all disks \u25be');
     retainedDiskBtn.type = 'button';
     retainedDiskBtn.setAttribute('aria-label',
-      'Extended history disk filter');
+      'History disk filter');
     retainedDiskBtn.setAttribute('aria-haspopup', 'true');
     retainedDiskBtn.setAttribute('aria-expanded', 'false');
     retainedDiskBtn.setAttribute('aria-controls',
       'iol-retained-disk-pop');
     retainedDiskBtn.title =
-      'Choose which disks Extended history queries';
+      'Choose which disks History queries';
     var retainedDiskPop = el('div', 'iol-retained-disk-pop');
     retainedDiskPop.id = 'iol-retained-disk-pop';
     retainedDiskPop.setAttribute('role', 'group');
     retainedDiskPop.setAttribute('aria-label',
-      'Extended history disks');
+      'History disks');
     retainedDiskPop.style.display = 'none';
     var retainedDiskList = el('div', 'iol-retained-disk-list');
     var retainedDiskFoot = el('div', 'iol-retained-disk-foot');
@@ -4442,9 +4617,9 @@
       retainedDiskBtn.textContent =
         retainedDiskSummary() + ' \u25be';
       retainedDiskBtn.title = retainedDiskSelection.length
-        ? 'Extended history disks: ' +
+        ? 'History disks: ' +
           retainedDiskSelection.join(', ')
-        : 'Choose which disks Extended history queries';
+        : 'Choose which disks History queries';
     }
     function retainedDiskPending() {
       var out = [];
@@ -4565,13 +4740,13 @@
     retainedSearch.type = 'search';
     retainedSearch.placeholder =
       'file, process, client, correlation ID…';
-    retainedSearch.setAttribute('aria-label', 'Search extended history');
+    retainedSearch.setAttribute('aria-label', 'Search history');
     retainedControl('Search', retainedSearch);
     var retainedCorrelation = document.createElement('input');
     retainedCorrelation.type = 'search';
     retainedCorrelation.placeholder = 'correlation ID or prefix';
     retainedCorrelation.setAttribute('aria-label',
-      'Filter extended history by correlation ID');
+      'Filter history by correlation ID');
     retainedCorrelation.title = 'Exact correlation ID or ' +
       'prefix; legacy records match their derived legacy ID';
     retainedControl('Correlation', retainedCorrelation);
@@ -4585,9 +4760,9 @@
       'Disk activity in range');
     var retainedGraphTypeSel = el('select',
       'iol-graph-type iol-retained-graph-type');
-    retainedGraphTypeSel.title = 'Extended history graph type';
+    retainedGraphTypeSel.title = 'History graph type';
     retainedGraphTypeSel.setAttribute('aria-label',
-      'Extended history graph type');
+      'History graph type');
     GRAPH_TYPES.forEach(function (pair) {
       var o = el('option', '', pair[1]);
       o.value = pair[0];
@@ -4602,7 +4777,7 @@
     retainedGraph.setAttribute('role', 'img');
     retainedGraph.tabIndex = 0;
     retainedGraph.setAttribute('aria-label',
-      'Extended-history disk activity graph for the selected ' +
+      'History disk activity graph for the selected ' +
       'range. Hover, tap, or use left and right arrow keys to ' +
       'inspect buckets; Home and End jump to the ends. Drag ' +
       'horizontally to select a time slice and re-query it; ' +
@@ -4635,9 +4810,10 @@
     retainedGraphWrap.appendChild(retainedGraphLegend);
     retainedGraphWrap.appendChild(retainedGraphStatus);
     retainedHolder.appendChild(retainedGraphWrap);
+    retainedHolder.appendChild(retainedControls);
     var retainedTableWrap = el('div', 'iol-table-scroll');
     var retainedTableEl = el('table', 'iol-table iol-retained-table');
-    retainedTableEl.setAttribute('data-iol-title', 'Extended history');
+    retainedTableEl.setAttribute('data-iol-title', 'History');
     retainedTableWrap.appendChild(retainedTableEl);
     retainedHolder.appendChild(retainedTableWrap);
     var retainedPager = el('div', 'iol-pager iol-retained-pager');
@@ -4647,16 +4823,16 @@
       'RESET COLUMNS');
     retainedResetColsBtn.type = 'button';
     retainedResetColsBtn.title =
-      'Reset Extended history column order and widths';
+      'Reset History column order and widths';
     retainedResetColsBtn.setAttribute('aria-label',
-      'Reset Extended history column order and widths');
+      'Reset History column order and widths');
     retainedResetColsBtn.addEventListener('click', function () {
       retainedTableEl._iolTableId = retainedSortId();
       resetTableColumns(retainedTableEl);
     });
     var retainedExportBtn = el('button', 'iol-pager-btn', 'EXPORT RANGE');
     retainedExportBtn.type = 'button';
-    retainedExportBtn.title = 'Download the selected extended-history range as CSV. ' +
+    retainedExportBtn.title = 'Download the selected History range as CSV. ' +
       'Exports can contain filenames, share names, usernames, and client IPs.';
     var retainedCancelBtn = el('button', 'iol-pager-btn', 'CANCEL EXPORT');
     retainedCancelBtn.type = 'button';
@@ -4669,7 +4845,7 @@
       document.createTextNode('Rows per page '));
     var retainedPageSize = document.createElement('select');
     retainedPageSize.setAttribute('aria-label',
-      'Rows per page for Extended history');
+      'Rows per page for History');
     PAGE_SIZES.forEach(function (n) {
       var o = el('option', '', String(n)); o.value = String(n);
       retainedPageSize.appendChild(o);
@@ -4682,7 +4858,7 @@
     var retainedPrevBtn = el('button', 'iol-pager-btn', '‹ PREV');
     retainedPrevBtn.type = 'button';
     retainedPrevBtn.setAttribute('aria-label',
-      'Previous page of Extended history');
+      'Previous page of History');
     var retainedPageEl = el('span', 'iol-pager-page');
     retainedPageEl.appendChild(document.createTextNode('Page '));
     var retainedPageInput = document.createElement('input');
@@ -4691,7 +4867,7 @@
     retainedPageInput.className = 'iol-pager-page-input';
     retainedPageInput.value = '1';
     retainedPageInput.setAttribute('aria-label',
-      'Page number for Extended history; Enter jumps');
+      'Page number for History; Enter jumps');
     retainedPageInput.title =
       'Type a page number and press Enter to jump';
     var retainedPageTotal = el('span', 'iol-pager-page-total', '1');
@@ -4701,7 +4877,7 @@
     var retainedNextBtn = el('button', 'iol-pager-btn', 'NEXT ›');
     retainedNextBtn.type = 'button';
     retainedNextBtn.setAttribute('aria-label',
-      'Next page of Extended history');
+      'Next page of History');
     /* Detail badge: replaces a per-row Aggregate column when
        every matching row is an aggregate (or flags a mixed
        dataset, which also gets a compact Detail column). */
@@ -4709,7 +4885,7 @@
       'iol-retained-detail-badge');
     retainedDetailBadge.style.display = 'none';
     var retainedStatus = el('span', 'iol-retained-status',
-      'Extended history queries automatically when visible.');
+      'History queries automatically when visible.');
     retainedStatus.setAttribute('aria-live', 'polite');
     var retainedProgress = document.createElement('progress');
     retainedProgress.className = 'iol-retained-progress';
@@ -4728,9 +4904,102 @@
     function localInputValue(d) {
       return inputValueInZone(Math.floor(d.getTime() / 1000));
     }
+    /* History presets (Jer): 1H is the always-available RAM
+       ring and the default. Longer presets light up only when
+       Extended History storage is enabled on an available pool
+       AND the actual persisted span has passed the previous
+       preset threshold (24H after >1H persisted, 3D after
+       >24H, 7D after >3D), so a preset never zooms out into
+       mostly-empty time. CUSTOM is how a Snapshots selection
+       (or a manual From/To) is represented. */
+    var RETAINED_PRESET_GATES = {
+      '24h': { threshold: 3600, need: 'more than 1 hour' },
+      '3d': { threshold: 86400, need: 'more than 24 hours' },
+      '7d': { threshold: 259200, need: 'more than 3 days' }
+    };
+    function retainedPersistedSpanSec(r) {
+      if (!r) return 0;
+      var span = Math.max(0, +r.span_sec || 0);
+      var oldest = parseInstant(r.oldest);
+      var newest = parseInstant(r.newest);
+      if (oldest && newest && newest.ms > oldest.ms) {
+        span = Math.max(span, (newest.ms - oldest.ms) / 1000);
+      }
+      return span;
+    }
+    function retainedPresetAvailability(r) {
+      var span = retainedPersistedSpanSec(r);
+      var out = {
+        '1h': { enabled: true,
+          title: 'Last hour from RAM (always available)' },
+        custom: { enabled: true,
+          title: 'Custom range (also used for Snapshots selections)' }
+      };
+      Object.keys(RETAINED_PRESET_GATES).forEach(function (name) {
+        var gate = RETAINED_PRESET_GATES[name];
+        var label = name.toUpperCase();
+        if (!r || !r.enabled) {
+          out[name] = { enabled: false, title: label +
+            ' needs Extended History storage: enable it in ' +
+            'Settings to persist history beyond the RAM hour.' };
+        } else if (!r.available) {
+          out[name] = { enabled: false, title: label +
+            ' unavailable: the Extended History pool is not ' +
+            'available, so nothing is being persisted.' };
+        } else if (!(span > gate.threshold)) {
+          out[name] = { enabled: false, title: label +
+            ' unlocks after ' + gate.need + ' of Extended ' +
+            'History has actually been persisted (currently ' +
+            fmtSpan(span) + ').' };
+        } else {
+          out[name] = { enabled: true, title: label +
+            ' from Extended History storage (' + fmtSpan(span) +
+            ' persisted)' };
+        }
+      });
+      return out;
+    }
+    function paintRetainedPresetAvailability(r) {
+      var x = retainedExplorer;
+      x.extendedSpanSec = retainedPersistedSpanSec(r);
+      x.presetAvailability = retainedPresetAvailability(r);
+      Object.keys(retainedPresetBtns).forEach(function (name) {
+        var info = x.presetAvailability[name] ||
+          { enabled: true, title: '' };
+        var btn = retainedPresetBtns[name];
+        /* aria-disabled (not disabled) keeps the reason
+           reachable by hover/focus; clicks are guarded in
+           setRetainedPreset. CSS dims unavailable presets. */
+        btn.setAttribute('aria-disabled',
+          info.enabled ? 'false' : 'true');
+        btn.classList.toggle('iol-preset-unavailable',
+          !info.enabled);
+        btn.title = info.title;
+      });
+      return x.presetAvailability;
+    }
+    function retainedPresetEnabled(name) {
+      var info = retainedExplorer.presetAvailability[name];
+      return !info || info.enabled;
+    }
+    function retainedSource() {
+      var x = retainedExplorer;
+      if (x.preset === '1h') return 'ram';
+      if (x.preset !== 'custom') return 'extended';
+      return x.source === 'extended' ? 'extended' : 'ram';
+    }
+    function retainedSourceLabel() {
+      return retainedSource() === 'ram'
+        ? 'RAM' : 'Extended History';
+    }
     function setRetainedPreset(name, seconds, query) {
+      if (!retainedPresetEnabled(name)) return false;
       retainedExplorer.preset = name;
       retainedExplorer.presetSeconds = seconds;
+      if (name === '1h') retainedExplorer.source = 'ram';
+      else if (name !== 'custom') {
+        retainedExplorer.source = 'extended';
+      }
       Object.keys(retainedPresetBtns).forEach(function (k) {
         retainedPresetBtns[k].setAttribute('aria-pressed',
           k === name ? 'true' : 'false');
@@ -4740,11 +5009,12 @@
         retainedTo.value = localInputValue(to);
         retainedFrom.value = localInputValue(
           new Date(to.getTime() - seconds * 1000));
-      } else {
+      } else if (name === 'custom' && !query) {
         retainedFrom.focus();
       }
       resetRetainedPage();
       if (query) runRetainedQuery(1, true);
+      return true;
     }
     function retainedRange() {
       /* From/To are wall time in the selected display zone. */
@@ -4758,11 +5028,19 @@
       var diskParams = retainedDiskParams();
       return {
         action: 'retained_query',
+        source: retainedSource(),
         table: retainedTableSel.value,
         from: String(range.from), to: String(range.to),
         limit: String(limit),
         disk: diskParams.disk, disks: diskParams.disks,
         correlation_id: retainedCorrelation.value.trim(),
+        filters: activeElementFilters.length
+          ? JSON.stringify(activeElementFilters.map(
+              function (f) {
+                return { field: f.field, values: f.values,
+                op: f.op || 'AND' };
+              }))
+          : '',
         q: retainedSearch.value.trim()
       };
     }
@@ -5407,13 +5685,19 @@
       if (!x.rows.length) {
         var tr0 = el('tr'); tr0.setAttribute('data-iol-empty', '');
         var td0 = el('td', 'iol-empty',
-          x.queried ? 'No extended-history rows in this range.'
-                    : 'Waiting for extended-history data…');
+          x.queried ? 'No History rows in this range.'
+                    : 'Waiting for History data…');
         td0.colSpan = Math.max(2, x.columns.length + 1);
         tr0.appendChild(td0); tbody.appendChild(tr0);
       }
       x.rows.forEach(function (row) {
         decorateRetainedRowClient(row, retainedTableSel.value);
+        row._history_source = retainedSource();
+        var scopeRange = retainedRange();
+        if (scopeRange.valid) {
+          row._scope_from = scopeRange.from;
+          row._scope_to = scopeRange.to;
+        }
         var tr = el('tr');
         tr._iolRow = row;
         tr._iolRetainedColumns = x.columns;
@@ -5428,7 +5712,7 @@
         c0.setAttribute('data-nocopy', '');
         var b = el('button', 'iol-copybtn', '⧉');
         b.type = 'button'; b.title = 'Copy row (TSV)';
-        b.setAttribute('aria-label', 'Copy extended-history row as TSV');
+        b.setAttribute('aria-label', 'Copy History row as TSV');
         b.setAttribute('data-iol-copy', 'row');
         c0.appendChild(b); tr.appendChild(c0);
         x.columns.forEach(function (key) {
@@ -5466,21 +5750,26 @@
                       'segment/time; not stored with the record.'
                     : '') +
                   '\nClick to copy.' +
-                  '\nCtrl/Cmd+Click to focus all views on ' +
-                  'this capture.' +
-                  '\nKeyboard: Ctrl/Cmd+Enter focuses this capture.'
+                  '\nCtrl/Cmd+Click: pivot to this capture. ' +
+                  'Shift+Ctrl/Cmd+Click: add as dimension.' +
+                  '\nKeyboard: Ctrl/Cmd+Enter pivots; ' +
+                  'Shift+Ctrl/Cmd+Enter adds.'
                 : (retainedRawValue(row, key) ||
                    retainedLabel(key)));
           if (key === 'correlation_id') {
             markCorrelationCell(td, row);
             makeCopyable(td, 'Copy Correlation ID: ' +
               row.correlation_id +
-              '. Ctrl or Cmd plus Enter focuses all views ' +
-              'on this capture');
+              '. Ctrl or Cmd plus Enter pivots all views ' +
+              'to this capture; Shift adds it as a dimension');
           } else {
             td.removeAttribute('data-correlation-id');
-            makeCopyable(td, 'Copy ' + retainedLabel(key));
+            makeCopyable(td, 'Copy ' + retainedLabel(key) +
+              '. Ctrl or Cmd plus Enter pivots the filter ' +
+              'to this value; Shift adds another dimension');
           }
+          markFilterCell(td, key,
+            retainedRawValue(row, key), row);
           tr.appendChild(td);
         });
         tbody.appendChild(tr);
@@ -6014,6 +6303,7 @@
               fmtTime(new Date(meta.scanned_through * 1000))
             : '') + ' (scan cap reached)';
       paintRetainedGraphLegend(
+        retainedSourceLabel() + ' · ' +
         (stacked ? '↑ read stack / ↓ write stack · bucket '
                  : '↑ read solid / ↓ write dashed · bucket ') +
         fmtBucketSec(bucketSec) + ' averages · ' + status +
@@ -6022,7 +6312,8 @@
         (+meta.scanned_records || 0) +
         ' records · drag to slice time');
       canvas.setAttribute('aria-label',
-        'Extended-history disk activity for ' + names.join(', ') +
+        'History disk activity (' + retainedSourceLabel() +
+        ') for ' + names.join(', ') +
         ', ' + graphType + ' graph, read and write average MB/s ' +
         'per ' + fmtBucketSec(bucketSec) + ' bucket, ' + status +
         '. Hover, tap, or use left and right arrow keys to ' +
@@ -6260,8 +6551,8 @@
         drawRetainedGraph();
         return;
       }
-      var key = range.from + '|' + range.to + '|' +
-        retainedDiskSelection.join(',') + '|' +
+      var key = retainedSource() + '|' + range.from + '|' +
+        range.to + '|' + retainedDiskSelection.join(',') + '|' +
         retainedCorrelation.value.trim();
       if (!force && key === x.graphKey &&
           (x.graphLoading || x.graphMeta)) return;
@@ -6274,6 +6565,7 @@
       var diskParams = retainedDiskParams();
       postConfig({
         action: 'retained_disk_series',
+        source: retainedSource(),
         from: String(range.from), to: String(range.to),
         disk: diskParams.disk, disks: diskParams.disks,
         correlation_id: retainedCorrelation.value.trim(),
@@ -6338,7 +6630,8 @@
       if (freshGraph) runRetainedGraph(true);
       x.loading = true; x.queried = true;
       var seq = ++x.seq;
-      retainedStatus.textContent = 'Querying extended history…';
+      retainedStatus.textContent = 'Querying History (' +
+        retainedSourceLabel() + ')…';
       paintRetainedPager();
       retainedPagedQuery(page, parseInt(retainedPageSize.value, 10))
         .then(function (res) {
@@ -6361,6 +6654,10 @@
           x.page = Math.min(page, x.totalPages);
           x.rows = res.rows;
           x.detailCounts = res.detail || null;
+          x.tableCounts = res.table_counts || null;
+          x.tableCountsComplete =
+            res.table_counts_complete !== false;
+          paintRetainedTableCounts();
           var sortText = 'sorted by ' + retainedLabel(x.sort.col) +
             ' ' + (x.sort.dir > 0 ? '↑' : '↓') +
             ' across the full matching range';
@@ -6382,7 +6679,8 @@
         .catch(function (err) {
           if (seq !== x.seq) return;
           x.rows = []; x.detailCounts = null;
-          retainedStatus.textContent = 'Extended history query failed: ' +
+          clearRetainedTableCounts();
+          retainedStatus.textContent = 'History query failed: ' +
             (err && err.message ? err.message : err);
           renderRetainedRows();
         })
@@ -6461,7 +6759,8 @@
       restoreRetainedPageInput);
     retainedCopyBtn.addEventListener('click', function () {
       var x = retainedExplorer;
-      var lines = ['# I/O Lens — Extended history — ' +
+      var lines = ['# I/O Lens — History (' +
+        retainedSourceLabel() + ') — ' +
         retainedTableSel.value + ' — ' +
         new Date(retainedRange().from * 1000).toISOString() +
         ' to ' +
@@ -6517,7 +6816,7 @@
           return;
         }
         if (!rows.length) {
-          retainedStatus.textContent = 'No extended-history rows to export.';
+          retainedStatus.textContent = 'No History rows to export.';
           return;
         }
         var partial = truncated || boundHit || cancelled;
@@ -6530,7 +6829,8 @@
         var columns = arrangeColumnIds(retainedSortId(),
           retainedColumns(rows, retainedTableSel.value));
         var range = retainedRange();
-        var name = 'io-lens-extended-history-' + retainedTableSel.value + '-' +
+        var name = 'io-lens-history-' + retainedSource() + '-' +
+          retainedTableSel.value + '-' +
           stampName(new Date(range.from * 1000)) + '-' +
           stampName(new Date(range.to * 1000)) +
           (partial ? '-partial' : '') + '.csv';
@@ -6551,7 +6851,7 @@
           (boundHit ? ' · ⚠️ export bound reached; file is partial' : '') +
           (cancelled ? ' · partial after cancel' : '');
         if (partial) toast(root,
-          'Extended history export is partial — see Extended history status', 5000);
+          'History export is partial — see History status', 5000);
       }
       if (sortedExport) {
         /* One bounded server-side sorted query (limit 50000)
@@ -6616,6 +6916,7 @@
       retainedFilterChanged(true, false);
     });
     retainedSearch.addEventListener('input', function () {
+      clearRetainedTableCounts();
       resetRetainedPage();
       clearTimeout(retainedSearchTimer);
       retainedSearchTimer = setTimeout(function () {
@@ -6624,6 +6925,18 @@
     });
     [retainedFrom, retainedTo].forEach(function (input) {
       input.addEventListener('change', function () {
+        clearRetainedTableCounts();
+        retainedExplorer.preset = 'custom';
+        retainedExplorer.presetSeconds = 0;
+        var range = retainedRange();
+        if (range.valid) {
+          /* A manual range inside the RAM ring queries RAM;
+             anything reaching further back needs Extended
+             History storage. */
+          retainedExplorer.source =
+            range.from >= Math.floor(Date.now() / 1000) - 3900
+              ? 'ram' : 'extended';
+        }
         Object.keys(retainedPresetBtns).forEach(function (k) {
           retainedPresetBtns[k].setAttribute('aria-pressed',
             k === 'custom' ? 'true' : 'false');
@@ -6647,6 +6960,7 @@
       x.loading = false; x.exporting = false; x.exportCancel = true;
       x.rows = []; x.columns = []; x.columnsTable = null;
       x.columnsKey = ''; x.detailCounts = null;
+      clearRetainedTableCounts();
       x.stack = []; x.page = 1; x.totalRows = 0; x.totalPages = 1;
       x.scannedRecords = 0; x.scannedBytes = 0; x.truncated = false;
       x.complete = true; x.sortTruncated = false;
@@ -6658,7 +6972,9 @@
       x.graphDrag = null; x.graphSelection = null;
       retainedProgress.value = 0;
       retainedStatus.textContent =
-        'Extended history purged — no rows in this range.';
+        'History purged — no rows in this range.';
+      paintRetainedPresetAvailability(null);
+      setRetainedPreset('1h', 3600, false);
       renderRetainedRows();
       drawRetainedGraph();
       paintRetainedPager();
@@ -6671,6 +6987,8 @@
           zeroed.retained.bytes = 0;
           zeroed.retained.segments = 0;
           zeroed.retained.span_sec = 0;
+          delete zeroed.retained.oldest;
+          delete zeroed.retained.newest;
           zeroed.retained.buffered_bytes = 0;
           zeroed.retained.buffered_records = 0;
           zeroed.retained.dropped_records = 0;
@@ -6686,6 +7004,7 @@
     function maybeAutoRetainedQuery() {
       var x = retainedExplorer;
       if (x.autoQueried || x.loading || x.exporting ||
+          x.purgedAwaitingEmpty ||
           !x.canQuery || !x.hasData || !retainedVisible) return;
       /* Refresh a preset range to now: From/To were stamped at
          page build and go stale while the section sits below
@@ -6741,9 +7060,12 @@
           }
         }
       }
-      if (x.purgedAwaitingEmpty && r && !(r.segments > 0)) {
+      if (x.purgedAwaitingEmpty && r && !(r.segments > 0) &&
+          !(typeof purgeReloading !== 'undefined' &&
+            purgeReloading)) {
         /* Daemon confirmed the purge: auto-query may resume when
-           new history accumulates. */
+           new history accumulates. The synthetic zeroed
+           snapshot during purge reload is not confirmation. */
         x.purgedAwaitingEmpty = false;
         x.autoQueried = false;
         /* The synthetic zeroed snapshot rendered by
@@ -6756,40 +7078,67 @@
       if (x.purgedAwaitingEmpty && r) {
         r = JSON.parse(JSON.stringify(r));
         r.bytes = 0; r.segments = 0; r.span_sec = 0;
+        delete r.oldest; delete r.newest;
         r.buffered_bytes = 0; r.buffered_records = 0;
       }
       paintRetainedWarning(retainedExplorerWarning, r);
-      x.hasData = !!(r && (r.bytes > 0 || r.segments > 0));
-      if (!r) {
-        x.canQuery = false;
+      paintRetainedPresetAvailability(r);
+      var ram = snap && snap.ram_history;
+      var ramHasData = !!((ram && (ram.bytes > 0 ||
+        ram.segments > 0)) || arr(snap && snap.history).length);
+      x.hasData = ramHasData ||
+        !!(r && (r.bytes > 0 || r.segments > 0));
+      /* History is always queryable from the RAM ring once a
+         daemon snapshot exists; Extended History storage only
+         gates the longer presets. */
+      x.canQuery = !!snap;
+      if (!snap) {
         retainedStateEl.textContent =
-          'Extended history state unavailable from this daemon snapshot.';
+          'History state unavailable from this daemon snapshot.';
+      } else if (!r) {
+        retainedStateEl.textContent =
+          'History · RAM last hour. Extended History state ' +
+          'unavailable from this daemon snapshot.';
       } else if (!r.available) {
-        x.canQuery = false;
         retainedStateEl.textContent =
-          'Extended history requires a cache pool; no pool is available.';
+          'History · RAM last hour. Extended History requires ' +
+          'a cache pool; no pool is available.';
       } else if (!r.enabled && !(r.bytes > 0 || r.segments > 0)) {
-        x.canQuery = false;
         retainedStateEl.textContent =
-          'Extended history is off. Enable it in Settings to retain ' +
-          'history on ' + (r.pool || 'the cache pool') + '.';
+          'History · RAM last hour. Extended History is off; ' +
+          'enable it in Settings to persist history on ' +
+          (r.pool || 'the cache pool') + '.';
       } else {
-        x.canQuery = true;
         retainedStateEl.textContent = r.enabled
-          ? 'Extended history on ' + (r.pool || 'cache pool') +
-            ' · ' + fmtBytes(r.bytes || 0) + ' · ' +
-            (r.segments || 0) + ' segments.'
-          : 'Collection is off; querying existing extended history on ' +
-            (r.pool || 'cache pool') + ' · ' + fmtBytes(r.bytes || 0) + '.';
+          ? 'History · RAM last hour · Extended History on ' +
+            (r.pool || 'cache pool') + ' · ' +
+            fmtBytes(r.bytes || 0) + ' · ' +
+            (r.segments || 0) + ' segments · ' +
+            fmtSpan(x.extendedSpanSec) + ' persisted.'
+          : 'History · RAM last hour · Extended History ' +
+            'collection is off; existing storage on ' +
+            (r.pool || 'the cache pool') + ' · ' +
+            fmtBytes(r.bytes || 0) + '.';
+      }
+      /* A selected longer preset can become unavailable
+         (purge, pool loss, Extended History disabled): fall
+         back to the always-available RAM hour and re-query
+         if the explorer was already showing data. */
+      if (!retainedPresetEnabled(x.preset)) {
+        var wasQueried = x.queried;
+        setRetainedPreset('1h', 3600, false);
+        if (wasQueried && retainedVisible &&
+            !x.loading && !x.exporting) {
+          runRetainedQuery(1, true);
+        } else {
+          x.autoQueried = false;
+        }
       }
       [retainedFrom, retainedTo, retainedTableSel, retainedDiskBtn,
        retainedSearch, retainedPageSize].forEach(function (input) {
         input.disabled = !x.canQuery;
       });
       if (!x.canQuery) closeRetainedDiskPop(false);
-      Object.keys(retainedPresetBtns).forEach(function (k) {
-        retainedPresetBtns[k].disabled = !x.canQuery;
-      });
       if (!x.canQuery && (x.graphMeta || x.graphLoading)) {
         runRetainedGraph(false);
       }
@@ -6804,12 +7153,13 @@
         if (retainedVisible) maybeAutoRetainedQuery();
       }, { threshold: 0.01 }).observe(retainedHolder);
     }
-    setRetainedPreset('24h', 86400, false);
+    paintRetainedPresetAvailability(null);
+    setRetainedPreset('1h', 3600, false);
     renderRetainedRows();
     drawRetainedGraph();
 
     wireCopy(root, function () { return lastSnap; },
-      focusCorrelationCapture);
+      focusCorrelationCapture, applyElementFilter);
 
     /* ---- pause / refresh-rate control ---- */
     var viewPoller = null;
@@ -6897,10 +7247,12 @@
       'Drag to select a range ' +
       '(or focus the graph, Shift+←/→, Enter): Disks, reads, ' +
       'writes, by-disk, metadata, processes, SMB, diagnostics ' +
-      'and Extended History then show only that range, ' +
+      'and History then show only that range, ' +
       'aggregated across its capture windows. Ctrl/Cmd+Click ' +
       'any Correlation cell to focus every view on that one ' +
-      'capture. Capture continues live; the fixed selection ' +
+      'capture, or any data cell to pivot the filter to ' +
+      'that element (Shift+Ctrl/Cmd+Click adds a dimension; ' +
+      'plain click copies). Capture continues live; the fixed selection ' +
       'slides left as time advances. CLEAR / LIVE returns ' +
       'to live.',
       'iol-snapshots', ICONS.retained);
@@ -6917,11 +7269,15 @@
       'applies it, Escape clears to live.');
     var snapSelOverlay = el('div', 'iol-snap-sel');
     snapSelOverlay.style.display = 'none';
+    var snapFocusLine = el('div', 'iol-snap-focus-line');
+    snapFocusLine.style.display = 'none';
+    snapFocusLine.setAttribute('aria-hidden', 'true');
     var snapTip = el('div', 'iol-snap-tip');
     snapTip.style.display = 'none';
     snapTip.setAttribute('role', 'status');
     snapGraphBox.appendChild(snapGraph);
     snapGraphBox.appendChild(snapSelOverlay);
+    snapGraphBox.appendChild(snapFocusLine);
     snapGraphBox.appendChild(snapTip);
     snapGraphWrap.appendChild(snapGraphBox);
     var snapLegend = el('div', 'iol-snap-legend');
@@ -6958,18 +7314,21 @@
     filterFlyoverIcon.title = 'Filter';
     var filterFlyoverText = el('span',
       'iol-filter-flyover-text');
+    var filterFlyoverChips = el('span',
+      'iol-filter-flyover-chips');
     var filterFlyoverClear = el('button',
       'iol-filter-flyover-clear', '×');
     filterFlyoverClear.type = 'button';
     filterFlyoverClear.title =
-      'Clear filter and return to Live';
+      'Clear all filters and return to Live';
     filterFlyoverClear.setAttribute('aria-label',
-      'Clear filter and return to Live');
+      'Clear all filters and return to Live');
     filterFlyoverClear.addEventListener('click', function () {
       clearSnapshotSelection();
     });
     filterFlyover.appendChild(filterFlyoverIcon);
     filterFlyover.appendChild(filterFlyoverText);
+    filterFlyover.appendChild(filterFlyoverChips);
     filterFlyover.appendChild(filterFlyoverClear);
     root.appendChild(filterFlyover);
     var snapshotSelection = null; // {from,to,source,records}
@@ -7297,6 +7656,7 @@
         : snapshotSelection;
       if (!sel) {
         snapSelOverlay.style.display = 'none';
+        snapFocusLine.style.display = 'none';
         return;
       }
       var plotW = snapGeom.width - snapGeom.padL - snapGeom.padR;
@@ -7307,9 +7667,24 @@
         (sel.to - snapGeom.from) / span;
       left = Math.max(snapGeom.padL, left);
       right = Math.min(snapGeom.width - snapGeom.padR, right);
-      if (right <= left) {
-        snapSelOverlay.style.display = 'none';
-        return;
+      var mid = (left + right) / 2;
+      /* High-contrast vertical line at the selection centre
+         (exact capture) / range middle, visible even when a
+         2-second capture is sub-pixel on a multi-day domain. */
+      snapFocusLine.style.display = '';
+      snapFocusLine.style.left = (mid - 1.5) + 'px';
+      snapFocusLine.style.top = snapGeom.padT + 'px';
+      snapFocusLine.style.height =
+        (snapGeom.height - snapGeom.padT - snapGeom.padB) + 'px';
+      snapFocusLine.classList.toggle('iol-snap-focus-exact',
+        !!(snapshotSelection &&
+           snapshotSelection.correlationId && !snapDrag));
+      if (right - left < 3) {
+        var w = 3;
+        left = Math.max(snapGeom.padL,
+          Math.min(mid - w / 2,
+            snapGeom.width - snapGeom.padR - w));
+        right = left + w;
       }
       snapSelOverlay.style.display = '';
       snapSelOverlay.style.left = left + 'px';
@@ -7339,68 +7714,125 @@
       });
       return best;
     }
-    function snapTipText(t) {
+    /* Compact Snapshots tooltip (Jer): at most three short
+       lines (time/source, R/W, short correlation). Full UTC,
+       capture window/bucket, boundary, and selection detail
+       go to the status line below the graph and the tooltip
+       title, so the cursor/selection stays visible. */
+    function snapTipInfo(t) {
       var domain = snapDomain(lastSnap);
       var near = snapNearest(t);
-      var lines = [
-        fmtInstant(new Date(t * 1000).toISOString()),
-        'UTC: ' + new Date(t * 1000).toISOString()
-      ];
+      var source = near
+        ? (near.source === 'ram' ? 'RAM' : 'Extended History')
+        : '';
+      var lines = [fmtInstant(new Date(t * 1000).toISOString()) +
+        (source ? ' · ' + source : '')];
       if (near) {
-        lines.push('Source: ' + (near.source === 'ram'
-          ? 'RAM (current capture)'
-          : 'Extended History (historical)'));
+        lines.push('↑ ' + fmtMBs(near.r) + ' MB/s · ↓ ' +
+          fmtMBs(near.w) + ' MB/s');
       }
-      if (domain.boundary !== null && domain.ext.length &&
-          domain.ram.length &&
-          Math.abs(t - domain.boundary) <=
-            Math.max(2, (domain.to - domain.from) / 240)) {
-        lines.push('Boundary: Extended History | RAM begins ' +
+      var boundaryNear = domain.boundary !== null &&
+        domain.ext.length && domain.ram.length &&
+        Math.abs(t - domain.boundary) <=
+          Math.max(2, (domain.to - domain.from) / 240);
+      if (near && near.correlation_id) {
+        lines.push(compactCorrelation(near.correlation_id));
+      } else if (boundaryNear) {
+        lines.push('┊ RAM begins');
+      } else if (near && near.bucket_sec) {
+        lines.push(fmtSpan(near.bucket_sec) + ' bucket');
+      }
+      var detail = ['UTC ' +
+        new Date(t * 1000).toISOString()];
+      if (source) detail.push(source);
+      if (boundaryNear) {
+        detail.push('Boundary: Extended History | RAM begins ' +
           fmtInstantUTC(new Date(
             domain.boundary * 1000).toISOString()));
       }
       if (near && near.correlation_id) {
-        lines.push('Correlation ID: ' + near.correlation_id);
+        detail.push('Correlation ID: ' + near.correlation_id);
         if (near.window_start_utc) {
-          lines.push('Capture window: ' +
+          detail.push('Capture window: ' +
             fmtInstantUTC(near.window_start_utc) + ' → ' +
             fmtInstantUTC(near.window_end_utc));
         }
       } else if (near && near.bucket_sec) {
-        lines.push('Extended bucket: ' +
+        detail.push('Extended bucket: ' +
           fmtInstantUTC(new Date(near.t * 1000).toISOString()) +
           ' → ' + fmtInstantUTC(new Date(
             (near.t + near.bucket_sec) * 1000).toISOString()));
       }
-      if (near) {
-        lines.push('Read ' + fmtMBs(near.r) + ' MB/s · Write ' +
-          fmtMBs(near.w) + ' MB/s');
-      }
       if (snapshotSelection) {
-        lines.push('Selected: ' +
+        detail.push('Selected: ' +
           fmtInstantUTC(new Date(
             snapshotSelection.from * 1000).toISOString()) +
           ' → ' + fmtInstantUTC(new Date(
             snapshotSelection.to * 1000).toISOString()));
       }
-      return lines.join('\n');
+      return { lines: lines.slice(0, 3),
+        detail: detail.join(' · ') };
+    }
+    function snapRangeTipInfo(from, to, hint) {
+      var lo = Math.min(from, to), hi = Math.max(from, to);
+      return {
+        lines: [
+          fmtInstant(new Date(lo * 1000).toISOString()) +
+            ' → ' +
+            fmtInstant(new Date(hi * 1000).toISOString()),
+          fmtSpan(hi - lo) + (hint ? ' · ' + hint : '')
+        ],
+        detail: 'Selection UTC ' +
+          new Date(lo * 1000).toISOString() + ' → ' +
+          new Date(hi * 1000).toISOString() +
+          ' · ' + fmtSpan(hi - lo) +
+          (hint ? ' · ' + hint : '')
+      };
+    }
+    function paintSnapTip(info, cursorPx) {
+      snapTip.textContent = info.lines.join('\n');
+      snapTip.title = info.detail;
+      snapTip.style.display = '';
+      snapReadout.textContent = info.detail;
+      snapReadout.title = info.detail;
+      var boxW = snapGraphBox.clientWidth || 0;
+      var tipW = snapTip.offsetWidth || 220;
+      var left = cursorPx + 14;
+      if (boxW && left + tipW > boxW - 4) {
+        left = cursorPx - tipW - 14;
+      }
+      if (boxW) {
+        left = Math.max(4, Math.min(left, boxW - tipW - 4));
+      } else {
+        left = Math.max(4, left);
+      }
+      snapTip.style.left = left + 'px';
+      snapTip.style.top = '8px';
+    }
+    function hideSnapTip() {
+      snapTip.style.display = 'none';
+      paintSnapReadout();
     }
     snapGraph.addEventListener('mousemove', function (ev) {
       var t = snapTimeAt(ev.clientX);
       if (t === null) return;
       snapHover = { t: t };
       if (snapDrag) snapDrag.to = t;
-      snapTip.textContent = snapTipText(t);
-      snapTip.style.display = '';
       var rect = snapGraphBox.getBoundingClientRect();
-      snapTip.style.left = Math.min(rect.width - 280,
-        Math.max(0, ev.clientX - rect.left + 12)) + 'px';
-      snapTip.style.top = '8px';
+      paintSnapTip(snapDrag
+        ? snapRangeTipInfo(snapDrag.from, snapDrag.to,
+            'release to apply')
+        : snapTipInfo(t), ev.clientX - rect.left);
       drawSnapGraph(lastSnap);
     });
     snapGraph.addEventListener('mouseleave', function () {
       snapHover = null;
-      snapTip.style.display = 'none';
+      hideSnapTip();
+      drawSnapGraph(lastSnap);
+    });
+    snapGraph.addEventListener('blur', function () {
+      snapHover = null;
+      hideSnapTip();
       drawSnapGraph(lastSnap);
     });
     snapGraph.addEventListener('mousedown', function (ev) {
@@ -7452,19 +7884,15 @@
         Math.min(domain.to, snapKeyboard.cursor));
       if (!ev.shiftKey) snapKeyboard.anchor = snapKeyboard.cursor;
       snapHover = { t: snapKeyboard.cursor };
-      snapTip.textContent = snapTipText(snapKeyboard.cursor) +
-        (ev.shiftKey
-          ? '\nSelection: ' + fmtInstantUTC(new Date(
-              Math.min(snapKeyboard.anchor,
-                snapKeyboard.cursor) * 1000).toISOString()) +
-            ' → ' + fmtInstantUTC(new Date(
-              Math.max(snapKeyboard.anchor,
-                snapKeyboard.cursor) * 1000).toISOString()) +
-            ' — Enter applies'
-          : '');
-      snapTip.style.display = '';
-      snapTip.style.left = '12px';
-      snapTip.style.top = '8px';
+      var plotW = snapGeom.width - snapGeom.padL -
+        snapGeom.padR;
+      var cursorPx = snapGeom.padL + plotW *
+        (snapKeyboard.cursor - snapGeom.from) /
+        Math.max(1, snapGeom.to - snapGeom.from);
+      paintSnapTip(ev.shiftKey
+        ? snapRangeTipInfo(snapKeyboard.anchor,
+            snapKeyboard.cursor, 'Enter applies')
+        : snapTipInfo(snapKeyboard.cursor), cursorPx);
       if (ev.shiftKey) {
         snapDrag = { from: snapKeyboard.anchor,
           to: snapKeyboard.cursor };
@@ -7491,6 +7919,12 @@
           from: String(sel.from), to: String(sel.to),
           limit: '500', cursor: cursor, disk: '', disks: '',
           correlation_id: sel.correlationId || '',
+          filters: sel.filters && sel.filters.length
+            ? JSON.stringify(sel.filters.map(function (f) {
+                return { field: f.field, values: f.values,
+                op: f.op || 'AND' };
+              }))
+            : '',
           q: '' }).then(function (out) {
           if (!out.res || !out.res.ok) {
             throw new Error((out.res && out.res.error) ||
@@ -7738,6 +8172,48 @@
       snap.overflow = overflowRows || [];
       return snap;
     }
+    function paintFilterChips(sel) {
+      filterFlyoverChips.textContent = '';
+      var filters = (sel && sel.filters) || [];
+      if (filters.length > 1) {
+        filterFlyoverChips.appendChild(el('span',
+          'iol-filter-chip-and',
+          '('.repeat(filters.length - 1)));
+      }
+      filters.forEach(function (f, i) {
+        if (i > 0) {
+          filterFlyoverChips.appendChild(el('span',
+            'iol-filter-chip-and', f.op || 'AND'));
+        }
+        var chip = el('span', 'iol-filter-chip');
+        chip.title = 'Filter term: (' +
+          (f.label || f.field) + ': ' +
+          f.values.join(' OR ') + '). Expression evaluates ' +
+          'left-to-right; same-dimension values always OR. ' +
+          'Ctrl/Cmd+Click pivots, Shift+Ctrl/Cmd+Click ' +
+          'ANDs, Alt+Ctrl/Cmd+Click ORs.';
+        chip.appendChild(el('span', 'iol-filter-chip-text',
+          '(' + (f.label || f.field) + ': ' +
+          f.values.join(' OR ') + ')'));
+        var x = el('button', 'iol-filter-chip-x', '×');
+        x.type = 'button';
+        x.title = 'Remove this filter dimension';
+        x.setAttribute('aria-label', 'Remove filter ' +
+          (f.label || f.field) + ' ' + f.values.join(' OR '));
+        x.addEventListener('click', function () {
+          dismissElementFilter(i);
+        });
+        chip.appendChild(x);
+        filterFlyoverChips.appendChild(chip);
+        if (i > 0) {
+          /* Close the left-to-right parenthesized group:
+             (((A) AND (B)) OR (C)) — the opening parens are
+             the chips' own, this adds the outer closers. */
+          filterFlyoverChips.appendChild(el('span',
+            'iol-filter-chip-and', ')'));
+        }
+      });
+    }
     function paintSnapReadout() {
       if (!snapshotSelection) {
         snapReadout.textContent = 'Live — drag on the ' +
@@ -7745,6 +8221,7 @@
         snapClearBtn.disabled = true;
         filterFlyover.style.display = 'none';
         filterFlyoverText.textContent = '';
+        filterFlyoverChips.textContent = '';
         return;
       }
       var sel = snapshotSelection;
@@ -7770,6 +8247,7 @@
           fmtInstant(new Date(sel.to * 1000).toISOString());
         filterFlyover.title = 'All views are filtered to ' +
           'Correlation ID: ' + sel.correlationId;
+        paintFilterChips(sel);
         filterFlyover.style.display = '';
         return;
       }
@@ -7797,6 +8275,17 @@
         'this range. Correlation range: ' +
         (sel.fromCorrelation || '—') + ' → ' +
         (sel.toCorrelation || '—');
+      if (sel.filters && sel.filters.length) {
+        snapReadout.textContent += ' · filters: ' +
+          sel.filters.reduce(function (expr, f, i) {
+            var term = '(' + (f.label || f.field) + ': ' +
+              f.values.join(' OR ') + ')';
+            return i === 0 ? term
+              : '(' + expr + ' ' + (f.op || 'AND') + ' ' +
+                term + ')';
+          }, '');
+      }
+      paintFilterChips(sel);
       filterFlyover.style.display = '';
     }
     function applySnapshotSelection(from, to, options) {
@@ -7807,7 +8296,10 @@
           (from >= now - 3900 ? 'ram' : 'extended'),
         correlationId: options.correlationId || '',
         legacy: !!options.legacy,
+        filters: options.filters || [],
+        elementOnly: !!options.elementOnly,
         records: 0, truncated: false };
+      activeElementFilters = sel.filters.slice();
       snapshotSelection = sel;
       snapDrag = null;
       paintSnapReadout();
@@ -7829,6 +8321,9 @@
         });
         var all = [];
         pairs.forEach(function (pair) {
+          pair[1].forEach(function (row) {
+            row._history_source = sel.source;
+          });
           all = all.concat(pair[1]);
         });
         var corrs = all.map(function (r) {
@@ -7877,11 +8372,23 @@
           },
           'No SMB files open in the selected range.');
         renderDiagnostics(clone);
-        /* Extended History explorer follows the selection. */
+        /* History explorer follows the selection as CUSTOM,
+           querying the same source the selection used. */
         retainedFrom.value = inputValueInZone(sel.from);
         retainedTo.value = inputValueInZone(sel.to);
         retainedCorrelation.value = sel.correlationId || '';
+        if (sel.correlationId || sel.filters.length) {
+          /* Focus/pivot must show the scoped records: leftover
+             search/disk filters from browsing must not hide
+             them (counts then reflect the active filters). */
+          retainedSearch.value = '';
+          retainedDiskSelection = [];
+          paintRetainedDiskBtn();
+          closeRetainedDiskPop(false);
+        }
         retainedExplorer.preset = 'custom';
+        retainedExplorer.presetSeconds = 0;
+        retainedExplorer.source = sel.source;
         Object.keys(retainedPresetBtns).forEach(function (k) {
           retainedPresetBtns[k].setAttribute('aria-pressed',
             k === 'custom' ? 'true' : 'false');
@@ -7899,22 +8406,21 @@
         paintSnapReadout();
         return;
       }
-      var wasExact = !!snapshotSelection.correlationId;
       snapshotSelection = null;
       snapDrag = null;
       snapKeyboard = null;
+      activeElementFilters = [];
       retainedCorrelation.value = '';
       paintSnapReadout();
       drawSnapGraph(lastSnap);
       if (lastSnap) render(lastSnap);
-      if (wasExact) {
-        /* CLEAR / LIVE exits exact-capture focus everywhere,
-           including the Extended explorer filter/range. */
-        setRetainedPreset('24h', 86400, false);
-        resetRetainedPage();
-        if (retainedExplorer.canQuery) {
-          runRetainedQuery(1, true);
-        }
+      /* CLEAR / LIVE exits the filter everywhere, including
+         the History explorer, which returns to the default
+         always-available RAM hour. */
+      setRetainedPreset('1h', 3600, false);
+      resetRetainedPage();
+      if (retainedExplorer.canQuery) {
+        runRetainedQuery(1, true);
       }
     }
     function focusCorrelationCapture(facts) {
@@ -7926,14 +8432,27 @@
         (capture ? capture.ms : Date.now());
       var toMs = end ? end.ms :
         (capture ? capture.ms : fromMs + 1000);
-      var from = Math.floor(fromMs / 1000);
-      var to = Math.ceil(toMs / 1000);
+      /* Pad one second each side: backend range bounds are
+         whole seconds while window edges carry nanoseconds,
+         and the correlation filter itself is exact, so the
+         pad can only include the scoped record, never others. */
+      var from = Math.floor(fromMs / 1000) - 1;
+      var to = Math.ceil(toMs / 1000) + 1;
       if (to <= from) to = from + 1;
       var now = Math.floor(Date.now() / 1000);
       applySnapshotSelection(from, to, {
         correlationId: facts.correlationId,
         legacy: !!facts.legacy,
-        source: from >= now - 3900 ? 'ram' : 'extended'
+        /* Pivot (Ctrl) replaces element filters with this
+           capture; Shift+Ctrl adds the capture dimension to
+           the existing element filters. Time cells pivot to
+           the capture window the same way. */
+        filters: (facts.add || facts.or)
+          ? activeElementFilters.slice() : [],
+        source: facts.source === 'ram' ||
+            facts.source === 'extended'
+          ? facts.source
+          : (from >= now - 3900 ? 'ram' : 'extended')
       });
       if (snapshotsHolder.scrollIntoView) {
         snapshotsHolder.scrollIntoView(
@@ -7942,6 +8461,76 @@
       if (snapClearBtn.focus) {
         snapClearBtn.focus({ preventScroll: true });
       }
+    }
+    function applyElementFilter(facts) {
+      if (!facts || !facts.field || !facts.value) return;
+      var filter = { field: facts.field,
+        values: [facts.value], op: facts.or ? 'OR' : 'AND',
+        label: facts.label || facts.field };
+      var filters;
+      if (facts.add || facts.or) {
+        /* Same-dimension values always OR together (merge
+           into the existing term, whatever its operator).
+           A new dimension appends with AND (Shift+Ctrl) or
+           OR (Alt+Ctrl); evaluation is left-to-right. */
+        var merged = false;
+        filters = activeElementFilters.map(function (f) {
+          if (f.field !== filter.field) return f;
+          merged = true;
+          var values = f.values.slice();
+          if (values.indexOf(facts.value) < 0) {
+            values.push(facts.value);
+          }
+          return { field: f.field, values: values,
+            op: f.op || 'AND', label: f.label };
+        });
+        if (!merged) filters.push(filter);
+      } else {
+        /* Pivot: this element becomes the filter. */
+        filters = [filter];
+      }
+      var sel = snapshotSelection;
+      var now = Math.floor(Date.now() / 1000);
+      var from, to, source, correlationId = '', legacy = false;
+      if (sel) {
+        from = sel.from; to = sel.to; source = sel.source;
+        correlationId = (facts.add || facts.or)
+          ? sel.correlationId : '';
+        legacy = (facts.add || facts.or) ? sel.legacy : false;
+      } else if (facts.scopeFrom && facts.scopeTo) {
+        from = +facts.scopeFrom; to = +facts.scopeTo;
+        source = facts.source === 'ram' ||
+            facts.source === 'extended'
+          ? facts.source : 'extended';
+      } else {
+        from = now - 3600; to = now; source = 'ram';
+      }
+      applySnapshotSelection(from, to, {
+        correlationId: correlationId, legacy: legacy,
+        filters: filters,
+        elementOnly: !correlationId,
+        source: source
+      });
+      if (snapshotsHolder.scrollIntoView) {
+        snapshotsHolder.scrollIntoView(
+          { behavior: 'smooth', block: 'start' });
+      }
+    }
+    function dismissElementFilter(index) {
+      var sel = snapshotSelection;
+      if (!sel) return;
+      var filters = (sel.filters || []).slice();
+      filters.splice(index, 1);
+      if (!filters.length && sel.elementOnly &&
+          !sel.correlationId) {
+        clearSnapshotSelection();
+        return;
+      }
+      applySnapshotSelection(sel.from, sel.to, {
+        correlationId: sel.correlationId, legacy: sel.legacy,
+        filters: filters, elementOnly: sel.elementOnly,
+        source: sel.source
+      });
     }
     /* Every successful purge ends in a page reload (Jer).
        Clear the state that would otherwise survive or be
@@ -13009,7 +13598,7 @@
      ['Writes', '#iol-writes'], ['By disk', '#iol-by-disk'],
      ['Processes', '#iol-processes'], ['SMB', '#iol-smb'],
      ['Diagnostics', '#iol-diagnostics'],
-     ['Extended history', '#iol-history'],
+     ['History', '#iol-history'],
      ['Support', '#iol-support']
     ].forEach(function (pair, i) {
       if (i) nav.appendChild(document.createTextNode(' · '));

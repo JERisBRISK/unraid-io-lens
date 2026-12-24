@@ -106,7 +106,7 @@ Output (default `docs/screenshots/`):
 - `by-disk.png`
 - `smb-open-files.png`
 - `diagnostics.png`
-- `extended-history.png`
+- `history.png` (History, default RAM 1H)
 - `extended-history-settings.png`
 - `extended-history-wizard.png` (Step 3)
 - `full-page.png`

@@ -22,6 +22,8 @@ NODE_PATH=/tmp/iolens-test/node_modules \
   node tests/purge-refresh-correlation.test.js
 TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   node tests/table-columns.test.js
+TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
+  node tests/history-presets.test.js
 ```
 
 - `retained-explorer.test.js` drives the real `io-lens.js`
@@ -37,7 +39,7 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   order, persisted order/widths, header drag reorder with
   sort-click suppression, edge resize, Alt-arrow move/resize,
   RESET COLUMNS, and duplicate `time_utc`/`capture_time`
-  scrubbing in Extended History.
+  scrubbing in History.
 - `purge-refresh-correlation.test.js` drives purge success
   (accumulated, extended, disable-and-clear) and failure,
   asserting reload-at-same-URL with Pause/selection state
@@ -45,6 +47,11 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   Ctrl+Click / Ctrl+Enter exact-capture focus across every
   selection table, the filter flyover ×, and the Snapshots
   actual-domain stacked-bar boundary/legend.
+- `history-presets.test.js` drives History preset
+  availability (default RAM 1H, strict >1H/>24H/>3D persisted
+  gates, dimmed reasons, fallback to 1H, CUSTOM source),
+  the History rename, dropdown table counts, controls-below-
+  graph layout, the compact Snapshots tooltip, and flyover CSS.
 - `retained-schema-php.test.js` parses `config.php` with
   php-parser (no PHP binary assumed), checks for
   unparenthesized nested ternaries in the retained code, and
