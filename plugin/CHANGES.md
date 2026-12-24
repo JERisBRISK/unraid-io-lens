@@ -10,7 +10,11 @@
   at the bottom of their diagnostics box with text rows
   justified to the top. The Mounts (watched / degraded) list
   now lives inside the Plugin box under the version row,
-  instead of claiming its own diagnostics box.
+  instead of claiming its own diagnostics box. A graph with
+  nothing to draw yet shows no title or legend: diagnostics
+  graph blocks hide entirely while collecting history, and
+  the Extended-history graph compact state leaves only its
+  status line.
 - Table columns use fixed layout with explicit colgroups:
   compact time/type/source/disk/numeric columns keep one
   best-fit width across sorts and pages, file/path columns

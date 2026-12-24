@@ -3457,7 +3457,8 @@
        snaps to a bucket with a crosshair and a tooltip of bucket
        range plus per-disk read/write MB/s. The canvas only
        reserves height when there is data to draw; otherwise the
-       block collapses to title + status (Jer). */
+       block collapses to the status line only — no orphan
+       title, selector, or legend (Jer). */
     function retainedGraphAtt(i) {
       return {
         read: diskColor(colors.read, i),
@@ -8191,6 +8192,15 @@
     function diagGraph(title, history, series, helpText) {
       var wrap = el('div', 'iol-diag-graph');
       var pts = arr(history);
+      /* No graph yet (collecting history, or no series such as
+         metadata with no event types seen): hide the whole
+         block. A graph title/legend with no graph under it is
+         an orphan (Jer). The block appears once data draws. */
+      if (pts.length < 2 || !series.length) {
+        wrap.style.display = 'none';
+        wrap.setAttribute('aria-hidden', 'true');
+        return wrap;
+      }
       var head = el('div', 'iol-diag-graph-head',
         title + ' · last 60m');
       var help = diagHelp(head, helpText);
@@ -8210,11 +8220,6 @@
         legend.appendChild(chip);
       });
       wrap.appendChild(legend);
-      if (pts.length < 2 || !series.length) {
-        wrap.appendChild(el('span', 'iol-diag-none',
-          'Collecting history…'));
-        return wrap;
-      }
       var stacked = graphType === 'bars' || graphType === 'area';
       /* Bars bin points (summed) so 1800 points stay legible;
          lines/area plot every point. */

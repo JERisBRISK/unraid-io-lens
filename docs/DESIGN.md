@@ -221,7 +221,11 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   The Plugin box also carries the Mounts (watched / degraded)
   list as a subsection under the version row (Jer,
   2026-12-23), with its help tooltip preserved, instead of a
-  separate grid box.
+  separate grid box. A diagnostics graph with nothing to draw
+  yet (collecting history, or no series) hides its whole
+  block — no orphan title/legend (Jer, 2026-12-23); the
+  Extended-history graph compact state likewise hides title,
+  type selector, and legend, leaving only its status line.
 - Section pop-outs (Jer, 2026-12-23): every full-page section
   title except Support (the page footer, no pop-out) carries
   an external-link button at its right edge
