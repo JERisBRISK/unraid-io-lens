@@ -34,13 +34,15 @@
 >   mark (SVG + PNG) is in use everywhere; see the icon notes
 >   below.
 > - **Plugin id `io.lens` was chosen** and the plugin is public;
->   a Community Applications submission has been made. The
+>   Community Applications approved the submission on 2026-12-24
+>   at 1:06 PM PST; it was not yet visible in the Apps store as
+>   of 1:32 PM PST. The
 >   plugin-id name-collision check is still open.
 
 Name approved by Jer 2026-12-22: **I/O Lens — why are my disks active?**
 Plugin id / repo name TBD after a name-collision check (avoid "File Activity"
 and "Disk Activity", both taken). *(Superseded: id `io.lens`
-chosen, CA submission made; the collision check itself is still
+chosen, CA submission approved 2026-12-24; the collision check itself is still
 open — see banner.)* General-purpose plugin; Erebor is the
 first test box, nothing may be hardcoded to it.
 

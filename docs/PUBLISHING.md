@@ -3,9 +3,10 @@
 Status as of 2026-12-24: **public GitHub releases are live (latest
 public release on `main`: 2026.12.24e) and the
 [forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/) is live. The Community Applications
-application was submitted on 2026-12-23 and is awaiting manual
-review; I/O Lens is not yet listed in Community Applications, so
-manual install from the raw `.plg` URL is the install route today.
+application was approved on 2026-12-24 at 1:06 PM PST; as of
+1:32 PM PST it was not yet visible in the Apps store, so manual
+install from the raw `.plg` URL remains the install route until
+the listing is verified.
 The `feature/extended-history` branch (extended history,
 filename-detail policy, section pop-outs, diagnostics graphs) is
 unreleased: not merged, not tagged, and not in the public
@@ -88,9 +89,10 @@ Key CA rules that shape this repo:
       asset → `.plg` hash sync to `main`).
 - [x] Safety audit: `docs/AUDIT.md` (additive-only, opt-in injection,
       file-viewer whitelist, update lock).
-- [x] Community Applications application submitted 2026-12-23:
-      Validate + Scan were run and the application submitted as part
-      of that submission. Awaiting manual review; not yet listed.
+- [x] Community Applications application submitted 2026-12-23 and
+      approved 2026-12-24 at 1:06 PM PST. As of 1:32 PM PST it was
+      not yet visible in the Apps store; do not claim it is listed
+      until that is verified.
       (This does **not** claim the clean-server manual-install check
       or the plugin-id collision check below are done — both stay
       open until explicitly verified.)
@@ -106,18 +108,19 @@ Key CA rules that shape this repo:
 - [ ] Check for a plugin-id collision: confirm no existing CA plugin
       uses id `io.lens` / name "I/O Lens" (search Apps + the CA
       submission scan). Not claimed done by the 2026-12-23
-      submission; if a collision surfaces in review, rename and
+      submission or approval; if a collision surfaces, rename and
       resubmit.
 - [ ] Verify a manual install end-to-end on a clean-ish server (or a
       VM / spare box): Plugins → Install Plugin with the raw `.plg`
       URL, confirm daemon starts, tile renders, settings save,
       uninstall removes cleanly and keeps config. Still open — not
-      claimed done by the submission; CA reviewers will install it,
-      so do it while review is pending if at all possible.
-- [ ] Answer Community Applications manual-review questions (the
-      application was submitted 2026-12-23 after Validate + Scan;
-      awaiting manual review, not yet listed). Point reviewers at
-      `docs/AUDIT.md` and the README/forum disclosures.
+      claimed done by the submission or approval; do it before the
+      Apps listing is announced if at all possible.
+- [ ] Verify the Community Applications listing appears in the Apps
+      store (approved 2026-12-24 at 1:06 PM PST; not yet visible as
+      of 1:32 PM PST), then update install instructions. Answer any
+      reviewer feedback by pointing at `docs/AUDIT.md` and the
+      README/forum disclosures.
 - [ ] Feature merge gates — before merging/releasing
       `feature/extended-history`:
       - Verify the filename-detail policy live: all three states,
@@ -230,10 +233,10 @@ Body sections:
 2. **Screenshots** — full page + diagnostics, labelled as synthetic
    sample data.
 3. **Requirements** — Unraid 7.2+, x86_64, no Docker.
-4. **Install** — CA application submitted 2026-12-23, awaiting
-   manual review and not yet listed; manual `.plg` URL meanwhile
-   (the live thread already says this — keep it current when the
-   listing lands).
+4. **Install** — CA application approved 2026-12-24 at 1:06 PM
+   PST, but not yet visible in the Apps store as of 1:32 PM PST;
+   manual `.plg` URL meanwhile. Keep the live thread current when
+   the listing is verified.
 5. **Measured vs. attributed** — disk rates measured from
    `/proc/diskstats`; per-file ranking is attributed events/sec, not
    per-file MB/s; async/writeback gaps are labelled, not hidden.
@@ -300,14 +303,13 @@ Body sections:
    the 2026-12-23 submission).
 5. **Scan** the repository and review the scan results (done as
    part of the submission; this is what reviewers see).
-6. Submitted 2026-12-23. Plugin submissions are manually reviewed —
-   awaiting review, not yet listed; expect a wait and possibly
-   questions about the root daemon, the opt-in Main tab injection,
-   and the file viewer. Point reviewers at `docs/AUDIT.md` and the
+6. Submitted 2026-12-23 and approved 2026-12-24 at 1:06 PM PST.
+   As of 1:32 PM PST the listing was not yet visible in the Apps
+   store. Point any reviewer feedback at `docs/AUDIT.md` and the
    disclosures in the README/forum thread.
-7. Once approved and listed: update README (submitted/awaiting
-   review → live Apps-tab instructions), forum thread install
-   section, this status, and announce.
+7. Once the listing is verified in Apps: update README
+   (approved/not yet visible → live Apps-tab instructions), forum
+   thread install section, this status, and announce.
 
 ## Reviewer risks and mitigations
 

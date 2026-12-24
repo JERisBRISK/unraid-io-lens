@@ -14,10 +14,10 @@ server.*
 > Status: public releases are published on GitHub (latest public
 > release on `main`: 2026.12.24e) and the
 > [Unraid forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/)
-> is live. Community Applications submission was submitted on
-> 2026-12-23 and is awaiting manual review; I/O Lens is not yet
-> listed in Community Applications, so manual install below is the
-> install route today. This README is on the unreleased
+> is live. Community Applications approved the submission on
+> 2026-12-24 at 1:06 PM PST; as of 1:32 PM PST it was not yet
+> visible in the Apps store, so manual install below remains the
+> install route until the listing is verified. This README is on the unreleased
 > `feature/extended-history` branch: extended history, filename-detail
 > policy, section pop-outs, and diagnostics graphs described below
 > are not in the public 2026.12.24e release yet.
@@ -424,13 +424,14 @@ the host process name. Parity/scrub/metadata activity is rates-only.
 
 ## Installation
 
-### Community Applications (submitted, awaiting review)
+### Community Applications (approved, listing not yet verified)
 
-The Community Applications submission was submitted on 2026-12-23
-and is awaiting manual review; I/O Lens is not yet listed there.
-Once it is approved and listed, installation will be: **Apps** tab →
-search **I/O Lens** → Install. Until then, manual install below
-works today and installs the public release from `main`.
+Community Applications approved the submission on 2026-12-24 at
+1:06 PM PST. As of 1:32 PM PST, I/O Lens was not yet visible in
+the Apps store. Once the listing is verified, installation will
+be: **Apps** tab → search **I/O Lens** → Install. Until then,
+manual install below works today and installs the public release
+from `main`.
 
 ### Manual install from the plugin URL
 
