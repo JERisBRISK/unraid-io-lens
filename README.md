@@ -74,10 +74,12 @@ filename-detail choice:
 
 - **UTC timestamps + correlation** — stored instants are UTC
   RFC3339Nano; Settings → Display time zone (default UTC,
-  Local browser, or IANA) transforms presentation only. Time
-  is the first column in every table (event receipt for
-  metadata, capture window otherwise), each capture window
-  carries a sortable Correlation ID (boot epoch + sequence),
+  Local browser, or IANA) transforms presentation only.
+  Default columns run general to specific: Correlation, then
+  the one Time column (event receipt for metadata, capture
+  window otherwise), then disk/share/source/process identity,
+  file detail, and counts/rates. Each capture window carries
+  a sortable Correlation ID (boot epoch + sequence),
   and copy/export include `time_utc`, `time_kind`, window
   bounds, and the full correlation ID.
 - **Snapshots selection** — drag or keyboard-select a range
@@ -113,7 +115,13 @@ filename-detail choice:
     disk and source), a **Processes** table, and **SMB open files**
     (client, user, share per open file). Every table header is
     sortable; click again to invert, and each table's sort column,
-    direction, and page size persist in flash config. Tables paginate
+    direction, and page size persist in flash config. Drag a
+    header to reorder columns or its right edge to resize;
+    Alt+Left/Right moves the focused column and
+    Alt+Shift+Left/Right resizes it. Column order/widths persist
+    per table in flash config (By-disk tables share one layout;
+    Extended History tables keep separate layouts), and RESET
+    COLUMNS in each footer restores defaults. Tables paginate
     (10/25/50/100 rows; By-disk tables share one page size with separate
     page numbers; footer shows Page X / Y, type a page and press
     Enter to jump), with **Copy view** for the current page and
@@ -146,9 +154,11 @@ filename-detail choice:
     with sortable columns (sorted across the full matching range,
     remembered per table), Page X / Y with type-to-jump, a footer
     Rows-per-page control like every other table, copy view, and
-    bounded export-by-range in the current sort order. Timestamps
-    are Time (Local) and Time (UTC) only (compact zone
-    abbreviation, e.g. `2026-12-24 02:14:07 PST`), Disk and
+    bounded export-by-range in the current sort order. There is
+    one Time column in the selected display zone (compact zone
+    abbreviation, e.g. `2026-12-24 02:14:07 PST`); duplicate
+    Time Utc/Capture window columns never render, with capture
+    provenance in the Time tooltip and export fields. Disk and
     Sources are single unified columns, and there is no
     Aggregate column: an all-aggregate result carries an
     "Aggregate rows · filenames redacted" badge, a mixed

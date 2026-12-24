@@ -144,7 +144,7 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
    Cells clip to their own box — long text must never paint
    over a neighbouring column (Jer overlap screenshots). */
 .iolens table.iol-table th, .iolens table.iol-table td {
-  box-sizing: border-box;
+  position: relative; box-sizing: border-box;
   border-bottom: 1px solid var(--iol-border); padding: 4px 6px; text-align: left;
   vertical-align: top; overflow: hidden; }
 .iolens table.iol-table th.iol-col-corner,
@@ -1207,3 +1207,21 @@ body.iol-popout-page #content {
   border-color: var(--iol-accent); }
 .iolens .iol-filter-flyover-clear:focus-visible {
   outline: 2px solid var(--iol-accent); outline-offset: 2px; }
+
+/* Column reorder/resize: drag a header to move it, drag its
+   right-edge handle to resize. Plain click still sorts. */
+.iolens table.iol-table th .iol-sortbtn {
+  padding-right: 8px; cursor: grab; touch-action: pan-y; }
+.iolens table.iol-table th.iol-col-dragging {
+  opacity: .55; cursor: grabbing; }
+.iolens table.iol-table th.iol-col-drop-before {
+  box-shadow: inset 3px 0 0 var(--iol-accent); }
+.iolens table.iol-table th.iol-col-drop-after {
+  box-shadow: inset -3px 0 0 var(--iol-accent); }
+.iolens .iol-col-resize {
+  position: absolute; top: 0; right: -4px; z-index: 2;
+  width: 8px; height: 100%; cursor: col-resize;
+  touch-action: none; }
+.iolens .iol-col-resize:hover,
+.iolens .iol-col-resize:focus-visible {
+  background: var(--iol-accent); opacity: .55; outline: none; }

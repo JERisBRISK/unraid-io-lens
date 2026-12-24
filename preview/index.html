@@ -126,7 +126,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                      viewer_open: 'yes', viewer_file: 'state',
                      color_preset: 'classic', custom_presets: [],
                      table_sorts: '', section_states: '',
-                     page_sizes: '',
+                     page_sizes: '', table_columns: '',
                      capture_filenames: 'yes',
                      retained_filenames: 'yes',
                      retained_enabled: 'no',
@@ -211,6 +211,8 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     if (!actionShots) {
       previewCfg.table_sorts =
         localStorage.getItem('iolens.preview.table_sorts') || '';
+      previewCfg.table_columns =
+        localStorage.getItem('iolens.preview.table_columns') || '';
       previewCfg.graph_type =
         localStorage.getItem('iolens.preview.graph_type') || 'lines';
       previewCfg.graph_span =
@@ -979,6 +981,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         if (params.has('section_states')) {
           try { localStorage.setItem('iolens.preview.section_states',
             params.get('section_states')); } catch (e) {}
+        }
+        if (params.has('table_columns')) {
+          try {
+            localStorage.setItem('iolens.preview.table_columns',
+              params.get('table_columns'));
+          } catch (e) {}
         }
         if (params.has('table_sorts')) {
           try {

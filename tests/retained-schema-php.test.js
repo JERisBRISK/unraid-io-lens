@@ -79,8 +79,8 @@ assert.doesNotMatch(code, /\['record_time'\]\s*=/,
   'record_time is never emitted');
 assert.doesNotMatch(code, /\['time_unix'\]\s*=/,
   'time_unix is never emitted');
-assert.match(code, /'record_time' => 'capture_time'/);
-assert.match(code, /'time_unix' => 'capture_time'/);
+assert.match(code, /'record_time' => 'time'/);
+assert.match(code, /'time_unix' => 'time'/);
 assert.match(code, /'aggregate' => 'detail'/);
 assert.match(code, /'disk' => 'disks'/);
 assert.match(code, /'source' => 'sources'/);
@@ -130,5 +130,23 @@ for (const needle of [
   assert.ok(code.includes(needle), 'missing: ' + needle);
 }
 console.log('ok timestamp/correlation/source contract');
+
+/* Table column layout persistence: strict whitelist, bounded
+ * widths, duplicate time spellings excluded. */
+for (const needle of [
+  'function iolens_validate_table_columns',
+  'function iolens_normalize_table_columns',
+  'IOLENS_TABLE_LAYOUT_COLUMNS',
+  'bad_table_columns',
+  "'table_columns', 'graph_type'"
+]) {
+  assert.ok(code.includes(needle), 'missing: ' + needle);
+}
+const layout = code.slice(
+  code.indexOf('const IOLENS_TABLE_LAYOUT_COLUMNS'),
+  code.indexOf('function iolens_validate_table_columns'));
+assert.doesNotMatch(layout, /'time_utc'|'capture_time'/,
+  'layout columns exclude duplicate time displays');
+console.log('ok table column layout whitelist');
 
 console.log('retained-schema-php tests passed');

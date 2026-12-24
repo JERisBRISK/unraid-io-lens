@@ -148,6 +148,7 @@ async function makePage(scenario) {
       capture_filenames: scenario.configCapture || 'no',
       retained_filenames: scenario.configRetain || 'no',
       table_sorts: scenario.tableSorts || '',
+      table_columns: scenario.tableColumns || '',
       display_time_zone: scenario.displayTimeZone || 'UTC'
     }));
   };
@@ -205,15 +206,15 @@ async function settle() {
         events: 40, reads: 40 })]
     });
     assert.deepStrictEqual(headers(document), [
-      'Time (UTC)', 'Correlation', 'Disk',
+      'Correlation', 'Time (UTC)', 'Disk',
       'Share', 'Sources', 'Files', 'Reads'
-    ], 'all-aggregate headers: Time first, Correlation second');
+    ], 'all-aggregate headers: general to specific');
     assert.strictEqual(badge(document),
       'Aggregate rows · filenames redacted');
     const rows = bodyRows(document);
-    assert.match(rows[0][0], /2026-12-24 10:14:07 UTC/);
-    assert.match(rows[0][0], /capture window/);
-    assert.match(rows[0][1], /legacy/);
+    assert.match(rows[0][1], /2026-12-24 10:14:07 UTC/);
+    assert.match(rows[0][1], /capture window/);
+    assert.match(rows[0][0], /legacy/);
     assert.strictEqual(rows[0][2], 'disk3');
     assert.strictEqual(rows[0][3], 'media');
     assert.match(rows[0][4], /SMB 192\.0\.2\.50/);
@@ -236,7 +237,7 @@ async function settle() {
     await settle();
     const tsv = calls.copied[calls.copied.length - 1];
     assert.match(tsv, /aggregate rows, filenames redacted/);
-    assert.match(tsv, /time_utc\ttime_kind\twindow_start_utc\twindow_end_utc\twindow_sec\tcorrelation_id\tcorrelation_legacy/);
+    assert.match(tsv, /correlation_id\tcorrelation_legacy\ttime_utc\ttime_kind\twindow_start_utc\twindow_end_utc\twindow_sec/);
     assert.match(tsv, /display_time_zone=UTC/);
     assert.doesNotMatch(tsv, /Time Unix|Record Time|Aggregate\t/);
     // Export: chronological cursor walk, same CSV schema.
@@ -248,9 +249,9 @@ async function settle() {
     assert.strictEqual(calls.downloads.length, 1,
       'export downloads one CSV');
     const csv = await calls.downloads[0].text();
-    assert.match(csv, /^time_utc,time_kind,window_start_utc,window_end_utc,window_sec,correlation_id,correlation_legacy,Disk,Share,Sources,Files,Reads/m);
+    assert.match(csv, /^correlation_id,correlation_legacy,time_utc,time_kind,window_start_utc,window_end_utc,window_sec,Disk,Share,Sources,Files,Reads/m);
     assert.doesNotMatch(csv, /time_unix|record_time/);
-    assert.match(csv, /2026-12-24T10:14:07Z,capture_window/);
+    assert.match(csv, /legacy:2026-12-24T10:14:07Z,true,2026-12-24T10:14:07Z,capture_window/);
     console.log('ok all-aggregate (badge, unified Disk/Sources, ' +
       'Time UTC + Correlation, copy, export)');
   }
@@ -314,8 +315,8 @@ async function settle() {
     });
     const firstQuery = calls.posts.find(
       (p) => p.action === 'retained_query');
-    assert.strictEqual(firstQuery.sort, 'capture_time',
-      'time_unix saved sort migrates to capture_time');
+    assert.strictEqual(firstQuery.sort, 'time',
+      'time_unix saved sort migrates to the one Time column');
     assert.strictEqual(firstQuery.dir, 'desc');
     const diskHead = Array.from(document.querySelectorAll(
       '.iol-retained-table thead th'))
@@ -357,17 +358,20 @@ async function settle() {
     await settle();
     const heads = headers(page.document);
     assert.deepStrictEqual(heads, [
-      'Time (UTC)', 'Correlation', 'Capture window (UTC)',
+      'Correlation', 'Time (UTC)',
       'Type', 'Disk', 'Share', 'Sources', 'PID', 'Count'
     ], 'metadata headers: ' + heads.join(','));
     assert.deepStrictEqual(colIds(page.document).filter(
       (id) => id === 'disks' || id === 'sources'),
       ['disks', 'sources']);
     const rows = bodyRows(page.document);
-    assert.match(rows[0][0], /10:13:59 UTC/);
-    assert.match(rows[0][0], /event time/);
-    assert.match(rows[0][2], /10:14:07 UTC/);
-    assert.strictEqual(rows[0][6], 'smbd');
+    assert.match(rows[0][1], /10:13:59 UTC/);
+    assert.match(rows[0][1], /event time/);
+    assert.strictEqual(rows[0][5], 'smbd');
+    const timeCell = page.document.querySelector(
+      '.iol-retained-table tbody tr td:nth-child(3)');
+    assert.match(timeCell.title, /Capture window:/,
+      'capture provenance stays in Time tooltip');
     console.log('ok metadata (event vs capture, unified identity)');
   }
 
@@ -439,9 +443,9 @@ async function settle() {
       rows: [aggRow()],
       displayTimeZone: 'America/Los_Angeles'
     });
-    assert.strictEqual(headers(document)[0], 'Time (PST)');
+    assert.strictEqual(headers(document)[1], 'Time (PST)');
     const rows = bodyRows(document);
-    assert.match(rows[0][0], /2026-12-24 02:14:07 PST · UTC-08:00/);
+    assert.match(rows[0][1], /2026-12-24 02:14:07 PST · UTC-08:00/);
     const select = document.querySelector(
       'select[aria-label="Display time zone"]');
     assert.ok(select, 'Display time zone select present');

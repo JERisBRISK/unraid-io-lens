@@ -342,10 +342,11 @@ function iolens_validate_table_sorts($v) {
          * instead of dropping the user's preference. */
         if (strpos($m[1], 'retained-') === 0) {
             $legacySortCols = [
-                'time_local' => 'capture_time',
-                'time_utc' => 'capture_time',
-                'record_time' => 'capture_time',
-                'time_unix' => 'capture_time',
+                'time_local' => 'time',
+                'time_utc' => 'time',
+                'capture_time' => 'time',
+                'record_time' => 'time',
+                'time_unix' => 'time',
                 'event_time' => 'time',
                 'event_time_local' => 'time',
                 'event_time_utc' => 'time',
@@ -381,6 +382,106 @@ function iolens_normalize_table_sorts($v) {
     }
     // Re-validate the joined form for dedupe + canonical order.
     return iolens_validate_table_sorts(implode(';', $kept)) ?? '';
+}
+// Table column order/widths, persisted in flash like sorts.
+// Stored as table_columns="reads=correlation_id,time@384,disks@288;
+// retained-reads=correlation_id,time@384,rel@520". By-disk tables
+// share the single bydisk layout. Widths are CSS pixels, bounded
+// 48..1600. Duplicate display-time spellings (time_utc,
+// capture_time) are deliberately not layout columns: one stored
+// UTC instant renders as the single Time column, with provenance
+// in its tooltip/export fields.
+const IOLENS_TABLE_LAYOUT_COLUMNS = [
+    'file' => ['correlation_id', 'time', 'disks', 'share',
+               'source', 'file', 'events', 'other', 'last_seen'],
+    'meta' => ['correlation_id', 'time', 'event_sequence',
+               'type', 'disk', 'source', 'pid', 'file_old',
+               'file_new', 'count'],
+    'proc' => ['correlation_id', 'time', 'process', 'pid',
+               'read_mbs', 'write_mbs', 'block_read',
+               'block_write'],
+    'smb' => ['correlation_id', 'time', 'client', 'user',
+              'share', 'access', 'file', 'count', 'pid'],
+    'retained' => ['correlation_id', 'time', 'event_sequence',
+               'detail', 'disks', 'share', 'sources', 'client',
+               'user', 'process', 'comm', 'type', 'access',
+               'pid', 'old', 'new', 'path', 'rel', 'file',
+               'dir', 'directory', 'direction', 'files',
+               'reads', 'writes', 'opens', 'events', 'count',
+               'distinct_refused', 'distinct_lower_bound',
+               'read_mbs', 'write_mbs', 'block_read_mbs',
+               'block_write_mbs', 'read_iops', 'write_iops',
+               'iops', 'util', 'util_pct', 'rate_mbs',
+               'last_seen', 'deleted'],
+];
+function iolens_table_layout_kind($table) {
+    if ($table === 'reads' || $table === 'writes'
+        || $table === 'bydisk') {
+        return 'file';
+    }
+    if (preg_match(
+            '/^retained-(reads|writes|metadata|processes|smb|overflow|disks)$/',
+            $table)) {
+        return 'retained';
+    }
+    return in_array($table, ['meta', 'proc', 'smb'], true)
+        ? $table : null;
+}
+function iolens_validate_table_columns($v) {
+    if (!is_string($v)) return null;
+    $v = trim($v);
+    if ($v === '') return '';
+    $entries = explode(';', $v);
+    if (count($entries) > 16) return null;
+    $out = [];
+    foreach ($entries as $entry) {
+        if (!preg_match('/^([a-z0-9][a-z0-9_-]*)=(.+)$/',
+                        trim($entry), $m)) {
+            return null;
+        }
+        $kind = iolens_table_layout_kind($m[1]);
+        if ($kind === null) return null;
+        $cols = explode(',', $m[2]);
+        if (count($cols) > 24) return null;
+        $seen = [];
+        $clean = [];
+        foreach ($cols as $col) {
+            if (!preg_match('/^([a-z][a-z0-9_]*)(?:@([0-9]+))?$/',
+                            trim($col), $cm)
+                || isset($seen[$cm[1]])
+                || !in_array($cm[1],
+                    IOLENS_TABLE_LAYOUT_COLUMNS[$kind], true)) {
+                return null;
+            }
+            $seen[$cm[1]] = true;
+            if (isset($cm[2]) && $cm[2] !== '') {
+                $w = intval($cm[2]);
+                if ($w < 48 || $w > 1600
+                    || (string) $w !== $cm[2]) {
+                    return null;
+                }
+                $clean[] = $cm[1] . '@' . $w;
+            } else {
+                $clean[] = $cm[1];
+            }
+        }
+        $out[$m[1]] = $m[1] . '=' . implode(',', $clean);
+    }
+    ksort($out);
+    return implode(';', $out);
+}
+function iolens_normalize_table_columns($v) {
+    if (!is_string($v) || trim($v) === '') return '';
+    $kept = [];
+    foreach (explode(';', $v) as $entry) {
+        $clean = iolens_validate_table_columns(trim($entry));
+        if ($clean !== null && $clean !== '') {
+            $kept[] = $clean;
+            if (count($kept) >= 16) break;
+        }
+    }
+    return iolens_validate_table_columns(
+        implode(';', $kept)) ?? '';
 }
 // Daemon collection interval: only these steps are accepted, so a
 // hand-edited or hostile value can never reach the daemon flag.
@@ -2755,6 +2856,9 @@ function iolens_read_cfg($pluginDir, $cfgFile) {
         iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
     $cfg['page_sizes'] =
         iolens_normalize_page_sizes($cfg['page_sizes'] ?? '');
+    $cfg['table_columns'] =
+        iolens_normalize_table_columns(
+            $cfg['table_columns'] ?? '');
     // Disk graph type (2026.12.23u): whitelist, default lines.
     $cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
         ['lines', 'smooth', 'bars', 'area'], true)
@@ -3053,6 +3157,17 @@ if (isset($_POST['page_sizes'])) {
     }
     $cfg['page_sizes'] = $sizes;
 }
+if (isset($_POST['table_columns'])) {
+    $columns = iolens_validate_table_columns(
+        $_POST['table_columns']);
+    if ($columns === null) {
+        http_response_code(400);
+        echo json_encode(['ok' => false,
+                          'error' => 'bad_table_columns']);
+        exit;
+    }
+    $cfg['table_columns'] = $columns;
+}
 if (isset($_POST['graph_type'])) {
     if (!is_string($_POST['graph_type'])
         || !in_array($_POST['graph_type'],
@@ -3204,6 +3319,8 @@ $cfg['table_sorts'] =
     iolens_normalize_table_sorts($cfg['table_sorts'] ?? '');
 $cfg['page_sizes'] =
     iolens_normalize_page_sizes($cfg['page_sizes'] ?? '');
+$cfg['table_columns'] =
+    iolens_normalize_table_columns($cfg['table_columns'] ?? '');
 $cfg['graph_type'] = in_array($cfg['graph_type'] ?? '',
     ['lines', 'smooth', 'bars', 'area'], true)
     ? $cfg['graph_type'] : 'lines';
@@ -3219,7 +3336,8 @@ foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'viewer_wrap', 'viewer_autorefresh', 'viewer_open',
           'viewer_file',
           'color_preset', 'color_read', 'color_write',
-          'custom_presets_b64', 'table_sorts', 'page_sizes', 'graph_type',
+          'custom_presets_b64', 'table_sorts', 'page_sizes',
+          'table_columns', 'graph_type',
           'graph_span',
           'section_states', 'retained_enabled', 'retained_depth_hours',
           'retained_min_pct', 'retained_max_pct', 'retained_pressure_pct',

@@ -20,15 +20,24 @@ NODE_PATH=/tmp/iolens-test/node_modules \
   node tests/retained-schema-php.test.js
 NODE_PATH=/tmp/iolens-test/node_modules \
   node tests/purge-refresh-correlation.test.js
+TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
+  node tests/table-columns.test.js
 ```
 
 - `retained-explorer.test.js` drives the real `io-lens.js`
   full page in jsdom with mocked state/config endpoints:
   all-aggregate (badge instead of an Aggregate column,
-  unified Disk/Sources, Time first in the display zone (default UTC) + Correlation), mixed
+  unified Disk/Sources, Correlation then one Time in the
+  display zone (default UTC), duplicate time columns
+  scrubbed), mixed
   (compact Detail column), full, all-empty Share/Sources
   hiding, legacy saved-sort migration, normalized sort ids,
   metadata event vs capture window, display-zone transform, Snapshots placement, copy view, and CSV export schema.
+- `table-columns.test.js` drives default general-to-specific
+  order, persisted order/widths, header drag reorder with
+  sort-click suppression, edge resize, Alt-arrow move/resize,
+  RESET COLUMNS, and duplicate `time_utc`/`capture_time`
+  scrubbing in Extended History.
 - `purge-refresh-correlation.test.js` drives purge success
   (accumulated, extended, disable-and-clear) and failure,
   asserting reload-at-same-URL with Pause/selection state

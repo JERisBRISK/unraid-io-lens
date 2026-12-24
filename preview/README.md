@@ -27,7 +27,9 @@ UI end to end, deterministically (no `Math.random` in the mocks):
   `retained_min_pct=0.005`, `retained_max_pct=0.01`
   (percent of pool per day), `retained_pressure_pct=2`, and
   `page_sizes` with 10 rows for reads, writes, by-disk, metadata,
-  processes, SMB, and retained.
+  processes, SMB, and retained. Outside the action scene,
+  `table_sorts` and `table_columns` persist across preview
+  reloads via localStorage, simulating flash config.
 - State: `capture_filenames` / `retained_filenames` booleans plus a
   `retained` object with pool list (synthetic 1 TB `cache` pool),
   bytes/segments/span, caps, Pressure Point reserve, buffered

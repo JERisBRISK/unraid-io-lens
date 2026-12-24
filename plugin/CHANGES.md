@@ -4,12 +4,14 @@
   stored UTC RFC3339Nano instant. A new Display time zone
   setting in primary Settings (above the Main options;
   default UTC, Local browser, or any IANA zone) transforms
-  presentation only and persists on flash. Time is the first
-  column in every table, headed `Time (UTC)` or the selected
-  zone abbreviation, with provenance sublabels/tooltips:
-  metadata shows event receipt time (plus a Capture window
-  column when it differs), everything else shows the
-  coalesced capture window with start/end/duration. Each
+  presentation only and persists on flash. Default columns
+  run general to specific: Correlation, then the one Time
+  column headed `Time (UTC)` or the selected zone
+  abbreviation, then disk/share/source/process identity,
+  file detail, and counts/rates. Provenance sublabels and
+  tooltips distinguish metadata event receipt from the
+  coalesced capture window (start/end/duration); duplicate
+  Time Utc/Capture window columns never render. Each
   capture window has a sortable Correlation ID (daemon boot
   epoch + random boot suffix + monotonic sequence), shown
   compactly with full-ID tooltip/copy, inherited by rows,
@@ -21,6 +23,17 @@
   ID derive a labelled legacy fallback. Sorting and ranges
   compare the stored instant at nanosecond precision, and
   custom From/To inputs are wall time in the display zone.
+- Table columns can be reordered and resized in every
+  full-page, pop-out, By-disk, and Extended History table:
+  drag a header to move it (a plain click still sorts; the
+  click after a drag is suppressed), drag the right-edge
+  handle to resize, Alt+Left/Right moves the focused column,
+  and Alt+Shift+Left/Right resizes it. Order and widths
+  persist per table in flash config `table_columns`
+  (By-disk tables share one layout; Extended History
+  subtypes keep separate layouts), dynamic columns slot in
+  at their default position, and RESET COLUMNS in each
+  footer restores the general-to-specific defaults.
 - Snapshots section immediately after Settings, above
   Disks: an overall capture timeline, always stacked bars
   (read up, write down; shared graph_type does not apply)
@@ -278,9 +291,10 @@
 - Extended history explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Explorer columns use one normalized schema:
-  Time (Local) and Time (UTC) only (compact zone abbreviation,
-  no Record Time/Time Unix duplicates; metadata Event Time pair
-  only when it differs), unified Disk and Sources columns with
+  Correlation then one Time column in the display zone
+  (compact zone abbreviation; no Time Utc/Capture window/
+  Record Time/Time Unix duplicates, capture provenance in
+  tooltip/export), unified Disk and Sources columns with
   Share identity populated from stored aggregates (or hidden
   when every row's identity is unknown), no Aggregate column
   (all-aggregate badge, mixed-only compact Detail column),

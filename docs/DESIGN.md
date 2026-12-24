@@ -775,13 +775,25 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   remembered (2026.12.23o, Jer): every full-page table header
   is a sort button (click sorts, click again inverts, arrow
   + aria-sort show direction, keyboard accessible); default
-  is each table's leftmost column ascending except Metadata
-  events, whose leftmost time column stays newest-first.
-  Chosen column+direction per table persist in flash config
-  `table_sorts` (semicolon entries table=column:asc|desc,
-  table/column/dir whitelist-validated in config.php, max
-  32), saved on header click, restored on load; copy-table
-  follows the displayed order. Metadata renames split into
+  sort is the Time column newest-first. Default column order
+  runs general to specific: Correlation, Time, disk/share/
+  source/process identity, file detail, counts/rates, Last
+  Seen. Chosen column+direction per table persist in flash
+  config `table_sorts` (semicolon entries
+  table=column:asc|desc, table/column/dir whitelist-validated
+  in config.php), saved on header click, restored on load;
+  copy-table follows the displayed order. Column order and
+  widths are likewise remembered: drag a header to reorder
+  (6px threshold, so a plain click still sorts and the click
+  after a drag is suppressed), drag its right-edge handle to
+  resize, Alt+Left/Right moves the focused column, and
+  Alt+Shift+Left/Right resizes it. Layout persists in flash
+  `table_columns` (`table=col@widthPx,...`, strict table/
+  column whitelist, widths 48..1600px; By-disk tables share
+  one layout, Extended History subtypes keep separate
+  layouts, popouts share the full-page layout). Dynamic
+  columns slot in at their default neighbour position, and
+  RESET COLUMNS in each table footer restores defaults. Metadata renames split into
   separate File (old name) / File (new name) columns
   (2026.12.23q, Jer) so each sorts/copies independently; the
   old-name column is omitted when no rename is retained and
@@ -1379,11 +1391,13 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   carrying both an aggregate list (`file_agg`/`meta_agg`/
   `smb_agg`) and the aggregate rows it was derived from emit
   only the list, so activity is never double-counted. Rows
-  carry one record instant (`time`) plus `window_sec`; the
-  explorer renders Time (Local) and Time (UTC) only, compact
-  (`2026-12-24 02:14:07 PST`, zone abbreviation or GMT offset,
-  never the IANA name per row), with an Event Time (Local)/(UTC)
-  pair on metadata only when an event time actually differs.
+  carry one stored UTC instant plus `window_sec`; the
+  explorer renders Correlation then the one Time column in
+  the selected display zone, compact (`2026-12-24 02:14:07
+  PST`, zone abbreviation or GMT offset, never the IANA name
+  per row). Duplicate `time_utc`/`capture_time` display
+  columns never render: metadata event provenance and the
+  capture window live in the Time tooltip and export fields.
   There is no Aggregate column: the paged query returns
   dataset-wide `detail {aggregate, full}` counts, an
   all-aggregate result shows an "Aggregate rows · filenames
@@ -1396,16 +1410,18 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   Detail/count columns are compact best-fit widths. The column
   set unions across pages/sorts of one query and resets when
   table/range/disks/search changes. Sort ids are the displayed
-  columns (`time_local`, `time_utc`, `disks`, `sources`,
-  `detail`, ...); legacy saved sorts (`time`, `record_time`,
-  `time_unix`, `disk`, `source`, `aggregate`) migrate in both
+  columns (`correlation_id`, `time`, `disks`, `sources`,
+  `detail`, ...); legacy saved sorts (`time_local`,
+  `time_utc`, `capture_time`, `record_time`, `time_unix`,
+  `disk`, `source`, `aggregate`) migrate to the one Time /
+  unified columns in both
   config.php and the UI, and the server sorts legacy spellings
   by the same normalized values with unknown identity last.
   Copy view and CSV export use exactly the displayed columns,
   with the aggregate/mixed state in the copy provenance line
   and export status. The synthetic explorer screenshot must be
-  regenerated against this schema (Time (Local)/(UTC), unified
-  Disk/Sources, badge/Detail) whenever it is refreshed.
+  regenerated against this schema (Correlation, one Time,
+  unified Disk/Sources, badge/Detail) whenever it is refreshed.
 
   Explorer auto-query and disk graph (Jer, 2026-12-23): the
   Extended history explorer auto-runs its default 24H query once

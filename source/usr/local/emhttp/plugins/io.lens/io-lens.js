@@ -540,9 +540,6 @@
          'window_end_utc', 'window_sec'].forEach(function (id) {
           out.push({ id: id, label: id });
         });
-      } else if (c.id === 'capture_time') {
-        out.push({ id: 'capture_time_utc',
-          label: 'capture_time_utc' });
       } else {
         out.push({ id: c.id,
           label: (typeof c.label === 'function' ||
@@ -1154,6 +1151,16 @@
       var root = table.closest('.iolens') || table;
       copyText(root, tableTSV(table, null));
     });
+    var resetColsBtn = el('button', 'iol-pager-btn',
+      'RESET COLUMNS');
+    resetColsBtn.type = 'button';
+    resetColsBtn.title = 'Reset ' + title +
+      ' column order and widths to defaults';
+    resetColsBtn.setAttribute('aria-label',
+      'Reset ' + title + ' column order and widths');
+    resetColsBtn.addEventListener('click', function () {
+      resetTableColumns(table);
+    });
     var exportBtn = el('button', 'iol-pager-btn', 'EXPORT TABLE');
     exportBtn.type = 'button';
     exportBtn.title = 'Download all rows of ' + title +
@@ -1254,6 +1261,7 @@
     });
     bar.appendChild(copyBtn);
     bar.appendChild(exportBtn);
+    bar.appendChild(resetColsBtn);
     bar.appendChild(sizeLabel);
     bar.appendChild(range);
     bar.appendChild(prev);
@@ -1261,7 +1269,8 @@
     bar.appendChild(next);
     table._iolPager = { bar: bar, select: select, range: range,
       prev: prev, page: page, pageInput: pageInput,
-      pageTotal: pageTotal, next: next };
+      pageTotal: pageTotal, next: next,
+      resetCols: resetColsBtn };
     paintPagination(table);
     return bar;
   }
@@ -2152,8 +2161,383 @@
   var tableSortState = {}; // tableId -> {col, dir: 1 asc | -1 desc}
   var tableSortDirty = {}; // clicked before config load finished
   var allSortTables = [];
+  var tableColumnState = {}; // layoutKey -> {order:[], widths:{}}
+  var tableColumnDirty = {};
+  var tableColumnsLoaded = false;
+  var TABLE_LAYOUT_KEYS = ['reads', 'writes', 'bydisk', 'meta',
+    'proc', 'smb', 'retained-reads', 'retained-writes',
+    'retained-metadata', 'retained-processes', 'retained-smb',
+    'retained-overflow', 'retained-disks'];
+  function tableLayoutKey(tableId) {
+    tableId = String(tableId || '');
+    return tableId.indexOf('bydisk-') === 0 ? 'bydisk' : tableId;
+  }
+  function validColumnWidth(v) {
+    v = Math.round(+v || 0);
+    return v >= 48 && v <= 1600 ? v : null;
+  }
+  function parseTableColumns(raw) {
+    var out = {};
+    if (typeof raw !== 'string') return out;
+    raw.split(';').forEach(function (entry) {
+      var eq = entry.indexOf('=');
+      if (eq < 1) return;
+      var key = entry.slice(0, eq).trim();
+      if (TABLE_LAYOUT_KEYS.indexOf(key) < 0) return;
+      var order = [], widths = {}, seen = {};
+      entry.slice(eq + 1).split(',').forEach(function (part) {
+        var m = /^([a-z][a-z0-9_]*)(?:@([0-9]+))?$/
+          .exec(part.trim());
+        if (!m || seen[m[1]] || order.length >= 24) return;
+        seen[m[1]] = true;
+        order.push(m[1]);
+        var w = m[2] ? validColumnWidth(m[2]) : null;
+        if (w) widths[m[1]] = w;
+      });
+      if (order.length) out[key] = { order: order, widths: widths };
+    });
+    return out;
+  }
+  function serializeTableColumns() {
+    return Object.keys(tableColumnState).sort().map(function (key) {
+      var st = tableColumnState[key];
+      var cols = (st.order || []).map(function (id) {
+        return id + (st.widths && st.widths[id]
+          ? '@' + st.widths[id] : '');
+      });
+      return cols.length ? key + '=' + cols.join(',') : '';
+    }).filter(Boolean).join(';');
+  }
+  var columnSaveChain = Promise.resolve();
+  function saveTableColumns(table) {
+    if (!tableColumnsLoaded) return;
+    var value = serializeTableColumns();
+    columnSaveChain = columnSaveChain.then(function () {
+      return postConfig({ table_columns: value })
+        .then(function (out) {
+          if (!(out.res && out.res.ok)) {
+            var root = table && table.closest
+              ? table.closest('.iolens') || table : table;
+            if (root) toast(root, 'Column layout save failed: ' +
+              ((out.res && out.res.error) ||
+               ('HTTP ' + out.status)), 4000);
+          }
+        }).catch(function () {
+          /* offline preview; layout still applies this session */
+        });
+    });
+  }
+  function arrangeColumnIds(layoutKey, defaultIds) {
+    var st = tableColumnState[layoutKey];
+    if (!st || !st.order || !st.order.length)
+      return defaultIds.slice();
+    var present = {};
+    defaultIds.forEach(function (id) { present[id] = true; });
+    var out = st.order.filter(function (id) {
+      return present[id];
+    });
+    defaultIds.forEach(function (id, idx) {
+      if (out.indexOf(id) >= 0) return;
+      /* Dynamic columns (Metadata old name, mixed Detail)
+         slot in before their next default neighbour, so a
+         saved layout survives columns appearing/disappearing. */
+      var at = out.length;
+      for (var i = idx + 1; i < defaultIds.length; i++) {
+        var pos = out.indexOf(defaultIds[i]);
+        if (pos >= 0) { at = pos; break; }
+      }
+      out.splice(at, 0, id);
+    });
+    return out;
+  }
+  function arrangeColumns(layoutKey, columns) {
+    var byId = {};
+    (columns || []).forEach(function (c) {
+      byId[c.id] = Object.assign({}, c);
+    });
+    return arrangeColumnIds(layoutKey,
+      (columns || []).map(function (c) { return c.id; }))
+      .map(function (id) { return byId[id]; });
+  }
+  function columnWidthPx(layoutKey, c) {
+    var st = tableColumnState[layoutKey];
+    if (st && st.widths && st.widths[c.id])
+      return st.widths[c.id];
+    return null;
+  }
+  function defaultColumnWidthPx(c) {
+    var rem = parseFloat(c.width || c.minWidth || '16rem');
+    return Math.round((isFinite(rem) ? rem : 16) * 16);
+  }
+  function refreshTableColumns(table, focusId) {
+    if (!table) return;
+    if (table._iolRefreshColumns) {
+      table._iolRefreshColumns(focusId);
+      return;
+    }
+    if (table._iolDefaultColumns) {
+      table._iolColumns = arrangeColumns(
+        tableLayoutKey(table._iolTableId),
+        table._iolDefaultColumns);
+      applyTableLayout(table, table._iolColumns);
+      var oldHead = table.querySelector('thead');
+      if (oldHead) table.replaceChild(buildTableHead(table),
+        oldHead);
+      paintSortHeaders(table);
+      rerenderTable(table);
+    }
+    if (focusId) {
+      var btn = table.querySelector(
+        'th[data-iol-col="' + focusId + '"] .iol-sortbtn');
+      if (btn) btn.focus();
+    }
+  }
+  function applyPersistedTableColumns(raw) {
+    var parsed = parseTableColumns(raw);
+    TABLE_LAYOUT_KEYS.forEach(function (key) {
+      if (tableColumnDirty[key]) return;
+      if (parsed[key]) tableColumnState[key] = parsed[key];
+      else delete tableColumnState[key];
+    });
+    tableColumnsLoaded = true;
+    allSortTables.forEach(function (table) {
+      refreshTableColumns(table);
+    });
+    document.querySelectorAll('.iol-retained-table')
+      .forEach(function (table) {
+        if (table._iolRefreshColumns)
+          table._iolRefreshColumns();
+      });
+    if (Object.keys(tableColumnDirty).length)
+      saveTableColumns(document.querySelector('.iolens'));
+  }
+  function setTableColumnOrder(table, displayedIds) {
+    var key = tableLayoutKey(table._iolTableId);
+    var old = tableColumnState[key] || { order: [], widths: {} };
+    var order = displayedIds.slice();
+    (old.order || []).forEach(function (id) {
+      if (order.indexOf(id) < 0) order.push(id);
+    });
+    tableColumnState[key] = { order: order,
+      widths: old.widths || {} };
+    tableColumnDirty[key] = true;
+    saveTableColumns(table);
+  }
+  function moveTableColumn(table, colId, targetIndex, focus) {
+    var ids = Array.from(
+      table.querySelectorAll('thead th[data-iol-col]'))
+      .map(function (th) {
+        return th.getAttribute('data-iol-col');
+      });
+    var from = ids.indexOf(colId);
+    if (from < 0) return false;
+    targetIndex = Math.max(0,
+      Math.min(ids.length - 1, targetIndex));
+    if (from === targetIndex) return false;
+    ids.splice(from, 1);
+    ids.splice(targetIndex, 0, colId);
+    setTableColumnOrder(table, ids);
+    refreshTableColumns(table, focus ? colId : null);
+    return true;
+  }
+  function setTableColumnWidth(table, colId, width, save) {
+    var key = tableLayoutKey(table._iolTableId);
+    var st = tableColumnState[key] ||
+      { order: [], widths: {} };
+    if (!st.order.length) {
+      st.order = Array.from(
+        table.querySelectorAll('thead th[data-iol-col]'))
+        .map(function (th) {
+          return th.getAttribute('data-iol-col');
+        });
+    }
+    st.widths = st.widths || {};
+    var w = validColumnWidth(width);
+    if (w) st.widths[colId] = w;
+    else delete st.widths[colId];
+    tableColumnState[key] = st;
+    tableColumnDirty[key] = true;
+    if (save) saveTableColumns(table);
+  }
+  function resetTableColumns(table) {
+    var key = tableLayoutKey(table._iolTableId);
+    delete tableColumnState[key];
+    tableColumnDirty[key] = true;
+    saveTableColumns(table);
+    /* By-disk layout is shared: refresh every live table with
+       the same layout key, plus the retained explorer. */
+    allSortTables.forEach(function (t) {
+      if (tableLayoutKey(t._iolTableId) === key)
+        refreshTableColumns(t);
+    });
+    if (table._iolRefreshColumns)
+      table._iolRefreshColumns();
+    var root = table.closest && table.closest('.iolens');
+    if (root) toast(root, 'Column order and widths reset');
+  }
+  /* Header drag/resize. A plain click still sorts: reorder
+     starts only after a 6px pointer move, and the click that
+     follows a drag/resize is suppressed. Keyboard: Alt+←/→
+     moves the focused column, Alt+Shift+←/→ resizes it. */
+  function enhanceColumnHeader(table, th, btn, colId, label) {
+    btn.title += ' Drag header to reorder; Alt+Left/Right ' +
+      'moves it. Drag the right edge to resize; ' +
+      'Alt+Shift+Left/Right resizes.';
+    btn.setAttribute('aria-keyshortcuts',
+      'Alt+ArrowLeft Alt+ArrowRight');
+    var handle = el('span', 'iol-col-resize');
+    handle.tabIndex = 0;
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-orientation', 'vertical');
+    handle.setAttribute('aria-label', 'Resize ' + label +
+      ' column');
+    handle.title = 'Drag to resize ' + label +
+      ' column. Arrow keys resize; Delete resets width.';
+    th.appendChild(handle);
+
+    btn.addEventListener('keydown', function (ev) {
+      if (!ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight')
+        return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var ids = Array.from(
+        table.querySelectorAll('thead th[data-iol-col]'))
+        .map(function (n) {
+          return n.getAttribute('data-iol-col');
+        });
+      var idx = ids.indexOf(colId);
+      var delta = ev.key === 'ArrowLeft' ? -1 : 1;
+      if (ev.shiftKey) {
+        var c = (table._iolColumns || []).filter(function (x) {
+          return x.id === colId;
+        })[0] || {};
+        var cur = columnWidthPx(
+          tableLayoutKey(table._iolTableId), c) ||
+          Math.round(th.getBoundingClientRect().width) ||
+          defaultColumnWidthPx(c);
+        setTableColumnWidth(table, colId,
+          cur + delta * 16, true);
+        refreshTableColumns(table, colId);
+      } else {
+        moveTableColumn(table, colId, idx + delta, true);
+      }
+    });
+    handle.addEventListener('keydown', function (ev) {
+      var c = (table._iolColumns || []).filter(function (x) {
+        return x.id === colId;
+      })[0] || {};
+      var cur = columnWidthPx(
+        tableLayoutKey(table._iolTableId), c) ||
+        Math.round(th.getBoundingClientRect().width) ||
+        defaultColumnWidthPx(c);
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        setTableColumnWidth(table, colId,
+          cur + (ev.key === 'ArrowLeft' ? -16 : 16), true);
+        refreshTableColumns(table);
+        var h = table.querySelector(
+          'th[data-iol-col="' + colId + '"] .iol-col-resize');
+        if (h) h.focus();
+      } else if (ev.key === 'Delete' ||
+                 ev.key === 'Backspace') {
+        ev.preventDefault();
+        setTableColumnWidth(table, colId, null, true);
+        refreshTableColumns(table);
+      }
+    });
+
+    btn.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0 || ev.ctrlKey || ev.metaKey ||
+          ev.altKey) return;
+      var startX = ev.clientX, startY = ev.clientY;
+      var dragging = false, targetIndex = null;
+      var heads = Array.from(
+        table.querySelectorAll('thead th[data-iol-col]'));
+      var fromIndex = heads.indexOf(th);
+      function clearMarks() {
+        heads.forEach(function (n) {
+          n.classList.remove('iol-col-drop-before');
+          n.classList.remove('iol-col-drop-after');
+        });
+        th.classList.remove('iol-col-dragging');
+      }
+      function onMove(moveEv) {
+        if (!dragging &&
+            Math.hypot(moveEv.clientX - startX,
+              moveEv.clientY - startY) < 6) return;
+        dragging = true;
+        th.classList.add('iol-col-dragging');
+        targetIndex = heads.length - 1;
+        for (var i = 0; i < heads.length; i++) {
+          var r = heads[i].getBoundingClientRect();
+          if (moveEv.clientX < r.left + r.width / 2) {
+            targetIndex = i;
+            break;
+          }
+        }
+        clearMarks();
+        th.classList.add('iol-col-dragging');
+        var target = heads[targetIndex];
+        if (target && target !== th) {
+          target.classList.add(targetIndex < fromIndex
+            ? 'iol-col-drop-before' : 'iol-col-drop-after');
+        }
+      }
+      function onUp() {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        clearMarks();
+        if (!dragging) return;
+        btn._iolSuppressClickUntil = Date.now() + 500;
+        if (targetIndex !== null)
+          moveTableColumn(table, colId, targetIndex, false);
+      }
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+    });
+
+    handle.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var c = (table._iolColumns || []).filter(function (x) {
+        return x.id === colId;
+      })[0] || {};
+      var startX = ev.clientX;
+      var startWidth = columnWidthPx(
+        tableLayoutKey(table._iolTableId), c) ||
+        Math.round(th.getBoundingClientRect().width) ||
+        defaultColumnWidthPx(c);
+      var moved = false;
+      function onMove(moveEv) {
+        var w = validColumnWidth(
+          startWidth + moveEv.clientX - startX);
+        if (!w) return;
+        moved = true;
+        setTableColumnWidth(table, colId, w, false);
+        applyTableLayout(table, table._iolColumns || []);
+      }
+      function onUp() {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        if (moved) {
+          saveTableColumns(table);
+          refreshTableColumns(table);
+        }
+      }
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+    });
+    handle.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
+  }
   function defaultTableSort(columns) {
-    var c = columns[0];
+    var c = columns.filter(function (x) {
+      return x.id === 'time';
+    })[0] || columns[0];
     return { col: c.id, dir: c.sortType === 'date' ? -1 : 1 };
   }
   function serializeTableSorts() {
@@ -2285,15 +2669,18 @@
      table min-width sum. The colgroup is rebuilt only when the
      column set changes, never on sort/page/render, so columns
      cannot shift because a sort surfaced longer values. */
-  function tableColgroup(columns) {
+  function tableColgroup(table, columns) {
     var group = el('colgroup');
     var corner = el('col');
     corner.style.width = '4.8rem';
     corner.setAttribute('data-iol-col', 'copy');
     group.appendChild(corner);
+    var key = tableLayoutKey(table && table._iolTableId);
     columns.forEach(function (c) {
       var col = el('col');
-      if (c.width) col.style.width = c.width;
+      var custom = columnWidthPx(key, c);
+      if (custom) col.style.width = custom + 'px';
+      else if (c.width) col.style.width = c.width;
       else col.setAttribute('data-iol-flex', c.minWidth || '');
       col.setAttribute('data-iol-col', c.id);
       group.appendChild(col);
@@ -2302,26 +2689,24 @@
   }
   function applyTableLayout(table, columns) {
     var old = table.querySelector('colgroup');
-    var group = tableColgroup(columns);
+    var group = tableColgroup(table, columns);
     if (old) table.replaceChild(group, old);
     else table.insertBefore(group, table.firstChild);
-    var total = 4.8;
+    var key = tableLayoutKey(table._iolTableId);
+    var totalPx = 4.8 * 16;
     columns.forEach(function (c) {
-      total += parseFloat(c.width || c.minWidth || '16rem') || 16;
+      totalPx += columnWidthPx(key, c) ||
+        defaultColumnWidthPx(c);
     });
-    /* Enforce the summed column widths as the table's actual
-       width, not just a min-width hint: width:100% alone let
-       the browser compress fixed-layout columns into the
-       viewport and paint long cell text over neighbours
-       instead of scrolling inside .iol-table-scroll (Jer
-       screenshots: File/Dir and Last Seen/Time Unix overlap).
-       Wider containers still stretch the table to 100%, and
-       the extra width goes to the flexible file/dir/path/
-       process columns (no colgroup width), never to compact
-       columns. */
-    table.style.width = 'max(100%, ' + total + 'rem)';
-    table.style.minWidth = total + 'rem';
-    table.setAttribute('data-iol-table-width-rem', String(total));
+    /* Enforce summed widths as actual width: excess scrolls
+       inside .iol-table-scroll instead of compressing fixed
+       columns and painting over neighbours. Flexible columns
+       absorb spare width on wide screens unless the user has
+       explicitly resized them. */
+    table.style.width = 'max(100%, ' + totalPx + 'px)';
+    table.style.minWidth = totalPx + 'px';
+    table.setAttribute('data-iol-table-width-rem',
+      String(totalPx / 16));
   }
   function buildTableHead(table) {
     var columns = table._iolColumns, tableId = table._iolTableId;
@@ -2341,25 +2726,25 @@
       var btn = el('button', 'iol-sortbtn');
       btn.type = 'button';
       btn.title = 'Sort by ' + colLabel(c) +
-        ' (click again to invert; remembered)';
+        ' (click again to invert; remembered).';
       btn.appendChild(el('span', '', colLabel(c)));
       var arrow = el('span', 'iol-sort-arrow', '↕');
       arrow.setAttribute('aria-hidden', 'true');
       btn.appendChild(arrow);
       btn.addEventListener('click', function () {
+        if (btn._iolSuppressClickUntil &&
+            Date.now() < btn._iolSuppressClickUntil) return;
         var cur = table._iolSort;
         if (cur && cur.col === c.id) {
           cur.dir = -cur.dir;
           tableSortState[tableId] = cur;
         } else {
-          /* First click on a column: strings A→Z; numbers and
-             dates largest/newest first. */
           table._iolSort = { col: c.id,
             dir: (c.num || c.sortType === 'date') ? -1 : 1 };
           tableSortState[tableId] = table._iolSort;
         }
         tableSortDirty[tableId] = true;
-        table._iolPage = 1; // sort/direction change: back to page 1
+        table._iolPage = 1;
         paintSortHeaders(table);
         var last = table._iolLast;
         if (last) renderRows(table, last.rows, last.keyOf,
@@ -2367,6 +2752,7 @@
         saveTableSorts(table);
       });
       th.appendChild(btn);
+      enhanceColumnHeader(table, th, btn, c.id, colLabel(c));
       htr.appendChild(th);
     });
     thead.appendChild(htr);
@@ -2375,8 +2761,12 @@
   function makeTable(title, columns, tableId) {
     var table = el('table', 'iol-table');
     table.setAttribute('data-iol-title', title);
-    table._iolColumns = columns;
+    table._iolDefaultColumns = columns.map(function (c) {
+      return Object.assign({}, c);
+    });
     table._iolTableId = tableId;
+    table._iolColumns = arrangeColumns(
+      tableLayoutKey(tableId), table._iolDefaultColumns);
     table._iolPage = 1;
     table._iolPageSize = storedPageSize(tableKind(tableId));
     table._iolTotal = 0;
@@ -2386,15 +2776,10 @@
     }
     table._iolSort = tableSortState[tableId];
     allSortTables.push(table);
-    applyTableLayout(table, columns);
+    applyTableLayout(table, table._iolColumns);
     table.appendChild(buildTableHead(table));
     table.appendChild(el('tbody'));
     paintSortHeaders(table);
-    /* Scoped horizontal scroll: a table whose min-content (nowrap
-       numeric headers, long sources) exceeds the page width must
-       scroll inside its own box, never widen the whole page
-       (tiny bottom scrollbar, Jer 2026-12-22). Pagination and
-       copy/export controls sit below, outside the scroll area. */
     var wrap = el('div', 'iol-table-wrap');
     var scroll = el('div', 'iol-table-scroll');
     scroll.appendChild(table);
@@ -2403,21 +2788,25 @@
     wrap._iolTable = table;
     return wrap;
   }
-  /* Swap a table's column set in place (Metadata File (old name)
-     appears only while a rename is retained). Header rebuilds,
-     body rows are dropped (cell counts change), and a sort on a
-     now-hidden column falls back to the default while its saved
-     choice is retained for when the column returns. */
+  /* Swap a table's default column set in place (Metadata File
+     (old name) appears only while a rename is retained), then
+     re-apply the user's saved order/widths. */
   function setTableColumns(wrap, columns) {
     var table = wrap._iolTable || wrap;
-    var same = table._iolColumns.length === columns.length &&
-      table._iolColumns.every(function (c, i) {
+    var same = table._iolDefaultColumns.length ===
+        columns.length &&
+      table._iolDefaultColumns.every(function (c, i) {
         return c.id === columns[i].id &&
           colLabel(c) === colLabel(columns[i]);
       });
     if (same) return;
-    table._iolColumns = columns;
-    applyTableLayout(table, columns);
+    table._iolDefaultColumns = columns.map(function (c) {
+      return Object.assign({}, c);
+    });
+    table._iolColumns = arrangeColumns(
+      tableLayoutKey(table._iolTableId),
+      table._iolDefaultColumns);
+    applyTableLayout(table, table._iolColumns);
     var oldHead = table.querySelector('thead');
     table.replaceChild(buildTableHead(table), oldHead);
     table.querySelector('tbody').textContent = '';
@@ -2524,21 +2913,21 @@
   /* ---------- shared column sets ---------- */
   function fileColumns(dir) {
     return [
-      timeColumn(), correlationColumn(),
+      correlationColumn(), timeColumn(),
+      { id: 'disks', label: 'Disk(s)', cls: 'iol-col-wrap', width: '18rem',
+        value: function (r) { return arr(r.disks).join(', ') || '—'; },
+        sort: function (r) { return arr(r.disks).join(', '); } },
+      { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '14rem',
+        value: function (r) { return r.share || '—'; },
+        sort: function (r) { return r.share || ''; } },
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '17rem',
+        value: function (r) { return arr(r.sources).join(', ') || '—'; },
+        sort: function (r) { return arr(r.sources).join(', '); } },
       { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
         value: function (r) { return (r.dir ? '📁 ' : '') + shortPath(r.rel); },
         copy: function (r) { return r.rel; },
         title: function (r) { return redactedTitle(r.rel); },
         sort: function (r) { return r.rel || ''; } },
-      { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '14rem',
-        value: function (r) { return r.share || '—'; },
-        sort: function (r) { return r.share || ''; } },
-      { id: 'disks', label: 'Disk(s)', cls: 'iol-col-wrap', width: '18rem',
-        value: function (r) { return arr(r.disks).join(', ') || '—'; },
-        sort: function (r) { return arr(r.disks).join(', '); } },
-      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '17rem',
-        value: function (r) { return arr(r.sources).join(', ') || '—'; },
-        sort: function (r) { return arr(r.sources).join(', '); } },
       { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true, width: '11.5rem',
         value: function (r) { return r.mover ? '—'
           : String(dir === 'read' ? r.reads : r.writes); },
@@ -2566,7 +2955,7 @@
     ];
   }
   var procColumns = [
-    timeColumn(), correlationColumn(),
+    correlationColumn(), timeColumn(),
     { id: 'process', label: 'Process', cls: 'iol-col-wrap', minWidth: '20rem',
       value: function (p) { return p.comm || ('pid ' + p.pid); },
       sort: function (p) { return p.comm || ''; } },
@@ -2602,7 +2991,7 @@
   }
   function metaColumns(hasRename) {
     var cols = [
-      timeColumn(), correlationColumn(),
+      correlationColumn(), timeColumn(),
       { id: 'event_sequence', label: 'Event seq',
         cls: 'iol-col-compact', width: '12rem', num: true,
         value: function (m) {
@@ -2634,7 +3023,14 @@
           return m.event_sequence || null; } },
       { id: 'type', label: 'Type', cls: 'iol-meta-type iol-col-compact', width: '9.5rem',
         value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); },
-        sort: function (m) { return m.type || ''; } }
+        sort: function (m) { return m.type || ''; } },
+      { id: 'disk', label: 'Disk', cls: 'iol-col-compact', width: '11rem', value: function (m) { return m.disk || '—'; },
+        sort: function (m) { return m.disk || ''; } },
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '16rem', value: function (m) { return m.source || '—'; },
+        sort: function (m) { return m.source || ''; } },
+      { id: 'pid', label: 'PID', num: true, width: '8rem',
+        value: function (m) { return m.pid ? String(m.pid) : '—'; },
+        sort: function (m) { return m.pid || 0; } }
     ];
     if (hasRename) {
       cols.push({ id: 'file_old', label: 'File (old name)', cls: 'iol-path', minWidth: '28rem',
@@ -2653,33 +3049,26 @@
         copy: function (m) { return metaNew(m); },
         title: function (m) { return redactedTitle(metaNew(m)); },
         sort: function (m) { return metaNew(m); } },
-      { id: 'disk', label: 'Disk', cls: 'iol-col-compact', width: '11rem', value: function (m) { return m.disk || '—'; },
-        sort: function (m) { return m.disk || ''; } },
-      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '16rem', value: function (m) { return m.source || '—'; },
-        sort: function (m) { return m.source || ''; } },
-      { id: 'pid', label: 'PID', num: true, width: '8rem',
-        value: function (m) { return m.pid ? String(m.pid) : '—'; },
-        sort: function (m) { return m.pid || 0; } },
       { id: 'count', label: 'Count', num: true, width: '8.5rem',
         value: function (m) { return String(m.count || 1); },
         sort: function (m) { return m.count || 1; } });
     return cols;
   }
   var smbColumns = [
-    timeColumn(), correlationColumn(),
+    correlationColumn(), timeColumn(),
     { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '17rem', value: function (f) { return f.client || '—'; }, title: function (f) { return f.client || ''; },
       sort: function (f) { return f.client || ''; } },
     { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.user || '—'; }, title: function (f) { return f.user || ''; },
       sort: function (f) { return f.user || ''; } },
     { id: 'share', label: 'Share', cls: 'iol-col-wrap', width: '16rem', value: function (f) { return f.share || '—'; }, title: function (f) { return f.share || ''; },
       sort: function (f) { return f.share || ''; } },
+    { id: 'access', label: 'Access', cls: 'iol-col-compact', width: '11rem', value: function (f) { return f.access || '—'; },
+      sort: function (f) { return f.access || ''; } },
     { id: 'file', label: 'File', cls: 'iol-path', minWidth: '34rem',
       value: function (f) { return shortPath(f.rel); },
       copy: function (f) { return f.rel; },
       title: function (f) { return redactedTitle(f.rel); },
       sort: function (f) { return f.rel || ''; } },
-    { id: 'access', label: 'Access', cls: 'iol-col-compact', width: '11rem', value: function (f) { return f.access || '—'; },
-      sort: function (f) { return f.access || ''; } },
     { id: 'count', label: 'Count', num: true, width: '8.5rem',
       value: function (f) { return String(f.count || 1); },
       sort: function (f) { return f.count || 1; } },
@@ -3775,9 +4164,9 @@
       'multi-day ranges are never loaded into the browser at once. ' +
       'Rows are extended-history samples; provenance follows the selected ' +
       'table (disk/process/SMB measured, file rows attributed). ' +
-      'Time is event receipt for Metadata and the capture ' +
-      'window for every other table; Metadata also shows the ' +
-      'capture window when it differs from the event.',
+      'Correlation comes first, then one Time column: event ' +
+      'receipt for Metadata, capture window for every other ' +
+      'table, with capture provenance in the Time tooltip.',
       'iol-history', ICONS.retained);
     var supportIcon =
       '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" ' +
@@ -4254,6 +4643,17 @@
     var retainedPager = el('div', 'iol-pager iol-retained-pager');
     var retainedCopyBtn = el('button', 'iol-pager-btn', 'COPY VIEW');
     retainedCopyBtn.type = 'button';
+    var retainedResetColsBtn = el('button', 'iol-pager-btn',
+      'RESET COLUMNS');
+    retainedResetColsBtn.type = 'button';
+    retainedResetColsBtn.title =
+      'Reset Extended history column order and widths';
+    retainedResetColsBtn.setAttribute('aria-label',
+      'Reset Extended history column order and widths');
+    retainedResetColsBtn.addEventListener('click', function () {
+      retainedTableEl._iolTableId = retainedSortId();
+      resetTableColumns(retainedTableEl);
+    });
     var retainedExportBtn = el('button', 'iol-pager-btn', 'EXPORT RANGE');
     retainedExportBtn.type = 'button';
     retainedExportBtn.title = 'Download the selected extended-history range as CSV. ' +
@@ -4315,7 +4715,8 @@
     retainedProgress.className = 'iol-retained-progress';
     retainedProgress.max = 50000; retainedProgress.value = 0;
     retainedProgress.style.display = 'none';
-    [retainedCopyBtn, retainedExportBtn, retainedCancelBtn,
+    [retainedCopyBtn, retainedExportBtn, retainedResetColsBtn,
+     retainedCancelBtn,
      retainedSizeLabel, retainedRangeEl, retainedPrevBtn,
      retainedPageEl, retainedNextBtn,
      retainedProgress, retainedDetailBadge,
@@ -4437,9 +4838,9 @@
      * displayed column instead of losing the preference.
      * config.php migrates the persisted form the same way. */
     var RETAINED_SORT_ALIASES = {
-      time_local: 'capture_time', time_utc: 'capture_time',
-      record_time: 'capture_time', time_unix: 'capture_time',
-      timestamp: 'capture_time', ts: 'capture_time',
+      time_local: 'time', time_utc: 'time',
+      capture_time: 'time', record_time: 'time',
+      time_unix: 'time', timestamp: 'time', ts: 'time',
       event_time: 'time', event_time_local: 'time',
       event_time_utc: 'time',
       disk: 'disks', device: 'disks', logical: 'disks',
@@ -4479,6 +4880,7 @@
       record_time: 1, time_unix: 1, timestamp: 1,
       ts: 1, event_time: 1, event_time_utc: 1,
       event_time_first: 1, capture_time_utc: 1,
+      time_utc: 1, capture_time: 1, time_local: 1,
       time_kind: 1, window_start_utc: 1, window_end_utc: 1,
       window_sec: 1, boot_epoch: 1, sequence: 1,
       correlation_legacy: 1, capture_correlation_id: 1,
@@ -4490,41 +4892,40 @@
       sampled_dropped: 1
     };
     var RETAINED_TABLE_ORDER = {
-      reads: ['time', 'correlation_id', 'detail',
+      reads: ['correlation_id', 'time', 'detail',
         'disks', 'share', 'sources', 'rel', 'dir', 'files',
         'reads', 'writes', 'events', 'last_seen'],
-      writes: ['time', 'correlation_id', 'detail',
+      writes: ['correlation_id', 'time', 'detail',
         'disks', 'share', 'sources', 'rel', 'dir', 'files',
         'writes', 'reads', 'events', 'last_seen'],
-      metadata: ['time', 'correlation_id', 'capture_time',
-        'event_sequence', 'detail', 'type',
-        'old', 'new', 'path', 'disks', 'share', 'sources',
-        'pid', 'dir', 'count'],
-      processes: ['time_local', 'time_utc', 'window_sec',
-        'detail', 'comm', 'pid', 'read_mbs', 'write_mbs',
+      metadata: ['correlation_id', 'time', 'event_sequence',
+        'detail', 'type', 'disks', 'share', 'sources', 'pid',
+        'old', 'new', 'path', 'dir', 'count'],
+      processes: ['correlation_id', 'time', 'detail',
+        'comm', 'pid', 'read_mbs', 'write_mbs',
         'block_read_mbs', 'block_write_mbs', 'count'],
-      smb: ['time', 'correlation_id', 'detail',
-        'client', 'user', 'share', 'rel', 'access', 'count',
+      smb: ['correlation_id', 'time', 'detail',
+        'client', 'user', 'share', 'access', 'rel', 'count',
         'pid', 'deleted'],
-      overflow: ['time_local', 'time_utc', 'window_sec',
-        'detail', 'disks', 'process', 'pid', 'dir', 'reads',
+      overflow: ['correlation_id', 'time', 'detail',
+        'disks', 'process', 'pid', 'dir', 'reads',
         'writes', 'opens', 'events', 'distinct_refused',
         'distinct_lower_bound'],
-      disks: ['time', 'correlation_id', 'detail',
+      disks: ['correlation_id', 'time', 'detail',
         'disks', 'read_mbs', 'write_mbs', 'read_iops',
         'write_iops', 'util_pct']
     };
     var RETAINED_KEY_PRIORITY = [
-      'time', 'correlation_id', 'capture_time',
-      'event_sequence', 'detail', 'disks',
-      'client', 'user', 'share', 'sources', 'process', 'comm',
-      'type', 'access', 'pid', 'old', 'new', 'path', 'rel',
-      'file', 'dir', 'directory', 'direction', 'files',
-      'reads', 'writes', 'opens', 'events', 'count',
-      'distinct_refused', 'distinct_lower_bound', 'read_mbs',
-      'write_mbs', 'block_read_mbs', 'block_write_mbs',
-      'read_iops', 'write_iops', 'iops', 'util_pct', 'util',
-      'rate_mbs', 'last_seen', 'deleted'
+      'correlation_id', 'time', 'event_sequence', 'detail',
+      'disks', 'client', 'user', 'share', 'sources',
+      'process', 'comm', 'type', 'access', 'pid', 'old',
+      'new', 'path', 'rel', 'file', 'dir', 'directory',
+      'direction', 'files', 'reads', 'writes', 'opens',
+      'events', 'count', 'distinct_refused',
+      'distinct_lower_bound', 'read_mbs', 'write_mbs',
+      'block_read_mbs', 'block_write_mbs', 'read_iops',
+      'write_iops', 'iops', 'util_pct', 'util', 'rate_mbs',
+      'last_seen', 'deleted'
     ];
     function retainedRowDisks(row) {
       var out = [], seen = {};
@@ -4639,16 +5040,6 @@
         candidates.time = true;
         candidates.correlation_id = true;
       }
-      /* Capture-window column only when metadata event time
-       * and record capture time both exist and differ. */
-      var captureDiffers = table === 'metadata' &&
-        rows.some(function (row) {
-          return row.time_kind === 'event' &&
-            row.capture_time_utc &&
-            normalizeInstantUTC(row.capture_time_utc) !==
-              normalizeInstantUTC(row.time_utc);
-        });
-      if (captureDiffers) candidates.capture_time = true;
       if (table === 'metadata' && rows.some(function (row) {
             return row.event_sequence !== null &&
               row.event_sequence !== undefined;
@@ -4666,7 +5057,6 @@
       }
       var keys = Object.keys(candidates).filter(function (key) {
         if (key === 'time' || key === 'correlation_id' ||
-            key === 'capture_time' ||
             key === 'event_sequence' || key === 'detail') {
           return true;
         }
@@ -4823,7 +5213,6 @@
     function retainedLabel(key) {
       var labels = {
         time: timeHeaderLabel(),
-        capture_time: timeHeaderLabel(null, 'Capture window'),
         correlation_id: 'Correlation',
         event_sequence: 'Event seq',
         window_sec: 'Window (s)', detail: 'Detail',
@@ -4954,6 +5343,21 @@
         x.columnsKey = queryKey;
         x.columnsTable = retainedTableSel.value;
       }
+      x.columns = arrangeColumnIds(retainedSortId(),
+        x.columns);
+      retainedTableEl._iolTableId = retainedSortId();
+      retainedTableEl._iolColumns = x.columns.map(function (key) {
+        return retainedColumnLayout(key,
+          retainedTableSel.value);
+      });
+      retainedTableEl._iolRefreshColumns = function (focusId) {
+        renderRetainedRows();
+        if (focusId) {
+          var btn = retainedTableEl.querySelector(
+            'th[data-iol-col="' + focusId + '"] .iol-sortbtn');
+          if (btn) btn.focus();
+        }
+      };
       paintRetainedDetailBadge();
       retainedTableEl.textContent = '';
       applyTableLayout(retainedTableEl,
@@ -4988,9 +5392,13 @@
         arrow.setAttribute('aria-hidden', 'true');
         btn.appendChild(arrow);
         btn.addEventListener('click', function () {
+          if (btn._iolSuppressClickUntil &&
+              Date.now() < btn._iolSuppressClickUntil) return;
           retainedSortClicked(key);
         });
         th.appendChild(btn);
+        enhanceColumnHeader(retainedTableEl, th, btn, key,
+          retainedLabel(key));
         htr.appendChild(th);
       });
       thead.appendChild(htr);
@@ -5037,11 +5445,6 @@
                 (row.window_sec !== null &&
                  row.window_sec !== undefined
                   ? ' · ' + row.window_sec + 's' : '');
-          } else if (key === 'capture_time') {
-            subText = 'capture window' +
-              (row.window_sec !== null &&
-               row.window_sec !== undefined
-                ? ' · ' + row.window_sec + 's' : '');
           } else if (key === 'correlation_id' &&
               row.correlation_legacy) {
             subText = 'legacy fallback';
@@ -5054,7 +5457,7 @@
               (/^(file|rel|path|old|new|directory)$/.test(key) ||
                retainedRawValue(row, key) === REDACTED)
             ? RETAIN_REDACTED_TITLE
-            : (key === 'time' || key === 'capture_time'
+            : (key === 'time'
               ? timeTooltip(row)
               : key === 'correlation_id'
                 ? 'Correlation ID: ' + row.correlation_id +
@@ -6101,10 +6504,9 @@
       /* Time (Local)/(UTC) ascending is the chronological
          cursor walk; every other sort exports through one
          bounded server-side sorted query. */
-      var sortedExport = !(((x.sort.col === 'capture_time') ||
-          (x.sort.col === 'time' &&
-           retainedTableSel.value !== 'metadata')) &&
-          x.sort.dir > 0);
+      var sortedExport = !(x.sort.col === 'time' &&
+        retainedTableSel.value !== 'metadata' &&
+        x.sort.dir > 0);
       var truncated = false, boundHit = false, cancelled = false;
       function finish(err) {
         if (exportSeq !== x.exportSeq) return; // purged mid-export
@@ -6125,8 +6527,8 @@
           retainedStatus.textContent = 'Export cancelled; no file downloaded.';
           return;
         }
-        var columns = retainedColumns(rows,
-          retainedTableSel.value);
+        var columns = arrangeColumnIds(retainedSortId(),
+          retainedColumns(rows, retainedTableSel.value));
         var range = retainedRange();
         var name = 'io-lens-extended-history-' + retainedTableSel.value + '-' +
           stampName(new Date(range.from * 1000)) + '-' +
@@ -10553,6 +10955,7 @@
         viewerPrefsLoaded = true;
         if (viewerOpen) loadViewerFile();
         applyPersistedTableSorts(cfg.table_sorts);
+        applyPersistedTableColumns(cfg.table_columns);
         applyPersistedPageSizes(cfg.page_sizes, root);
         if (pageSizeState.retained) {
           retainedPageSize.value = String(pageSizeState.retained);
