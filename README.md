@@ -127,7 +127,16 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   RAM aggregation window → bounded RAM batch → cache-pool segment,
   flushing every 15 seconds or 256 KiB, with `fsync` every 60 seconds
   and on rotation, purge, and clean stop; a crash or power loss can
-  lose roughly the last minute of retained samples.
+  lose roughly the last minute of retained samples. Switching from
+  Retain filenames to Aggregates only offers a raw download first
+  (wizard Step 3.b or the direct Settings toggle), then aggregates
+  existing history in place: filenames, share names, usernames, and
+  client IPs are removed while timestamps, disks, process
+  aggregates, metadata counts, and SMB access counts survive.
+  Failure leaves originals unchanged and blocks the switch.
+  Switching back cannot recover filenames from existing aggregates;
+  only new records carry full detail, and mixed aggregate/full rows
+  are labelled in the explorer, search, sort, and export.
 - **Settings data readout and file viewer**: exact paths and sizes for
   the plugin's own files (RAM state/log/pidfile, flash config and
   aggregate estimate, and retained-history segments when enabled), a

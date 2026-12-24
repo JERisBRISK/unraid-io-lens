@@ -81,6 +81,10 @@ func main() {
 	// Load flash estimate (and merge any legacy pool copy) at
 	// startup, retained enabled or not, pool or no pool.
 	retainedMgr.loadEstimateOnce(mgr.statuses())
+	// Privacy switch after restart: filenames configured off
+	// aggregates any filename records left behind before the
+	// first tick writes or state is served.
+	retainedMgr.aggregateOnStartup(mgr.statuses())
 	defer mgr.close()
 	smbStop := make(chan struct{})
 	defer close(smbStop)
@@ -103,6 +107,13 @@ func main() {
 	signal.Notify(purge, syscall.SIGUSR1)
 	purgeExtended := make(chan os.Signal, 1)
 	signal.Notify(purgeExtended, syscall.SIGUSR2)
+	// SIGWINCH = aggregate existing extended history in place
+	// (filenames -> aggregates privacy switch), sent only by
+	// config.php action=aggregate_extended_history after the
+	// same pid/argv0 verification. Handled in the main loop so
+	// segment/RAM-batch rewriting cannot race a tick or flush.
+	aggregate := make(chan os.Signal, 1)
+	signal.Notify(aggregate, syscall.SIGWINCH)
 	deadline := time.Time{}
 	if *seconds > 0 {
 		deadline = time.Now().Add(time.Duration(*seconds) * time.Second)
@@ -148,6 +159,12 @@ func main() {
 				fmt.Fprintln(os.Stderr, "purge extended history:", err)
 			}
 			fmt.Println("purged extended history (segments and buffered records only)")
+		case <-aggregate:
+			if err := retainedMgr.aggregateExisting(mgr.statuses()); err != nil {
+				fmt.Fprintln(os.Stderr, "aggregate existing history:", err)
+			} else {
+				fmt.Println("aggregated existing extended history in place; filenames off")
+			}
 		case <-stop:
 			if err := retainedMgr.close(mgr.statuses()); err != nil {
 				fmt.Fprintln(os.Stderr, "flush retained on stop:", err)

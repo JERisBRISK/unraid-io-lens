@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -182,7 +183,14 @@ type RetainedStats struct {
 	LastFlush       time.Time `json:"last_flush,omitempty"`
 	LastSync        time.Time `json:"last_sync,omitempty"`
 	LastError       string    `json:"last_error,omitempty"`
-	Estimate        Estimate  `json:"estimate"`
+	// Aggregate-in-place privacy switch: LastAggregate is set
+	// when existing segments + RAM batch were rewritten to
+	// aggregates; AggregateError blocks claiming the switch
+	// finalized while original filename records remain.
+	LastAggregate     time.Time `json:"last_aggregate,omitempty"`
+	AggregateError    string    `json:"aggregate_error,omitempty"`
+	AggregateAttempts int       `json:"aggregate_attempts,omitempty"`
+	Estimate          Estimate  `json:"estimate"`
 }
 
 // RetainedPool is one pool mount offered in the picker.
@@ -341,18 +349,21 @@ func (e *estimateState) estimate(now time.Time, minCap, maxCap int64) Estimate {
 // per-disk/type aggregates with no rels, shares, sources, users,
 // or client addresses.
 type retainedRecord struct {
-	Version   int             `json:"v"`
-	Time      time.Time       `json:"time"`
-	WindowSec float64         `json:"window_sec"`
-	Disks     []DiskRate      `json:"disks,omitempty"`
-	Reads     []*JoinedRow    `json:"reads,omitempty"`
-	Writes    []*JoinedRow    `json:"writes,omitempty"`
-	Processes []ProcRate      `json:"processes,omitempty"`
-	SMBOpen   []SMBOpenFile   `json:"smb_open,omitempty"`
-	Metadata  []MetadataEvent `json:"metadata,omitempty"`
-	Mover     *MoverState     `json:"mover,omitempty"`
-	Noise     int             `json:"system_noise,omitempty"`
-	Overflows int             `json:"overflows,omitempty"`
+	Version int `json:"v"`
+	// AggregateOnly marks filenames-off records so mixed
+	// aggregate/full datasets label process/overflow rows too.
+	AggregateOnly bool            `json:"aggregate_only,omitempty"`
+	Time          time.Time       `json:"time"`
+	WindowSec     float64         `json:"window_sec"`
+	Disks         []DiskRate      `json:"disks,omitempty"`
+	Reads         []*JoinedRow    `json:"reads,omitempty"`
+	Writes        []*JoinedRow    `json:"writes,omitempty"`
+	Processes     []ProcRate      `json:"processes,omitempty"`
+	SMBOpen       []SMBOpenFile   `json:"smb_open,omitempty"`
+	Metadata      []MetadataEvent `json:"metadata,omitempty"`
+	Mover         *MoverState     `json:"mover,omitempty"`
+	Noise         int             `json:"system_noise,omitempty"`
+	Overflows     int             `json:"overflows,omitempty"`
 	// Truncation accounting: rows beyond retainedRowCap per
 	// direction, and distinct entries the aggregator refused at
 	// its cap (sampled_dropped). Zero in normal operation.
@@ -429,17 +440,45 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 		// no drained delta queue; fall back to their metadata list.
 		metadata = snap.Metadata
 	}
+	rec.Reads, rec.Writes = reads, writes
+	rec.Processes = processes
+	rec.SMBOpen = smbOpen
+	rec.Metadata = metadata
+	rec.Mover = snap.Mover
 	if filenames {
-		rec.Reads, rec.Writes = reads, writes
-		rec.Processes = processes
-		rec.SMBOpen = smbOpen
-		rec.Metadata = metadata
-		rec.Mover = snap.Mover
 		return rec
 	}
+	return aggregateRetainedRecord(rec)
+}
+
+// aggregateRetainedRecord rewrites one retained record to the
+// filenames-off form, merging any aggregates already present.
+// It is idempotent, so mixed aggregate/full segments and a
+// retried privacy switch converge instead of double-counting.
+// Timestamps, disks, counters, process rates (by comm, no pid),
+// metadata counts by disk/type, SMB access counts, Mover rate,
+// and stripped overflow counts survive; filenames, shares,
+// sources, users, client IPs, pids, and directory paths do not.
+func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 	agg := make(map[string]*retainedFileAgg)
-	add := func(rows []*JoinedRow, dir string) {
+	addAgg := func(disk, dir string, files, events int) {
+		key := disk + "\x00" + dir
+		a := agg[key]
+		if a == nil {
+			a = &retainedFileAgg{Disk: disk, Dir: dir}
+			agg[key] = a
+		}
+		a.Files += files
+		a.Events += events
+	}
+	for _, a := range rec.FileAgg {
+		addAgg(a.Disk, a.Dir, a.Files, a.Events)
+	}
+	addRows := func(rows []*JoinedRow, dir string) {
 		for _, r := range rows {
+			if r == nil {
+				continue
+			}
 			events := r.Reads
 			if dir == "write" {
 				events = r.Writes
@@ -449,19 +488,13 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 				disks = []string{""}
 			}
 			for _, d := range disks {
-				key := d + "\x00" + dir
-				a := agg[key]
-				if a == nil {
-					a = &retainedFileAgg{Disk: d, Dir: dir}
-					agg[key] = a
-				}
-				a.Files++
-				a.Events += events
+				addAgg(d, dir, 1, events)
 			}
 		}
 	}
-	add(reads, "read")
-	add(writes, "write")
+	addRows(rec.Reads, "read")
+	addRows(rec.Writes, "write")
+	rec.FileAgg = rec.FileAgg[:0]
 	for _, a := range agg {
 		rec.FileAgg = append(rec.FileAgg, *a)
 	}
@@ -471,9 +504,8 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 		}
 		return rec.FileAgg[i].Dir < rec.FileAgg[j].Dir
 	})
-	// Processes: aggregate by comm, no pids.
 	byComm := make(map[string]*ProcRate)
-	for _, p := range processes {
+	for _, p := range rec.Processes {
 		a := byComm[p.Comm]
 		if a == nil {
 			cp := ProcRate{Comm: p.Comm}
@@ -485,26 +517,36 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 		a.BlockReadMBs += p.BlockReadMBs
 		a.BlockWriteMBs += p.BlockWriteMBs
 	}
+	rec.Processes = rec.Processes[:0]
 	for _, a := range byComm {
 		rec.Processes = append(rec.Processes, *a)
 	}
 	sortProcRates(rec.Processes)
-	if len(smbOpen) > 0 {
-		rec.SMBAgg = make(map[string]int)
-		for _, f := range smbOpen {
+	if len(rec.SMBOpen) > 0 {
+		if rec.SMBAgg == nil {
+			rec.SMBAgg = make(map[string]int)
+		}
+		for _, f := range rec.SMBOpen {
 			rec.SMBAgg[f.Access]++
 		}
 	}
 	metaAgg := make(map[string]*retainedMetaAgg)
-	for _, m := range metadata {
-		key := m.Disk + "\x00" + m.Type
+	addMeta := func(disk, typ string, count int) {
+		key := disk + "\x00" + typ
 		a := metaAgg[key]
 		if a == nil {
-			a = &retainedMetaAgg{Disk: m.Disk, Type: m.Type}
+			a = &retainedMetaAgg{Disk: disk, Type: typ}
 			metaAgg[key] = a
 		}
-		a.Count += m.Count
+		a.Count += count
 	}
+	for _, a := range rec.MetaAgg {
+		addMeta(a.Disk, a.Type, a.Count)
+	}
+	for _, m := range rec.Metadata {
+		addMeta(m.Disk, m.Type, m.Count)
+	}
+	rec.MetaAgg = rec.MetaAgg[:0]
 	for _, a := range metaAgg {
 		rec.MetaAgg = append(rec.MetaAgg, *a)
 	}
@@ -514,17 +556,13 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 		}
 		return rec.MetaAgg[i].Type < rec.MetaAgg[j].Type
 	})
-	if snap.Mover != nil {
-		rec.Mover = &MoverState{Active: snap.Mover.Active,
-			RateMBs: snap.Mover.RateMBs, GapMBs: snap.Mover.GapMBs}
+	if rec.Mover != nil {
+		rec.Mover = &MoverState{Active: rec.Mover.Active,
+			RateMBs: rec.Mover.RateMBs, GapMBs: rec.Mover.GapMBs}
 	}
-	// Overflow filenames-off: disk/process counts only; directory
-	// paths and pids are stripped, groups merged.
-	if len(snap.Overflow) > 0 {
+	if len(rec.Overflow) > 0 {
 		merged := make(map[string]*OverflowAgg)
-		for _, o := range snap.Overflow {
-			// Process labels can carry SMB client/user detail;
-			// filenames-off keeps only the bare process name.
+		for _, o := range rec.Overflow {
 			proc := o.Process
 			if strings.HasPrefix(proc, "SMB ") || proc == "smbd (SMB client)" {
 				proc = "smbd"
@@ -532,11 +570,10 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 			if i := strings.Index(proc, " ("); i >= 0 {
 				proc = proc[:i]
 			}
-			o.Process = proc
-			key := o.Disk + "\x00" + o.Process
+			key := o.Disk + "\x00" + proc
 			m := merged[key]
 			if m == nil {
-				m = &OverflowAgg{Disk: o.Disk, Process: o.Process}
+				m = &OverflowAgg{Disk: o.Disk, Process: proc}
 				merged[key] = m
 			}
 			m.Reads += o.Reads
@@ -560,6 +597,11 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 			return rec.Overflow[i].Process < rec.Overflow[j].Process
 		})
 	}
+	rec.Reads = nil
+	rec.Writes = nil
+	rec.SMBOpen = nil
+	rec.Metadata = nil
+	rec.AggregateOnly = true
 	return rec
 }
 
@@ -605,13 +647,16 @@ type retainedManager struct {
 	// RAM batch: marshaled JSONL lines (with newline) awaiting
 	// the 15s/256KiB flush. Bounded by bufferCap; oldest records
 	// drop first on persistent write errors/pool loss, counted.
-	buffer         [][]byte
-	bufferedBytes  int64
-	bufferSince    time.Time
-	lastFlush      time.Time
-	lastSync       time.Time
-	droppedRecords int64
-	droppedBytes   int64
+	buffer            [][]byte
+	bufferedBytes     int64
+	bufferSince       time.Time
+	lastFlush         time.Time
+	lastSync          time.Time
+	droppedRecords    int64
+	droppedBytes      int64
+	lastAggregate     time.Time
+	aggregateError    string
+	aggregateAttempts int
 	// Test hooks; zero values use production defaults.
 	flushInterval time.Duration
 	flushBytes    int64
@@ -1069,6 +1114,8 @@ func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string
 		BufferedBytes:    m.bufferedBytes, BufferedRecords: len(m.buffer),
 		DroppedRecords: m.droppedRecords, DroppedBytes: m.droppedBytes,
 		LastFlush: m.lastFlush, LastSync: m.lastSync,
+		LastAggregate: m.lastAggregate, AggregateError: m.aggregateError,
+		AggregateAttempts: m.aggregateAttempts,
 	}
 	if hasPool {
 		st.Path = dir
@@ -1172,6 +1219,12 @@ func (m *retainedManager) finishStats(st *RetainedStats, dir string, hasPool boo
 	st.DroppedBytes = m.droppedBytes
 	st.LastFlush = m.lastFlush
 	st.LastSync = m.lastSync
+	st.LastAggregate = m.lastAggregate
+	st.AggregateError = m.aggregateError
+	st.AggregateAttempts = m.aggregateAttempts
+	if st.LastError == "" && m.aggregateError != "" {
+		st.LastError = m.aggregateError
+	}
 	st.Paused = m.stats.Paused && st.Pressure
 	if hasPool {
 		if segs, err := m.scanSegments(dir); err == nil {
@@ -1384,6 +1437,261 @@ func (m *retainedManager) close(statuses []MountStatus) error {
 	return err
 }
 
+const (
+	aggregateMaxSegments = 20000
+	aggregateMaxRecords  = 5000000
+	aggregateLineBytes   = 16 << 20
+	aggregateTempSuffix  = ".aggregate.tmp"
+)
+
+// aggregateExisting rewrites every existing segment and the RAM
+// batch to aggregates only. All transformed segments are written
+// to temp files in the same directory and fsynced before any
+// rename, so a parse/write failure leaves every original segment
+// untouched and removes the temps. Renames are same-directory
+// (atomic per segment) followed by a directory fsync; a crash
+// mid-rename leaves a mixed aggregate/full set that the next
+// aggregate run (signal or startup with filenames off) finishes
+// idempotently. Segment mtimes are preserved so depth/span do
+// not jump. Only on full success does the manager flip to
+// filenames-off for new records.
+func (m *retainedManager) aggregateExisting(statuses []MountStatus) error {
+	m.aggregateAttempts++
+	err := m.aggregateExistingInner(statuses)
+	if err != nil {
+		m.aggregateError = err.Error()
+		return err
+	}
+	m.aggregateError = ""
+	m.lastAggregate = m.now()
+	m.cfg.Filenames = false
+	return nil
+}
+
+func (m *retainedManager) aggregateExistingInner(statuses []MountStatus) error {
+	dir, _, ok := m.historyDir(statuses)
+	if !ok {
+		if len(m.buffer) == 0 {
+			// No pool and nothing buffered: nothing to rewrite.
+			// A selected-but-missing pool with data on it is
+			// surfaced by the pool warning; we cannot reach it.
+			return nil
+		}
+		return fmt.Errorf("aggregate existing history: %s; originals unchanged",
+			m.poolUnavailableReason())
+	}
+	// Transform the RAM batch first, in memory only; it commits
+	// after the segment renames succeed.
+	newBuffer := make([][]byte, 0, len(m.buffer))
+	var newBuffered int64
+	for _, line := range m.buffer {
+		out, err := aggregateRetainedLine(bytes.TrimSpace(line))
+		if err != nil {
+			return fmt.Errorf("aggregate buffered history: %w; originals unchanged", err)
+		}
+		if out == nil {
+			continue
+		}
+		out = append(out, '\n')
+		newBuffer = append(newBuffer, out)
+		newBuffered += int64(len(out))
+	}
+	segs, err := m.scanSegments(dir)
+	if err != nil {
+		return fmt.Errorf("aggregate existing history: %w; originals unchanged", err)
+	}
+	if len(segs) > aggregateMaxSegments {
+		return fmt.Errorf("aggregate existing history: %d segments exceeds bound %d; export or purge first; originals unchanged",
+			len(segs), aggregateMaxSegments)
+	}
+	// Clean stale temps from a crashed earlier attempt. Temps
+	// only ever contain aggregate output, never filenames.
+	if entries, rerr := os.ReadDir(dir); rerr == nil {
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), aggregateTempSuffix) {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	type pending struct{ tmp, final string }
+	var pend []pending
+	cleanup := func() {
+		for _, p := range pend {
+			_ = os.Remove(p.tmp)
+		}
+	}
+	records := 0
+	for _, seg := range segs {
+		final := filepath.Join(dir, seg.name)
+		if info, lerr := os.Lstat(final); lerr != nil ||
+			!info.Mode().IsRegular() {
+			cleanup()
+			return fmt.Errorf("aggregate existing history: segment %s is not a regular file; originals unchanged", seg.name)
+		}
+		tmp := final + aggregateTempSuffix
+		n, terr := transformSegmentFile(final, tmp, seg.newest,
+			aggregateMaxRecords-records)
+		records += n
+		if terr != nil {
+			_ = os.Remove(tmp)
+			cleanup()
+			return fmt.Errorf("aggregate existing history: %s: %w; originals unchanged",
+				seg.name, terr)
+		}
+		pend = append(pend, pending{tmp: tmp, final: final})
+	}
+	for i, p := range pend {
+		if err := os.Rename(p.tmp, p.final); err != nil {
+			for _, rest := range pend[i:] {
+				_ = os.Remove(rest.tmp)
+			}
+			return fmt.Errorf("aggregate existing history: rename %s: %w; retry to finish, export or purge if it persists",
+				filepath.Base(p.final), err)
+		}
+	}
+	if len(pend) > 0 {
+		if d, err := os.Open(dir); err == nil {
+			syncErr := m.doSync(d)
+			d.Close()
+			if syncErr != nil {
+				return fmt.Errorf("aggregate existing history: sync directory: %w", syncErr)
+			}
+			m.lastSync = m.now()
+		}
+	}
+	m.buffer = newBuffer
+	m.bufferedBytes = newBuffered
+	if len(m.buffer) == 0 {
+		m.bufferSince = time.Time{}
+	}
+	return nil
+}
+
+// aggregateOnStartup finishes a privacy switch after restart:
+// with filenames configured off, any filename records left by a
+// crash mid-rename (or a config edited while stopped) are
+// aggregated before the first tick. Failure is recorded in
+// stats; new records still aggregate and the query endpoint
+// enforces aggregates while config says filenames off.
+func (m *retainedManager) aggregateOnStartup(statuses []MountStatus) {
+	if m.cfg.Filenames {
+		return
+	}
+	if err := m.aggregateExisting(statuses); err != nil {
+		fmt.Fprintln(os.Stderr, "aggregate existing history:", err)
+	}
+}
+
+func aggregateRetainedLine(line []byte) ([]byte, error) {
+	if len(bytes.TrimSpace(line)) == 0 {
+		return nil, nil
+	}
+	var rec retainedRecord
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rec); err != nil {
+		return nil, err
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("trailing data after record")
+	}
+	if rec.Version != 1 {
+		return nil, fmt.Errorf("unsupported record version %d", rec.Version)
+	}
+	return json.Marshal(aggregateRetainedRecord(rec))
+}
+
+// transformSegmentFile streams one segment to its temp file,
+// aggregating each record. An incomplete final line (crash
+// mid-flush, no newline, unparseable) is dropped: it cannot be
+// kept without risking filename retention. Any other malformed
+// or oversized line fails the whole switch with originals intact.
+func transformSegmentFile(src, tmp string, mtime time.Time, recordBudget int) (int, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return 0, err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	fail := func(err error) (int, error) {
+		out.Close()
+		return 0, err
+	}
+	reader := bufio.NewReaderSize(in, 64<<10)
+	writer := bufio.NewWriterSize(out, 64<<10)
+	records := 0
+	for {
+		line, hasNewline, rerr := readBoundedLine(reader, aggregateLineBytes)
+		if len(line) > 0 {
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 {
+				agg, aerr := aggregateRetainedLine(trimmed)
+				if aerr != nil {
+					if !hasNewline && rerr == io.EOF {
+						break // incomplete tail: drop it
+					}
+					return fail(aerr)
+				}
+				records++
+				if records > recordBudget {
+					return fail(fmt.Errorf("record bound exceeded; export or purge first"))
+				}
+				if _, werr := writer.Write(agg); werr != nil {
+					return fail(werr)
+				}
+				if werr := writer.WriteByte('\n'); werr != nil {
+					return fail(werr)
+				}
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return fail(rerr)
+		}
+	}
+	if err := writer.Flush(); err != nil {
+		return fail(err)
+	}
+	if err := out.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := out.Close(); err != nil {
+		return 0, err
+	}
+	if !mtime.IsZero() {
+		_ = os.Chtimes(tmp, mtime, mtime)
+	}
+	return records, nil
+}
+
+// readBoundedLine reads one line without loading an unbounded
+// malformed line into memory.
+func readBoundedLine(r *bufio.Reader, max int) ([]byte, bool, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(line)+len(chunk) > max+1 {
+			return nil, false, fmt.Errorf("record exceeds %d bytes", max)
+		}
+		line = append(line, chunk...)
+		switch err {
+		case nil:
+			return line, true, nil
+		case bufio.ErrBufferFull:
+			continue
+		case io.EOF:
+			return line, false, io.EOF
+		default:
+			return line, false, err
+		}
+	}
+}
+
 // purgeExtended deletes only extended-history segment files and
 // clears the not-yet-flushed RAM batch. It deliberately leaves the
 // aggregate estimate (flash and any legacy pool copy) untouched;
@@ -1400,9 +1708,17 @@ func (m *retainedManager) purgeExtendedSync(statuses []MountStatus, syncDir bool
 	m.buffer = nil
 	m.bufferedBytes = 0
 	m.bufferSince = time.Time{}
+	m.aggregateError = ""
 	dir, _, ok := m.historyDir(statuses)
 	if !ok {
 		return nil
+	}
+	if entries, rerr := os.ReadDir(dir); rerr == nil {
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), aggregateTempSuffix) {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
 	}
 	segs, err := m.scanSegments(dir)
 	if err != nil {

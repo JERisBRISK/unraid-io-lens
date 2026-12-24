@@ -3585,7 +3585,8 @@
     }
     var RETAINED_KEY_PRIORITY = [
       'time', 'timestamp', 'ts', 'record_time', 'window_sec',
-      'disk', 'disks', 'device', 'logical', 'pool',
+      'aggregate', 'disk', 'disks', 'device', 'logical', 'pool',
+      'files', 'events', 'count',
       'file', 'rel', 'path', 'old', 'new', 'dir', 'directory',
       'type', 'process', 'comm', 'pid', 'source', 'sources',
       'client', 'user', 'share', 'access',
@@ -3609,7 +3610,7 @@
         if (bi < 0) bi = 999;
         return ai - bi || naturalCmp(a, b);
       });
-      return keys.slice(0, 14);
+      return keys.slice(0, 18);
     }
     function retainedRawValue(row, key) {
       var v = row ? row[key] : '';
@@ -3620,6 +3621,8 @@
     }
     function retainedDisplayValue(row, key) {
       var v = row ? row[key] : '';
+      if (key === 'aggregate')
+        return v === true ? 'aggregate' : '—';
       if (/(_unix|_epoch)$/.test(key) && typeof v === 'number')
         return String(Math.round(v));
       if (/^(time|timestamp|ts|record_time|first_seen|last_seen)$/
@@ -3687,6 +3690,10 @@
           cls: 'iol-meta-type iol-col-compact' };
       if (key === 'access')
         return { id: key, width: '11rem', cls: 'iol-col-compact' };
+      if (key === 'aggregate')
+        return { id: key, width: '12rem', cls: 'iol-col-compact' };
+      if (key === 'files')
+        return { id: key, width: '9rem', cls: 'iol-num' };
       if (/^(source|client)$/.test(key))
         return { id: key, width: '17rem', cls: 'iol-col-wrap' };
       if (key === 'user')
@@ -4661,6 +4668,12 @@
           }
           x.page = Math.min(page, x.totalPages);
           x.rows = res.rows;
+          var hasAggregate = x.rows.some(function (r) {
+            return r && r.aggregate === true;
+          });
+          var hasFull = x.rows.some(function (r) {
+            return r && r.aggregate === false;
+          });
           var sortText = 'sorted by ' + retainedLabel(x.sort.col) +
             ' ' + (x.sort.dir > 0 ? '↑' : '↓') +
             ' across the full matching range';
@@ -4673,6 +4686,9 @@
               ' · ' + sortText + ' · scanned ' +
               x.scannedRecords + ' records (' +
               fmtBytes(x.scannedBytes) + ')' +
+              (hasAggregate && hasFull
+                ? ' · mixed aggregate/full rows'
+                : hasAggregate ? ' · aggregate rows' : '') +
               (x.complete ? ''
                 : ' · ⚠️ partial scan; totals cover the scanned ' +
                   'prefix only');
@@ -5346,8 +5362,10 @@
         'file paths, share names, usernames, and client IP ' +
         'addresses for a detailed audit trail. Turn this off to ' +
         'keep only disk, process, and source aggregates with no ' +
-        'filenames or client identities. Changes apply after ' +
-        'the daemon restarts.'
+        'filenames or client identities. Switching off ' +
+        'aggregates existing history in place after a ' +
+        'download offer; switching back on gives full ' +
+        'detail only for new records.'
     };
     function retainedHelp(id, text) {
       var help = el('span', 'iol-sr-only', text);
@@ -5602,7 +5620,13 @@
       var selectedMissing = retainedSnap &&
         retainedSnap.selected_pool &&
         retainedSnap.selected_pool !== 'auto' && !available;
-      retainedNote.textContent = selectedMissing
+      retainedNote.textContent = retainedSnap &&
+          retainedSnap.aggregate_error
+        ? 'Aggregating existing history failed; originals ' +
+          'are unchanged: ' + retainedSnap.aggregate_error +
+          ' Download/export or purge the history, then retry ' +
+          'the filenames switch.'
+        : selectedMissing
         ? 'Selected pool ' + retainedSnap.selected_pool +
           ' is unavailable; extended history will not fall back ' +
           'to another pool. Pick a pool above and restart the daemon.'
@@ -5637,6 +5661,159 @@
       var r = retainedSnap || {};
       return (r.bytes || 0) > 0 || (r.segments || 0) > 0 ||
         (r.buffered_bytes || 0) > 0;
+    }
+
+    /* Privacy switch helpers: switching Retain filenames ->
+       Aggregates only rewrites existing history in place in
+       the daemon (SIGWINCH via config.php), after offering a
+       raw download. Failure leaves originals and blocks the
+       switch; export or purge is the guidance then. */
+    function downloadExistingHistory() {
+      var form = document.createElement('form');
+      form.method = 'POST';
+      form.action = CONFIG_URL;
+      form.style.display = 'none';
+      [['action', 'retained_download'],
+       ['csrf_token', CFG.csrf || ''],
+       ['iolens_csrf', CFG.csrf || '']].forEach(function (pair) {
+        var input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = pair[0];
+        input.value = pair[1];
+        form.appendChild(input);
+      });
+      document.body.appendChild(form);
+      form.submit();
+      setTimeout(function () {
+        if (form.parentNode) form.parentNode.removeChild(form);
+      }, 1000);
+      toast(root, 'Downloading existing extended history ' +
+        '(raw segments; can contain filenames, share names, ' +
+        'usernames, and client IPs)', 5000);
+    }
+    function aggregateExistingHistory(done) {
+      var prevAttempts = retainedSnap
+        ? (+retainedSnap.aggregate_attempts || 0) : 0;
+      saveConfig(root, { action: 'aggregate_extended_history' },
+        function (ok, err) {
+          if (!ok) {
+            done(false, err,
+              /daemon_not_running/.test(err || ''));
+            return;
+          }
+          var deadline = Date.now() + 180000;
+          (function poll() {
+            fetch(STATE_URL, { cache: 'no-store' })
+              .then(function (r) { return r.json(); })
+              .then(function (snap) {
+                var r = snap && snap.retained;
+                if (r && (+r.aggregate_attempts || 0) >
+                    prevAttempts) {
+                  retainedSnap = r;
+                  paintRetained();
+                  if (!r.aggregate_error &&
+                      r.filenames === false) {
+                    done(true);
+                  } else {
+                    done(false, r.aggregate_error ||
+                      'aggregation did not finalize');
+                  }
+                  return;
+                }
+                if (Date.now() >= deadline) {
+                  done(false, 'aggregation did not report ' +
+                    'within 180 seconds');
+                  return;
+                }
+                setTimeout(poll, 1000);
+              })
+              .catch(function () {
+                if (Date.now() >= deadline) {
+                  done(false, 'daemon state unavailable ' +
+                    'while aggregating');
+                  return;
+                }
+                setTimeout(poll, 1000);
+              });
+          })();
+        });
+    }
+    function aggregateSwitchBody() {
+      var r = retainedSnap || {};
+      return fmtBytes(r.bytes || 0) + ' of existing extended ' +
+        'history across ' + (r.segments || 0) + ' segments ' +
+        'will be aggregated in place. Filenames, share names, ' +
+        'usernames, and client IPs are removed from existing ' +
+        'records; timestamps, disks, process aggregates, ' +
+        'metadata counts, and SMB access counts are preserved. ' +
+        'This cannot be undone. Download the existing history ' +
+        'first if you want to keep the full audit detail.';
+    }
+    function confirmAggregateSwitch(onContinue, onCancel) {
+      var overlay = el('div', 'iol-dialog-overlay');
+      var box = el('div', 'iol-dialog');
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby',
+        'iol-aggregate-switch-title');
+      box.setAttribute('aria-describedby',
+        'iol-aggregate-switch-body');
+      var title = el('div', 'iol-dialog-title',
+        'Aggregate existing history?');
+      title.id = 'iol-aggregate-switch-title';
+      var body = el('p', 'iol-dialog-body',
+        aggregateSwitchBody());
+      body.id = 'iol-aggregate-switch-body';
+      var row = el('div', 'iol-dialog-row');
+      var backBtn = el('button', 'iol-dialog-cancel', 'BACK');
+      backBtn.type = 'button';
+      var downloadBtn = el('button', 'iol-pager-btn',
+        'DOWNLOAD EXISTING HISTORY');
+      downloadBtn.type = 'button';
+      var continueBtn = el('button', 'iol-pager-btn',
+        'CONTINUE WITHOUT DOWNLOAD');
+      continueBtn.type = 'button';
+      row.appendChild(backBtn);
+      row.appendChild(downloadBtn);
+      row.appendChild(continueBtn);
+      box.appendChild(title);
+      box.appendChild(body);
+      box.appendChild(row);
+      overlay.appendChild(box);
+      var buttons = [backBtn, downloadBtn, continueBtn];
+      function close(choice) {
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        if (choice === 'continue') onContinue();
+        else if (onCancel) onCancel();
+      }
+      function onKey(ev) {
+        if (ev.key === 'Escape') {
+          ev.preventDefault(); close('back');
+        }
+        if (ev.key === 'Tab') {
+          ev.preventDefault();
+          var i = buttons.indexOf(document.activeElement);
+          i = ev.shiftKey
+            ? (i <= 0 ? buttons.length - 1 : i - 1)
+            : (i < 0 || i === buttons.length - 1 ? 0 : i + 1);
+          buttons[i].focus();
+        }
+      }
+      backBtn.addEventListener('click', function () {
+        close('back');
+      });
+      downloadBtn.addEventListener('click',
+        downloadExistingHistory);
+      continueBtn.addEventListener('click', function () {
+        close('continue');
+      });
+      overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay) close('back');
+      });
+      document.addEventListener('keydown', onKey, true);
+      root.appendChild(overlay);
+      downloadBtn.focus();
     }
     function disableRetained(clearHistory) {
       retainedToggle.checked = false;
@@ -5749,7 +5926,67 @@
       }
       saveRetained();
     });
-    retainedFiles.addEventListener('change', saveRetained);
+    retainedFiles.addEventListener('change', function () {
+      var switchingOff = !retainedFiles.checked &&
+        retainedCfg.retained_filenames !== 'no' &&
+        retainedDataExists() &&
+        (!retainedSnap || retainedSnap.filenames !== false);
+      if (switchingOff) {
+        /* Hold the checkbox until aggregation succeeds; a
+           silent save would leave filename records behind. */
+        retainedFiles.checked = true;
+        paintRetained();
+        confirmAggregateSwitch(function () {
+          toast(root, 'Aggregating existing extended ' +
+            'history in place…', 5000);
+          aggregateExistingHistory(function (ok, err, stopped) {
+            if (ok) {
+              retainedFiles.checked = false;
+              saveRetained(function (saved, saveErr) {
+                toast(root, saved
+                  ? 'Existing history aggregated; filenames ' +
+                    'off for new records'
+                  : 'History aggregated, but saving the ' +
+                    'setting failed: ' + saveErr,
+                  saved ? 4000 : 5000);
+              }, true);
+              return;
+            }
+            if (stopped) {
+              retainedFiles.checked = false;
+              saveRetained(function (saved, saveErr) {
+                toast(root, saved
+                  ? 'Filenames off saved; restart the daemon ' +
+                    'to aggregate existing history in place'
+                  : 'Save failed: ' + saveErr,
+                  saved ? 5000 : 4000);
+              }, true);
+              return;
+            }
+            retainedFiles.checked = true;
+            paintRetained();
+            toast(root, 'Aggregation failed; originals ' +
+              'unchanged and filenames still on: ' + err +
+              '. Download/export the history or purge it, ' +
+              'then retry.', 7000);
+          });
+        }, function () {
+          retainedFiles.checked = true;
+          paintRetained();
+          retainedFiles.focus();
+        });
+        return;
+      }
+      var switchingOn = retainedFiles.checked &&
+        retainedCfg.retained_filenames === 'no' &&
+        retainedDataExists();
+      saveRetained();
+      if (switchingOn) {
+        toast(root, 'Existing aggregate history cannot ' +
+          'recover filenames; only new records will carry ' +
+          'full detail after the daemon restarts.', 6000);
+      }
+    });
     retainedDepth.input.addEventListener('input', function () {
       retainedCfg.retained_depth_hours =
         String(RETAINED_DEPTHS[+retainedDepth.input.value]);
@@ -5813,7 +6050,10 @@
       };
       if (state.minIdx > state.maxIdx) state.maxIdx = state.minIdx;
       var step = 0;
-      var applyState = 'idle'; // saving|restarting|polling|success|error
+      var step3b = false;
+      var originalFilenames =
+        retainedCfg.retained_filenames !== 'no';
+      var applyState = 'idle'; // aggregating|saving|restarting|polling|success|error
       var applyError = '';
       var applyRetry = 'restart'; // apply|restart
       var applyTimer = null;
@@ -5889,6 +6129,7 @@
           near(r.pressure_percent,
             RETAINED_PRESSURE_PCTS[state.pressureIdx]) &&
           !!r.filenames === state.filenames &&
+          !r.aggregate_error &&
           (r.selected_pool || 'auto') === state.pool;
       }
       function setApplyError(message, retry) {
@@ -5960,6 +6201,33 @@
           });
       }
       function applyWizard() {
+        var needsAggregate = originalFilenames &&
+          !state.filenames && retainedDataExists() &&
+          (!retainedSnap || retainedSnap.filenames !== false);
+        if (needsAggregate && applyState !== 'aggregated') {
+          step = 6;
+          step3b = false;
+          applyState = 'aggregating';
+          applyError = '';
+          successRetained = null;
+          renderStep();
+          aggregateExistingHistory(function (ok, err, stopped) {
+            if (applyClosed) return;
+            if (ok || stopped) {
+              /* Stopped daemon: saving + restart aggregates
+                 on startup before the first tick. */
+              applyState = 'aggregated';
+              applyWizard();
+              return;
+            }
+            setApplyError('Aggregating existing history ' +
+              'failed; originals are unchanged and the ' +
+              'switch was not finalized: ' + err +
+              '. Download/export the existing history or ' +
+              'purge it, then retry applying.', 'apply');
+          });
+          return;
+        }
         retainedCfg.retained_pool = state.pool;
         retainedCfg.retained_depth_hours = String(state.depth);
         retainedCfg.retained_filenames =
@@ -6022,23 +6290,46 @@
         return { wrap:wrap, input:input, val:val };
       }
       function renderStep() {
-        progress.textContent = 'Step ' + (step + 1) + ' of 7';
+        progress.textContent = step3b
+          ? 'Step 3.b of 7'
+          : 'Step ' + (step + 1) + ' of 7';
         body.textContent = '';
         var applyBusy = step === 6 &&
-          (applyState === 'saving' || applyState === 'restarting' ||
+          (applyState === 'aggregating' ||
+           applyState === 'saving' || applyState === 'restarting' ||
            applyState === 'polling');
-        backBtn.disabled = step === 0 || step === 6;
+        backBtn.disabled = step3b ? false
+          : step === 0 || step === 6;
         cancelBtn.textContent = step === 6 ? 'CLOSE' : 'CANCEL';
         nextBtn.style.display = step === 6 &&
           applyState !== 'error' ? 'none' : '';
         nextBtn.disabled = applyBusy;
-        nextBtn.textContent = step === 5 ? 'APPLY AND ENABLE'
+        nextBtn.textContent = step3b
+          ? 'CONTINUE WITHOUT DOWNLOAD'
+          : step === 5 ? 'APPLY AND ENABLE'
           : step === 6
             ? (applyRetry === 'apply' ? 'RETRY APPLY'
                : 'RETRY RESTART')
             : 'NEXT';
         var q, p;
-        if (step === 0) {
+        if (step3b) {
+          q = el('h4', '', 'Aggregate existing history?');
+          p = el('p', '', aggregateSwitchBody());
+          body.appendChild(q); body.appendChild(p);
+          var downloadBtn = el('button', 'iol-pager-btn',
+            'DOWNLOAD EXISTING HISTORY');
+          downloadBtn.type = 'button';
+          downloadBtn.addEventListener('click',
+            downloadExistingHistory);
+          body.appendChild(downloadBtn);
+          body.appendChild(el('p',
+            'iol-retained-wizard-example-note',
+            'The download is a tar archive of the raw ' +
+            'segment files plus a manifest. Aggregation ' +
+            'runs when you apply the wizard; if it fails, ' +
+            'originals stay unchanged and the switch does ' +
+            'not finalize.'));
+        } else if (step === 0) {
           q = el('h4', '', 'Which pool should hold historical data?');
           p = el('p', '', 'Extended history lives in a hidden ' +
             '.io-lens directory on a cache pool, never inside a ' +
@@ -6163,6 +6454,15 @@
             }));
           body.appendChild(examples);
           paintExampleSelection();
+          if (!originalFilenames && retainedDataExists()) {
+            body.appendChild(el('p',
+              'iol-retained-warning-callout',
+              'Existing aggregate history cannot recover ' +
+              'filenames. Switching back to Retain ' +
+              'filenames gives full detail only for new ' +
+              'records; older rows stay labelled aggregate ' +
+              'in the explorer, search, sort, and export.'));
+          }
         } else if (step === 3) {
           q = el('h4', '', 'How much pool space may history use?');
           p = el('p', '', 'Guaranteed minimum is defended under ' +
@@ -6246,7 +6546,15 @@
             ['Pool', state.pool],
             ['Depth', depthLabel(state.depth)],
             ['Filenames', state.filenames
-              ? 'retained' : 'aggregates only'],
+              ? 'retained' +
+                (!originalFilenames && retainedDataExists()
+                  ? ' for new records; existing aggregates ' +
+                    'stay aggregate'
+                  : '')
+              : 'aggregates only' +
+                (originalFilenames && retainedDataExists()
+                  ? '; existing history aggregated in place'
+                  : '')],
             ['Guaranteed minimum',
               capLabel(RETAINED_PCTS[state.minIdx], false)],
             ['Opportunistic maximum',
@@ -6275,6 +6583,11 @@
           } else if (applyState === 'error') {
             q = el('h4', '', 'Setup needs attention');
             statusText = applyError;
+          } else if (applyState === 'aggregating') {
+            q = el('h4', '', 'Aggregating existing history');
+            statusText = 'Rewriting existing segments to ' +
+              'aggregates only. Originals stay untouched ' +
+              'until every transformed segment is ready…';
           } else if (applyState === 'saving') {
             q = el('h4', '', 'Applying settings');
             statusText = 'Saving extended-history settings…';
@@ -6365,9 +6678,19 @@
       }
       cancelBtn.addEventListener('click', close);
       backBtn.addEventListener('click', function () {
+        if (step3b) { step3b = false; step = 2; renderStep(); return; }
         if (step > 0) { step--; renderStep(); }
       });
       nextBtn.addEventListener('click', function () {
+        if (step3b) {
+          step3b = false; step = 3; renderStep(); return;
+        }
+        if (step === 2 && originalFilenames &&
+            !state.filenames && retainedDataExists() &&
+            (!retainedSnap ||
+             retainedSnap.filenames !== false)) {
+          step3b = true; renderStep(); return;
+        }
         if (step < 5) { step++; renderStep(); return; }
         if (step === 5) { applyWizard(); return; }
         if (step === 6 && applyState === 'error') {

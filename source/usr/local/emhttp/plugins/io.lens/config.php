@@ -33,6 +33,14 @@
  * its argv[0] is exactly our daemon binary (same identity
  * check as rc stop); no user input reaches the signal.
  *
+ * POST action=aggregate_extended_history sends SIGWINCH,
+ * rewriting existing segments + RAM batch to aggregates only
+ * (the filenames privacy switch) in the daemon main loop.
+ * POST action=retained_download streams the existing segments
+ * as a tar archive (manifest + JSONL) so the wizard can offer
+ * a download before that switch finalizes. Read-only, dual
+ * CSRF, same validated directory as the query.
+ *
  * POST action=retained_query (feature/extended-history) streams
  * retained-history JSONL segments with an opaque cursor; see
  * iolens_retained_query() for the contract. POST
@@ -521,56 +529,216 @@ function iolens_retained_cursor_decode($v, $fingerprint) {
     }
     return $c;
 }
-function iolens_retained_rows($rec, $table) {
+/* True when config says filenames off. Query/export then
+ * enforce aggregates even if a segment still holds filename
+ * records (transform pending/failed, config edited while the
+ * daemon was stopped), so the privacy switch cannot leak
+ * through the explorer while it is being finalized. */
+function iolens_retained_aggregate_only() {
+    static $cached = null;
+    if ($cached !== null) return $cached;
+    global $pluginDir, $cfgFile;
+    $cfg = @parse_ini_file($pluginDir . '/default.cfg') ?: [];
+    $user = @parse_ini_file($cfgFile);
+    if (is_array($user)) $cfg = array_merge($cfg, $user);
+    $cached = (($cfg['retained_filenames'] ?? 'yes') === 'no');
+    return $cached;
+}
+/* Rows for one table from one record. Mixed aggregate/full
+ * datasets (privacy switch in either direction) return both
+ * kinds, each labelled aggregate=true/false, so columns union
+ * cleanly and aggregate rows are never mistaken for full rows.
+ * With $forceAggregate (config filenames off) full rows are
+ * collapsed to the same aggregates the daemon writes. */
+function iolens_retained_rows($rec, $table, $forceAggregate = null) {
+    if ($forceAggregate === null) {
+        $forceAggregate = iolens_retained_aggregate_only();
+    }
+    $recordAggregate = !empty($rec['aggregate_only'])
+        || $forceAggregate;
     $list = function ($key) use ($rec) {
         return isset($rec[$key]) && is_array($rec[$key])
             ? array_values($rec[$key]) : [];
     };
     if ($table === 'reads' || $table === 'writes') {
-        $rows = $list($table);
-        if ($rows) return $rows;
-        // Filenames-off: per-disk/direction aggregates.
         $dir = $table === 'reads' ? 'read' : 'write';
-        $out = [];
+        $agg = [];
         foreach ($list('file_agg') as $a) {
-            if (is_array($a) && ($a['dir'] ?? '') === $dir) {
-                $a['aggregate'] = true;
-                $out[] = $a;
+            if (!is_array($a) || ($a['dir'] ?? '') !== $dir) continue;
+            $disk = is_string($a['disk'] ?? null) ? $a['disk'] : '';
+            if (!isset($agg[$disk])) {
+                $agg[$disk] = ['disk' => $disk, 'dir' => $dir,
+                    'files' => 0, 'events' => 0,
+                    'aggregate' => true];
+            }
+            $agg[$disk]['files'] += intval($a['files'] ?? 0);
+            $agg[$disk]['events'] += intval($a['events'] ?? 0);
+        }
+        $out = [];
+        foreach ($list($table) as $row) {
+            if (!is_array($row)) continue;
+            if (!$forceAggregate) {
+                $row['aggregate'] = false;
+                $out[] = $row;
+                continue;
+            }
+            $events = intval($row[$table] ?? 0);
+            $disks = isset($row['disks']) && is_array($row['disks'])
+                && $row['disks'] ? $row['disks'] : [''];
+            foreach ($disks as $disk) {
+                if (!is_string($disk)) continue;
+                if (!isset($agg[$disk])) {
+                    $agg[$disk] = ['disk' => $disk, 'dir' => $dir,
+                        'files' => 0, 'events' => 0,
+                        'aggregate' => true];
+                }
+                $agg[$disk]['files']++;
+                $agg[$disk]['events'] += $events;
             }
         }
+        foreach ($agg as $a) $out[] = $a;
         return $out;
     }
     if ($table === 'metadata') {
-        $rows = $list('metadata');
-        if ($rows) return $rows;
-        $out = [];
+        $agg = [];
         foreach ($list('meta_agg') as $a) {
-            if (is_array($a)) {
-                $a['aggregate'] = true;
-                $out[] = $a;
+            if (!is_array($a)) continue;
+            $key = ($a['disk'] ?? '') . "\0" . ($a['type'] ?? '');
+            if (!isset($agg[$key])) {
+                $agg[$key] = ['disk' => $a['disk'] ?? '',
+                    'type' => $a['type'] ?? '', 'count' => 0,
+                    'aggregate' => true];
             }
+            $agg[$key]['count'] += intval($a['count'] ?? 0);
         }
+        $out = [];
+        foreach ($list('metadata') as $row) {
+            if (!is_array($row)) continue;
+            if (!$forceAggregate) {
+                $row['aggregate'] = false;
+                $out[] = $row;
+                continue;
+            }
+            $key = ($row['disk'] ?? '') . "\0" . ($row['type'] ?? '');
+            if (!isset($agg[$key])) {
+                $agg[$key] = ['disk' => $row['disk'] ?? '',
+                    'type' => $row['type'] ?? '', 'count' => 0,
+                    'aggregate' => true];
+            }
+            $agg[$key]['count'] += intval($row['count'] ?? 0);
+        }
+        foreach ($agg as $a) $out[] = $a;
         return $out;
     }
     if ($table === 'smb') {
-        $rows = $list('smb_open');
-        if ($rows) return $rows;
         $agg = isset($rec['smb_agg']) && is_array($rec['smb_agg'])
             ? $rec['smb_agg'] : [];
-        ksort($agg, SORT_STRING);
-        $out = [];
+        $counts = [];
         foreach ($agg as $access => $count) {
-            $out[] = ['aggregate' => true,
-                      'access' => (string) $access,
-                      'count' => is_numeric($count)
-                          ? intval($count) : 0];
+            $counts[(string) $access] = intval($count);
+        }
+        $out = [];
+        foreach ($list('smb_open') as $row) {
+            if (!is_array($row)) continue;
+            if (!$forceAggregate) {
+                $row['aggregate'] = false;
+                $out[] = $row;
+                continue;
+            }
+            $access = is_string($row['access'] ?? null)
+                ? $row['access'] : '';
+            $counts[$access] = ($counts[$access] ?? 0) + 1;
+        }
+        ksort($counts, SORT_STRING);
+        foreach ($counts as $access => $count) {
+            $out[] = ['aggregate' => true, 'access' => $access,
+                      'count' => $count];
         }
         return $out;
     }
-    if ($table === 'processes') return $list('processes');
-    if ($table === 'overflow') return $list('overflow');
-    return $list('disks');
+    if ($table === 'processes') {
+        if (!$forceAggregate) {
+            $out = [];
+            foreach ($list('processes') as $row) {
+                if (!is_array($row)) continue;
+                $row['aggregate'] = $recordAggregate;
+                if ($recordAggregate) unset($row['pid']);
+                $out[] = $row;
+            }
+            return $out;
+        }
+        $byComm = [];
+        foreach ($list('processes') as $row) {
+            if (!is_array($row)) continue;
+            $comm = is_string($row['comm'] ?? null)
+                ? $row['comm'] : '';
+            if (!isset($byComm[$comm])) {
+                $byComm[$comm] = ['comm' => $comm,
+                    'read_mbs' => 0.0, 'write_mbs' => 0.0,
+                    'block_read_mbs' => 0.0,
+                    'block_write_mbs' => 0.0,
+                    'aggregate' => true];
+            }
+            foreach (['read_mbs', 'write_mbs', 'block_read_mbs',
+                      'block_write_mbs'] as $k) {
+                $byComm[$comm][$k] += floatval($row[$k] ?? 0);
+            }
+        }
+        return array_values($byComm);
+    }
+    if ($table === 'overflow') {
+        if (!$forceAggregate) {
+            $out = [];
+            foreach ($list('overflow') as $row) {
+                if (!is_array($row)) continue;
+                $row['aggregate'] = $recordAggregate;
+                if ($recordAggregate) {
+                    unset($row['pid'], $row['dir']);
+                }
+                $out[] = $row;
+            }
+            return $out;
+        }
+        $merged = [];
+        foreach ($list('overflow') as $row) {
+            if (!is_array($row)) continue;
+            $proc = is_string($row['process'] ?? null)
+                ? $row['process'] : '';
+            if (strpos($proc, 'SMB ') === 0
+                || $proc === 'smbd (SMB client)') {
+                $proc = 'smbd';
+            }
+            $paren = strpos($proc, ' (');
+            if ($paren !== false) $proc = substr($proc, 0, $paren);
+            $disk = is_string($row['disk'] ?? null)
+                ? $row['disk'] : '';
+            $key = $disk . "\0" . $proc;
+            if (!isset($merged[$key])) {
+                $merged[$key] = ['disk' => $disk,
+                    'process' => $proc, 'reads' => 0,
+                    'writes' => 0, 'opens' => 0, 'events' => 0,
+                    'distinct_refused' => 0,
+                    'aggregate' => true];
+            }
+            foreach (['reads', 'writes', 'opens', 'events',
+                      'distinct_refused'] as $k) {
+                $merged[$key][$k] += intval($row[$k] ?? 0);
+            }
+            if (!empty($row['distinct_lower_bound'])) {
+                $merged[$key]['distinct_lower_bound'] = true;
+            }
+        }
+        return array_values($merged);
+    }
+    $out = [];
+    foreach ($list('disks') as $row) {
+        if (!is_array($row)) continue;
+        $row['aggregate'] = false;
+        $out[] = $row;
+    }
+    return $out;
 }
+
 function iolens_retained_disk_match($row, $disks) {
     if ($disks === null) return true;
     if (!is_array($row)) return false;
@@ -743,6 +911,95 @@ function iolens_retained_context() {
             ? floatval($ret['span_sec']) : null,
     ];
     return [$available, $path, $segments, $retainedInfo];
+}
+
+/* Existing-history download: stream manifest + segment JSONL
+ * as a tar archive. Same validated directory/segments as the
+ * query; no request input reaches a path. Segment sizes are
+ * snapshotted for Content-Length; a segment that shrinks
+ * mid-download is zero-padded to its declared size so the tar
+ * stays valid. */
+function iolens_tar_header($name, $size, $mtime) {
+    $header = str_pad($name, 100, "\0")
+        . str_pad(sprintf('%07o', 0600), 8, "\0")
+        . str_pad(sprintf('%07o', 0), 8, "\0")
+        . str_pad(sprintf('%07o', 0), 8, "\0")
+        . str_pad(sprintf('%011o', $size), 12, "\0")
+        . str_pad(sprintf('%011o', $mtime), 12, "\0")
+        . str_repeat(' ', 8)
+        . '0'
+        . str_pad('', 100, "\0")
+        . "ustar\0" . '00'
+        . str_pad('', 32, "\0") . str_pad('', 32, "\0")
+        . str_pad('', 8, "\0") . str_pad('', 8, "\0")
+        . str_pad('', 155, "\0") . str_pad('', 12, "\0");
+    $sum = 0;
+    for ($i = 0; $i < 512; $i++) $sum += ord($header[$i]);
+    return substr_replace($header,
+        sprintf('%06o', $sum) . "\0 ", 148, 8);
+}
+function iolens_tar_write($name, $size, $mtime, $writer) {
+    echo iolens_tar_header($name, $size, $mtime);
+    $written = $writer();
+    $pad = (512 - ($size % 512)) % 512;
+    if ($written < $size) echo str_repeat("\0", $size - $written);
+    if ($pad) echo str_repeat("\0", $pad);
+}
+function iolens_retained_download() {
+    list($available, $path, $segments, $retainedInfo) =
+        iolens_retained_context();
+    if (!$available || !$segments) {
+        iolens_retained_error(409, 'no_extended_history');
+    }
+    if (count($segments) > 20000) {
+        iolens_retained_error(409, 'too_many_segments');
+    }
+    $manifest = json_encode([
+        'exported_at' => gmdate('Y-m-d\TH:i:s\Z'),
+        'pool' => $retainedInfo['pool'],
+        'segments' => array_map(function ($seg) {
+            return ['name' => $seg['name'],
+                    'bytes' => $seg['size']];
+        }, $segments),
+        'note' => 'Raw extended-history JSONL segments. ' .
+            'Filename records can contain filenames, share ' .
+            'names, usernames, and client IPs.',
+    ], JSON_PRETTY_PRINT) . "\n";
+    $total = 1024;
+    foreach (array_merge([strlen($manifest)],
+            array_column($segments, 'size')) as $size) {
+        $total += 512 + $size + ((512 - ($size % 512)) % 512);
+    }
+    header('Content-Type: application/x-tar');
+    header('Content-Disposition: attachment; filename="' .
+        'io-lens-extended-history-' . gmdate('Ymd-His') . '.tar"');
+    header('Content-Length: ' . $total);
+    iolens_tar_write('manifest.json', strlen($manifest), time(),
+        function () use ($manifest) {
+            echo $manifest;
+            return strlen($manifest);
+        });
+    foreach ($segments as $seg) {
+        iolens_tar_write('history/' . $seg['name'], $seg['size'],
+            $seg['mtime'] ?? time(),
+            function () use ($path, $seg) {
+                $fh = @fopen($path . '/' . $seg['name'], 'rb');
+                if ($fh === false) return 0;
+                $remaining = $seg['size'];
+                $written = 0;
+                while ($remaining > 0 && !feof($fh)) {
+                    $chunk = fread($fh, min(65536, $remaining));
+                    if ($chunk === false || $chunk === '') break;
+                    echo $chunk;
+                    $written += strlen($chunk);
+                    $remaining -= strlen($chunk);
+                }
+                fclose($fh);
+                return $written;
+            });
+    }
+    echo str_repeat("\0", 1024);
+    exit;
 }
 
 function iolens_retained_query() {
@@ -1751,11 +2008,16 @@ if (isset($_POST['action'])) {
         || !in_array($_POST['action'],
             ['start_daemon', 'stop_daemon', 'restart_daemon',
              'purge_data', 'purge_extended_history',
+             'aggregate_extended_history', 'retained_download',
              'retained_query', 'retained_disk_series',
              'get_file'], true)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'bad_action']);
         exit;
+    }
+    if ($_POST['action'] === 'retained_download') {
+        // Read-only tar stream; update lock does not gate it.
+        iolens_retained_download();
     }
     if ($_POST['action'] === 'retained_query') {
         // Read-only like get_file: the update lock does not gate it.
@@ -1863,7 +2125,8 @@ if (isset($_POST['action'])) {
         exit;
     }
     if ($_POST['action'] === 'purge_data'
-        || $_POST['action'] === 'purge_extended_history') {
+        || $_POST['action'] === 'purge_extended_history'
+        || $_POST['action'] === 'aggregate_extended_history') {
         $pid = iolens_daemon_pid($pidFile, $daemonBin);
         if ($pid === null) {
             http_response_code(409);
@@ -1871,11 +2134,16 @@ if (isset($_POST['action'])) {
                               'error' => 'daemon_not_running']);
             exit;
         }
-        // SIGUSR1/SIGUSR2 are 10/12 on x86_64 Linux (Unraid's
-        // only arch); prefer named constants when posix loaded.
+        // SIGUSR1/SIGUSR2/SIGWINCH are 10/12/28 on x86_64
+        // Linux (Unraid's only arch); prefer named constants
+        // when posix is loaded.
         $extendedOnly =
             $_POST['action'] === 'purge_extended_history';
-        $sig = $extendedOnly
+        $aggregate =
+            $_POST['action'] === 'aggregate_extended_history';
+        $sig = $aggregate
+            ? (defined('SIGWINCH') ? SIGWINCH : 28)
+            : $extendedOnly
             ? (defined('SIGUSR2') ? SIGUSR2 : 12)
             : (defined('SIGUSR1') ? SIGUSR1 : 10);
         $sent = function_exists('posix_kill')
@@ -1884,7 +2152,8 @@ if (isset($_POST['action'])) {
         if (!$sent && !function_exists('posix_kill')) {
             // Fixed command, verified numeric pid only.
             $out = []; $rc = 1;
-            exec('/bin/kill -' . ($extendedOnly ? 'USR2' : 'USR1')
+            exec('/bin/kill -' . ($aggregate ? 'WINCH'
+                 : $extendedOnly ? 'USR2' : 'USR1')
                  . ' ' . $pid . ' 2>&1', $out, $rc);
             $sent = ($rc === 0);
         }
@@ -1895,7 +2164,9 @@ if (isset($_POST['action'])) {
             exit;
         }
         echo json_encode(['ok' => true,
-                          'detail' => $extendedOnly
+                          'detail' => $aggregate
+                              ? 'extended history aggregate signalled'
+                              : $extendedOnly
                               ? 'extended history purge signalled'
                               : 'purge signalled']);
         exit;

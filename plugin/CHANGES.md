@@ -1,4 +1,14 @@
 ### Unreleased - feature/extended-history
+- Privacy switch aggregates existing extended history in
+  place: wizard Step 3.b (and the direct Settings toggle)
+  offers a raw segment download first, then rewrites existing
+  records to aggregates, removing filenames/share/user/IP
+  while preserving timestamps, disks, process aggregates,
+  metadata counts, and SMB access counts. Failure leaves
+  originals unchanged and blocks the switch. Switching back
+  to Retain filenames cannot recover existing aggregates;
+  mixed aggregate/full rows are labelled in explorer, search,
+  sort, and export.
 - Support copy spells out Functional Neurological Disorder
   (FND), links Elly's GoFundMe directly, and says bug reports
   and kind words are always appreciated.

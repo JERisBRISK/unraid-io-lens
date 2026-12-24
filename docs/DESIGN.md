@@ -1067,7 +1067,29 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   The filenames step shows two synthetic record excerpts from
   the same window (full share/path/client detail versus
   disk/process/source aggregates) so the privacy tradeoff is
-  concrete. Applying the wizard saves all retained settings
+  concrete. Switching Retain filenames -> Aggregates only with
+  existing data inserts Step 3.b: existing history will be
+  aggregated in place (filenames/share/user/IP removed;
+  timestamps, disks, process aggregates, metadata counts, SMB
+  access counts preserved), with DOWNLOAD EXISTING HISTORY
+  (raw segment tar + manifest), CONTINUE WITHOUT DOWNLOAD, and
+  Back. The direct Settings toggle gets the same modal. Apply
+  signals the daemon (SIGWINCH) to rewrite segments + RAM batch:
+  all transformed temp segments are fsynced before any rename,
+  so parse/write failure leaves originals untouched, removes
+  temps, records aggregate_error, and blocks finalizing the
+  switch with export/purge guidance. Renames are same-directory
+  with directory fsync and preserved segment mtimes; a crash
+  mid-rename leaves a mixed set that startup with filenames
+  configured off finishes idempotently before the first tick.
+  Query/export enforce aggregates whenever config says
+  filenames off, so a pending/failed transform cannot leak
+  through the explorer. Reverse switch (Aggregates -> Retain)
+  warns existing aggregates cannot recover filenames; only new
+  records are full detail. Mixed datasets label every row
+  aggregate true/false (aggregate_only record marker covers
+  process/overflow rows), columns union across pages, and
+  search/sort/export/graph handle both kinds. Applying the wizard saves all retained settings
   through the existing path, enables the toggle, advances to
   step 7, restarts the daemon through the existing
   restart_daemon backend, and polls state until retained
