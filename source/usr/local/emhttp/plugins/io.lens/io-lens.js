@@ -1006,6 +1006,7 @@
         var cell = ftd || corr0;
         if (cell && (onElementFilter || onCorrelationFocus)) {
           ev.preventDefault(); ev.stopPropagation();
+          var sectionEl = cell.closest('[data-iol-section]');
           var facts = {
             field: cell.getAttribute('data-filter-field') ||
               'correlation_id',
@@ -1023,7 +1024,9 @@
             scopeFrom: cell.getAttribute('data-scope-from'),
             scopeTo: cell.getAttribute('data-scope-to'),
             add: !!ev.shiftKey,
-            or: !!ev.altKey
+            or: !!ev.altKey,
+            anchorSectionId: sectionEl
+              ? sectionEl.getAttribute('data-iol-section') : ''
           };
           if ((facts.field === 'correlation_id' ||
                facts.field === 'time') && onCorrelationFocus) {
@@ -1060,6 +1063,7 @@
           ev.target.closest('[data-correlation-id]');
         if (cell && (onElementFilter || onCorrelationFocus)) {
           ev.preventDefault(); ev.stopPropagation();
+          var sectionEl = cell.closest('[data-iol-section]');
           var facts = {
             field: cell.getAttribute('data-filter-field') ||
               'correlation_id',
@@ -1077,7 +1081,9 @@
             scopeFrom: cell.getAttribute('data-scope-from'),
             scopeTo: cell.getAttribute('data-scope-to'),
             add: !!ev.shiftKey,
-            or: !!ev.altKey
+            or: !!ev.altKey,
+            anchorSectionId: sectionEl
+              ? sectionEl.getAttribute('data-iol-section') : ''
           };
           if ((facts.field === 'correlation_id' ||
                facts.field === 'time') && onCorrelationFocus) {
@@ -8352,6 +8358,14 @@
         return String(a.time).localeCompare(String(b.time));
       });
       snap.history = points;
+      /* The Disks graph domain is the selection itself, not
+         the live graph-span preference: an exact capture or
+         an old range must not render as an empty live 5m
+         window beside a full filtered legend (Jer). */
+      snap._selection_domain = {
+        from: sel.from, to: sel.to,
+        correlationId: sel.correlationId || '',
+        records: points.length };
       /* Diagnostics counters summed over selected history
        * points (RAM) — honest totals for the range. */
       var diag = { overflows: 0, dropped_pid0: 0,
@@ -8508,6 +8522,37 @@
       paintFilterChips(sel);
       filterFlyover.style.display = '';
     }
+    /* A cell pivot must not yank the page to Snapshots
+       (Jer): the flyover already shows the active filter.
+       Remember where the clicked section sits in the
+       viewport and put it back there after the filtered
+       re-render, in case sections above it change height.
+       If the user scrolls while the query runs, their
+       scroll wins and no correction is applied. */
+    function capturePivotScrollAnchor(facts) {
+      if (!facts || !facts.anchorSectionId) return null;
+      var heading = document.getElementById(
+        facts.anchorSectionId);
+      if (!heading || !heading.getBoundingClientRect) {
+        return null;
+      }
+      return { sectionId: facts.anchorSectionId,
+        top: heading.getBoundingClientRect().top,
+        scrollY: window.scrollY || 0 };
+    }
+    function restorePivotScrollAnchor(anchor) {
+      if (!anchor) return;
+      if (Math.abs((window.scrollY || 0) -
+          anchor.scrollY) > 4) return;
+      var heading = document.getElementById(anchor.sectionId);
+      if (!heading || !heading.getBoundingClientRect) return;
+      var delta = heading.getBoundingClientRect().top -
+        anchor.top;
+      if (Math.abs(delta) > 1 && window.scrollBy) {
+        window.scrollBy(0, delta);
+        anchor.scrollY = window.scrollY || 0;
+      }
+    }
     function applySnapshotSelection(from, to, options) {
       options = options || {};
       var now = Math.floor(Date.now() / 1000);
@@ -8527,6 +8572,7 @@
       snapDrag = null;
       paintSnapReadout();
       drawSnapGraph(lastSnap);
+      restorePivotScrollAnchor(options.scrollAnchor);
       snapReadout.textContent = sel.correlationId
         ? 'Querying focused capture…'
         : 'Querying selected range…';
@@ -8662,6 +8708,7 @@
         }
         paintSnapReadout();
         drawSnapGraph(lastSnap);
+        restorePivotScrollAnchor(options.scrollAnchor);
       });
     }
     function clearSnapshotSelection() {
@@ -8721,15 +8768,9 @@
         source: facts.source === 'ram' ||
             facts.source === 'extended'
           ? facts.source
-          : (from >= now - 3900 ? 'ram' : 'extended')
+          : (from >= now - 3900 ? 'ram' : 'extended'),
+        scrollAnchor: capturePivotScrollAnchor(facts)
       });
-      if (snapshotsHolder.scrollIntoView) {
-        snapshotsHolder.scrollIntoView(
-          { behavior: 'smooth', block: 'start' });
-      }
-      if (snapClearBtn.focus) {
-        snapClearBtn.focus({ preventScroll: true });
-      }
     }
     function applyElementFilter(facts) {
       if (!facts || !facts.field || !facts.value) return;
@@ -8778,12 +8819,9 @@
         correlationId: correlationId, legacy: legacy,
         filters: filters,
         elementOnly: !correlationId,
-        source: source
+        source: source,
+        scrollAnchor: capturePivotScrollAnchor(facts)
       });
-      if (snapshotsHolder.scrollIntoView) {
-        snapshotsHolder.scrollIntoView(
-          { behavior: 'smooth', block: 'start' });
-      }
     }
     function dismissElementFilter(index) {
       var sel = snapshotSelection;
@@ -12343,6 +12381,12 @@
         metricBtns[m].setAttribute('aria-pressed',
           m === graphMetric ? 'true' : 'false');
       });
+      var selectionDomain = snap._selection_domain || null;
+      graphSpanSel.disabled = !!selectionDomain;
+      graphSpanSel.title = selectionDomain
+        ? 'Graph domain follows the active selection; ' +
+          'CLEAR / LIVE restores the live span'
+        : 'Graph time span (history clears on daemon restart)';
       graphTitle.textContent = selectionTitle();
       graphLegend.textContent = '';
       if (snap._disk_rate_label) {
@@ -12444,7 +12488,11 @@
         peakR = Math.max(peakR, p.r); peakW = Math.max(peakW, p.w);
       });
       var yMax = niceMax(max);
-      var yKey = graphMetric + '|' + selectedDisks.join(',');
+      var yKey = graphMetric + '|' + selectedDisks.join(',') +
+        (selectionDomain
+          ? '|sel:' + selectionDomain.from + '-' +
+            selectionDomain.to + ':' +
+            selectionDomain.correlationId : '');
       if (yMax > (graphYCeil[yKey] || 0)) graphYCeil[yKey] = yMax;
       yMax = graphYCeil[yKey] || yMax;
       for (var gi = 0; gi <= 4; gi++) {
@@ -12487,11 +12535,32 @@
           spacingSec = spacingSteps[ssi]; break;
         }
       }
-      var binMs = Math.ceil(1800 / 140) * spacingSec * 1000;
       var firstT = pts.length ? pts[0].t : Date.now();
       var lastT = pts.length ? pts[pts.length - 1].t : Date.now();
       var actualSpanSec = Math.max(0, (lastT - firstT) / 1000);
-      var spanSec = graphSpanMin * 60;
+      var spanSec = selectionDomain
+        ? Math.max(1, selectionDomain.to -
+            selectionDomain.from)
+        : graphSpanMin * 60;
+      /* Live bins keep the fixed epoch width. A selection
+         bins its own domain into at most ~140 slots, never
+         finer than the capture spacing, so an exact capture
+         is one visible bin and a long range stays readable. */
+      var binMs;
+      if (selectionDomain) {
+        var binSteps = [1, 2, 5, 10, 15, 30, 60, 120, 300,
+          600, 900, 1800, 3600, 7200, 21600, 86400];
+        var binSec = binSteps[binSteps.length - 1];
+        for (var bsi = 0; bsi < binSteps.length; bsi++) {
+          if (binSteps[bsi] >= Math.max(spacingSec,
+              spanSec / 140)) {
+            binSec = binSteps[bsi]; break;
+          }
+        }
+        binMs = binSec * 1000;
+      } else {
+        binMs = Math.ceil(1800 / 140) * spacingSec * 1000;
+      }
       /* Right edge (2026.12.24b, Jer video): quantizing t1 up
          to the next bar-bin boundary for every graph type left
          lines/smoothed/area ending up to one bin (26s at a 2s
@@ -12502,15 +12571,26 @@
          exactly at the latest history timestamp, so the data
          touches the now edge; remaining lag is just the
          collection interval plus view refresh. */
-      var t1 = graphType === 'bars'
-        ? Math.ceil(lastT / binMs) * binMs : lastT;
-      if (graphType === 'bars' && t1 <= lastT) t1 += binMs;
-      var t0 = t1 - spanSec * 1000;
+      var t1, t0;
+      if (selectionDomain) {
+        t0 = selectionDomain.from * 1000;
+        t1 = selectionDomain.to * 1000;
+        if (t1 <= t0) t1 = t0 + 1000;
+      } else {
+        t1 = graphType === 'bars'
+          ? Math.ceil(lastT / binMs) * binMs : lastT;
+        if (graphType === 'bars' && t1 <= lastT) t1 += binMs;
+        t0 = t1 - spanSec * 1000;
+      }
       /* Scrolling window: points older than the held span fall
          off the left edge instead of compressing the axis.
          Bars keep whole bins only; other types keep one point
          before t0 so the clipped line reaches the Y axis. */
-      if (graphType === 'bars') {
+      if (selectionDomain) {
+        pts = pts.filter(function (p) {
+          return p.t >= t0 - 1000 && p.t <= t1 + 1000;
+        });
+      } else if (graphType === 'bars') {
         var keepFrom = Math.floor(t0 / binMs) * binMs - binMs;
         pts = pts.filter(function (p) {
           return Math.floor(p.t / binMs) * binMs >= keepFrom;
@@ -12532,24 +12612,45 @@
       });
       var spanMin = spanSec / 60;
       var availMin = actualSpanSec / 60;
-      graphRange.textContent = pts.length < 2
-        ? 'collecting history… (clears on daemon restart)'
-        : (availMin < spanMin - 0.5
-            ? (availMin < 1
-                ? Math.round(actualSpanSec) + 's'
-                : availMin.toFixed(1).replace(/\.0$/, '') + ' min') +
-              ' available · ' + spanMin + ' min selected' +
-              ' (history clears on daemon restart)'
-            : 'last ' + spanMin + (spanMin === 1 ? ' minute' : ' minutes')) +
+      if (selectionDomain) {
+        graphRange.textContent =
+          (selectionDomain.correlationId
+            ? 'exact capture · '
+            : 'selected range · ') +
+          fmtInstant(new Date(t0).toISOString()) + ' → ' +
+          fmtInstant(new Date(t1).toISOString()) + ' · ' +
+          fmtSpan(spanSec) + ' · ' + pts.length +
+          (pts.length === 1 ? ' capture window' :
+            ' capture windows') +
           (graphType === 'bars'
-            ? ' · ' + Math.round(binMs / 1000) + 's bins' : '');
+            ? ' · ' + fmtSpan(binMs / 1000) + ' bins' : '');
+      } else {
+        graphRange.textContent = pts.length < 2
+          ? 'collecting history… (clears on daemon restart)'
+          : (availMin < spanMin - 0.5
+              ? (availMin < 1
+                  ? Math.round(actualSpanSec) + 's'
+                  : availMin.toFixed(1).replace(/\.0$/, '') + ' min') +
+                ' available · ' + spanMin + ' min selected' +
+                ' (history clears on daemon restart)'
+              : 'last ' + spanMin +
+                (spanMin === 1 ? ' minute' : ' minutes')) +
+            (graphType === 'bars'
+              ? ' · ' + Math.round(binMs / 1000) + 's bins' : '');
+      }
       for (var xi = 0; xi <= 4; xi++) {
         var frac = xi / 4;
-        var minsAgo = spanMin * (1 - frac);
-        var label = xi === 4 ? 'now'
-          : minsAgo >= 90 ? '-' + (minsAgo / 60).toFixed(1)
-              .replace(/\.0$/, '') + 'h'
-          : '-' + Math.round(minsAgo) + 'm';
+        var label;
+        if (selectionDomain) {
+          label = fmtClockAxis(new Date(t0 +
+            (t1 - t0) * frac));
+        } else {
+          var minsAgo = spanMin * (1 - frac);
+          label = xi === 4 ? 'now'
+            : minsAgo >= 90 ? '-' + (minsAgo / 60).toFixed(1)
+                .replace(/\.0$/, '') + 'h'
+            : '-' + Math.round(minsAgo) + 'm';
+        }
         svgEl('text', { x: L + iw * frac, y: H - 8,
           'text-anchor': xi === 0 ? 'start' : xi === 4 ? 'end' : 'middle',
           'class': 'iol-graph-axis' }, label);
@@ -12610,7 +12711,7 @@
         return sum;
       }
       var barBins = [];
-      if (pts.length >= 2 && graphType === 'bars') {
+      if (pts.length >= 1 && graphType === 'bars') {
         /* Epoch-anchored fixed-width bins (see stable-axis note
            above): bin start = floor(t / binMs) * binMs, mean per
            disk/dir over the points in that bin. Closed bins
@@ -12618,7 +12719,10 @@
            (and a new bin at its boundary) moves. */
         var binMap = {}, binStarts = [];
         pts.forEach(function (p) {
-          var bs = Math.floor(p.t / binMs) * binMs;
+          var bs = selectionDomain
+            ? t0 + Math.max(0, Math.floor((p.t - t0) / binMs)) *
+                binMs
+            : Math.floor(p.t / binMs) * binMs;
           if (!binMap[bs]) { binMap[bs] = []; binStarts.push(bs); }
           binMap[bs].push(p);
         });
@@ -12676,7 +12780,7 @@
             });
           barBins.push(bin);
         });
-      } else if (pts.length >= 2 && graphType === 'area') {
+      } else if (pts.length >= 1 && graphType === 'area') {
         [['r', colors.read], ['w', colors.write]].forEach(function (s) {
           selectedDisks.forEach(function (disk, di) {
             var att = diskColor(s[1], di);
@@ -12697,7 +12801,7 @@
               points: top.concat(bottom).join(' ') });
           });
         });
-      } else if (pts.length >= 2) {
+      } else if (pts.length >= 1) {
         selectedDisks.forEach(function (disk, di) {
           [['r', colors.read], ['w', colors.write]].forEach(function (s) {
             var att = diskColor(s[1], di);
@@ -12721,6 +12825,26 @@
                     yOf(p.per[disk][s[0]]).toFixed(1);
                 }).join(' ') });
             }
+          });
+        });
+      }
+      if (selectionDomain && pts.length &&
+          pts.length < 3) {
+        pts.forEach(function (p) {
+          selectedDisks.forEach(function (disk, di) {
+            [['r', colors.read], ['w', colors.write]]
+              .forEach(function (s) {
+                var att = diskColor(s[1], di);
+                svgEl('circle', {
+                  cx: Math.max(L, Math.min(W - R, xOf(p)))
+                    .toFixed(1),
+                  cy: yOf(p.per[disk][s[0]]).toFixed(1),
+                  r: 4, fill: att.color,
+                  'fill-opacity': att.opacity,
+                  'data-disk': disk, 'data-dir': s[0],
+                  'clip-path': plotClip,
+                  'class': 'iol-graph-point' });
+              });
           });
         });
       }
@@ -12750,7 +12874,7 @@
           (selectedDisks.length > 1 ? ' (combined)' : '');
       }
       function inspectAt(clientX, clientY, forcedIndex) {
-        if (pts.length < 2) return;
+        if (!pts.length) return;
         var rect = svg.getBoundingClientRect();
         var vx = forcedIndex === undefined
           ? (clientX - rect.left) / rect.width * W : null;
@@ -12878,6 +13002,11 @@
         graphStats.textContent = 'No history yet.';
       }
       var legendPoint = null;
+      if (selectionDomain && hoverPoint &&
+          (hoverPoint.t < t0 - 1000 ||
+           hoverPoint.t > t1 + 1000)) {
+        hoverPoint = null;
+      }
       if (hoverPoint && pts.length) {
         legendPoint = pts.reduce(function (a, b) {
           return Math.abs(b.t - hoverPoint.t) <

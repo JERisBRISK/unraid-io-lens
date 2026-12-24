@@ -61,7 +61,8 @@
   live and the fixed selection slides right-to-left inside
   the actual domain. Ctrl/Cmd+Click any Correlation cell
   (or Ctrl/Cmd+Enter when focused) focuses every view on
-  that exact capture; plain click still copies, and the
+  that exact capture without scrolling away from the
+  clicked section; plain click still copies, and the
   tooltip spells out both. A compact flyover centered
   below the Unraid menu strip (top in popouts), marked
   with a filter icon, shows the active filter, with an
@@ -330,7 +331,11 @@
   Diagnostics excluded and always lit), and
   Disks honors range/element filters before disk selection,
   with rates labelled measured disk totals rather than
-  element-attributed bytes.
+  element-attributed bytes; its graph domain matches the
+  exact capture/range (clock labels, domain-sized bins,
+  live span selector disabled, visible bars/points,
+  filtered legend files). Cell pivots preserve scroll
+  position/section, with the flyover showing the filter.
 - History explorer with server-side pagination,
   time/disk/search filters, copy view, and bounded export by time
   range. Explorer columns use one normalized schema:

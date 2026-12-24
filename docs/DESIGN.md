@@ -1478,6 +1478,15 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   (Access: RW))`, each chip dismissible, × clears to Live.
   Plain click copies; Ctrl/Cmd+Enter (+Shift/Alt) is the
   keyboard form; cell tooltips spell the modifiers out.
+  Pivots never scroll to Snapshots: the clicked section is
+  anchored through the filtered re-render (user scroll
+  during the query wins) and the flyover shows the filter.
+  Under a selection the Disks graph domain equals the
+  selection (exact capture or range), not the live span
+  preference: clock axis labels, bins sized to the domain
+  (<=~140, never finer than capture spacing), span selector
+  disabled, single captures drawn as visible bars/points,
+  and legend files only from filtered rows in the domain.
   Time cells carry their row Correlation ID so Time pivots
   to the exact capture. Section headers for Disks, Reads,
   Writes, By disk, Metadata, Processes, SMB, and History
@@ -1616,7 +1625,8 @@ Ctrl/Cmd+Click a Correlation cell in any table (or
 Ctrl/Cmd+Enter when focused; plain click/Enter still copies)
 focuses every view on that exact Correlation ID as a
 single-capture Snapshots selection, including the Extended
-explorer correlation filter and graph. A compact fixed
+explorer correlation filter and graph, without scrolling
+away from the clicked section. A compact fixed
 flyover centered below the Unraid menu strip (top of the
 window in popouts), marked with a filter icon, shows the
 active range times and capture

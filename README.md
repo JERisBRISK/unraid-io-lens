@@ -91,7 +91,8 @@ filename-detail choice:
   to it while capture continues live. Ctrl/Cmd+Click any
   Correlation or Time cell (or Ctrl/Cmd+Enter when focused) to
   focus every view on that exact capture; plain click still
-  copies. Exact captures get a high-contrast timeline line;
+  copies. Pivoting stays in place — the flyover shows the
+  filter instead of scrolling the page to Snapshots. Exact captures get a high-contrast timeline line;
   range selections show only the overlay and its edges.
   Disks, Heaviest reads/writes, By disk, Metadata,
   Processes, and SMB headers show `(x in range)` for the
@@ -104,7 +105,11 @@ filename-detail choice:
   filter, Disks first narrows to disks the filtered rows
   touched, then disk selection applies to graph/cards/legend/
   files; card/graph rates are labelled measured disk totals
-  in range, not bytes attributed to the filtered element. A compact flyover below the Unraid menu strip,
+  in range, not bytes attributed to the filtered element.
+  The Disks graph domain is the selection itself (exact
+  capture or range, clock-labelled, bins sized to that
+  domain, live span selector disabled), with visible
+  bars/points and legend files from the filtered rows. A compact flyover below the Unraid menu strip,
   marked with a filter icon, shows the active
   range/capture, and its × or CLEAR / LIVE returns to live.
 
@@ -187,7 +192,8 @@ filename-detail choice:
     parenthesized expression, evaluated strictly
     left-to-right with no operator precedence; each chip
     dismisses individually and the flyover × returns to
-    Live. Plain click still copies, and Ctrl/Cmd+Enter is the
+    Live. Pivoting preserves the clicked section's scroll
+    position. Plain click still copies, and Ctrl/Cmd+Enter is the
     keyboard equivalent (Shift/Alt variants included).
     Backend History filtering is exact per field and the
     counts respect it. Worked example: Ctrl+Click a File cell

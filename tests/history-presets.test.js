@@ -178,6 +178,27 @@ function sectionCount(document, id) {
   const c = h && h.querySelector('.iol-section-count');
   return c ? c.textContent : null;
 }
+/* Pivot scroll preservation: record any scrollIntoView,
+ * fake a scrolled page, and give the clicked section a
+ * document position tests can shift to simulate sections
+ * above it changing height during the filtered re-render. */
+function stubPivotScroll(page, sectionId) {
+  const state = { scrollIntoViewCalls: [], scrollY: 4200,
+    layoutTop: 4320 };
+  page.window.HTMLElement.prototype.scrollIntoView =
+    function () { state.scrollIntoViewCalls.push(this); };
+  Object.defineProperty(page.window, 'scrollY', {
+    configurable: true,
+    get: () => state.scrollY,
+    set: (v) => { state.scrollY = v; } });
+  page.window.scrollBy = (x, y) => { state.scrollY += y; };
+  const heading = page.document.getElementById(sectionId);
+  heading.getBoundingClientRect = () => ({
+    top: state.layoutTop - state.scrollY,
+    bottom: state.layoutTop - state.scrollY + 30,
+    left: 0, right: 100, width: 100, height: 30 });
+  return state;
+}
 function queries(calls) {
   return calls.posts.filter(
     (p) => p.action === 'retained_query');
@@ -403,6 +424,15 @@ function series(calls) {
     assert.notStrictEqual(page.document.querySelector(
       '.iol-snap-sel').style.display, 'none',
       'range selection overlay/edges remain visible');
+    assert.match(page.document.querySelector(
+      '.iol-graph-range').textContent, /selected range/,
+      'Disks graph domain follows drag selection');
+    assert.strictEqual(page.document.querySelector(
+      '.iol-graph-span').disabled, true,
+      'live span selector disabled under selection');
+    assert.ok(!Array.from(page.document.querySelectorAll(
+      '.iol-graph-axis')).some((e) => e.textContent === 'now'),
+      'selection axis uses clock labels, not live now');
     console.log('ok compact Snapshots tooltip + CUSTOM');
   }
 
@@ -423,9 +453,19 @@ function series(calls) {
       '[aria-label="Search history"]');
     search.value = 'no-such-thing';
     const before = queries(page.calls).length;
+    const scroll = stubPivotScroll(page, 'iol-history');
     cell.dispatchEvent(new page.window.MouseEvent('click',
       { bubbles: true, ctrlKey: true }));
+    /* Sections above History shrink during re-render. */
+    scroll.layoutTop -= 200;
     await settle(); await settle();
+    assert.deepStrictEqual(scroll.scrollIntoViewCalls, [],
+      'Correlation pivot does not scroll to Snapshots');
+    assert.strictEqual(scroll.scrollY, 4000,
+      'History section restored to its viewport position');
+    assert.notStrictEqual(page.document.querySelector(
+      '.iol-filter-flyover').style.display, 'none',
+      'flyover shows the focused capture');
     const focusQueries = queries(page.calls).slice(before)
       .filter((p) => p.correlation_id === CORR);
     assert.ok(focusQueries.length >= 1, 'focus queries issued');
@@ -460,6 +500,21 @@ function series(calls) {
       '(1 in range)', 'Reads header count follows focus');
     assert.strictEqual(sectionCount(page.document, 'iol-smb'),
       '(1 in range)', 'SMB header count follows focus');
+    assert.match(page.document.querySelector(
+      '.iol-graph-range').textContent, /exact capture/,
+      'Disks graph domain is the exact capture');
+    assert.strictEqual(page.document.querySelector(
+      '.iol-graph-span').disabled, true,
+      'live span selector disabled for exact capture');
+    assert.ok(page.document.querySelectorAll(
+      '.iol-graph-point, .iol-graph-bar').length >= 1,
+      'exact capture draws a visible point/bar');
+    assert.match(page.document.querySelector(
+      '.iol-graph-files').textContent, /example\.mkv/,
+      'legend shows filtered exact-capture file');
+    assert.ok(!page.document.querySelector(
+      '.iol-graph-files').textContent.includes('notes.txt'),
+      'legend excludes unfiltered files');
     console.log('ok exact correlation focus from History');
   }
 
@@ -477,9 +532,14 @@ function series(calls) {
       timeCell.getAttribute('data-correlation-id'), CORR,
       'Time cell carries its capture Correlation ID');
     const before = queries(page.calls).length;
+    const scroll = stubPivotScroll(page, 'iol-history');
     timeCell.dispatchEvent(new page.window.MouseEvent('click',
       { bubbles: true, ctrlKey: true }));
     await settle(); await settle();
+    assert.deepStrictEqual(scroll.scrollIntoViewCalls, [],
+      'Time pivot does not scroll to Snapshots');
+    assert.strictEqual(scroll.scrollY, 4200,
+      'Time pivot preserves scroll position');
     const focusQueries = queries(page.calls).slice(before)
       .filter((p) => p.correlation_id === CORR);
     assert.ok(focusQueries.length >= 1,
@@ -532,11 +592,19 @@ function series(calls) {
       'plain click copies');
     assert.strictEqual(page.document.querySelector(
       '.iol-filter-flyover').style.display, 'none');
-    // Ctrl+Click pivots to Share=media.
+    // Ctrl+Click pivots to Share=media, in place.
+    const scroll = stubPivotScroll(page, 'iol-history');
     cell('share', 'media').dispatchEvent(
       new page.window.MouseEvent('click',
         { bubbles: true, ctrlKey: true }));
     await settle(); await settle();
+    assert.deepStrictEqual(scroll.scrollIntoViewCalls, [],
+      'element pivot does not scroll to Snapshots');
+    assert.strictEqual(scroll.scrollY, 4200,
+      'element pivot preserves scroll position');
+    assert.notStrictEqual(page.document.querySelector(
+      '.iol-filter-flyover').style.display, 'none',
+      'flyover shows the element filter');
     let last = queries(page.calls).at(-1);
     assert.deepStrictEqual(JSON.parse(last.filters),
       [{ field: 'share', values: ['media'], op: 'AND' }]);
@@ -553,6 +621,12 @@ function series(calls) {
     assert.match(page.document.querySelector(
       '.iol-graph-rate-label').textContent,
       /not element-attributed bytes/);
+    assert.match(page.document.querySelector(
+      '.iol-graph-range').textContent, /selected range/,
+      'Disks graph domain follows element filter range');
+    assert.ok(page.document.querySelectorAll(
+      '.iol-graph-point, .iol-graph-bar, .iol-graph-line')
+      .length >= 1, 'filtered range draws bars/points');
     assert.match(page.document.querySelector(
       '.iol-graph-files').textContent, /example\.mkv/);
     assert.ok(!page.document.querySelector(
