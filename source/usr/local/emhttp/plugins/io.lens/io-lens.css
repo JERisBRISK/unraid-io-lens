@@ -347,10 +347,12 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile td.iol-tile-name { max-width: 0; width: 100%;
   text-overflow: ellipsis; }
 .iolens-tile td.iol-tile-disk { opacity: .8; font-size: 11px; }
-/* Source (e.g. "SMB 192.0.2.10 (user)") gets room to show whole;
-   the path cell (width:100%, max-width:0) truncates first. */
+/* Source (e.g. "SMB 192.0.2.10 (user)") stays compact;
+   the path cell (width:100%, max-width:0) gets the freed
+   width, and a long source ellipsis-clips with its full
+   value in the cell tooltip. */
 .iolens-tile td.iol-tile-src { opacity: .65; font-size: 11px;
-  width: 190px; min-width: 150px; max-width: 240px;
+  width: 170px; min-width: 140px; max-width: 210px;
   text-overflow: ellipsis; }
 .iolens-tile td.iol-tile-rate { text-align: right;
   font-variant-numeric: tabular-nums; }

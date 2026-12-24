@@ -1765,7 +1765,7 @@
       { id: 'disks', label: 'Disk(s)', cls: 'iol-col-wrap', width: '18rem',
         value: function (r) { return arr(r.disks).join(', ') || '—'; },
         sort: function (r) { return arr(r.disks).join(', '); } },
-      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '22rem',
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '17rem',
         value: function (r) { return arr(r.sources).join(', ') || '—'; },
         sort: function (r) { return arr(r.sources).join(', '); } },
       { id: 'events', label: dir === 'read' ? 'Read events' : 'Write events', num: true, width: '11.5rem',
@@ -1831,7 +1831,7 @@
           return m.time ? fmtDateTime(new Date(m.time), true) : '—';
         },
         sort: function (m) { return Date.parse(m.time) || 0; } },
-      { id: 'type', label: 'Type', cls: 'iol-meta-type iol-col-compact', width: '11rem',
+      { id: 'type', label: 'Type', cls: 'iol-meta-type iol-col-compact', width: '9.5rem',
         value: function (m) { return (m.dir ? '📁 ' : '') + (m.type || '—'); },
         sort: function (m) { return m.type || ''; } }
     ];
@@ -1854,7 +1854,7 @@
         sort: function (m) { return metaNew(m); } },
       { id: 'disk', label: 'Disk', cls: 'iol-col-compact', width: '11rem', value: function (m) { return m.disk || '—'; },
         sort: function (m) { return m.disk || ''; } },
-      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '18rem', value: function (m) { return m.source || '—'; },
+      { id: 'source', label: 'Source', cls: 'iol-col-wrap', width: '16rem', value: function (m) { return m.source || '—'; },
         sort: function (m) { return m.source || ''; } },
       { id: 'count', label: 'Count', num: true, width: '8.5rem',
         value: function (m) { return String(m.count || 1); },
@@ -1862,7 +1862,7 @@
     return cols;
   }
   var smbColumns = [
-    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '20rem', value: function (f) { return f.client || '—'; },
+    { id: 'client', label: 'Client', cls: 'iol-col-wrap', width: '17rem', value: function (f) { return f.client || '—'; },
       sort: function (f) { return f.client || ''; } },
     { id: 'user', label: 'User', cls: 'iol-col-wrap', width: '14rem', value: function (f) { return f.user || '—'; },
       sort: function (f) { return f.user || ''; } },
@@ -3246,31 +3246,49 @@
        best-fit width across sorts/pages, file/path keys flex
        into the remaining width, unknown keys get a stable
        default instead of sizing to the current page. */
-    function retainedColumnLayout(key) {
+    function retainedColumnLayout(key, table) {
       if (/^(time|timestamp|ts|record_time|first_seen|last_seen)$/
           .test(key))
         return { id: key, width: '32rem',
           cls: 'iol-meta-time iol-col-compact' };
       if (/(_unix|_epoch)$/.test(key))
         return { id: key, width: '14rem', cls: 'iol-num' };
-      /* File/Dir/path/process are highly variable (Jer): keep
+      /* File/path/process are highly variable (Jer): keep
          them flexible with generous floors; the table's total
          width scrolls horizontally instead of compressing
-         them into their neighbours. */
+         them into their neighbours. Dir is overloaded: in
+         reads/writes/metadata it is a boolean directory flag
+         (true/false, often omitted when false), while in
+         overflow it is a parent-directory path. Only the
+         path form stays flexible. */
       if (/^(file|rel|path|old|new)$/.test(key))
         return { id: key, minWidth: '34rem', cls: 'iol-path' };
+      if (key === 'dir' &&
+          /^(reads|writes|metadata)$/.test(table || ''))
+        return { id: key, width: '7rem',
+          cls: 'iol-col-compact' };
       if (/^(dir|directory)$/.test(key))
         return { id: key, minWidth: '18rem', cls: 'iol-path' };
       if (/^(process|comm)$/.test(key))
         return { id: key, minWidth: '20rem', cls: 'iol-col-wrap' };
-      if (key === 'disks' || key === 'sources')
-        return { id: key, width: '20rem', cls: 'iol-col-wrap' };
+      if (key === 'disks')
+        return { id: key, width: '18rem', cls: 'iol-col-wrap' };
+      /* Source values are usually short ("shfs (share)", a
+         process name, or one SMB client); keep the column
+         compact and let long client lists wrap, with the full
+         value in the cell tooltip. Freed width goes to the
+         flexible File/path columns. */
+      if (key === 'sources')
+        return { id: key, width: '17rem', cls: 'iol-col-wrap' };
       if (/^(disk|device|logical|pool|share)$/.test(key))
         return { id: key, width: '14rem', cls: 'iol-col-wrap' };
-      if (/^(type|access)$/.test(key))
+      if (key === 'type')
+        return { id: key, width: '9.5rem',
+          cls: 'iol-meta-type iol-col-compact' };
+      if (key === 'access')
         return { id: key, width: '11rem', cls: 'iol-col-compact' };
       if (/^(source|client)$/.test(key))
-        return { id: key, width: '20rem', cls: 'iol-col-wrap' };
+        return { id: key, width: '17rem', cls: 'iol-col-wrap' };
       if (key === 'user')
         return { id: key, width: '14rem', cls: 'iol-col-wrap' };
       if (key === 'pid')
@@ -3306,13 +3324,17 @@
       }
       retainedTableEl.textContent = '';
       applyTableLayout(retainedTableEl,
-        x.columns.map(retainedColumnLayout));
+        x.columns.map(function (key) {
+          return retainedColumnLayout(key,
+            retainedTableSel.value);
+        }));
       var thead = el('thead'), htr = el('tr');
       var corner = el('th', 'iol-col-corner');
       corner.setAttribute('data-nocopy', '');
       htr.appendChild(corner);
       x.columns.forEach(function (key) {
-        var th = el('th', retainedColumnLayout(key).cls);
+        var th = el('th',
+          retainedColumnLayout(key, retainedTableSel.value).cls);
         th.scope = 'col';
         th.setAttribute('data-iol-label', retainedLabel(key));
         th.setAttribute('data-iol-col', key);
@@ -3359,7 +3381,8 @@
         b.setAttribute('data-iol-copy', 'row');
         c0.appendChild(b); tr.appendChild(c0);
         x.columns.forEach(function (key) {
-          var td = el('td', retainedColumnLayout(key).cls,
+          var td = el('td',
+            retainedColumnLayout(key, retainedTableSel.value).cls,
             retainedDisplayValue(row, key));
           td.setAttribute('data-copy', retainedRawValue(row, key));
           td.title = retainedRawValue(row, key) ||

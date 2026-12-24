@@ -10,10 +10,16 @@
   over neighbouring columns. The table's summed column width
   is enforced as its actual width, so wide tables (Extended
   history especially) scroll horizontally inside their wrapper
-  instead of compressing columns into each other; File, Dir,
+  instead of compressing columns into each other; File,
   path, and Process columns stay flexible with generous
   minimums, Last Seen/Time Unix get accurate widths, and
-  clipped cells carry the full value as a tooltip.
+  clipped cells carry the full value as a tooltip. Source,
+  Sources, and Client columns are compact (16-17rem) so
+  short values like "shfs (share)" do not claim File/Dir
+  width; long SMB client values wrap with the full value
+  in the tooltip. Boolean Dir columns in reads/writes/
+  metadata are compact (7rem), while overflow Dir remains
+  a flexible directory-path column; Type is compact too.
 - Extended history (opt-in, cache pool required):
   samples flow from the daemon's RAM aggregation window into
   a bounded RAM batch, then to append-only JSONL segments in
