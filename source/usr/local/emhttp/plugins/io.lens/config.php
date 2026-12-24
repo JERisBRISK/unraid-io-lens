@@ -386,6 +386,11 @@ function iolens_normalize_retained_pct($v, $def) {
         return IOLENS_RETAINED_PCTS_LEGACY[$v];
     return in_array($v, IOLENS_RETAINED_PCTS, true) ? $v : $def;
 }
+function iolens_normalize_retained_pool($v) {
+    $v = (string)($v ?? 'auto');
+    return ($v === 'auto' || preg_match('/^[A-Za-z0-9_-]{1,64}$/', $v))
+        ? $v : 'auto';
+}
 function iolens_normalize_retained($cfg) {
     $cfg['retained_enabled'] = (($cfg['retained_enabled'] ?? 'no') === 'yes') ? 'yes' : 'no';
     $cfg['retained_filenames'] = (($cfg['retained_filenames'] ?? 'yes') === 'no') ? 'no' : 'yes';
@@ -398,6 +403,8 @@ function iolens_normalize_retained($cfg) {
         $cfg['retained_min_pct'] = $cfg['retained_max_pct'];
     $cfg['retained_pressure_pct'] =
         iolens_normalize_retained_pressure($cfg['retained_pressure_pct'] ?? '2');
+    $cfg['retained_pool'] =
+        iolens_normalize_retained_pool($cfg['retained_pool'] ?? 'auto');
     return $cfg;
 }
 function iolens_normalize_interval($v) {
@@ -1274,6 +1281,17 @@ if (isset($_POST['retained_pressure_pct'])) {
     }
     $cfg['retained_pressure_pct'] = $_POST['retained_pressure_pct'];
 }
+if (isset($_POST['retained_pool'])) {
+    if (!is_string($_POST['retained_pool'])
+        || ($_POST['retained_pool'] !== 'auto'
+            && !preg_match('/^[A-Za-z0-9_-]{1,64}$/',
+                           $_POST['retained_pool']))) {
+        http_response_code(400);
+        echo json_encode(['ok'=>false,'error'=>'bad_retained_pool']);
+        exit;
+    }
+    $cfg['retained_pool'] = $_POST['retained_pool'];
+}
 $cfg = iolens_normalize_retained($cfg);
 if (isset($_POST['top'])) {
     $n = intval($_POST['top']);
@@ -1361,7 +1379,7 @@ foreach (['enabled', 'interval', 'top', 'main_links', 'main_summary',
           'graph_span',
           'section_states', 'retained_enabled', 'retained_depth_hours',
           'retained_min_pct', 'retained_max_pct', 'retained_pressure_pct',
-          'retained_filenames'] as $k) {
+          'retained_filenames', 'retained_pool'] as $k) {
     $out .= $k . '="' . $cfg[$k] . "\"\n";
 }
 $tmp = $cfgFile . '.tmp';

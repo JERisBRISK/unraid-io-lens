@@ -61,6 +61,14 @@ type Snapshot struct {
 	allWrites       []*JoinedRow
 	readsTruncated  int
 	writesTruncated int
+	// Full process/SMB lists for retained history (not in state
+	// JSON): Processes/SMBOpen above remain live-capped at 200,
+	// retained records carry up to retainedListCap each with
+	// explicit truncation counts in the record.
+	allProcesses       []ProcRate
+	allSMBOpen         []SMBOpenFile
+	processesTruncated int
+	smbTruncated       int
 	// Retained-only metadata deltas since previous serve tick.
 	retainedMetadata  []MetadataEvent
 	metadataDrained   bool
@@ -210,22 +218,26 @@ func buildSnapshot(agg *aggregator, meta *metadataStore, prevStats map[string]Di
 		}
 	}
 	sortProcRates(snap.Processes)
-	if len(snap.Processes) > 200 {
-		snap.ProcessesTruncated = len(snap.Processes) - 200
-		snap.Processes = snap.Processes[:200]
+	snap.allProcesses, snap.processesTruncated =
+		capRetainedList(snap.Processes)
+	if len(snap.Processes) > liveListCap {
+		snap.ProcessesTruncated = len(snap.Processes) - liveListCap
+		snap.Processes = snap.Processes[:liveListCap]
 	}
 	rows, noise := joinFiles(agg, cachedSourceLabel)
 	snap.Noise = noise
 	if st, ok := smbCached.get(); ok {
 		snap.SMBOpen = st.Open
-		if len(snap.SMBOpen) > 200 {
-			snap.SMBTruncated = len(snap.SMBOpen) - 200
-			snap.SMBOpen = snap.SMBOpen[:200]
+		snap.allSMBOpen, snap.smbTruncated =
+			capRetainedList(snap.SMBOpen)
+		if len(snap.SMBOpen) > liveListCap {
+			snap.SMBTruncated = len(snap.SMBOpen) - liveListCap
+			snap.SMBOpen = snap.SMBOpen[:liveListCap]
 		}
 		enrichWithSMB(rows, st)
 	}
 	if mover := detectMover(); mover != nil {
-		applyMoverRate(mover, shfsBlockWrite(snap.Processes))
+		applyMoverRate(mover, shfsBlockWrite(snap.allProcesses))
 		snap.Mover = mover
 	}
 	rankedReads := rankedRows(rows, func(r *JoinedRow) int { return r.Reads })

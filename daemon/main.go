@@ -36,6 +36,7 @@ func main() {
 	retainedMax := flag.Float64("retained-max-percent", 0.01, "opportunistic maximum, percent of pool per day")
 	retainedPressure := flag.Float64("retained-pressure-percent", 2, "Pressure Point: percent of pool free space below which retained history yields; 0 disables")
 	retainedNames := flag.Bool("retained-filenames", true, "retain filenames (off = aggregates only)")
+	retainedPool := flag.String("retained-pool", "auto", "retained pool: auto or logical pool name")
 	flag.Parse()
 	if *interval < 1 || *interval > 3600 {
 		fmt.Fprintln(os.Stderr, "interval must be 1..3600 seconds")
@@ -51,7 +52,8 @@ func main() {
 	}
 	retainedCfg := retainedConfig{Enabled: *retained, DepthHours: *retainedDepth,
 		MinPercent: *retainedMin, MaxPercent: *retainedMax,
-		PressurePercent: *retainedPressure, Filenames: *retainedNames}
+		PressurePercent: *retainedPressure, Filenames: *retainedNames,
+		Pool: *retainedPool}
 	if err := retainedCfg.validate(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

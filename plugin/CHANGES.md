@@ -25,6 +25,13 @@
   second persistent file, shown in Accumulated data; purge
   deletes it. Legacy pool estimate files merge without
   double-counting (newer/larger copy wins, buckets never sum).
+- Retained records carry full process and SMB open-file lists
+  (live view still caps at 200 rows each), bounded at 5,000
+  rows each per tick with explicit truncated counts in the
+  record; filenames-off aggregates use the full lists. Pool
+  picker: Auto (prefer cache) or a named logical pool; a
+  missing selected pool is unavailable and never silently
+  falls back to another pool.
 - Pagination, copy view, table export, and snapshot export
   (zip or tar.gz; optional WinZip AES-256 password for zip).
 

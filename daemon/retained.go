@@ -37,6 +37,21 @@ func capRetainedRows(rows []*JoinedRow) ([]*JoinedRow, int) {
 	return rows, 0
 }
 
+// Live snapshot process/SMB lists cap at 200 rows; retained
+// records carry the full lists up to this bound each, with any
+// excess counted explicitly in the record.
+const (
+	liveListCap     = 200
+	retainedListCap = 5000
+)
+
+func capRetainedList[T any](rows []T) ([]T, int) {
+	if len(rows) > retainedListCap {
+		return rows[:retainedListCap], len(rows) - retainedListCap
+	}
+	return rows, 0
+}
+
 const (
 	retainedDirName    = ".io-lens"
 	retainedSubdir     = "history"
@@ -70,6 +85,35 @@ type retainedConfig struct {
 	// 0 disables pressure yielding (caps still apply).
 	PressurePercent float64
 	Filenames       bool
+	// Pool selects the retained-history pool by logical name:
+	// "auto" (default) prefers cache, otherwise the named pool
+	// must exist; a missing selected pool is unavailable, never
+	// a silent fallback to another pool.
+	Pool string
+}
+
+func validRetainedPool(v string) bool {
+	if v == "" || v == "auto" {
+		return true
+	}
+	if len(v) > 64 {
+		return false
+	}
+	for _, r := range v {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+			r >= '0' && r <= '9' || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (c retainedConfig) poolSelection() string {
+	if c.Pool == "" {
+		return "auto"
+	}
+	return c.Pool
 }
 
 func (c retainedConfig) validate() error {
@@ -89,22 +133,29 @@ func (c retainedConfig) validate() error {
 	default:
 		return fmt.Errorf("retained pressure percent must be 0,0.5,1,2,5 or 10")
 	}
+	if !validRetainedPool(c.Pool) {
+		return fmt.Errorf("retained pool must be auto or [A-Za-z0-9_-]{1,64}")
+	}
 	return nil
 }
 
 // RetainedStats is the snapshot readout for Settings/UI.
 type RetainedStats struct {
-	Enabled    bool      `json:"enabled"`
-	Available  bool      `json:"available"` // a pool mount exists
-	Pool       string    `json:"pool,omitempty"`
-	Path       string    `json:"path,omitempty"`
-	Bytes      int64     `json:"bytes"`
-	Segments   int       `json:"segments"`
-	Oldest     time.Time `json:"oldest,omitempty"`
-	Newest     time.Time `json:"newest,omitempty"`
-	SpanSec    float64   `json:"span_sec"`
-	DepthHours int       `json:"depth_hours"`
-	Filenames  bool      `json:"filenames"`
+	Enabled   bool   `json:"enabled"`
+	Available bool   `json:"available"` // selected pool exists
+	Pool      string `json:"pool,omitempty"`
+	// SelectedPool is the configured selection ("auto" or a
+	// logical pool name); Pools lists every pool mount seen.
+	SelectedPool string         `json:"selected_pool"`
+	Pools        []RetainedPool `json:"pools,omitempty"`
+	Path         string         `json:"path,omitempty"`
+	Bytes        int64          `json:"bytes"`
+	Segments     int            `json:"segments"`
+	Oldest       time.Time      `json:"oldest,omitempty"`
+	Newest       time.Time      `json:"newest,omitempty"`
+	SpanSec      float64        `json:"span_sec"`
+	DepthHours   int            `json:"depth_hours"`
+	Filenames    bool           `json:"filenames"`
 	// MinPercent/MaxPercent are percent of pool per day.
 	MinPercent       float64 `json:"min_percent"`
 	MaxPercent       float64 `json:"max_percent"`
@@ -131,6 +182,15 @@ type RetainedStats struct {
 	LastSync        time.Time `json:"last_sync,omitempty"`
 	LastError       string    `json:"last_error,omitempty"`
 	Estimate        Estimate  `json:"estimate"`
+}
+
+// RetainedPool is one pool mount offered in the picker.
+type RetainedPool struct {
+	Logical  string `json:"logical"`
+	Path     string `json:"path"`
+	Total    int64  `json:"total_bytes,omitempty"`
+	Free     int64  `json:"free_bytes,omitempty"`
+	Selected bool   `json:"selected,omitempty"`
 }
 
 // Estimate is the rolling 7-day would-be retained-size heuristic:
@@ -220,6 +280,9 @@ type retainedRecord struct {
 	// its cap (sampled_dropped). Zero in normal operation.
 	ReadsTruncated  int `json:"reads_truncated,omitempty"`
 	WritesTruncated int `json:"writes_truncated,omitempty"`
+	// Process/SMB rows beyond retainedListCap (5000) each.
+	ProcessesTruncated int `json:"processes_truncated,omitempty"`
+	SMBTruncated       int `json:"smb_truncated,omitempty"`
 	// Metadata is per-tick new events only. Seq range covers every
 	// accepted occurrence this tick, including coalesced deltas and
 	// queue-cap drops counted in MetadataTruncated.
@@ -258,16 +321,30 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 	if writes == nil {
 		writes = snap.Writes
 	}
+	processes := snap.allProcesses
+	if processes == nil {
+		processes = snap.Processes
+	}
+	var procTrunc int
+	processes, procTrunc = capRetainedList(processes)
+	smbOpen := snap.allSMBOpen
+	if smbOpen == nil {
+		smbOpen = snap.SMBOpen
+	}
+	var smbTrunc int
+	smbOpen, smbTrunc = capRetainedList(smbOpen)
 	rec := retainedRecord{Version: 1, Time: snap.Time,
 		WindowSec: snap.WindowSec, Disks: snap.Disks,
 		Noise: snap.Noise, Overflows: snap.Overflows,
-		ReadsTruncated:    snap.readsTruncated,
-		WritesTruncated:   snap.writesTruncated,
-		MetadataTruncated: snap.metadataTruncated,
-		MetadataSeqFrom:   snap.metadataSeqFrom,
-		MetadataSeqTo:     snap.metadataSeqTo,
-		SampledDropped:    snap.SampledDropped,
-		Overflow:          snap.Overflow}
+		ReadsTruncated:     snap.readsTruncated,
+		WritesTruncated:    snap.writesTruncated,
+		ProcessesTruncated: snap.processesTruncated + procTrunc,
+		SMBTruncated:       snap.smbTruncated + smbTrunc,
+		MetadataTruncated:  snap.metadataTruncated,
+		MetadataSeqFrom:    snap.metadataSeqFrom,
+		MetadataSeqTo:      snap.metadataSeqTo,
+		SampledDropped:     snap.SampledDropped,
+		Overflow:           snap.Overflow}
 	metadata := snap.retainedMetadata
 	if !snap.metadataDrained {
 		// Manually constructed snapshots (tests/older paths) have
@@ -276,8 +353,8 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 	}
 	if filenames {
 		rec.Reads, rec.Writes = reads, writes
-		rec.Processes = snap.Processes
-		rec.SMBOpen = snap.SMBOpen
+		rec.Processes = processes
+		rec.SMBOpen = smbOpen
 		rec.Metadata = metadata
 		rec.Mover = snap.Mover
 		return rec
@@ -318,7 +395,7 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 	})
 	// Processes: aggregate by comm, no pids.
 	byComm := make(map[string]*ProcRate)
-	for _, p := range snap.Processes {
+	for _, p := range processes {
 		a := byComm[p.Comm]
 		if a == nil {
 			cp := ProcRate{Comm: p.Comm}
@@ -334,9 +411,9 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 		rec.Processes = append(rec.Processes, *a)
 	}
 	sortProcRates(rec.Processes)
-	if len(snap.SMBOpen) > 0 {
+	if len(smbOpen) > 0 {
 		rec.SMBAgg = make(map[string]int)
-		for _, f := range snap.SMBOpen {
+		for _, f := range smbOpen {
 			rec.SMBAgg[f.Access]++
 		}
 	}
@@ -469,38 +546,84 @@ func newRetainedManager(cfg retainedConfig) *retainedManager {
 	return &retainedManager{cfg: cfg, statfs: realStatfs, now: time.Now}
 }
 
-// discoverPool picks the retained-history pool from mount-manager
-// statuses: class "pool" only, preferring logical "cache", then
-// natural path order. No pool means the feature cannot enable.
-func discoverPool(statuses []MountStatus) (MountStatus, bool) {
+// poolCandidates lists pool mounts from mount-manager statuses:
+// class "pool" only, cache first then natural path order,
+// deduplicated by path.
+func poolCandidates(statuses []MountStatus) []MountStatus {
 	var pools []MountStatus
+	seen := make(map[string]bool)
 	for _, st := range statuses {
-		if st.Class == "pool" && strings.HasPrefix(st.Path, "/mnt/") {
+		if st.Class == "pool" && strings.HasPrefix(st.Path, "/mnt/") &&
+			!seen[st.Path] {
+			seen[st.Path] = true
 			pools = append(pools, st)
 		}
 	}
-	if len(pools) == 0 {
-		return MountStatus{}, false
-	}
 	sort.Slice(pools, func(i, j int) bool {
-		ci, cj := pools[i].Logical == "cache", pools[j].Logical == "cache"
+		ci, cj := poolLogical(pools[i]) == "cache",
+			poolLogical(pools[j]) == "cache"
 		if ci != cj {
 			return ci
 		}
 		return naturalLess(pools[i].Path, pools[j].Path)
 	})
-	return pools[0], true
+	return pools
+}
+
+func poolLogical(st MountStatus) string {
+	if st.Logical != "" {
+		return st.Logical
+	}
+	return filepath.Base(st.Path)
+}
+
+// discoverPool picks the retained-history pool for a selection:
+// "auto" prefers logical "cache", then natural path order. A
+// named selection matches logical name or mount path base and
+// never falls back to another pool when missing.
+func discoverPool(statuses []MountStatus, selection string) (MountStatus, bool) {
+	pools := poolCandidates(statuses)
+	if len(pools) == 0 {
+		return MountStatus{}, false
+	}
+	if selection == "" || selection == "auto" {
+		return pools[0], true
+	}
+	for _, st := range pools {
+		if poolLogical(st) == selection ||
+			filepath.Base(st.Path) == selection {
+			return st, true
+		}
+	}
+	return MountStatus{}, false
 }
 
 func (m *retainedManager) historyDir(statuses []MountStatus) (dir, pool string, ok bool) {
 	if m.rootOverride != "" {
 		return m.rootOverride, "test", true
 	}
-	st, found := discoverPool(statuses)
+	st, found := discoverPool(statuses, m.cfg.poolSelection())
 	if !found {
 		return "", "", false
 	}
-	return filepath.Join(st.Path, retainedDirName, retainedSubdir), st.Logical, true
+	return filepath.Join(st.Path, retainedDirName, retainedSubdir), poolLogical(st), true
+}
+
+// poolList builds the picker readout: every pool mount with
+// total/free, marking the one the current selection resolves to.
+func (m *retainedManager) poolList(statuses []MountStatus) []RetainedPool {
+	pools := poolCandidates(statuses)
+	chosen, hasChosen := discoverPool(statuses, m.cfg.poolSelection())
+	out := make([]RetainedPool, 0, len(pools))
+	for _, st := range pools {
+		rp := RetainedPool{Logical: poolLogical(st), Path: st.Path,
+			Selected: hasChosen && st.Path == chosen.Path}
+		if total, free, err := m.statfs(st.Path); err == nil {
+			rp.Total, rp.Free = total, free
+		}
+		out = append(out, rp)
+	}
+	return out
 }
 
 func (m *retainedManager) depthDays() float64 {
@@ -843,7 +966,9 @@ func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string
 	dir, pool, hasPool := m.historyDir(statuses)
 	st := RetainedStats{
 		Enabled: m.cfg.Enabled, Available: hasPool, Pool: pool,
-		DepthHours: m.cfg.DepthHours, Filenames: m.cfg.Filenames,
+		SelectedPool: m.cfg.poolSelection(),
+		Pools:        m.poolList(statuses),
+		DepthHours:   m.cfg.DepthHours, Filenames: m.cfg.Filenames,
 		MinPercent: m.cfg.MinPercent, MaxPercent: m.cfg.MaxPercent,
 		MinPercentPerDay: m.cfg.MinPercent,
 		MaxPercentPerDay: m.cfg.MaxPercent,
@@ -858,7 +983,7 @@ func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string
 		if total, free, err := m.statfs(dir); err == nil {
 			st.PoolTotal, st.PoolFree = total, free
 		} else if m.rootOverride == "" {
-			if poolSt, ok := discoverPool(statuses); ok {
+			if poolSt, ok := discoverPool(statuses, m.cfg.poolSelection()); ok {
 				if total, free, err2 := m.statfs(poolSt.Path); err2 == nil {
 					st.PoolTotal, st.PoolFree = total, free
 				}
@@ -870,6 +995,13 @@ func (m *retainedManager) context(statuses []MountStatus) (RetainedStats, string
 		st.Pressure = st.Reserve > 0 && st.PoolFree < st.Reserve
 	}
 	return st, dir, hasPool
+}
+
+func (m *retainedManager) poolUnavailableReason() string {
+	if sel := m.cfg.poolSelection(); sel != "auto" {
+		return "selected pool " + sel + " unavailable"
+	}
+	return "no cache pool available"
 }
 
 func (m *retainedManager) enqueue(line []byte, now time.Time) {
@@ -934,7 +1066,8 @@ func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedSt
 		// batch for its return, dropping oldest past the cap.
 		m.trimBuffer()
 		st, dir, hasPool = m.context(statuses)
-		st.LastError = "retained history: no cache pool available; buffering in RAM"
+		st.LastError = "retained history: " + m.poolUnavailableReason() +
+			"; buffering in RAM"
 	}
 	m.finishStats(&st, dir, hasPool, now)
 	return st
@@ -984,7 +1117,7 @@ func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync
 	}
 	st, dir, hasPool := m.context(statuses)
 	if !hasPool {
-		return fmt.Errorf("retained history: no cache pool available")
+		return fmt.Errorf("retained history: %s", m.poolUnavailableReason())
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err

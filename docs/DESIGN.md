@@ -956,3 +956,16 @@ CONFIG_FTRACE_SYSCALLS. Overhead and CA-review cost say: not in v1.
   Help text: "When free space on the cache pool is less than this, I/O Lens will pause increases and instead begin culling its oldest entries to make room for new ones. This reduces the chance that I/O Lens data storage will compete with other cache pool requests for remaining space."
   This supersedes the earlier greater-of-5%-or-10-GiB reserve.
   This supersedes earlier whole-set percentage/500 MB text.
+
+  Retained process/SMB lists and pool picker (2026-12-23):
+  live snapshot Processes/SMB rows remain capped at 200;
+  retained records carry the full lists bounded at 5,000 each
+  per tick, excess counted as processes_truncated /
+  smb_truncated in the record. Filenames-off aggregates are
+  built from the full retained lists. Pool selection is
+  retained_pool=auto (default, prefer cache) or a logical
+  pool name ([A-Za-z0-9_-]{1,64}, matching logical name or
+  mount path base); a missing selected pool is unavailable
+  with no silent fallback. Snapshot retained stats expose
+  selected_pool and pools[] (logical/path/total/free/selected)
+  for the Settings picker.

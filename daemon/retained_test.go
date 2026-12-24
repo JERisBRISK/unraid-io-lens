@@ -125,11 +125,11 @@ func TestDiscoverPool(t *testing.T) {
 		{Path: "/mnt/fast", Class: "pool", Logical: "fast"},
 		{Path: "/mnt/cache", Class: "pool", Logical: "cache"},
 		{Path: "/mnt/user", Class: "share", Logical: "user"},
-	})
+	}, "auto")
 	if !ok || st.Logical != "cache" {
 		t.Errorf("pool = %+v ok=%v", st, ok)
 	}
-	if _, ok := discoverPool([]MountStatus{{Path: "/mnt/disk1", Class: "array"}}); ok {
+	if _, ok := discoverPool([]MountStatus{{Path: "/mnt/disk1", Class: "array"}}, "auto"); ok {
 		t.Error("array-only must have no pool")
 	}
 }

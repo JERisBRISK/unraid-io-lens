@@ -186,6 +186,10 @@ no byte ceiling); under
 cache pressure (free space below the user-set Pressure
 Point, default 2% of pool, 0 disables) it prunes oldest
 segments down to the guaranteed floor and pauses above it. Purge deletes retained segments.
-Filenames-off stores aggregates only. Export archives are
+Pool selection is auto (prefer cache) or a validated logical
+pool name; a missing selected pool is unavailable, never a
+silent fallback. Retained process/SMB lists are bounded at
+5,000 rows each per tick with explicit truncated counts
+(live view remains 200). Filenames-off stores aggregates only. Export archives are
 generated in the browser; export passwords never leave the tab.
 This branch is not released until Jer verifies and approves merge.

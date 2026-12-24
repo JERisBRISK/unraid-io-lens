@@ -3349,7 +3349,8 @@
     var RETAINED_PRESSURE_HELP = 'When free space on the cache pool is less than this, I/O Lens will pause increases and instead begin culling its oldest entries to make room for new ones. This reduces the chance that I/O Lens data storage will compete with other cache pool requests for remaining space.';
     var retainedCfg = { retained_enabled:'no', retained_depth_hours:'24',
       retained_min_pct:'0.005', retained_max_pct:'0.01',
-      retained_pressure_pct:'2', retained_filenames:'yes' };
+      retained_pressure_pct:'2', retained_filenames:'yes',
+      retained_pool:'auto' };
     var retainedSnap = null;
     var retainedControl = settingRow('Extended history',
       'Opt-in retained history on a cache pool, in a hidden ' +
@@ -3366,6 +3367,59 @@
     var retainedNote = el('div', 'iol-retained-note',
       'Without this, I/O Lens keeps 60 minutes in RAM only.');
     retainedBox.appendChild(retainedNote);
+    var retainedPoolRow = el('label', 'iol-retained-slider-row');
+    retainedPoolRow.appendChild(el('span',
+      'iol-retained-slider-label', 'Pool'));
+    var retainedPoolSel = document.createElement('select');
+    retainedPoolSel.className = 'iol-retained-pool';
+    retainedPoolSel.disabled = true;
+    retainedPoolSel.setAttribute('aria-label',
+      'Retained history pool; Auto prefers cache. A named pool ' +
+      'that is missing is unavailable, never a fallback to ' +
+      'another pool. Restart daemon to apply.');
+    retainedPoolRow.appendChild(retainedPoolSel);
+    var retainedPoolValue = el('span', 'iol-retained-slider-value', '…');
+    retainedPoolRow.appendChild(retainedPoolValue);
+    retainedBox.appendChild(retainedPoolRow);
+    var retainedPoolSig = '';
+    function paintRetainedPoolOptions() {
+      var pools = (retainedSnap && retainedSnap.pools) || [];
+      var want = retainedCfg.retained_pool || 'auto';
+      var sig = want + '|' + pools.map(function (p) {
+        return p.logical + ':' + (p.total_bytes || 0) + ':' +
+          (p.free_bytes || 0) + ':' + (p.selected ? 1 : 0);
+      }).join(',');
+      if (sig !== retainedPoolSig) {
+        retainedPoolSig = sig;
+        retainedPoolSel.textContent = '';
+        var auto = el('option', '', 'Auto (prefer cache)');
+        auto.value = 'auto';
+        retainedPoolSel.appendChild(auto);
+        var seen = {};
+        pools.forEach(function (pool) {
+          if (!pool.logical || seen[pool.logical]) return;
+          seen[pool.logical] = true;
+          var o = el('option', '', pool.logical);
+          o.value = pool.logical;
+          retainedPoolSel.appendChild(o);
+        });
+        if (want !== 'auto' && !seen[want]) {
+          var missing = el('option', '', want + ' (unavailable)');
+          missing.value = want;
+          retainedPoolSel.appendChild(missing);
+        }
+      }
+      retainedPoolSel.value = want;
+      var chosen = null;
+      pools.forEach(function (pool) { if (pool.selected) chosen = pool; });
+      retainedPoolValue.textContent = !pools.length
+        ? 'no cache pool'
+        : chosen
+          ? chosen.logical + ' · ' + fmtBytes(chosen.free_bytes || 0) +
+            ' free of ' + fmtBytes(chosen.total_bytes || 0)
+          : 'selected pool unavailable';
+      retainedPoolSel.disabled = !pools.length && want === 'auto';
+    }
     function retainedSlider(label, aria, title) {
       var row = el('label', 'iol-retained-slider-row');
       if (title) row.title = title;
@@ -3433,9 +3487,10 @@
       return i < 0 ? 0 : i;
     }
     function paintRetained() {
+      paintRetainedPoolOptions();
       var available = !retainedSnap || retainedSnap.available;
       retainedToggle.checked = retainedCfg.retained_enabled === 'yes';
-      retainedToggle.disabled = !available;
+      retainedToggle.disabled = !available && !retainedToggle.checked;
       retainedFiles.checked = retainedCfg.retained_filenames !== 'no';
       var on = retainedToggle.checked && available;
       [retainedDepth, retainedMin, retainedMax, retainedPressure].forEach(function (x) {
@@ -3468,7 +3523,14 @@
             ? ' (about ' + fmtBytes(poolTotal * pressurePct / 100) +
               ' free)'
             : '');
-      retainedNote.textContent = !available
+      var selectedMissing = retainedSnap &&
+        retainedSnap.selected_pool &&
+        retainedSnap.selected_pool !== 'auto' && !available;
+      retainedNote.textContent = selectedMissing
+        ? 'Selected pool ' + retainedSnap.selected_pool +
+          ' is unavailable; retained history will not fall back ' +
+          'to another pool. Pick a pool above and restart the daemon.'
+        : !available
         ? 'Extended history requires a cache pool. Sliders show ' +
           'percentages of cache-pool size per day.'
         : 'Pool: ' + ((retainedSnap && retainedSnap.pool) || 'cache') +
@@ -3486,6 +3548,7 @@
         String(RETAINED_PCTS[+retainedMax.input.value]);
       retainedCfg.retained_pressure_pct =
         String(RETAINED_PRESSURE_PCTS[+retainedPressure.input.value]);
+      retainedCfg.retained_pool = retainedPoolSel.value || 'auto';
       paintRetained();
       saveConfig(root, retainedCfg, function (ok, err) {
         toast(root, ok ? 'Extended history saved — restart daemon to apply'
@@ -3523,9 +3586,11 @@
     retainedPressure.input.addEventListener('input', function () {
       retainedCfg.retained_pressure_pct =
         String(RETAINED_PRESSURE_PCTS[+retainedPressure.input.value]);
+      retainedCfg.retained_pool = retainedPoolSel.value || 'auto';
       paintRetained();
     });
     retainedPressure.input.addEventListener('change', saveRetained);
+    retainedPoolSel.addEventListener('change', saveRetained);
     paintRetained();
     /* Accumulated data (2026.12.22u): what the daemon retains,
        where it lives, and a purge that clears it without a
@@ -4365,7 +4430,7 @@
         mainSummaryBox.checked = cfg.main_summary !== 'no';
         ['retained_enabled','retained_depth_hours','retained_min_pct',
          'retained_max_pct','retained_pressure_pct',
-         'retained_filenames'].forEach(function (k) {
+         'retained_filenames','retained_pool'].forEach(function (k) {
           if (cfg[k] != null) retainedCfg[k] = String(cfg[k]);
         });
         paintRetained();
