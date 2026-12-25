@@ -3,9 +3,7 @@
      live Unraid forum support thread. Application submitted
      2026-12-23, approved 2026-12-24 1:06 PM PST, not yet
      visible in the Apps store as of 1:32 PM PST.
-     This copy is on feature/extended-history: the extended-history
-     overview text and the new screenshot main URLs below become
-     accurate/valid once the branch merges to main and releases. -->
+     Extended history shipped in 2026.12.24f on main. -->
 <Plugin>
   <Name>I/O Lens</Name>
   <PluginURL>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg</PluginURL>
@@ -18,9 +16,7 @@
   <Category>Tools:System Tools:Utilities</Category>
   <Icon>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/source/usr/local/emhttp/plugins/io.lens/io-lens-icon.png</Icon>
   <!-- Screenshots (synthetic sample data). CA prefers approved image
-       hosts; raw.githubusercontent.com is the preferred host. The
-       extended-history URLs point at main and become valid after
-       feature/extended-history merges. -->
+       hosts; raw.githubusercontent.com is the preferred host. -->
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/disks-graph.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/dashboard-tile.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/docs/screenshots/by-disk.png</Screenshot>
