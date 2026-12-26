@@ -379,9 +379,17 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   preset to Custom). Config keys `color_preset`/`color_read`/
   `color_write`; `config.php` whitelists the preset enum and
   strictly validates `#rrggbb` (400 otherwise, no cfg/CSS
-  injection), normalizes on read/write. Colors drive LEDs, fills,
-  R/W badges, sparkline series, and util-bar split on tile, full
-  page, and Main tab via `--iol-read`/`--iol-write` CSS variables;
+  injection), normalizes on read/write. Exact colors stay in
+  Settings/config (`--iol-read`/`--iol-write`). Graph fills,
+  lines, legend swatches, LEDs, R/W badge backgrounds, sparkline
+  series, and util-bar split use hue-preserving variants
+  contrast-adjusted to at least 3.5:1 against the actual page
+  background (`--iol-read-graph`/`--iol-write-graph` plus
+  `graphColor()` / `diskColor()` for per-disk variants), so
+  College Navy `#002244` is visible on dark Snapshots RAM and
+  White is visible on light graphs. Small text derives separately
+  at 4.5:1. Historical Extended History Snapshots bars remain
+  greytones intentionally.
   settings preview live and persist on change. Save As
   (2026.12.23n, Jer): name the current set as a saved preset
   in the dropdown (max 12, duplicate overwrites after
@@ -1654,8 +1662,14 @@ History when enabled. It always draws stacked bars (read up,
 write down), ignoring the shared graph_type preference, over
 the actual collected oldest-to-newest domain with no empty
 depth space. Historical Extended bars are greytones, current
-RAM bars use the read/write colors, and a dashed boundary
-marker plus legend/tooltip source label where RAM begins.
+RAM bars use contrast-adjusted read/write graph colors, and a
+dashed boundary marker plus legend/tooltip source label where
+RAM begins. The bottom ruler adapts to domain width and span:
+quarter-hour minor ticks with longer, labelled hour majors on
+short domains; hourly minors with six-hour majors around a
+day; then six-hour/twelve-hour minors with day majors (weekly
+majors beyond that) so multi-day domains do not clutter. Ticks
+align to the selected display time zone, including DST.
 Selecting an absolute range restricts every view to it,
 aggregated across the selected windows (sums for
 events/counts, window-weighted averages for rates), while

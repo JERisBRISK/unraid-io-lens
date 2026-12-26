@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.24f">
+<!ENTITY version "2026.12.25">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.24f-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.24f/io.lens-2026.12.24f-x86_64-1.txz">
-<!ENTITY packageSHA256 "b996ed021b7c4a63e38b4ad0223bf6bec22e58154e9ddb6bedbea3e5d6fa4907">
-<!ENTITY packageMD5 "07f3122c8ddbba540c71a5b385b063da">
+<!ENTITY package "io.lens-2026.12.25-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.25/io.lens-2026.12.25-x86_64-1.txz">
+<!ENTITY packageSHA256 "68efa3fcca1057fa371f5843b48d03bd559fdbf5aa17cc256732e7d7b1f7fcd3">
+<!ENTITY packageMD5 "4e74a5caf8a7b09a3f70edb132e1cee0">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,6 +24,19 @@ Main READS/WRITES links (off by default). Its root daemon never reads or
 writes user files, sends no telemetry, and leaves sleeping disks asleep.
 </DESCRIPTION>
 <CHANGES>
+### 2026.12.25 - 2026-12-25
+- Graph colors are now contrast-adjusted against the light or
+  dark page background, preserving hue. College Navy Seahawks
+  read/write series no longer disappear into dark Snapshots,
+  Disks, History, or Diagnostics graphs, and White series remain
+  visible on light themes. Exact preset colors stay in Settings
+  and saved config; historical Extended History Snapshots bars
+  remain greytones.
+- Snapshots gains an adaptive time ruler: short domains show
+  quarter-hour minor ticks and labelled hour majors, day-scale
+  domains show hourly minors and six-hour majors, and multi-day
+  domains step coarser with day labels instead of clutter.
+
 ### 2026.12.24f - 2026-12-24
 - Clicking the only selected Disk card again now deselects
   back to all disks in the current set, so the graph, cards,

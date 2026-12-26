@@ -1,3 +1,16 @@
+### 2026.12.25 - 2026-12-25
+- Graph colors are now contrast-adjusted against the light or
+  dark page background, preserving hue. College Navy Seahawks
+  read/write series no longer disappear into dark Snapshots,
+  Disks, History, or Diagnostics graphs, and White series remain
+  visible on light themes. Exact preset colors stay in Settings
+  and saved config; historical Extended History Snapshots bars
+  remain greytones.
+- Snapshots gains an adaptive time ruler: short domains show
+  quarter-hour minor ticks and labelled hour majors, day-scale
+  domains show hourly minors and six-hour majors, and multi-day
+  domains step coarser with day labels instead of clutter.
+
 ### 2026.12.24f - 2026-12-24
 - Clicking the only selected Disk card again now deselects
   back to all disks in the current set, so the graph, cards,

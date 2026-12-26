@@ -217,17 +217,17 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens { --iol-read: #4caf7d; --iol-write: #e8a33d; }
 .iolens .iol-dot { display: inline-block; width: 9px; height: 9px;
   border-radius: 50%; margin: 0 2px; background: #8886; vertical-align: middle; }
-.iolens .iol-dot-r.iol-on { background: var(--iol-read);
-  box-shadow: 0 0 7px var(--iol-read); }
-.iolens .iol-dot-w.iol-on { background: var(--iol-write);
-  box-shadow: 0 0 7px var(--iol-write); }
+.iolens .iol-dot-r.iol-on { background: var(--iol-read-graph, var(--iol-read));
+  box-shadow: 0 0 7px var(--iol-read-graph, var(--iol-read)); }
+.iolens .iol-dot-w.iol-on { background: var(--iol-write-graph, var(--iol-write));
+  box-shadow: 0 0 7px var(--iol-write-graph, var(--iol-write)); }
 .iolens .iol-dot.iol-dim { opacity: .45; box-shadow: none; }
 .iolens .iol-badge { display: inline-block; width: 15px; text-align: center;
   border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 15px; }
 .iolens .iol-badge-r { color: var(--iol-read-text, var(--iol-read));
-  background: color-mix(in srgb, var(--iol-read) 18%, transparent); }
+  background: color-mix(in srgb, var(--iol-read-graph, var(--iol-read)) 18%, transparent); }
 .iolens .iol-badge-w { color: var(--iol-write-text, var(--iol-write));
-  background: color-mix(in srgb, var(--iol-write) 18%, transparent); }
+  background: color-mix(in srgb, var(--iol-write-graph, var(--iol-write)) 18%, transparent); }
 /* Settings grid (2026.12.23n, Jer): one label column and one
    control column for every row, Accumulated data included, so
    all rows share the same left/right edges whether the file
@@ -310,8 +310,8 @@ a.iolens-main-link:hover { opacity: 1; }
   padding: 6px 2px 5px; position: relative; overflow: hidden; }
 .iolens-tile .iol-fill { position: absolute; left: 0; right: 0; bottom: 0;
   transition: height .4s, bottom .4s; }
-.iolens-tile .iol-fill-r { background: var(--iol-read); opacity: .38; }
-.iolens-tile .iol-fill-w { background: var(--iol-write); opacity: .42; }
+.iolens-tile .iol-fill-r { background: var(--iol-read-graph, var(--iol-read)); opacity: .38; }
+.iolens-tile .iol-fill-w { background: var(--iol-write-graph, var(--iol-write)); opacity: .42; }
 .iolens-tile .iol-led-inner { position: relative; z-index: 1;
   text-shadow: 0 1px 3px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6); }
 .iolens-tile .iol-led-name { font-size: 10px; text-transform: uppercase;
@@ -885,7 +885,7 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-pager-page-input { width: 3.2em; margin: 0;
   padding: 1px 4px; text-align: center; font: inherit; }
 .iolens .iol-pager-page-input:focus-visible {
-  outline: 2px solid var(--iol-read); outline-offset: 1px; }
+  outline: 2px solid var(--iol-read-graph, var(--iol-read)); outline-offset: 1px; }
 .iolens .iol-export-dialog { max-width: 480px; }
 .iolens .iol-export-row { display: flex; gap: 16px; flex-wrap: wrap;
   margin: 0 0 10px; }
@@ -910,8 +910,8 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-pool{width:100%;max-width:320px;min-width:0;justify-self:start}
 .iolens .iol-retained-note{opacity:.8}
 .iolens .iol-retained-meter{position:relative;height:.8rem;border:1px solid var(--iol-border,#888);border-radius:.4rem;overflow:hidden;margin:.35rem 0}
-.iolens .iol-retained-meter-fill{height:100%;width:0;background:var(--iol-write,#e8a33d)}
-.iolens .iol-retained-meter-min{position:absolute;top:0;bottom:0;width:2px;background:var(--iol-read,#4caf7d)}
+.iolens .iol-retained-meter-fill{height:100%;width:0;background:var(--iol-write-graph,var(--iol-write,#e8a33d))}
+.iolens .iol-retained-meter-min{position:absolute;top:0;bottom:0;width:2px;background:var(--iol-read-graph,var(--iol-read,#4caf7d))}
 @media(max-width:700px){.iolens .iol-retained-slider-row{grid-template-columns:1fr}.iolens .iol-retained-slider-value{overflow-wrap:anywhere}}
 
 /* History explorer (RAM + Extended History): server-cursor query controls. */
@@ -1162,7 +1162,7 @@ body.iol-popout-page #content {
   user-select: none; -webkit-user-select: none;
   -webkit-touch-callout: none; }
 .iolens .iol-snap-graph:focus { outline: 2px solid
-  var(--iol-read, #4caf7d); outline-offset: -2px; }
+  var(--iol-read-graph, var(--iol-read, #4caf7d)); outline-offset: -2px; }
 .iolens .iol-snap-sel { position: absolute; z-index: 3;
   background: rgba(86,180,233,0.30);
   border-left: 2px solid rgba(86,180,233,1);

@@ -70,8 +70,12 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   raw per-capture rows).
 - `color-presets.test.js` pins the built-in preset ids and
   exact read/write colors (including Christmas, UW,
-  Seahawks, WWU, and Evergreen variants) and asserts the
-  io-lens.js dropdown data and config.php whitelist agree.
+  Seahawks, WWU, and Evergreen variants), asserts the
+  io-lens.js dropdown data and config.php whitelist agree, and
+  pins hue-preserving graph contrast adjustment (3.5:1 fills,
+  lines, and legend swatches; 4.5:1 small text) for dark College
+  Navy and light White series across Snapshots, Disks, History,
+  and Diagnostics.
 - `retained-schema-php.test.js` parses `config.php` with
   php-parser (no PHP binary assumed), checks for
   unparenthesized nested ternaries in the retained code, and

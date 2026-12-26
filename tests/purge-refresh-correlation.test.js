@@ -299,6 +299,10 @@ function assertPurgeReloaded(page, flash) {
       .textContent, /RAM write/);
     assert.match(document.querySelector('.iol-snap-legend')
       .textContent, /RAM begins/);
+    assert.strictEqual(graph.getAttribute('data-ruler-minor-sec'),
+      '900', 'short Snapshots domain uses quarter-hour minors');
+    assert.strictEqual(graph.getAttribute('data-ruler-major-sec'),
+      '3600', 'short Snapshots domain uses hour majors');
     assert.strictEqual(document.querySelector(
       '.iol-filter-flyover').style.display, 'none',
       'flyover hidden while live');

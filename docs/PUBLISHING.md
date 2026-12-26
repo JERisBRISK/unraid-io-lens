@@ -1,7 +1,7 @@
 # Publishing I/O Lens: release + Community Applications checklist
 
 Status as of 2026-12-24: **public GitHub releases are live (latest
-public release on `main`: 2026.12.24f) and the
+public release on `main`: 2026.12.25) and the
 [forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/) is live. The Community Applications
 application was approved on 2026-12-24 at 1:06 PM PST; as of
 1:32 PM PST it was not yet visible in the Apps store, so manual

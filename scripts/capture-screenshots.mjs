@@ -524,7 +524,25 @@ async function main() {
     await capture('diagnostics.png',
       sectionRect('iol-diagnostics'));
 
-    /* 5b. Snapshots timeline (after Settings, above Disks) */
+    /* 5b. Snapshots timeline (after Settings, above Disks).
+       Select Seahawks College Navy / Action Green first: the
+       synthetic shot pins dark-theme graph contrast adjustment
+       for RAM read (navy hue, visible lightness) while Extended
+       History remains greytones. */
+    await evaluate(`(() => {
+      const sel = [...document.querySelectorAll('#iol-settings-body select')]
+        .find((s) => [...s.options].some(
+          (o) => o.value === 'seahawks-navy-action'));
+      if (!sel) return false;
+      sel.value = 'seahawks-navy-action';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor(
+      `[...document.querySelectorAll('#iol-settings-body select')]
+         .some((s) => s.value === 'seahawks-navy-action')`,
+      'Seahawks navy/action color preset selected');
+    await sleep(1600); /* let the Colors saved toast clear */
     await scrollTo('#iol-snapshots');
     await waitFor(
       `document.querySelector('.iol-snap-readout') &&
@@ -532,6 +550,16 @@ async function main() {
       'snapshots timeline');
     await sleep(350);
     await capture('snapshots.png', sectionRect('iol-snapshots'));
+    await evaluate(`(() => {
+      const sel = [...document.querySelectorAll('#iol-settings-body select')]
+        .find((s) => [...s.options].some(
+          (o) => o.value === 'purpleteal'));
+      if (!sel) return false;
+      sel.value = 'purpleteal';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await sleep(1600); /* let the Colors saved toast clear */
 
     /* 6. History explorer (default RAM 1H). Scrolling into view is
        what triggers the auto-query, like a real user. */

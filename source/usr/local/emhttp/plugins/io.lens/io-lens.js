@@ -709,19 +709,21 @@
     custom:     { label: 'Custom',                    read: null,      write: null }
   };
   var colors = { read: PRESETS.classic.read, write: PRESETS.classic.write,
+                 graphRead: PRESETS.classic.read,
+                 graphWrite: PRESETS.classic.write,
                  preset: 'classic' };
   function validHex(v) {
     return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)
       ? v.toLowerCase() : null;
   }
-  /* Light-theme text variants (2026.12.24c): preset colors are
-     chosen as fills/lines and several are far below WCAG AA as
-     small text on white (Monochrome read is nearly invisible).
-     Keep the user's exact colors for fills, dots and lines, but
-     derive --iol-read-text/--iol-write-text by walking HSL
-     lightness away from the actual page background until the
-     contrast ratio reaches 4.5:1. Dark themes usually keep the
-     original color untouched. */
+  /* Contrast-derived variants: preset colors are exact brand /
+     user choices, but some are nearly invisible in one theme
+     (College Navy on a dark page, White or Monochrome on a light
+     page). Keep exact colors in Settings fields and saved config.
+     Derive text at 4.5:1 and graph fills/lines/legend swatches
+     at 3.5:1 by walking HSL lightness away from the actual page
+     background, preserving hue and saturation. Extended History
+     Snapshots bars deliberately stay greytones. */
   function parseColor(v) {
     var m = /^#([0-9a-f]{6})$/i.exec(v || '');
     if (m) { var n = parseInt(m[1], 16);
@@ -780,30 +782,40 @@
       window.matchMedia('(prefers-color-scheme: light)').matches
       ? [255, 255, 255] : [28, 30, 33];
   }
-  function textColor(color, root) {
+  function contrastColor(color, root, target) {
     var rgb = parseColor(color);
     if (!rgb) return color;
     var bg = pageBackground(root || document.body);
-    if (contrast(rgb, bg) >= 4.5) return color;
+    if (contrast(rgb, bg) >= target) return color;
     var hsl = rgbToHsl(rgb);
     var darken = luminance(bg) > 0.35;
-    for (var i = 1; i <= 40; i++) {
-      var l = darken ? hsl[2] - i * 0.025 : hsl[2] + i * 0.025;
+    for (var i = 1; i <= 80; i++) {
+      var l = darken ? hsl[2] - i * 0.0125 : hsl[2] + i * 0.0125;
       if (l < 0 || l > 1) break;
       var cand = hslToRgb(hsl[0], hsl[1], l);
-      if (contrast(cand, bg) >= 4.5) {
+      if (contrast(cand, bg) >= target) {
         return 'hsl(' + Math.round(hsl[0]) + ' ' +
           Math.round(hsl[1] * 100) + '% ' + Math.round(l * 100) + '%)';
       }
     }
     return darken ? '#111' : '#fff';
   }
+  function textColor(color, root) {
+    return contrastColor(color, root, 4.5);
+  }
+  function graphColor(color, root) {
+    return contrastColor(color, root, 3.5);
+  }
   function applyColors(root, read, write) {
     var r = validHex(read), w = validHex(write);
     if (r) colors.read = r;
     if (w) colors.write = w;
+    colors.graphRead = graphColor(colors.read, root);
+    colors.graphWrite = graphColor(colors.write, root);
     root.style.setProperty('--iol-read', colors.read);
     root.style.setProperty('--iol-write', colors.write);
+    root.style.setProperty('--iol-read-graph', colors.graphRead);
+    root.style.setProperty('--iol-write-graph', colors.graphWrite);
     root.style.setProperty('--iol-read-text', textColor(colors.read, root));
     root.style.setProperty('--iol-write-text', textColor(colors.write, root));
   }
@@ -3374,8 +3386,8 @@
     [0, 1].forEach(function (series) {
       var line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
       line.setAttribute('fill', 'none');
-      line.setAttribute('stroke', series === 0 ? (readColor || colors.read)
-        : (writeColor || colors.write));
+      line.setAttribute('stroke', series === 0 ? (readColor || colors.graphRead)
+        : (writeColor || colors.graphWrite));
       line.setAttribute('stroke-width', '1.5');
       line.setAttribute('vector-effect', 'non-scaling-stroke');
       line.setAttribute('points', pts.map(function (p, i) {
@@ -7633,8 +7645,8 @@
         item('#5f6368', 'Extended History write');
       }
       if (domain.ram.length) {
-        item(colors.read, 'RAM read');
-        item(colors.write, 'RAM write');
+        item(colors.graphRead, 'RAM read');
+        item(colors.graphWrite, 'RAM write');
       }
       if (domain.ext.length && domain.ram.length &&
           domain.boundary !== null) {
@@ -7673,6 +7685,25 @@
         width: width, height: height, padL: 44, padR: 8,
         padT: 8, padB: 20 };
       paintSnapOverlay();
+      var rulerSteps = [
+        [900, 3600], [3600, 21600], [21600, 86400],
+        [43200, 86400], [86400, 604800]
+      ];
+      var ruler = rulerSteps[rulerSteps.length - 1];
+      var rulerPlotW = Math.max(1,
+        width - snapGeom.padL - snapGeom.padR);
+      var rulerSpan = Math.max(1, domain.to - domain.from);
+      for (var ri = 0; ri < rulerSteps.length; ri++) {
+        if (rulerPlotW * rulerSteps[ri][0] / rulerSpan >= 9 &&
+            rulerSpan / rulerSteps[ri][1] <= 10) {
+          ruler = rulerSteps[ri];
+          break;
+        }
+      }
+      snapGraph.setAttribute('data-ruler-minor-sec',
+        String(ruler[0]));
+      snapGraph.setAttribute('data-ruler-major-sec',
+        String(ruler[1]));
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
@@ -7773,7 +7804,7 @@
           ? snapGeom.padL + plotW : x(domain.boundary);
         drawBin(bin, 'ext', '#9aa0a6', '#5f6368',
           snapGeom.padL, boundaryX);
-        drawBin(bin, 'ram', colors.read, colors.write,
+        drawBin(bin, 'ram', colors.graphRead, colors.graphWrite,
           boundaryX, snapGeom.padL + plotW);
       });
       if (domain.ext.length && domain.ram.length &&
@@ -7801,14 +7832,92 @@
       ctx.font = '11px sans-serif';
       ctx.fillText(fmtMBs(maxR) + ' MB/s', 2,
         snapGeom.padT + 10);
-      function axisLabel(t) {
+      /* Adaptive ruler: quarter-hour minors with hour majors on
+         short domains, hourly minors with six-hour majors around
+         a day, then coarser steps so multi-day domains stay
+         readable. Major ticks are longer and labelled; minor
+         ticks are shorter and unlabelled. Steps align to the
+         selected display time zone, including DST offsets. */
+      function rulerTicks(step) {
+        var zone = displayTimeZone === 'UTC' ? 'UTC'
+          : (effectiveTimeZone() || browserTimeZoneName());
+        var offset = zone === 'UTC' ? 0
+          : zoneOffsetMinutesAt(domain.from * 1000, zone) * 60;
+        var first = Math.ceil((domain.from + offset) / step) *
+          step - offset;
+        var ticks = [];
+        for (var t = first; t <= domain.to && ticks.length < 500;
+             t += step) {
+          /* Re-align after a DST offset change inside the domain. */
+          if (zone !== 'UTC') {
+            var nextOffset =
+              zoneOffsetMinutesAt(t * 1000, zone) * 60;
+            if (nextOffset !== offset) {
+              offset = nextOffset;
+              t = Math.ceil((t + offset) / step) * step - offset;
+              if (t > domain.to) break;
+            }
+          }
+          ticks.push(t);
+        }
+        return ticks;
+      }
+      var axisY = snapGeom.padT + plotH;
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(128,128,128,0.55)';
+      ctx.beginPath();
+      rulerTicks(ruler[0]).forEach(function (t) {
+        var tx = x(t);
+        ctx.moveTo(tx, axisY);
+        ctx.lineTo(tx, axisY - 5);
+      });
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(128,128,128,0.9)';
+      ctx.beginPath();
+      var majorTicks = rulerTicks(ruler[1]);
+      majorTicks.forEach(function (t) {
+        var tx = x(t);
+        ctx.moveTo(tx, axisY);
+        ctx.lineTo(tx, axisY - 10);
+      });
+      ctx.stroke();
+      function majorLabel(t) {
+        var d = new Date(t * 1000);
+        if (ruler[1] < 86400) {
+          return fmtClockAxis(d).slice(0, 5);
+        }
+        if (displayTimeZone === 'UTC') {
+          return d.toISOString().slice(0, 10);
+        }
+        var parts = zoneParts(d, effectiveTimeZone());
+        return parts.year + '-' + parts.month + '-' + parts.day;
+      }
+      ctx.fillStyle = 'rgba(128,128,128,0.95)';
+      ctx.font = '11px sans-serif';
+      function endpointLabel(t) {
         var d = new Date(t * 1000);
         var clock = fmtClockAxis(d) + ' ' + zoneAbbreviation(d);
-        if (domain.to - domain.from > 86400) {
-          return fmtInstant(d.toISOString()).slice(0, 10) +
-            ' ' + clock;
-        }
-        return clock;
+        return span > 86400
+          ? fmtInstant(d.toISOString()).slice(0, 10) + ' ' + clock
+          : clock;
+      }
+      var lastLabelRight = snapGeom.padL +
+        ctx.measureText(endpointLabel(domain.from)).width + 12;
+      var labelRightLimit = width - snapGeom.padR -
+        ctx.measureText(endpointLabel(domain.to)).width - 12;
+      majorTicks.forEach(function (t) {
+        var tx = x(t);
+        var label = majorLabel(t);
+        var labelW = ctx.measureText(label).width;
+        var left = tx - labelW / 2;
+        if (left < lastLabelRight ||
+            left + labelW > labelRightLimit) return;
+        ctx.fillText(label, left, height - 5);
+        lastLabelRight = left + labelW + 10;
+      });
+      ctx.fillStyle = 'rgba(128,128,128,0.9)';
+      function axisLabel(t) {
+        return endpointLabel(t);
       }
       ctx.fillText(axisLabel(domain.from),
         snapGeom.padL, height - 5);
@@ -12461,7 +12570,8 @@
     }
     /* Per-disk theme variants (2026.12.23u, Jer: gray-mixed
        attenuation was too hard to tell apart). The first disk
-       keeps the user's exact read/write colors. Each further
+       keeps the user's read/write hues, contrast-adjusted for
+       graph visibility when the theme requires it. Each further
        disk hue-rotates BOTH base colors by the same offset from
        a complementary spread (180, 90, 270, 45, ... degrees),
        preserving saturation and lightness, so the read/write
@@ -12469,10 +12579,13 @@
        different hue families. Colorblind-safe keeps its blue /
        orange families (small hue nudges + lightness steps);
        near-gray bases (Monochrome, gray customs) step lightness
-       instead, since hue rotation is invisible there. Legend
-       swatches, lines, and hover dots share this function. */
+       instead, since hue rotation is invisible there. Every
+       candidate, including the first disk, then passes through
+       graphColor so dark navy / light white series remain visible
+       against the theme background. Legend swatches, lines, fills,
+       and hover dots share this function. */
     function diskColor(hex, i) {
-      if (!i) return { color: hex, opacity: 1 };
+      if (!i) return { color: graphColor(hex, root), opacity: 1 };
       var m = /^#([0-9a-f]{6})$/i.exec(hex || '');
       if (!m) return { color: hex, opacity: 1 };
       var n = parseInt(m[1], 16);
@@ -12505,18 +12618,18 @@
           l + dl * (scale || 1)));
       }
       if (sat < 0.12) {
-        return { color: 'hsl(' + Math.round(hue) + ' ' +
+        return { color: graphColor('hsl(' + Math.round(hue) + ' ' +
                    Math.round(sat * 100) + '% ' +
-                   Math.round(steppedLight() * 100) + '%)',
+                   Math.round(steppedLight() * 100) + '%)', root),
                  opacity: 1 };
       }
       if (colors.preset === 'colorblind') {
         var nudges = [0, -14, 14, -26, 26, -36, 36];
         var nh = hue + (i < nudges.length ? nudges[i]
           : (i % 2 ? -14 : 14));
-        return { color: 'hsl(' + Math.round((nh + 360) % 360) +
+        return { color: graphColor('hsl(' + Math.round((nh + 360) % 360) +
                    ' ' + Math.round(Math.max(sat, 0.55) * 100) +
-                   '% ' + Math.round(Math.min(0.52, steppedLight(0.4)) * 100) + '%)',
+                   '% ' + Math.round(Math.min(0.52, steppedLight(0.4)) * 100) + '%)', root),
                  opacity: 1 };
       }
       var offsets = [0, 180, 90, 270, 45, 225, 135, 315,
@@ -12524,10 +12637,10 @@
       var off = i < offsets.length ? offsets[i]
         : (i * 137.508) % 360;
       var nl = Math.min(0.7, Math.max(0.4, l));
-      return { color: 'hsl(' +
+      return { color: graphColor('hsl(' +
                  Math.round((hue + off) % 360) + ' ' +
                  Math.round(Math.max(sat, 0.5) * 100) + '% ' +
-                 Math.round(nl * 100) + '%)',
+                 Math.round(nl * 100) + '%)', root),
                opacity: 1 };
     }
     var graphMetric = 'iops';
@@ -13440,9 +13553,9 @@
         var rPct = tot > 0 ? Math.round(100 * (d.read_mbs || 0) / tot) : 50;
         utilBar.style.background = 'linear-gradient(90deg, ' +
           (selIdx >= 0 ? diskColor(colors.read, selIdx).color
-                       : colors.read) + ' ' + rPct + '%, ' +
+                       : colors.graphRead) + ' ' + rPct + '%, ' +
           (selIdx >= 0 ? diskColor(colors.write, selIdx).color
-                       : colors.write) + ' ' + rPct + '%)';
+                       : colors.graphWrite) + ' ' + rPct + '%)';
         var spark = card.querySelector('.iol-spark');
         spark.textContent = '';
         spark.appendChild(sparkline(snap.history, d.device,
@@ -14079,7 +14192,7 @@
          the bottom of the box. */
       fan.appendChild(diagGraph('Fanotify counters',
         snap.history, [
-          { label: 'Overflows', color: colors.write,
+          { label: 'Overflows', color: colors.graphWrite,
             values: diagValues(snap.history, function (d) {
               return d.overflows; }) },
           { label: 'Dropped',
@@ -14087,7 +14200,7 @@
             opacity: diskColor(colors.write, 2).opacity,
             values: diagValues(snap.history, function (d) {
               return d.dropped_pid0; }) },
-          { label: 'System noise', color: colors.read,
+          { label: 'System noise', color: colors.graphRead,
             values: diagValues(snap.history, function (d) {
               return d.system_noise; }) }
         ], DIAG_HELP.fanotify));
@@ -14235,7 +14348,9 @@
       }
       renderDisks(snap);
       if (retainedExplorer.graphColorKey !==
-          colors.read + '|' + colors.write + '|' + colors.preset) {
+          colors.read + '|' + colors.write + '|' +
+          colors.graphRead + '|' + colors.graphWrite + '|' +
+          colors.preset) {
         drawRetainedGraph();
       }
       paintData(snap);

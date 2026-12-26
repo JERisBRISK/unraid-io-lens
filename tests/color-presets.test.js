@@ -72,10 +72,32 @@ assert.match(jsPresets['wwu-light-blue'].label,
   /Western Washington University.*Viking Light Blue/);
 assert.match(jsPresets.evergreen.label, /Evergreen State College/);
 
-/* Exact official colors stay as fills/lines; small text uses
- * the existing contrast-derived --iol-*-text variables. */
+/* Exact official colors stay in Settings/config. Small text
+ * derives at 4.5:1; graph fills/lines/legend swatches derive
+ * at 3.5:1 against the actual theme background, preserving hue.
+ * College Navy must not vanish on dark Snapshots RAM, and White
+ * must not vanish on light graphs. Extended History greytones
+ * are intentional and unchanged. */
 assert.match(js, /--iol-read-text.*textColor\(colors\.read/);
 assert.match(js, /--iol-write-text.*textColor\(colors\.write/);
-assert.match(js, /contrast\(cand, bg\) >= 4\.5/);
+assert.match(js, /function contrastColor\(color, root, target\)/);
+assert.match(js, /contrast\(cand, bg\) >= target/);
+assert.match(js, /return contrastColor\(color, root, 4\.5\);/);
+assert.match(js, /return contrastColor\(color, root, 3\.5\);/);
+assert.match(js, /colors\.graphRead = graphColor\(colors\.read, root\);/);
+assert.match(js, /colors\.graphWrite = graphColor\(colors\.write, root\);/);
+assert.match(js, /--iol-read-graph/);
+assert.match(js, /--iol-write-graph/);
+assert.match(js, /item\(colors\.graphRead, 'RAM read'\);/);
+assert.match(js, /item\(colors\.graphWrite, 'RAM write'\);/);
+assert.match(js,
+  /drawBin\(bin, 'ram', colors\.graphRead, colors\.graphWrite,/);
+assert.match(js,
+  /if \(!i\) return \{ color: graphColor\(hex, root\), opacity: 1 \};/);
+assert.ok((js.match(/return \{ color: graphColor\('hsl\('/g) || [])
+  .length >= 3, 'per-disk graph variants contrast-adjusted');
+assert.match(js, /color: colors\.graphWrite,[\s\S]*Overflows|Overflows[\s\S]*color: colors\.graphWrite/);
+assert.doesNotMatch(js,
+  /drawBin\(bin, 'ram', colors\.read, colors\.write,/);
 
 console.log('color-presets: all ok');

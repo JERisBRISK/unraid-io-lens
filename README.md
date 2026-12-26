@@ -12,7 +12,7 @@ TEST-NET client address, and media/sync/backups shares — not a real
 server.*
 
 > Status: public releases are published on GitHub (latest public
-> release on `main`: 2026.12.24f) and the
+> release on `main`: 2026.12.25) and the
 > [Unraid forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/)
 > is live. Community Applications approved the submission on
 > 2026-12-24 at 1:06 PM PST; as of 1:32 PM PST it was not yet
@@ -42,7 +42,10 @@ events by mount, and metadata counts by type:
 
 Snapshots timeline — always stacked bars over the actual
 collected range (historical Extended History in greytones,
-current RAM in read/write colors, with a boundary marker).
+current RAM in read/write colors, with a boundary marker and
+an adaptive time ruler: quarter-hour minor ticks and hour
+major labels on short domains, coarser hour/day steps on
+multi-day domains).
 Drag-select any range and every view below restricts to it,
 aggregated across its capture windows, while capture
 continues live. Heaviest reads/writes therefore show range
@@ -294,9 +297,13 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   Western Washington University variants from Viking Blue `#00285E`,
   Viking Light Blue `#5387BD`, Viking Gray `#C2C4C6`, and White, and
   Evergreen State College green `#006838` / White in both directions.
-  Exact colors drive fills and lines; small read/write text is
-  contrast-adjusted against the page background for light and dark
-  themes. Save As stores your own named presets
+  Exact colors stay in Settings and saved config. Graph fills,
+  lines, and legend swatches are contrast-adjusted against the
+  page background for light and dark themes, preserving hue, so
+  College Navy remains visible on dark graphs and White remains
+  visible on light graphs; small read/write text gets a stronger
+  adjustment. Historical Extended History bars in Snapshots stay
+  greytones by design. Save As stores your own named presets
   beside the built-ins; Delete removes a saved preset and keeps its
   colors as Custom.
 - **Filename detail is contextual, with three choices**:
