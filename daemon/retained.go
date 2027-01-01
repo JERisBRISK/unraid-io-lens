@@ -1023,7 +1023,7 @@ func (m *retainedManager) scanSegmentDetail(dir string,
 		(seg.size == entry.offset && !entry.mtime.Equal(seg.newest)) {
 		entry = segmentDetailCacheEntry{}
 	}
-	f, err := os.Open(filepath.Join(dir, seg.name))
+	f, err := openHistoryFile(filepath.Join(dir, seg.name), os.O_RDONLY, 0)
 	if err != nil {
 		return entry, err
 	}
@@ -1333,6 +1333,9 @@ func parseSegmentName(name string) (time.Time, bool) {
 }
 
 func (m *retainedManager) scanSegments(dir string) ([]segmentInfo, error) {
+	if err := checkHistoryDir(dir); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -1409,7 +1412,7 @@ func (m *retainedManager) estimateSaveEvery() time.Duration {
 // size, strict JSON shape, sane bucket hours/values and seen
 // times; anything else is ignored (fail soft, start fresh).
 func readEstimateFile(path string, now time.Time) (estimateState, bool) {
-	f, err := os.Open(path)
+	f, err := openHistoryFile(path, os.O_RDONLY, 0)
 	if err != nil {
 		return estimateState{}, false
 	}
@@ -1531,7 +1534,7 @@ func (m *retainedManager) saveEstimateFlash(now time.Time) error {
 		return err
 	}
 	tmp := filepath.Join(dir, ".estimate.tmp")
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	f, err := openHistoryFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -1785,6 +1788,9 @@ func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync
 	if !hasPool {
 		return fmt.Errorf("retained history: %s", m.poolUnavailableReason())
 	}
+	if err := checkHistoryDir(dir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -1866,7 +1872,7 @@ func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync
 		for _, rec := range m.buffer[:n] {
 			chunk = append(chunk, rec...)
 		}
-		f, err := os.OpenFile(filepath.Join(dir, name),
+		f, err := openHistoryFile(filepath.Join(dir, name),
 			os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
@@ -1924,7 +1930,7 @@ func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync
 }
 
 func (m *retainedManager) syncSegment(dir, name string, now time.Time) error {
-	f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY, 0o600)
+	f, err := openHistoryFile(filepath.Join(dir, name), os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -2135,7 +2141,7 @@ func aggregateRetainedLine(line []byte) ([]byte, error) {
 // kept without risking filename retention. Any other malformed
 // or oversized line fails the whole switch with originals intact.
 func transformSegmentFile(src, tmp string, mtime time.Time, recordBudget int) (int, error) {
-	in, err := os.Open(src)
+	in, err := openHistoryFile(src, os.O_RDONLY, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -2241,6 +2247,9 @@ func (m *retainedManager) purgeExtendedSync(statuses []MountStatus, syncDir bool
 	dir, _, ok := m.historyDir(statuses)
 	if !ok {
 		return nil
+	}
+	if err := checkHistoryDir(dir); err != nil {
+		return err
 	}
 	if entries, rerr := os.ReadDir(dir); rerr == nil {
 		for _, e := range entries {
