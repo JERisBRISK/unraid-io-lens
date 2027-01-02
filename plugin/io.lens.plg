@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2026.12.25">
+<!ENTITY version "2027.01.01">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2026.12.25-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2026.12.25/io.lens-2026.12.25-x86_64-1.txz">
-<!ENTITY packageSHA256 "9b6e29c9b4aad32636d074000695740078e62b64b303bc6f04a3a2eb55ed36f4">
-<!ENTITY packageMD5 "c05f8059131bd43fd956974c9502d0ae">
+<!ENTITY package "io.lens-2027.01.01-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2027.01.01/io.lens-2027.01.01-x86_64-1.txz">
+<!ENTITY packageSHA256 "9fb2c45ae4b544e9fb3cb13b9807dc2724d068198e8dcde940d1e92bfff8d6ba">
+<!ENTITY packageMD5 "c39e0313dfee0e08f45deb0d9e3479b3">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,6 +24,174 @@ Main READS/WRITES links (off by default). Its root daemon never reads or
 writes user files, sends no telemetry, and leaves sleeping disks asleep.
 </DESCRIPTION>
 <CHANGES>
+### 2027.01.01 -- 2027-01-01
+- Dashboard tile header gains a pop-out icon (native
+  external-link) opening the Overview minimal window.
+  Graph labels (Snapshots and History) now draw on a
+  translucent black mask so they stay readable over
+  saturated bars regardless of color preset.
+- Overview section at the top of the full Settings page:
+  the dashboard/Main widget live above Settings, collapsible
+  and deep-linkable (#iol-overview), with the same pop-out
+  button as other sections. ?popout=overview is a minimal
+  monitoring window; its footer links open the full page
+  sections in a named window instead of replacing the widget.
+- Array operations are now named in the overview: parity
+  check/sync, data rebuild/clear, and read check show label,
+  percent, paused/correcting state, and error count on the
+  dashboard tile/Main/Overview widget file area, and in
+  the Disks graph unattributed note. The daemon reads
+  Unraid's own emhttp resync state; raw-sector load still has
+  no files to attribute, but it no longer looks mysterious.
+- Daemon startup and plugin install no longer pile work onto
+  the CPU at once: indexing waits 90 seconds and then runs
+  paced at roughly 1% of a core, stored-detail and segment-stat
+  scans are budgeted/cached, and minute summaries warm one
+  segment per flush after a two-minute delay.
+- Page reload no longer spikes CPU/fans: the Snapshots
+  Extended series fetch is idle-deferred, its window is
+  bucket-quantized, and complete disk-series responses for
+  past ranges cache in plugin tmpfs (segment-fingerprint
+  keyed, stampede-locked), so repeat reloads inside a
+  bucket aggregate nothing. When the window rolls, the
+  prior series is served stale-while-revalidate (labelled
+  stale, one delayed background refresh) instead of a
+  synchronous multi-day aggregation on first page; a cold
+  cache defers likewise. Sealed segments fold daemon
+  minute summaries when present. History auto-query
+  staggers behind the Snapshots fetch instead of running
+  in parallel, the Settings file viewer loads only when
+  visible, and the compaction report loads at idle.
+- File/Share pivot menus offer exact vs under-this-path
+  (nfk/… matches nfk and everything below it). An exact
+  File filter ANDed with a wildcard search previously read
+  as a broken wildcard (Nfk* showing only exact nfk rows);
+  Search help/status now warn when an exact element filter
+  constrains a wildcard, and wildcard semantics are pinned
+  by tests: unscoped Nfk*/nfk/* are case-insensitive and
+  substring-anchored, file:nfk* anchors to the whole File
+  value, file:nfk/* requires the slash.
+- Drag-select no longer jumps or cancels when the previous
+  selection query completes: selection queries are
+  serialized latest-wins (a newer selection queues behind
+  the running batch and only the newest runs next), graph
+  domains/handles freeze during drag and query, a
+  completion landing mid-drag defers its render until the
+  drag ends, and stale batches are dropped without
+  touching the newer drag or selection.
+- Snapshots no longer loads as a RAM-only last-minute graph
+  and then snaps to the long Extended History domain: the
+  full domain is reserved immediately from retained
+  oldest/newest stats, with a loading placeholder (no
+  misleading bars) until the Extended series arrives.
+- Snapshots uses a broken time axis on long domains:
+  Extended History compresses on the left while RAM always
+  keeps a usable last inch on the right (120px desktop,
+  88px phone), with boundary/scale labels and separate
+  rulers per segment. Hover, drag, touch handles, overlay,
+  and keyboard mapping are exact in both segments, so the
+  last 30 minutes of RAM stay selectable.
+- Asset URLs are now cache-busted per package build, not
+  just per version: the build stamps asset-version.txt
+  (build time + content hashes) and every page appends it
+  to io-lens.js/css, with a runtime content-hash fallback.
+  Same-version test builds previously produced identical
+  asset URLs (and normalized mtimes), so iOS Safari could
+  keep running a previous build's JS with no touch-pivot
+  chips or SELECT RANGE button.
+- History sort and page clicks on long ranges are roughly
+  twice as fast: other-table dropdown counts are only
+  recomputed when range, table, or filters change (they do
+  not depend on sort or page), per-record timestamp facts
+  are cached across rows instead of re-parsed per row, and
+  rows are only decorated when a filter, search, or sort
+  key actually needs decorated fields.
+- History queries over sealed segments now use a daemon-written
+  columnar sidecar index (`segment-....jsonl.idx`, same hidden
+  directory, 0600) instead of rescanning every JSONL record in
+  PHP for each sort, page, count, search, or disk-series
+  request. The active segment still scans, any missing or
+  invalid index falls back to scanning that segment, and rows,
+  totals, counts, and ordering are unchanged. Index bytes
+  count toward the extended-history caps and Accumulated-data
+  readout; indexes are deleted with their segments on prune
+  and purge, deleted before an aggregate-in-place rewrite and
+  rebuilt afterwards, and excluded from the existing-history
+  download. A rollback to a pre-index version leaves `.idx`
+  files beside the segments until purged; they carry the same
+  filename detail as the segments beside them.
+- History Search gains a word-wheel and a search grammar.
+  Suggestions reach beyond the visible page across the
+  selected table/range from sidecar token/value dictionaries
+  (Correlation suggestions by prefix), ranked token-prefix,
+  value-prefix, then substring, with exact counts only when
+  coverage is complete. The active segment and newest
+  unindexed segments are scanned live within a bounded
+  budget, so recent rows suggest before indexing catches up;
+  incomplete coverage is labelled with indexed/scanned/
+  skipped counts. Bare path terms match literally: sync,
+  sync/, sync/Downloads, quoted, and file:-scoped paths all
+  find the same rows. Grammar:
+  juxtaposition AND, uppercase AND/OR/NOT, -term,
+  parentheses, quoted phrases, field scopes
+  (file/share/client/user/process/disk/type/access/source/
+  dir/correlation), and * ? wildcards with escapes. Bare
+  terms keep substring semantics; parse errors report
+  position/message. Regex /pattern/ terms are deferred to a
+  future daemon RE2 implementation and currently return a
+  clear parse error instead of running PHP's backtracking
+  regex engine. Index candidates are always verified against
+  exact decorated rows; aggregate filename policy applies to
+  suggestions, so redacted filenames are never suggested.
+- Indexing runs as a paced background builder instead of
+  synchronous per-flush work, and Snapshots shows live
+  indexing progress for RAM and Extended History (percent,
+  sealed segments, records, bytes, remaining, measured ETA
+  when available, complete state). History/search hints and
+  suggestion empty/incomplete notes repeat the indexing
+  percent while it is incomplete. Changing search or sort
+  while a History query is running now queues a re-query
+  with the newest controls instead of leaving stale rows.
+- Sparse idle persistence: only observed device/process/
+  table activity is stored (absent disk = zero that tick,
+  roster reconstructed; absent process = not active; empty
+  tables and zero/default fields omitted; window/boot/
+  sequence derived from time/correlation when omitted).
+  Synthetic idle record 1580 → 137 bytes; a synthetic idle
+  day 91.3 MB → 6.0 MB. Existing sealed segments are not
+  rewritten automatically; they can be compacted manually from
+  Accumulated data: dry-run report first,
+  then apply rewrites/verifies/atomically replaces each
+  segment, keeps a .pre-sparse.bak backup counted toward
+  caps for rollback, and rebuilds indexes paced. The active
+  segment is never migrated.
+- Touch pivot menu: no per-cell chips (they ate narrow
+  columns). The row copy column is the one 44px touch
+  action, opening a bottom-sheet cell picker, then
+  Pivot / AND / OR / Copy; long-press a cell opens its
+  menu directly (title/native popup suppressed, focus ⋯
+  is keyboard-only, copy-only menu for non-pivotable
+  cells), plain tap copies consistently, and the
+  menu closes on scroll/outside/action with poll visual
+  updates frozen while it is open. iOS native
+  selection/callout is suppressed only on pivotable cells;
+  desktop modifiers and ordinary text selection are
+  unchanged. Touch detection is capability-first;
+  UA/platform only supplements iOS/iPadOS callout handling
+  when touch points exist. Numeric pivots bucket by
+  displayed precision (0.05 =&gt; 0.045–&lt;0.055, ≥/&lt; options);
+  chips show the bucket, copy keeps the exact value.
+- Touch range-select mode on Snapshots, History, and Disks
+  graphs: SELECT RANGE, drag-and-release filters on any
+  release (up/touchend/cancel/outside, last point), tap
+  start/end and handle drags stay staged for APPLY,
+  CANCEL/CLEAR; vertical scroll preserved outside
+  the mode, mouse/keyboard selection unchanged. Touch
+  scrolling is blocked
+  non-passively while selecting, competing graph drag
+  handlers cannot steal the gesture, and poll graph
+  rerenders freeze while selecting/dragging.
+
 ### 2026.12.25 - 2026-12-25
 - Graph colors are now contrast-adjusted against the light or
   dark page background, preserving hue. College Navy Seahawks
@@ -377,8 +545,10 @@ writes user files, sends no telemetry, and leaves sleeping disks asleep.
   element leaves the range and dismissing the range leaves
   the elements (flyover × clears all). Element-only filters
   live-update on the View refresh cadence over the sliding
-  available domain (Disks graph/tables/counts/History
-  advance as matching records arrive; Pause freezes them),
+  available domain (Disks graph/tables/counts advance as
+  matching records arrive; History re-queries in place and
+  keeps your selected preset/From/To/source instead of
+  flipping to a CUSTOM RAM range; Pause freezes them),
   while explicit Range/Capture terms stay fixed.
   Handled Shift+Click gestures do not select page text;
   ordinary selection elsewhere is preserved. Time cells

@@ -1,4 +1,4 @@
-### Unreleased
+### 2027.01.01 -- 2027-01-01
 - Dashboard tile header gains a pop-out icon (native
   external-link) opening the Overview minimal window.
   Graph labels (Snapshots and History) now draw on a
