@@ -13,6 +13,7 @@ func testRetained(t *testing.T, cfg retainedConfig, total, free int64) (*retaine
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), ".io-lens", "history")
 	m := newRetainedManager(cfg)
+	m.indexBuilder = newFastIndexBuilder(t)
 	m.rootOverride = dir
 	m.estimatePath = filepath.Join(filepath.Dir(filepath.Dir(dir)),
 		"flash", "estimate.json")
@@ -217,7 +218,7 @@ func TestRetainedPressureYieldsToFloorAndPauses(t *testing.T) {
 	// total 1e9, 24h: max total cap 100000.
 	// Use percents giving min=1200, max=100000 via overrides below.
 	m, dir := testRetained(t, retainedConfig{Enabled: true, DepthHours: 24,
-		MinPercent: 0.00009, MaxPercent: 0.01, PressurePercent: 2, CaptureFilenames: true, Filenames: true}, 1_000_000_000, 500_000_000)
+		MinPercent: 0.00005, MaxPercent: 0.01, PressurePercent: 2, CaptureFilenames: true, Filenames: true}, 1_000_000_000, 500_000_000)
 	// Write several segments under no pressure.
 	for i := 0; i < 8; i++ {
 		m.now = func() time.Time { return now.Add(time.Duration(i) * time.Minute) }

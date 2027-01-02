@@ -12,12 +12,11 @@ TEST-NET client address, and media/sync/backups shares — not a real
 server.*
 
 > Status: public releases are published on GitHub (latest public
-> release on `main`: 2026.12.25) and the
+> release on `main`: 2026.12.25), the
 > [Unraid forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/)
-> is live. Community Applications approved the submission on
-> 2026-12-24 at 1:06 PM PST; as of 1:32 PM PST it was not yet
-> visible in the Apps store, so manual install below remains the
-> install route until the listing is verified.
+> is live, and I/O Lens is listed in Community Applications
+> (approved 2026-12-24; verified in Apps under Recently Added on
+> 2027-01-01).
 
 ## Action shots
 
@@ -43,9 +42,13 @@ events by mount, and metadata counts by type:
 Snapshots timeline — always stacked bars over the actual
 collected range (historical Extended History in greytones,
 current RAM in read/write colors, with a boundary marker and
-an adaptive time ruler: quarter-hour minor ticks and hour
-major labels on short domains, coarser hour/day steps on
-multi-day domains).
+adaptive time rulers). The full domain is reserved on load
+with a loading placeholder until the Extended series arrives,
+so the graph does not snap from a RAM-only minute to days.
+On long domains the axis breaks: Extended History compresses
+on the left while RAM keeps a usable last inch on the right
+(120px desktop, 88px phone), each side with its own ruler
+scale, so recent RAM ranges stay selectable.
 Drag-select any range and every view below restricts to it,
 aggregated across its capture windows, while capture
 continues live. Heaviest reads/writes therefore show range
@@ -66,12 +69,45 @@ disks, with per-disk activity graphed for the selected range:
 
 ![I/O Lens History with synthetic data](docs/screenshots/history.png)
 
+History search word-wheel — suggestions reach beyond the page
+in view across the selected range/table, with field labels and
+exact counts when coverage is complete. The active segment and
+newest unindexed segments are scanned live within a small
+budget, so recent rows suggest immediately; an honest note
+with indexing percent appears when older unindexed captures
+may still be missing:
+
+![I/O Lens History search suggestions with synthetic data](docs/screenshots/history-search-suggestions.png)
+
 Filter pivots: Ctrl/Cmd+Click a File cell, then
 Shift+Ctrl/Cmd+Click its Source cell to AND a second dimension.
+On touch screens, press and hold a cell (or use the row
+copy action's cell picker) for Pivot / AND / OR / Copy.
+Numeric cells pivot by displayed precision (0.05 means
+0.045–<0.055, with ≥/< options); copy keeps exact values.
+File/Share cells also offer **under this path**
+(`nfk/…` matches `nfk` and everything below it) beside the
+exact pivot, because an exact `File: nfk` filter ANDed with
+a wildcard search like `Nfk*` correctly excludes deeper
+paths; the Search help warns when that pairing is active:
 The flyover shows the expression; element-only filters
 live-update as matching records arrive:
 
 ![I/O Lens filter flyover with synthetic data](docs/screenshots/filters.png)
+
+![I/O Lens mobile pivot menu with synthetic data](docs/screenshots/mobile-pivot-menu.png)
+
+On touch screens, Snapshots, History, and Disks graphs have
+an explicit **SELECT RANGE** mode: drag and release to
+filter, or tap start, tap end, drag the handles, then
+APPLY / CANCEL / CLEAR. Selection queries are serialized
+latest-wins and graph domains/handles freeze during a drag
+and its query, so a completing query cannot cancel or jump
+a newer drag; stale results are dropped. Graphs scroll
+vertically outside the mode; touch-action locks only while
+selecting:
+
+![I/O Lens mobile range-select mode with synthetic data](docs/screenshots/mobile-range-select.png)
 
 Extended history settings — pool, depth, filename-detail choice,
 per-day size caps, and Pressure Point:
@@ -213,7 +249,10 @@ filename-detail choice:
     History preset or the clicked row's capture window — and
     live-updates on the View refresh cadence over the sliding
     available domain as new matching records arrive (Disks
-    graph/tables/counts/History advance; Pause freezes it). An
+    graph/tables/counts advance; History re-queries with the
+    element filter applied but keeps the preset, From/To, and
+    source you selected, so 3D stays 3D under a path filter;
+    Pause freezes it). An
     explicit Snapshots drag range (or an exact Time/
     Correlation capture) is a separate time term with its
     own Range/Capture chip, ANDed with the element
@@ -224,7 +263,19 @@ filename-detail choice:
     Capture chip leaves the element expression, and the
     flyover × clears everything back to Live. Pivoting preserves the clicked section's scroll
     position. Plain click still copies, and Ctrl/Cmd+Enter is the
-    keyboard equivalent (Shift/Alt variants included).
+    keyboard equivalent (Shift/Alt variants included). On touch
+    devices, pressing and holding a data cell (Time and
+    Correlation included) or using the row picker opens a
+    Pivot / AND / OR / Copy menu; the floating ⋯ button is
+    keyboard-focus only, never a touch popup; scrolling cancels press-and-hold, plain
+    tap elsewhere still copies, and iOS native selection/
+    callout is suppressed only on pivotable cells (Copy stays
+    in the menu; ordinary page text remains selectable).
+    Touch controls are capability-first (coarse pointer,
+    no-hover with touch points, or an actual touch pointer);
+    UA/platform is never the sole gate and only adds the
+    iOS/iPadOS callout workaround when touch points prove
+    a touchscreen, so touchscreen desktops keep selection.
     Handled Shift+Click gestures (disk-card ranges, filter
     ANDs, graph selection) do not start or extend browser
     text selection; ordinary selection elsewhere is preserved.
@@ -249,7 +300,43 @@ filename-detail choice:
     with sortable columns (sorted across the full matching range,
     remembered per table), Page X / Y with type-to-jump, a footer
     Rows-per-page control like every other table, copy view, and
-    bounded export-by-range in the current sort order. There is
+    bounded export-by-range in the current sort order. Search
+    is a small grammar: juxtaposition means AND, with uppercase
+    `AND`/`OR`/`NOT`, `-term`, parentheses, quoted phrases,
+    field scopes (`file:`, `share:`, `client:`, `user:`,
+    `process:`, `disk:`, `type:`, `access:`, `source:`, `dir:`,
+    `correlation:`), and `*`/`?` wildcards (escape with `\*`,
+    `\?`, `\\`). A bare term keeps the old case-insensitive
+    substring meaning; unscoped wildcards are
+    substring-anchored and case-insensitive (`Nfk*` and
+    `nfk/*` find deeper paths), while scoped wildcards
+    anchor to the whole field value (`file:nfk*` matches
+    `nfk` and below; `file:nfk/*` requires the slash). Regex terms (`/pattern/`) are not supported
+    yet and return a parse error pointing at wildcards; regex
+    is deferred to a future daemon RE2 implementation rather
+    than PHP's backtracking engine. Parse errors show their
+    position and message and keep the previous rows. The
+    Bare path terms match literally (`sync`, `sync/`, and
+    `sync/Downloads` all find `sync/Downloads/...`), as do
+    quoted and `file:`-scoped paths. The Search and Correlation
+    boxes are word-wheel comboboxes: suggestions come from the
+    sidecar token/value dictionaries for the selected table and
+    range (Correlation by prefix), ranked token-prefix,
+    value-prefix, then substring, with counts shown only when
+    exact for the requested range/filters/detail. The active
+    segment and newest unindexed segments are also scanned
+    live within a bounded per-keystroke budget (newest records
+    first), so a 1H RAM search suggests from rows that exist
+    even before any segment is indexed; anything not fully
+    covered is labelled incomplete with indexed/scanned/skipped
+    counts and indexing percent, while the executed search
+    remains exact. Snapshots shows live indexing progress
+    (percent, sealed segments, records, bytes, remaining, and
+    a measured ETA when available) for RAM and Extended
+    History, and History/search hints repeat the percent while
+    indexing is incomplete. Aggregate
+    filename policy applies to suggestions exactly as to rows:
+    no file suggestions and never `[REDACTED]`. There is
     one Time column in the selected display zone (compact zone
     abbreviation, e.g. `2026-12-24 02:14:07 PST`); duplicate
     Time Utc/Capture window columns never render, with capture
@@ -373,7 +460,28 @@ Arrows are disk-centric: ↑ read is data coming up off the disk, ↓ write is d
   aggregates; only new records carry full detail, and mixed
   aggregate/full rows are labelled by the explorer's Detail
   column (all-aggregate results carry a badge instead) in
-  search, sort, copy, and export.
+  search, sort, copy, and export. Sealed segments get a
+  columnar sidecar index (`segment-....jsonl.idx`, same hidden
+  directory and permissions; v2 adds per-table token
+  dictionaries for word-wheel search) so History sort/page/count/search
+  and the disk-activity graph do not rescan every JSONL record
+  on each click; the active segment still scans, a missing or
+  invalid index falls back to scanning, and results are
+  identical either way. Index bytes count toward the caps
+  above and the Accumulated-data readout, indexes are deleted
+  with their segments on prune/purge and before an
+  aggregate-in-place rewrite (then rebuilt), and they are
+  excluded from the existing-history download. Rolling back to
+  a pre-index version leaves `.idx` files beside the segments
+  until purged; they contain the same filename detail as the
+  segment beside them. New records are sparse: only observed
+  disk/process/table activity is stored, while every capture
+  keeps its time and Correlation ID. Existing sealed segments
+  are never rewritten automatically; Accumulated data offers a
+  dry-run sparse-compaction report first, then an explicit apply
+  that verifies and atomically replaces each segment, keeps a
+  counted `.pre-sparse.bak` rollback backup, and never touches
+  the active segment.
 - **Settings data readout and file viewer**: exact paths and sizes for
   the plugin's own files (RAM state/log/pidfile, flash config and
   aggregate estimate, and retained-history segments when enabled), a
@@ -412,8 +520,10 @@ I/O Lens is careful about what it actually knows:
 A small static Go daemon runs as root (fanotify requires it). It is
 read-only with respect to your files: it never opens, stats, lists,
 reads, or writes array/share file contents. Its only writes are its
-own RAM state/log/pidfile, flash config/estimate, and — only if you
-opt in — retained-history segments in its hidden pool directory. It
+own RAM state/log/pidfile, flash config/estimate, tmpfs history/index
+and series caches, and — only if you opt in — retained-history
+segments, sidecar indexes, minute summaries, and gated compaction
+reports/backups in its hidden pool directory. It
 fuses:
 
 - fanotify file events per mount (no per-directory watches), plus a
@@ -459,11 +569,14 @@ Privacy and safety properties, by design:
   lists files on the array — it only receives events for activity that
   is already happening.
 - The daemon's only writes are its own files: RAM state/log/pidfile,
-  flash estimate, and opt-in extended-history segments. Config is
-  written by the CSRF-gated settings endpoint. Purge accumulated
-  data deletes RAM history, live metadata/fid caches,
-  extended-history segments, and estimate statistics; Purge
-  extended history deletes only its segments and buffered records.
+  flash estimate, tmpfs RAM-history segments/indexes, detail and
+  series caches, and opt-in extended-history segments, sidecar
+  indexes, minute summaries, and gated compaction reports/backups.
+  Config is written by the CSRF-gated settings endpoint. Purge
+  accumulated data deletes RAM history, live metadata/fid caches,
+  extended-history segments/indexes/backups, and estimate
+  statistics; Purge extended history deletes its segments,
+  indexes, backups, and buffered records.
   Settings remain either way. A successful purge (including
   disable-and-clear) clears Pause/selection view state and
   reloads the page at the same URL; a failed purge does not. Settings exposes explicit, CSRF-gated Start, Stop,
@@ -491,14 +604,12 @@ the host process name. Parity/scrub/metadata activity is rates-only.
 
 ## Installation
 
-### Community Applications (approved, listing not yet verified)
+### Community Applications
 
-Community Applications approved the submission on 2026-12-24 at
-1:06 PM PST. As of 1:32 PM PST, I/O Lens was not yet visible in
-the Apps store. Once the listing is verified, installation will
-be: **Apps** tab → search **I/O Lens** → Install. Until then,
-manual install below works today and installs the public release
-from `main`.
+In the Unraid web UI: **Apps** tab → search **I/O Lens** →
+Install. Community Applications approved the submission on
+2026-12-24, and the listing was verified in Apps under Recently
+Added on 2027-01-01.
 
 ### Manual install from the plugin URL
 

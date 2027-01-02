@@ -126,6 +126,9 @@ async function makePage(scenario) {
           bucket_sec: 360, complete: true });
       }
       if (params.action === 'retained_query') {
+        if (scenario.queryHandler) {
+          return scenario.queryHandler(params, respond);
+        }
         const rows = scenario.rows;
         const agg = rows.filter((r) => r.aggregate).length;
         if (params.count === '1') {
@@ -451,6 +454,54 @@ async function settle() {
     assert.ok(select, 'Display time zone select present');
     assert.strictEqual(select.value, 'America/Los_Angeles');
     console.log('ok display time zone (IANA transform, UTC stored)');
+  }
+
+  /* Stale-query race: changing search while a slow query
+   * runs must queue a re-query, not leave the old result
+   * (0 rows for sync/) painted over the new term. */
+  {
+    const row = fullRow({ rel: 'sync/Downloads/desktop.ini',
+      share: 'sync' });
+    const page = await makePage({
+      rows: [row],
+      queryHandler: (params, respond) => {
+        const body = (rows) => ({ ok: true, rows,
+          total_rows: rows.length, total_pages: 1, page: 1,
+          complete: true, sort_truncated: false,
+          scanned_records: 10, records_in_range: 10,
+          scanned_bytes: 4096, truncated_scan: false,
+          detail: { aggregate: 0, full: rows.length },
+          table_counts: { reads: rows.length },
+          table_counts_complete: true, next_cursor: null });
+        if (params.q === 'sync/') {
+          return new Promise((resolve) =>
+            setTimeout(() => resolve(respond(body([]))), 700));
+        }
+        return respond(body([row]));
+      }
+    });
+    const input = page.document.querySelector(
+      'input[aria-label="Search history"]');
+    const typeSearch = (value) => {
+      input.focus();
+      input.value = value;
+      input.setSelectionRange(value.length, value.length);
+      input.dispatchEvent(new page.window.Event('input',
+        { bubbles: true }));
+    };
+    typeSearch('sync/');
+    await new Promise((r) => setTimeout(r, 500));
+    typeSearch('sync');
+    await new Promise((r) => setTimeout(r, 1200));
+    const queries = page.calls.posts.filter(
+      (post) => post.action === 'retained_query');
+    assert.strictEqual(queries[queries.length - 1].q, 'sync',
+      'queued re-query ran with newest search: ' +
+      JSON.stringify(queries.map((q) => q.q)));
+    assert.match(page.document.body.textContent,
+      /sync\/Downloads\/desktop\.ini/,
+      'newest rows painted, not stale zero rows');
+    console.log('ok queued re-query (no stale zero rows)');
   }
 
 console.log('retained-explorer tests passed');

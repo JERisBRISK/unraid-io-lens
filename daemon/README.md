@@ -63,12 +63,67 @@ Filename detail and history:
   directories removed, identity and counts kept), including
   rewriting existing segments in place when detail is reduced.
   Retained metadata is per-tick new-event deltas, not the live
-  recent list repeated.
+  recent list repeated. Sealed segments (extended and RAM ring)
+  get a columnar `.jsonl.idx` sidecar index (v2, including
+  per-table token dictionaries for History word-wheel
+  suggestions) in the same
+  directory (0600) so History queries need not rescan JSONL;
+  index bytes count toward caps/pressure, sidecars are
+  pair-deleted on prune/purge, deleted before aggregate
+  rewrites and rebuilt by bounded backfill, and skipped when
+  they would exceed half the segment size.
 - The flash aggregate estimate (`estimate.json` beside the config)
   records hourly would-be extended-history bytes and observed
   window time — no filenames — written atomically at most hourly
   and on clean stop, so size estimates work before opt-in. Purge
   deletes it along with RAM history and extended segments.
 
+Index building and sparse records:
+
+- Sidecar builds run on one global single-flight async builder
+  (extended + RAM share it; rotation jumps queued backfill).
+  Builds wait 90 s after daemon startup, then are cooperatively
+  paced to roughly 1% of one core
+  (2 ms work slices, 96x sleep, 20 s minimum start interval) and
+  defer under CPU pressure/load (`/proc/pressure/cpu`,
+  `/proc/loadavg`, fail-open). Purge/aggregate/prune cancel
+  queued and running builds by generation, and a rename gate
+  revalidates segment size/mtime, so a build never recreates a
+  filename-bearing sidecar after deletion. Progress is exposed
+  as `index_progress` in retained/RAM stats and combined
+  `indexing` in the snapshot; ETA is null until at least two
+  measured builds.
+- Retained/RAM records are sparse: only observed
+  device/process/table activity is stored, zero/default fields
+  omit, and derivable header fields (window bounds,
+  boot/sequence, metadata capture/first-time, joined share)
+  omit. `disk_roster` on segment-first/roster-change/periodic
+  records names every disk; an absent roster disk means zero
+  that tick, and the index builder synthesizes its zero row so
+  counts/suggest/series match legacy zero-filled records.
+  Every capture remains its own record with its correlation
+  ID and time. Legacy segments remain readable.
+- Existing segments can be migrated to sparse form only via a
+  gated request file (`migrate-sparse.request` in the plugin
+  state dir; dry-run by default, apply requires an exact
+  confirm string). Dry-run reports before/projected-after
+  bytes; apply rewrites sealed segments to temp, verifies
+  differential semantics, atomically replaces, keeps a
+  `.pre-sparse.bak` backup (counted toward caps, deleted on
+  prune/purge/aggregate, consumed by rollback), and queues an
+  index rebuild. The active segment is never migrated. The
+  report lands in `migrate-sparse-report.json`.
+
 See `../docs/DESIGN.md` for the full design and `../docs/AUDIT.md`
 for the safety audit.
+
+Startup fan guard: stored-detail classification scans at most
+256 KiB of segments per stats pass (publishing
+`stored_detail_scan_complete=false` until caught up) and caches
+per-segment counts in plugin tmpfs (`detail-cache.json`, counts
+only) across daemon restart/install. Segment directory scans for
+stats run at most once per flush interval. Per-sealed-segment
+disk minute summaries warm in plugin tmpfs
+(`minute-summaries/`, disk rates only), one segment per flush
+interval after a two-minute startup delay, so Snapshots series
+bucket minutes instead of aggregating days of records in PHP.

@@ -11,6 +11,7 @@ import (
 func TestRAMHistoryTickPrunePurge(t *testing.T) {
 	dir := t.TempDir()
 	r := newRAMHistory(dir)
+	r.indexBuilder = newFastIndexBuilder(t)
 	now := time.Date(2026, 12, 24, 20, 0, 0, 0, time.UTC)
 	r.now = func() time.Time { return now }
 	snap := Snapshot{Time: now, WindowSec: 2,

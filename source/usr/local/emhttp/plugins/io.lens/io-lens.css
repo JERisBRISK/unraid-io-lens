@@ -168,6 +168,83 @@ svg.iol-icon { width: 32px; height: 32px; flex: none; vertical-align: middle; }
   white-space: nowrap; text-overflow: ellipsis; }
 .iolens td[data-copy] { cursor: copy; }
 .iolens td[data-copy]:hover { text-decoration: underline dotted; }
+.iolens .iol-cell-menu { position: fixed; z-index: 10000;
+  box-sizing: border-box; width: min(320px, calc(100vw - 16px));
+  padding: 6px; border: 1px solid var(--iol-border);
+  border-radius: 10px;
+  background: var(--background-color, Canvas);
+  color: var(--text-color, CanvasText);
+  box-shadow: 0 10px 32px rgba(0,0,0,.38); }
+.iolens .iol-cell-menu-head { padding: 6px 10px 8px;
+  font-size: 12px; font-weight: 700; opacity: .82;
+  white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.iolens .iol-cell-menu-item { display: block; width: 100%;
+  min-height: 44px; margin: 0; padding: 6px 10px;
+  white-space: normal; overflow-wrap: anywhere;
+  border: none; border-radius: 7px; background: none;
+  color: inherit; font: inherit; text-align: left;
+  text-transform: none; letter-spacing: normal;
+  cursor: pointer; }
+.iolens .iol-cell-menu-item:hover,
+.iolens .iol-cell-menu-item:focus-visible {
+  background: rgba(128,128,128,.18); outline: none; }
+.iolens .iol-cell-menu-btn { position: fixed; z-index: 9999;
+  box-sizing: border-box; width: 44px; height: 44px;
+  margin: 0; padding: 0; border: 1px solid var(--iol-border);
+  border-radius: 999px;
+  background: var(--background-color, Canvas);
+  color: var(--text-color, CanvasText);
+  box-shadow: 0 4px 16px rgba(0,0,0,.3);
+  font-size: 20px; line-height: 1; cursor: pointer; }
+/* JS adds .iol-touch-pivot capability-first (coarse pointer,
+   no-hover+touch, actual touch pointer; iOS UA/platform only
+   as a touch-gated workaround), so CSS follows capability,
+   not UA. */
+  /* iOS Safari otherwise wins long-press with text selection
+     and its Copy/Look Up callout (Jer screenshot). Suppress
+     both only on pivotable cells; Copy remains in our menu,
+     and ordinary page text stays selectable. The visible
+     ⋯ chip at the cell's visible left edge is primary
+     (right edge is offscreen on wide mobile columns);
+     press-and-hold is fallback. */
+/* No per-cell chips (Jer video): huge overlays ate narrow
+   columns and wrapped process names letter by letter.
+   Instead the existing row copy column is the one touch
+   action: a 44px target with a compact glyph opens a
+   bottom-sheet cell picker, then Pivot/AND/OR/Copy.
+   Long-press a cell still opens its menu directly. */
+.iolens.iol-touch-pivot td[data-filter-field],
+.iolens.iol-touch-pivot td[data-correlation-id],
+.iolens.iol-touch-pivot td[data-copy] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation; }
+.iolens.iol-touch-pivot .iol-copybtn {
+    width: 44px; height: 44px; min-width: 44px;
+    font-size: 17px; }
+.iolens.iol-touch-pivot .iol-cell-menu {
+    left: 8px; right: 8px; bottom: 8px; top: auto;
+    width: auto; max-height: 72vh; overflow-y: auto;
+    border-radius: 14px; }
+/* Explicit touch range-select mode: scroll stays pan-y
+   outside the mode; touch-action:none only while selecting. */
+.iolens .iol-range-select-bar { display: flex; flex-wrap: wrap;
+  align-items: center; gap: 6px; margin: 6px 0; }
+.iolens .iol-range-select-status { font-size: 12px; opacity: .85; }
+.iolens .iol-range-handle { position: absolute; top: 50%;
+  z-index: 30; box-sizing: border-box; width: 44px; height: 44px; min-width: 0; min-height: 0;
+  margin: 0; padding: 0; transform: translate(-50%, -50%);
+  border: 2px solid var(--iol-accent); border-radius: 999px;
+  background: var(--background-color, Canvas);
+  color: var(--iol-accent); font-size: 18px; font-weight: 700;
+  line-height: 1; cursor: ew-resize; touch-action: none;
+  -webkit-touch-callout: none; -webkit-user-select: none;
+  user-select: none; }
+.iolens .iol-range-selecting { touch-action: none !important; }
+.iolens .iol-graph-box.iol-range-selecting .iol-graph-svg {
+  touch-action: none; }
 .iolens .iol-path { overflow-wrap: anywhere; }
 .iolens .iol-copybtn { display: inline-flex; align-items: center;
   justify-content: center; box-sizing: border-box; flex: none;
@@ -459,6 +536,14 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens .iol-mover-banner.iol-stale { opacity: .65;
   border-style: dashed; }
 .iolens .iol-mover-stale { font-style: italic; }
+.iolens-tile .iol-tile-array-stripe { display: flex; flex-wrap: wrap;
+  gap: 4px 10px; align-items: baseline; padding: 8px 10px;
+  margin: 4px 0 8px; border: 1px solid var(--iol-border);
+  border-radius: 4px; }
+.iolens-tile .iol-tile-array-head { font-weight: 700;
+  text-transform: uppercase; letter-spacing: .06em; font-size: 11px;
+  padding: 1px 7px; border: 1px solid var(--iol-accent);
+  border-radius: 3px; color: var(--iol-accent); flex: none; }
 .iolens .iol-data { display: flex; flex-direction: column; gap: 4px;
   flex: 1 1 auto; width: 100%; min-width: 0; }
 .iolens .iol-data-file { border-top: 1px solid var(--iol-border);
@@ -748,7 +833,6 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
    instead of a mix of native and small variants. */
 .iolens .iol-pause-bar .iol-pause-btn,
 .iolens .iol-pause-bar .iol-export-snap-btn,
-.iolens .iol-pause-bar .iol-popout-full-link,
 .iolens .iol-pager-btn,
 .iolens .iol-retained-setup,
 .iolens .iol-saveas-btn,
@@ -954,6 +1038,46 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
 .iolens .iol-retained-disk-row input:focus-visible {
   outline: 2px solid var(--iol-accent); outline-offset: 1px; }
 .iolens .iol-retained-control input[type="search"] { min-width: 180px; }
+.iolens .iol-retained-control input.iol-retained-search-input {
+  min-width: 280px; }
+.iolens .iol-retained-search-help { opacity: .72; font-size: 11px;
+  max-width: 340px; }
+.iolens .iol-retained-search-help.iol-retained-search-warn {
+  opacity: 1; font-weight: 600; }
+.iolens .iol-retained-search-error { color: #e03131; font-size: 11px;
+  font-weight: 600; max-width: 320px; overflow-wrap: anywhere; }
+.iolens .iol-retained-control input[aria-invalid="true"] {
+  border-color: #e03131; }
+/* Word-wheel popup: anchored to the combobox wrap so it tracks
+   the input when controls wrap; above the table, below dialogs. */
+.iolens .iol-retained-combo { position: relative; display: inline-flex; }
+.iolens .iol-retained-suggest { position: absolute; top: calc(100% + 4px);
+  left: 0; z-index: 70; min-width: min(320px, 92vw);
+  max-width: min(460px, 92vw); padding: 4px;
+  background: var(--background-color, Canvas); color: inherit;
+  border: 1px solid var(--iol-border); border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.iolens .iol-retained-suggest-list { display: flex;
+  flex-direction: column; max-height: 280px; overflow-y: auto; }
+.iolens .iol-retained-suggest-row { display: flex; align-items: baseline;
+  gap: 10px; padding: 5px 7px; font-size: 12px; cursor: pointer;
+  border-radius: 4px; }
+.iolens .iol-retained-suggest-row:hover {
+  background: rgba(128, 128, 128, .16); }
+.iolens .iol-retained-suggest-row.iol-suggest-active {
+  background: rgba(128, 128, 128, .3);
+  outline: 1px solid var(--iol-accent); outline-offset: -1px; }
+.iolens .iol-suggest-main { flex: 1 1 auto; min-width: 0;
+  display: flex; flex-direction: column; }
+.iolens .iol-suggest-value { font-weight: 600;
+  overflow-wrap: anywhere; }
+.iolens .iol-suggest-matched { opacity: .72; font-size: 11px;
+  overflow-wrap: anywhere; }
+.iolens .iol-suggest-meta { flex: none; opacity: .78; font-size: 11px;
+  white-space: nowrap; }
+.iolens .iol-retained-suggest-note { opacity: .78; font-size: 11px;
+  padding: 5px 7px 3px; border-top: 1px solid var(--iol-border);
+  margin-top: 3px; }
 .iolens .iol-retained-controls input:focus-visible,
 .iolens .iol-retained-controls select:focus-visible,
 .iolens .iol-retained-controls button:focus-visible { outline: 2px solid var(--iol-accent); outline-offset: 1px; }
@@ -1034,6 +1158,9 @@ div.title .iol-version { opacity: .9; font-size: 13px; font-weight: 600;
   .iolens .iol-retained-control input,
   .iolens .iol-retained-control select,
   .iolens .iol-retained-disk { width: 100%; box-sizing: border-box; }
+  .iolens .iol-retained-combo { display: flex; width: 100%; }
+  .iolens .iol-retained-control input.iol-retained-search-input {
+    min-width: 0; }
 }
 
 /* Retained pool warning + setup wizard. */
@@ -1135,12 +1262,13 @@ body.iol-popout-page div.content,
 body.iol-popout-page #content {
   height: auto !important; max-height: none !important;
   overflow: visible !important; padding-top: 6px; }
-.iolens .iol-popout-full-link { text-decoration: none;
-  color: inherit; }
 .iolens.iol-popout .iol-section-chevron { display: none; }
 .iolens.iol-popout .iol-section-toggle { cursor: default; }
 .iolens.iol-popout:not([data-popout="disks"]) .iol-mover-banner {
   display: none !important; }
+.iolens .iol-overview-tile { max-width: 780px; }
+.iolens.iol-popout[data-popout="overview"] .iol-overview-tile {
+  max-width: none; }
 .iolens.iol-popout .iol-popout-bar { margin: 6px 0 2px; }
 .iolens.iol-popout h3.iol-section-head { margin-top: 8px; }
 
@@ -1158,7 +1286,7 @@ body.iol-popout-page #content {
   border-radius: 6px; overflow: hidden;
   user-select: none; -webkit-user-select: none; }
 .iolens .iol-snap-graph { display: block; width: 100%;
-  cursor: crosshair; touch-action: none;
+  cursor: crosshair; touch-action: pan-y;
   user-select: none; -webkit-user-select: none;
   -webkit-touch-callout: none; }
 .iolens .iol-snap-graph:focus { outline: 2px solid
@@ -1179,9 +1307,16 @@ body.iol-popout-page #content {
   background: rgba(20,22,25,0.82); color: #f2f2f2;
   border-radius: 6px; padding: 5px 7px; font-size: 12px;
   pointer-events: none; }
+.iolens .iol-snap-loading { position: absolute; z-index: 2;
+  inset: 0; display: flex; align-items: center;
+  justify-content: center; pointer-events: none;
+  background: repeating-linear-gradient(45deg,
+    rgba(128,128,128,0.10) 0 10px,
+    rgba(128,128,128,0.04) 10px 20px);
+  font-size: 12px; opacity: .85; }
 .iolens .iol-snap-legend { display: flex; flex-wrap: wrap;
   gap: 4px 14px; margin-top: 5px; font-size: 11px;
-  opacity: .9; }
+  opacity: .9; min-height: 15px; }
 .iolens .iol-snap-legend-item { display: inline-flex;
   align-items: center; gap: 5px; white-space: nowrap; }
 .iolens .iol-snap-legend-swatch { width: 10px; height: 10px;
@@ -1189,6 +1324,20 @@ body.iol-popout-page #content {
 .iolens .iol-snap-bar { display: flex; gap: 10px;
   align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .iolens .iol-snap-readout { flex: 1 1 320px; }
+.iolens .iol-index-progress { margin-top: 8px; }
+.iolens .iol-index-progress-label { font-size: 12px;
+  font-weight: 600; font-variant-numeric: tabular-nums; }
+.iolens .iol-index-progress-track { height: 8px;
+  margin-top: 4px; border-radius: 999px; overflow: hidden;
+  background: rgba(128,128,128,.28); }
+.iolens .iol-index-progress-fill { height: 100%;
+  border-radius: 999px; background: var(--iol-read-graph, var(--iol-read));
+  transition: width .6s ease; }
+.iolens .iol-index-complete .iol-index-progress-fill {
+  background: var(--iol-write-graph, var(--iol-write)); }
+.iolens .iol-index-progress-detail { margin-top: 4px;
+  font-size: 11px; opacity: .82;
+  font-variant-numeric: tabular-nums; }
 /* Active-filter flyover: compact fixed pill centered just
    below the Unraid menu strip (top:52px, a small gap),
    visible while scrolling filtered views without

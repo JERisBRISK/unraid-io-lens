@@ -77,7 +77,7 @@ jobs:
             cat > "$RUNNER_TEMP/notes.md" <<EOF
           I/O Lens ${VERSION} for Unraid 7.2+.
 
-          Install via Community Applications (once listed), or
+          Install via Community Applications (Apps -> search I/O Lens), or
           Plugins -> Install Plugin with:
           https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg
 

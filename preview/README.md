@@ -107,12 +107,14 @@ Output (default `docs/screenshots/`):
 - `by-disk.png`
 - `smb-open-files.png`
 - `diagnostics.png`
-- `snapshots.png` (Snapshots timeline)
+- `snapshots.png` (Snapshots timeline + indexing progress)
 - `history.png` (History, default RAM 1H)
+- `history-search-suggestions.png` (word-wheel popup)
 - `filters.png` (File AND Source filter flyover over History)
 - `extended-history-settings.png`
 - `extended-history-wizard.png` (Step 3)
 - `full-page.png`
+- `mobile-pivot-menu.png` (390px touch Pivot/AND/OR/Copy menu)
 
 Review the PNGs before committing them. They must show only the
 synthetic scene: invented filenames, TEST-NET 192.0.2.25, user

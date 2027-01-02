@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -13,12 +14,12 @@ import (
 // events on /mnt/diskN/<share>/<path> in the same window.
 type JoinedRow struct {
 	Rel      string    `json:"rel"`
-	Share    string    `json:"share"`
-	Disks    []string  `json:"disks"`
-	Sources  []string  `json:"sources"`
-	Reads    int       `json:"reads"`
-	Writes   int       `json:"writes"`
-	Dir      bool      `json:"dir"`
+	Share    string    `json:"share,omitempty"`
+	Disks    []string  `json:"disks,omitempty"`
+	Sources  []string  `json:"sources,omitempty"`
+	Reads    int       `json:"reads,omitempty"`
+	Writes   int       `json:"writes,omitempty"`
+	Dir      bool      `json:"dir,omitempty"`
 	LastSeen time.Time `json:"last_seen"`
 	// Aggregate marks a filename-redacted activity group by
 	// disk + direction + share + source. Rel is "[REDACTED]";
@@ -32,6 +33,77 @@ type JoinedRow struct {
 	// smbstatus enrichment resolves them to SMB clients even when
 	// the file itself is not in open_files.
 	PIDs []int32 `json:"-"`
+}
+
+// derivableShare is the share a reader derives from rel
+// (first path component), or "" when rel carries none.
+// Writers omit share when it equals this; readers (Go
+// unmarshal, PHP, index normalize) restore it. Aggregate
+// rows (rel "[REDACTED]") always store share explicitly.
+func derivableShare(rel string) string {
+	if rel == "" || rel == "[REDACTED]" {
+		return ""
+	}
+	if slash := strings.IndexByte(rel, '/'); slash > 0 {
+		return rel[:slash]
+	}
+	return ""
+}
+
+type joinedRowJSON struct {
+	Rel       string     `json:"rel"`
+	Share     string     `json:"share,omitempty"`
+	Disks     []string   `json:"disks,omitempty"`
+	Sources   []string   `json:"sources,omitempty"`
+	Reads     int        `json:"reads,omitempty"`
+	Writes    int        `json:"writes,omitempty"`
+	Dir       bool       `json:"dir,omitempty"`
+	LastSeen  *time.Time `json:"last_seen,omitempty"`
+	Aggregate bool       `json:"aggregate,omitempty"`
+	Files     int        `json:"files,omitempty"`
+	Direction string     `json:"direction,omitempty"`
+}
+
+// MarshalJSON omits a zero last_seen (missing = never seen /
+// unknown, never the year-1 instant) and a share derivable
+// from rel. All other zero fields omit via tags: missing
+// reads/writes = 0, dir = false, disks/sources = empty.
+func (r JoinedRow) MarshalJSON() ([]byte, error) {
+	out := joinedRowJSON{
+		Rel: r.Rel, Share: r.Share, Disks: r.Disks,
+		Sources: r.Sources, Reads: r.Reads, Writes: r.Writes,
+		Dir: r.Dir, Aggregate: r.Aggregate, Files: r.Files,
+		Direction: r.Direction,
+	}
+	if out.Share != "" && out.Share == derivableShare(r.Rel) {
+		out.Share = ""
+	}
+	if !r.LastSeen.IsZero() {
+		lastSeen := r.LastSeen
+		out.LastSeen = &lastSeen
+	}
+	return json.Marshal(out)
+}
+
+func (r *JoinedRow) UnmarshalJSON(data []byte) error {
+	var in joinedRowJSON
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	*r = JoinedRow{
+		Rel: in.Rel, Share: in.Share, Disks: in.Disks,
+		Sources: in.Sources, Reads: in.Reads,
+		Writes: in.Writes, Dir: in.Dir,
+		Aggregate: in.Aggregate, Files: in.Files,
+		Direction: in.Direction,
+	}
+	if in.LastSeen != nil {
+		r.LastSeen = *in.LastSeen
+	}
+	if r.Share == "" {
+		r.Share = derivableShare(r.Rel)
+	}
+	return nil
 }
 
 // joinFiles builds joined rows from one window of aggregated events.

@@ -845,8 +845,15 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   build's cached io-lens.js, because pages loaded
   io-lens.js/css with no cache-buster. All three pages that
   load external assets (full, dashboard, Main; Buttons is
-  inline-only) now append `?v=<version.txt>` to both URLs,
-  so every build fetches fresh JS/CSS. Banner version bumped
+  inline-only) append a cache-buster to both URLs. It was
+  `?v=<version.txt>` until 2026-12-28, when same-version
+  feature builds (identical version, normalized package
+  mtimes) left iOS Safari running a previous build's JS
+  with no touch-pivot chips or SELECT RANGE. The build now
+  stamps `asset-version.txt` with a per-build unique stamp
+  (UTC build time + PID/random + JS/CSS content hashes)
+  and pages use `?v=<version>-<stamp>`, falling back to a
+  runtime sha256 content hash per asset, then version. Banner version bumped
   from 12px/65% opacity (easy to miss at the far right) to
   13px/90%/600 weight; tile/Main footer version stays small.
 
@@ -1506,9 +1513,13 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   Element-only filters live-update: each unpaused View
   refresh poll whose available domain (RAM ring or Extended
   History newest/oldest) has advanced re-queries the
-  selection tables and History over the sliding scope, one
-  refresh in flight at a time, preserving History
-  page/search/disk choices and an all-filtered-disks
+  selection tables over the sliding scope and History with
+  the element filters applied, one refresh in flight at a
+  time. The element scope is internal only: History keeps
+  the user-selected preset, From/To, and source across the
+  pivot, poll, and query completion (only an explicit
+  Range/Capture term rewrites History to CUSTOM), preserving
+  History page/search/disk choices and an all-filtered-disks
   selection as new disks match. Explicit Range/Capture
   terms are fixed absolute time and never re-query; Pause
   freezes element-only filters like the live views, and
@@ -1561,7 +1572,35 @@ NFS/Plex/Jellyfin client enrichment not built.)*
   are sized for a full 7-day depth at a 2s interval; hitting a
   cap returns complete=false with scanned_through, and the
   status labels the graph a partial scan rather than presenting
-  a prefix as the whole range. Colors are the per-disk graph's
+  a prefix as the whole range. Reload fan burst: complete
+  series responses for ranges ending in the past cache in
+  plugin tmpfs keyed by parameters + segment fingerprint
+  (sealed name/size/mtime, index size excluded so backfill
+  does not invalidate; 6-hour fresh TTL, disk rates only),
+  plus a newest-per-source/buckets/disks "latest" entry
+  for stale-while-revalidate. First-page series fetches
+  (Snapshots, History auto-query graph) are deferrable:
+  on a bucket roll the prior complete series is served
+  immediately marked stale/cached with its cached window
+  preserved and complete=false, cold with no cache
+  returns a deferred placeholder, and the JS schedules
+  one delayed, backoff-capped revalidation off the
+  first-page path -- a multi-day aggregation never runs
+  synchronously on first page while a stale entry
+  exists. A global compute flock serializes multi-hour
+  aggregations (losers serve stale/deferred). Sealed
+  segments prefer the daemon's per-segment minute
+  summaries (NDJSON in tmpfs minute-summaries/, header
+  validated against dir/segment/size/mtime; whole
+  minutes fold exactly into buckets, partial boundary
+  minutes are excluded and labelled boundary_partial),
+  falling back per segment to the sidecar index, then
+  the JSONL scan; with full summary coverage even a
+  cold deferrable request computes inline. The
+  Snapshots fetch window is bucket-quantized and
+  idle-deferred, History auto-query staggers behind
+  the Snapshots fetch, and the file viewer / compaction
+  report load lazily. Colors are the per-disk graph's
   diskColor variants over the user's read/write colors, so the
   legend chips, lines/fills, crosshair dots, and tooltip dots
   all carry the exact drawn color and opacity; read is solid,
@@ -1661,7 +1700,17 @@ overall capture activity from RAM history plus Extended
 History when enabled. It always draws stacked bars (read up,
 write down), ignoring the shared graph_type preference, over
 the actual collected oldest-to-newest domain with no empty
-depth space. Historical Extended bars are greytones, current
+depth space. The domain is reserved immediately from
+retained oldest/newest stats while the Extended series
+fetches asynchronously, with a loading placeholder and no
+bars until it lands, so first paint never shows a RAM-only
+minute that snaps to days. On long domains the time axis
+breaks at the RAM boundary: Extended compresses left, RAM
+keeps a minimum 120px (88px phone) right segment, with
+boundary/scale labels and per-segment rulers; piecewise-
+linear mapping is shared by bars, hover, drag, touch
+handles, overlay, and keyboard. Historical Extended bars
+are greytones, current
 RAM bars use contrast-adjusted read/write graph colors, and a
 dashed boundary marker plus legend/tooltip source label where
 RAM begins. The bottom ruler adapts to domain width and span:
@@ -1697,3 +1746,89 @@ tmpfs RAM record ring (last hour, same record format and
 capture policy as extended history, purged with accumulated
 data); older ranges query Extended History through the same
 validated endpoint (`source=ram|extended`).
+
+## History sidecar index (feature/history-index, unreleased)
+
+Long-range History sort/page/count/search requests originally
+rescanned every JSONL segment in PHP (seconds of single-core
+CPU at 24 h; the audible fan). Sealed segments now carry a
+daemon-written columnar sidecar (`<segment>.jsonl.idx`, same
+hidden directory, 0600): record directory plus native and
+aggregate normalized row sets for all seven tables,
+dictionary-encoded strings with sorted dictionaries (the
+word-wheel substrate), packed numeric/bool columns, header
+validation (segment name/size/mtime, per-chunk CRCs), and scan
+fallback for any missing/invalid index or the active tail.
+PHP merges indexed and scanned segments in order with exact
+totals, counts, ordering, metadata lookahead, and
+`complete=false` honesty; search candidates from dictionaries
+are verified against the exact decorated haystack, exotic
+queries scan. Index bytes count toward caps/pressure and the
+Accumulated readout; sidecars pair-delete on prune/purge,
+delete before aggregate renames and rebuild by a paced,
+single-flight background builder (5 ms work slices at ~3%
+of one core, 5 s minimum between build starts, /proc
+pressure/load gate failing open; rotation/backfill only
+enqueue), are excluded from
+the existing-history download, and are skipped past 50% of
+segment bytes. Full rationale, alternatives, and the format
+contract: `docs/HISTORY-INDEX-DESIGN.md`.
+
+Word-wheel search is built on the same sidecars (format v2):
+per-set/per-table token chunks (folded tokens split on path
+separators, dots, underscores, hyphens, spaces, and camelCase,
+plus full values/basenames and identity values, with row
+frequency and last record) feed `retained_suggest`, a
+dual-CSRF read-only endpoint with a ~250 ms budget. Sealed
+indexed segments read dictionaries; the active segment and
+newest unindexed/corrupt-token segments get a bounded live
+scan (newest records first, shared byte/record/row/time caps,
+same detail set and predicates as query), so suggestions are
+never empty merely because indexing has not caught up.
+Anything not fully covered sets `complete=false` with
+indexed/scanned/skipped counts; counts are shown only when
+exact for the requested range/filters/detail. Snapshots
+shows live indexing progress (RAM + Extended percent, sealed
+segments, records, bytes, remaining, measured ETA only) and
+History/search hints repeat the percent while incomplete.
+Bare path terms match literally (`sync/`, `sync/Downloads`)
+via an unescaped-slash/Unicode haystack; slash atoms use
+dictionary candidates plus exact verification, other exotic
+atoms scan. Changing search/sort during a History query
+queues a re-query with the newest controls (no stale rows).
+Touch cells open a Pivot/AND/OR/Copy menu from a 300 ms
+press-and-hold or the row picker; the floating ⋯ button is
+keyboard-modality only. Title tooltips are stashed during a
+touch hold and native selection/callout suppressed on
+copyable cells, so no Safari popup wins. Non-pivotable
+copyable cells get the same menu with Copy only. Numeric
+pivots bucket by displayed precision (0.05 => 0.045–<0.055,
+plus ≥min/<max menu options); backend range values match
+min<=actual<max in the shared filter matcher, so indexed
+and scan paths agree; chips show the displayed bucket and
+copy keeps the exact value.
+Detection is capability-first: coarse pointer, no-hover +
+touch points, or an actual touch/pen pointer. UA/platform
+is never the sole gate; iPhone/iPad UA or MacIntel with
+>1 touch point (iPadOS desktop UA) only enables the
+callout workaround when touch points exist. Touchscreen
+desktops (fine pointer + hover) keep desktop behavior.
+Graph range selection on touch is an explicit SELECT RANGE
+mode (Snapshots/History/Disks): a canvas drag filters on
+any release (pointerup/touchend/pointercancel/lost capture/
+window release outside, last tracked point, bogus clientX 0
+ignored); taps and handle drags stay staged for APPLY.
+Direct Snapshots/History drags finalize the same way;
+tap/small drags inspect only. Draggable 44px handles,
+APPLY/CANCEL/CLEAR, aria-live feedback; touch-action:none
+only while selecting, pan-y scroll otherwise. Mouse drag
+and Shift+arrow/Enter preserved.
+Search grammar v1 adds juxtaposition-AND, uppercase
+AND/OR/NOT, `-term`, parentheses, quoted phrases, field
+scopes, and `*`/`?` wildcards over the old substring atom;
+index/token paths only generate candidates and PHP verifies
+the parsed query against exact decorated rows in paged,
+cursor/export, and count paths. Regex `/pattern/` is
+deferred to v2 daemon RE2 and parse-errors clearly in v1;
+PHP preg never runs a user pattern. Nothing ships until Jer
+gates merge/install/release.

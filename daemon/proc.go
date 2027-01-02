@@ -99,10 +99,10 @@ type ProcRate struct {
 	// with PID 0).
 	Aggregate     bool    `json:"aggregate,omitempty"`
 	Count         int     `json:"count,omitempty"`
-	ReadMBs       float64 `json:"read_mbs"`
-	WriteMBs      float64 `json:"write_mbs"`
-	BlockReadMBs  float64 `json:"block_read_mbs"`
-	BlockWriteMBs float64 `json:"block_write_mbs"`
+	ReadMBs       float64 `json:"read_mbs,omitempty"`
+	WriteMBs      float64 `json:"write_mbs,omitempty"`
+	BlockReadMBs  float64 `json:"block_read_mbs,omitempty"`
+	BlockWriteMBs float64 `json:"block_write_mbs,omitempty"`
 }
 
 func procRate(prev, cur ProcIO, seconds float64) ProcRate {

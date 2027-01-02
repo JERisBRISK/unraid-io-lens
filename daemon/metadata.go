@@ -87,11 +87,11 @@ type MetadataEvent struct {
 	Old                  string    `json:"old,omitempty"`
 	New                  string    `json:"new,omitempty"`
 	Path                 string    `json:"path,omitempty"` // create/delete
-	Disk                 string    `json:"disk"`
-	Source               string    `json:"source"`
+	Disk                 string    `json:"disk,omitempty"`
+	Source               string    `json:"source,omitempty"`
 	PID                  int32     `json:"pid,omitempty"`
 	Dir                  bool      `json:"dir,omitempty"`
-	Count                int       `json:"count"`
+	Count                int       `json:"count,omitempty"`
 	// Aggregate marks a filename-redacted count row grouped
 	// by disk/type/source/pid/dir: Old/New/Path "[REDACTED]",
 	// Count is occurrences. Source/PID identity survives.

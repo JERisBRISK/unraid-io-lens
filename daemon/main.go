@@ -68,6 +68,7 @@ func main() {
 	}
 	retainedMgr := newRetainedManager(retainedCfg)
 	ramHist := newRAMHistory("")
+	migrationCtrl := &sparseMigrationController{}
 	if *serve {
 		if err := validateStatePath(*statePath); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -164,6 +165,29 @@ func main() {
 			meta.overflows++
 		case <-reconcileTicker.C:
 			mgr.reconcile()
+			// Gated sparse-migration request (dry-run/apply);
+			// runs off-tick, paced, report file for PHP/UI.
+			pollSparseMigrationRequest(migrationCtrl,
+				func() []sparseMigrationStore {
+					var stores []sparseMigrationStore
+					if dir, _, ok := retainedMgr.historyDir(
+						mgr.statuses()); ok {
+						if segs, err := retainedMgr.scanSegments(
+							dir); err == nil {
+							stores = append(stores,
+								sparseMigrationStore{
+									name: "extended", dir: dir,
+									segs:  segs,
+									state: &retainedMgr.indexState})
+						}
+					}
+					stores = append(stores,
+						sparseMigrationStore{
+							name: "ram", dir: ramHist.dir,
+							segs:  ramHist.segmentInfos(),
+							state: &ramHist.indexState})
+					return stores
+				}, globalIndexBuilder)
 		case <-purge:
 			purgeAccumulated(&history, meta, mgr.metaWatchers())
 			if err := ramHist.purge(); err != nil {
@@ -219,9 +243,14 @@ func main() {
 					fidCount, lastStateBytes)
 				retainedStats := retainedMgr.tick(snap, snap.Mounts)
 				snap.Retained = &retainedStats
+				var ramProgress *HistoryIndexProgress
 				if ramStats, err := ramHist.tick(snap); err == nil {
 					snap.RAMHistory = &ramStats
+					ramProgress = &ramStats.IndexProgress
 				}
+				snap.Indexing = combineIndexProgress(
+					&retainedStats.IndexProgress, ramProgress,
+					globalIndexBuilder)
 				if n, err := writeSnapshotAtomic(*statePath, snap); err != nil {
 					// Log once per distinct error: a persistent
 					// failure must not fill the RAM log.

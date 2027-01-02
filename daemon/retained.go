@@ -158,10 +158,20 @@ type RetainedStats struct {
 	Path         string         `json:"path,omitempty"`
 	Bytes        int64          `json:"bytes"`
 	Segments     int            `json:"segments"`
-	Oldest       time.Time      `json:"oldest,omitempty"`
-	Newest       time.Time      `json:"newest,omitempty"`
-	SpanSec      float64        `json:"span_sec"`
-	DepthHours   int            `json:"depth_hours"`
+	// IndexBytes/IndexSegments describe history sidecar
+	// indexes beside sealed segments. Bytes includes them:
+	// index bytes count toward caps/pressure like segments.
+	IndexBytes      int64 `json:"index_bytes"`
+	IndexedSegments int   `json:"indexed_segments"`
+	// IndexProgress is the header-valid indexing progress
+	// readout (sealed/indexed/remaining/refused/queued/
+	// building/percent/records/ETA); see
+	// HistoryIndexProgress. Zero when no pool is available.
+	IndexProgress HistoryIndexProgress `json:"index_progress"`
+	Oldest        time.Time            `json:"oldest,omitempty"`
+	Newest        time.Time            `json:"newest,omitempty"`
+	SpanSec       float64              `json:"span_sec"`
+	DepthHours    int                  `json:"depth_hours"`
 	// CaptureFilenames/Filenames expose the contextual
 	// policy; Filenames is retained filenames, also spelled
 	// RetainedFilenames for unambiguous UI consumption.
@@ -378,23 +388,28 @@ type retainedRecord struct {
 	Version int `json:"v"`
 	// AggregateOnly marks filenames-off records so mixed
 	// aggregate/full datasets label process/overflow rows too.
-	AggregateOnly bool            `json:"aggregate_only,omitempty"`
-	Time          time.Time       `json:"time"`
-	WindowSec     float64         `json:"window_sec"`
-	WindowStart   time.Time       `json:"window_start,omitempty"`
-	WindowEnd     time.Time       `json:"window_end,omitempty"`
-	BootEpoch     time.Time       `json:"boot_epoch,omitempty"`
-	Sequence      uint64          `json:"sequence,omitempty"`
-	CorrelationID string          `json:"correlation_id,omitempty"`
-	Disks         []DiskRate      `json:"disks,omitempty"`
-	Reads         []*JoinedRow    `json:"reads,omitempty"`
-	Writes        []*JoinedRow    `json:"writes,omitempty"`
-	Processes     []ProcRate      `json:"processes,omitempty"`
-	SMBOpen       []SMBOpenFile   `json:"smb_open,omitempty"`
-	Metadata      []MetadataEvent `json:"metadata,omitempty"`
-	Mover         *MoverState     `json:"mover,omitempty"`
-	Noise         int             `json:"system_noise,omitempty"`
-	Overflows     int             `json:"overflows,omitempty"`
+	AggregateOnly bool      `json:"aggregate_only,omitempty"`
+	Time          time.Time `json:"time"`
+	WindowSec     float64   `json:"window_sec"`
+	WindowStart   time.Time `json:"window_start,omitempty"`
+	WindowEnd     time.Time `json:"window_end,omitempty"`
+	BootEpoch     time.Time `json:"boot_epoch,omitempty"`
+	Sequence      uint64    `json:"sequence,omitempty"`
+	CorrelationID string    `json:"correlation_id,omitempty"`
+	// DiskRoster is the ordered named-disk roster, stored
+	// only on segment-first/roster-change/periodic records
+	// (see retained_compact.go). Sparse disks arrays omit
+	// zero-rate roster disks; absent = zero that tick.
+	DiskRoster []string        `json:"disk_roster,omitempty"`
+	Disks      []DiskRate      `json:"disks,omitempty"`
+	Reads      []*JoinedRow    `json:"reads,omitempty"`
+	Writes     []*JoinedRow    `json:"writes,omitempty"`
+	Processes  []ProcRate      `json:"processes,omitempty"`
+	SMBOpen    []SMBOpenFile   `json:"smb_open,omitempty"`
+	Metadata   []MetadataEvent `json:"metadata,omitempty"`
+	Mover      *MoverState     `json:"mover,omitempty"`
+	Noise      int             `json:"system_noise,omitempty"`
+	Overflows  int             `json:"overflows,omitempty"`
 	// Truncation accounting: rows beyond retainedRowCap per
 	// direction, and distinct entries the aggregator refused at
 	// its cap (sampled_dropped). Zero in normal operation.
@@ -422,12 +437,12 @@ type retainedRecord struct {
 }
 
 type retainedFileAgg struct {
-	Disk   string `json:"disk"`
-	Dir    string `json:"dir"` // read|write
+	Disk   string `json:"disk,omitempty"`
+	Dir    string `json:"dir,omitempty"` // read|write
 	Share  string `json:"share,omitempty"`
 	Source string `json:"source,omitempty"`
-	Files  int    `json:"files"`
-	Events int    `json:"events"`
+	Files  int    `json:"files,omitempty"`
+	Events int    `json:"events,omitempty"`
 }
 
 // retainedSMBAgg is the filenames-off SMB aggregate: open
@@ -477,12 +492,12 @@ func (a *retainedSMBAggs) UnmarshalJSON(data []byte) error {
 }
 
 type retainedMetaAgg struct {
-	Disk   string `json:"disk"`
-	Type   string `json:"type"`
+	Disk   string `json:"disk,omitempty"`
+	Type   string `json:"type,omitempty"`
 	Source string `json:"source,omitempty"`
 	PID    int32  `json:"pid,omitempty"`
 	Dir    bool   `json:"dir,omitempty"`
-	Count  int    `json:"count"`
+	Count  int    `json:"count,omitempty"`
 	// Event receipt range + occurrence sequence range for
 	// the grouped events; CaptureCorrelationID is the
 	// window that drained them. Legacy aggregates lack
@@ -598,7 +613,7 @@ func makeRetainedRecord(snap Snapshot, filenames bool) retainedRecord {
 	}
 	normalizeRetainedRecordTimes(&rec)
 	if filenames {
-		return rec
+		return compactSparseRetainedRecord(rec)
 	}
 	return aggregateRetainedRecord(rec)
 }
@@ -902,14 +917,17 @@ func aggregateRetainedRecord(rec retainedRecord) retainedRecord {
 	rec.SMBOpen = nil
 	rec.Metadata = nil
 	rec.AggregateOnly = true
-	return rec
+	return compactSparseRetainedRecord(rec)
 }
 
 type segmentInfo struct {
-	name   string
-	size   int64
-	oldest time.Time // from filename
-	newest time.Time // mtime
+	name       string
+	size       int64
+	oldest     time.Time // from filename
+	newest     time.Time // mtime
+	indexSize  int64     // sidecar bytes, when present
+	hasIndex   bool
+	backupSize int64 // pre-sparse migration backup bytes
 }
 
 type segmentDetailCacheEntry struct {
@@ -918,6 +936,33 @@ type segmentDetailCacheEntry struct {
 	offset    int64 // complete lines scanned
 	full      int64
 	aggregate int64
+	eof       bool // scanned to EOF at size/mtime snapshot
+}
+
+// Startup fan guard: stored-detail classification is a
+// background readout, never a reason to decode every retained
+// segment on the first tick after install/restart. Each stats
+// pass scans at most this many segment bytes; counts publish
+// with StoredDetailScanComplete=false until the paced scan
+// catches up. A tmpfs cache survives daemon restart/install
+// (not reboot), so the common install path does no rescan.
+const (
+	storedDetailScanBudgetBytes = 256 << 10
+	storedDetailCachePath       = "/var/local/emhttp/plugins/io.lens/detail-cache.json"
+	storedDetailCacheMaxBytes   = 1 << 20
+)
+
+type storedDetailCacheFile struct {
+	Dir     string                                `json:"dir"`
+	Entries map[string]storedDetailCacheFileEntry `json:"entries"`
+}
+type storedDetailCacheFileEntry struct {
+	Size      int64 `json:"size"`
+	MtimeUnix int64 `json:"mtime_unix"`
+	Offset    int64 `json:"offset"`
+	Full      int64 `json:"full"`
+	Aggregate int64 `json:"aggregate"`
+	EOF       bool  `json:"eof"`
 }
 
 // retainedLineHasFullDetail reports whether one retained JSONL
@@ -1003,39 +1048,137 @@ func retainedLineHasFullDetail(line []byte) bool {
 	return false
 }
 
-// scanSegmentDetail counts full/aggregate records in one
-// segment, reusing the cache for the already-scanned prefix.
-// Only complete lines are counted; a partial active tail is
-// left for the next stats pass. A size shrink or an mtime
-// change without growth means the file was replaced, so it is
-// rescanned from the start.
-func (m *retainedManager) scanSegmentDetail(dir string,
-	seg segmentInfo) (segmentDetailCacheEntry, error) {
+// loadStoredDetailCache loads the tmpfs detail cache once.
+// Entries validate against segment size/mtime before use, so a
+// stale cache can only save work, never invent counts.
+func (m *retainedManager) loadStoredDetailCache(dir string) {
+	if m.detailCacheLoaded {
+		return
+	}
+	m.detailCacheLoaded = true
+	if m.detailCache == nil {
+		m.detailCache = make(map[string]segmentDetailCacheEntry)
+	}
+	path := m.detailCachePath
+	if path == "" {
+		if m.rootOverride != "" {
+			return
+		}
+		path = storedDetailCachePath
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() ||
+		info.Size() > storedDetailCacheMaxBytes {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var file storedDetailCacheFile
+	if json.Unmarshal(data, &file) != nil || file.Dir != dir {
+		return
+	}
+	for name, e := range file.Entries {
+		if _, ok := parseSegmentName(name); !ok ||
+			e.Size < 0 || e.Offset < 0 || e.Offset > e.Size ||
+			e.Full < 0 || e.Aggregate < 0 {
+			continue
+		}
+		m.detailCache[name] = segmentDetailCacheEntry{
+			size: e.Size, mtime: time.Unix(e.MtimeUnix, 0).UTC(),
+			offset: e.Offset, full: e.Full,
+			aggregate: e.Aggregate, eof: e.EOF}
+	}
+}
+
+func (m *retainedManager) saveStoredDetailCache(dir string, now time.Time) {
+	if !m.detailCacheDirty ||
+		(!m.lastDetailCacheSave.IsZero() &&
+			now.Sub(m.lastDetailCacheSave) < time.Minute) {
+		return
+	}
+	path := m.detailCachePath
+	if path == "" {
+		if m.rootOverride != "" {
+			return
+		}
+		path = storedDetailCachePath
+	}
+	file := storedDetailCacheFile{Dir: dir,
+		Entries: make(map[string]storedDetailCacheFileEntry,
+			len(m.detailCache))}
+	for name, e := range m.detailCache {
+		file.Entries[name] = storedDetailCacheFileEntry{
+			Size: e.size, MtimeUnix: e.mtime.Unix(),
+			Offset: e.offset, Full: e.full,
+			Aggregate: e.aggregate, EOF: e.eof}
+	}
+	data, err := json.Marshal(file)
+	if err != nil || len(data) > storedDetailCacheMaxBytes {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, data, 0o600) != nil {
+		return
+	}
+	if os.Rename(tmp, path) == nil {
+		m.detailCacheDirty = false
+		m.lastDetailCacheSave = now
+	} else {
+		_ = os.Remove(tmp)
+	}
+}
+
+// scanSegmentDetailBudget counts full/aggregate records in one
+// segment within a byte budget, reusing the cache for the
+// already-scanned prefix. complete=false means the budget ran
+// out before EOF; the next stats pass resumes at offset.
+func (m *retainedManager) scanSegmentDetailBudget(dir string,
+	seg segmentInfo, budget int64) (segmentDetailCacheEntry, int64, bool, error) {
 	if m.detailCache == nil {
 		m.detailCache = make(map[string]segmentDetailCacheEntry)
 	}
 	entry, cached := m.detailCache[seg.name]
-	if cached && entry.size == seg.size &&
-		entry.mtime.Equal(seg.newest) && entry.offset <= seg.size {
-		return entry, nil
+	// mtime has second granularity in the tmpfs cache; size is
+	// the strong validator for sealed segments, and the active
+	// segment grows (size changes) on every flush.
+	if cached && entry.eof && entry.size == seg.size &&
+		entry.offset <= seg.size &&
+		(entry.mtime.Equal(seg.newest) ||
+			entry.mtime.Unix() == seg.newest.Unix()) {
+		return entry, 0, true, nil
 	}
 	if !cached || seg.size < entry.offset ||
-		(seg.size == entry.offset && !entry.mtime.Equal(seg.newest)) {
+		(entry.eof && entry.size != seg.size) ||
+		(seg.size == entry.offset && entry.eof &&
+			!entry.mtime.Equal(seg.newest)) {
 		entry = segmentDetailCacheEntry{}
+	}
+	if budget <= 0 {
+		return entry, 0, false, nil
 	}
 	f, err := os.Open(filepath.Join(dir, seg.name))
 	if err != nil {
-		return entry, err
+		return entry, 0, false, err
 	}
 	defer f.Close()
 	if entry.offset > 0 {
 		if _, err := f.Seek(entry.offset, io.SeekStart); err != nil {
-			return entry, err
+			return entry, 0, false, err
 		}
 	}
 	reader := bufio.NewReaderSize(f, 64<<10)
+	var scanned int64
+	complete := false
 	for {
-		line, err := reader.ReadBytes('\n')
+		if scanned >= budget {
+			break
+		}
+		line, rerr := reader.ReadBytes('\n')
 		if len(line) > 0 && line[len(line)-1] == '\n' {
 			if retainedLineHasFullDetail(line) {
 				entry.full++
@@ -1043,45 +1186,81 @@ func (m *retainedManager) scanSegmentDetail(dir string,
 				entry.aggregate++
 			}
 			entry.offset += int64(len(line))
+			scanned += int64(len(line))
 		}
-		if err == io.EOF {
+		if rerr == io.EOF {
+			complete = true
 			break
 		}
-		if err != nil {
-			return entry, err
+		if rerr != nil {
+			return entry, scanned, false, rerr
 		}
 	}
 	entry.size = seg.size
 	entry.mtime = seg.newest
+	entry.eof = complete
 	m.detailCache[seg.name] = entry
-	return entry, nil
+	m.detailCacheDirty = true
+	return entry, scanned, complete, nil
+}
+
+func (m *retainedManager) scanSegmentDetail(dir string,
+	seg segmentInfo) (segmentDetailCacheEntry, error) {
+	entry, _, _, err := m.scanSegmentDetailBudget(dir, seg, 1<<62)
+	return entry, err
 }
 
 // storedDetail counts filename-detail records across segments
-// plus the not-yet-flushed RAM batch.
+// plus the not-yet-flushed RAM batch, paced by a per-pass byte
+// budget so daemon startup/install never rescans all history.
 func (m *retainedManager) storedDetail(dir string,
 	segs []segmentInfo, hasPool bool) (full, aggregate int64, complete bool) {
 	complete = true
 	if hasPool {
+		m.loadStoredDetailCache(dir)
+		budget := m.detailScanBudget
+		if budget <= 0 {
+			budget = storedDetailScanBudgetBytes
+		}
 		seen := make(map[string]bool, len(segs))
 		for _, seg := range segs {
 			seen[seg.name] = true
-			entry, err := m.scanSegmentDetail(dir, seg)
-			if err != nil {
+			entry, scanned, segComplete, err :=
+				m.scanSegmentDetailBudget(dir, seg, budget)
+			budget -= scanned
+			if err != nil || !segComplete {
 				complete = false
-				continue
 			}
 			full += entry.full
 			aggregate += entry.aggregate
+			if budget <= 0 {
+				// Remaining segments contribute cached counts
+				// only; scan completeness is honestly false
+				// unless every remaining entry is EOF-valid.
+				for _, rest := range segs {
+					if seen[rest.name] {
+						continue
+					}
+					seen[rest.name] = true
+					if e, ok := m.detailCache[rest.name]; ok &&
+						e.eof && e.size == rest.size {
+						full += e.full
+						aggregate += e.aggregate
+					} else {
+						complete = false
+					}
+				}
+				break
+			}
 		}
 		for name := range m.detailCache {
 			if !seen[name] {
 				delete(m.detailCache, name)
+				m.detailCacheDirty = true
 			}
 		}
+		m.saveStoredDetailCache(dir, m.now())
 	} else if len(m.buffer) == 0 {
-		// Segments may exist on an unavailable pool; detail is
-		// unknown rather than none.
 		complete = false
 	}
 	for _, line := range m.buffer {
@@ -1159,7 +1338,33 @@ type retainedManager struct {
 	// by name, scanning only appended complete lines after
 	// the first pass. Aggregate/purge invalidate it because
 	// rewrites preserve segment mtimes.
-	detailCache map[string]segmentDetailCacheEntry
+	detailCache              map[string]segmentDetailCacheEntry
+	detailCachePath          string // test hook; empty = tmpfs default
+	detailCacheLoaded        bool
+	detailCacheDirty         bool
+	lastDetailCacheSave      time.Time
+	detailScanBudget         int64 // test hook; 0 = default budget
+	createdAt                time.Time
+	minuteSummaryDirOverride string
+	minuteSummaryDelay       time.Duration
+	statsSegs                []segmentInfo
+	statsSegsDir             string
+	statsSegsAt              time.Time
+	statsSegsVersion         uint64
+	// History sidecar index lifecycle: backfill outcome cache,
+	// last backfill pass (one segment enqueued per flush
+	// interval on the shared async builder), and the observed
+	// index/segment byte ratio applied to the would-be-size
+	// estimate. indexBuilder is the global single-flight
+	// builder shared with RAM history; tests inject their own.
+	indexState   indexBackfillState
+	indexBuilder *historyIndexBuilder
+	// Disk roster emission state for sparse records: last
+	// roster stored and ticks since it was stored.
+	lastDiskRoster    []string
+	ticksSinceRoster  int
+	lastIndexBackfill time.Time
+	indexRatio        float64
 	// Test hooks; zero values use production defaults.
 	flushInterval time.Duration
 	flushBytes    int64
@@ -1171,7 +1376,23 @@ type retainedManager struct {
 func newRetainedManager(cfg retainedConfig) *retainedManager {
 	cfg.CaptureFilenames, cfg.Filenames =
 		normalizeFilenamePolicy(cfg.CaptureFilenames, cfg.Filenames)
-	return &retainedManager{cfg: cfg, statfs: realStatfs, now: func() time.Time { return time.Now().UTC() }}
+	m := &retainedManager{cfg: cfg, statfs: realStatfs,
+		now:          func() time.Time { return time.Now().UTC() },
+		indexBuilder: globalIndexBuilder}
+	m.indexState.builder = globalIndexBuilder
+	return m
+}
+
+// builder returns the shared async index builder, aligning
+// the backfill state's builder with it (tests may inject a
+// builder after construction).
+func (m *retainedManager) builder() *historyIndexBuilder {
+	b := m.indexBuilder
+	if b == nil {
+		b = globalIndexBuilder
+	}
+	m.indexState.builder = b
+	return b
 }
 
 // poolCandidates lists pool mounts from mount-manager statuses:
@@ -1340,6 +1561,25 @@ func (m *retainedManager) scanSegments(dir string) ([]segmentInfo, error) {
 		}
 		return nil, err
 	}
+	indexSizes := make(map[string]int64)
+	backupSizes := make(map[string]int64)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".jsonl"+historyIndexSuffix) {
+			if info, err := e.Info(); err == nil &&
+				info.Mode().IsRegular() {
+				indexSizes[strings.TrimSuffix(e.Name(),
+					historyIndexSuffix)] = info.Size()
+			}
+		}
+		if strings.HasSuffix(e.Name(),
+			".jsonl"+sparseBackupSuffix) {
+			if info, err := e.Info(); err == nil &&
+				info.Mode().IsRegular() {
+				backupSizes[strings.TrimSuffix(e.Name(),
+					sparseBackupSuffix)] = info.Size()
+			}
+		}
+	}
 	var segs []segmentInfo
 	for _, e := range entries {
 		if e.IsDir() {
@@ -1353,17 +1593,27 @@ func (m *retainedManager) scanSegments(dir string) ([]segmentInfo, error) {
 		if err != nil {
 			continue
 		}
-		segs = append(segs, segmentInfo{name: e.Name(), size: info.Size(),
-			oldest: oldest, newest: info.ModTime()})
+		seg := segmentInfo{name: e.Name(), size: info.Size(),
+			oldest: oldest, newest: info.ModTime()}
+		if idxSize, ok := indexSizes[e.Name()]; ok {
+			seg.indexSize = idxSize
+			seg.hasIndex = true
+		}
+		seg.backupSize = backupSizes[e.Name()]
+		segs = append(segs, seg)
 	}
 	sort.Slice(segs, func(i, j int) bool { return segs[i].name < segs[j].name })
 	return segs, nil
 }
 
+// segmentsBytes is total retained bytes for caps, pressure
+// and stats: segment bytes plus sidecar index bytes plus
+// pre-sparse migration backup bytes (backups count toward
+// caps until pruned/purged/rolled back).
 func segmentsBytes(segs []segmentInfo) int64 {
 	var n int64
 	for _, s := range segs {
-		n += s.size
+		n += s.size + s.indexSize + s.backupSize
 	}
 	return n
 }
@@ -1377,13 +1627,15 @@ func (m *retainedManager) pruneSegments(dir string, segs []segmentInfo,
 	// the newest if it is the only one and still being appended;
 	// caller rotates it first when expired.
 	for len(segs) > 1 && segs[0].newest.Before(cutoff) {
-		if err := os.Remove(filepath.Join(dir, segs[0].name)); err != nil && !os.IsNotExist(err) {
+		if err := removeSegmentPairWithBuilder(dir,
+			segs[0].name, m.builder()); err != nil {
 			return segs, err
 		}
 		segs = segs[1:]
 	}
 	for len(segs) > 1 && segmentsBytes(segs) > limit {
-		if err := os.Remove(filepath.Join(dir, segs[0].name)); err != nil && !os.IsNotExist(err) {
+		if err := removeSegmentPairWithBuilder(dir,
+			segs[0].name, m.builder()); err != nil {
 			return segs, err
 		}
 		segs = segs[1:]
@@ -1686,12 +1938,33 @@ func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedSt
 	m.loadEstimateOnce(statuses)
 	rec := makeRetainedRecord(snap,
 		m.cfg.CaptureFilenames && m.cfg.Filenames)
+	// Sparse-record roster: store on first tick, roster
+	// change, and periodically as a state refresh. The
+	// first record of each new segment also gets it at
+	// flush time (injectDiskRoster).
+	roster := diskRosterOf(snap.Disks)
+	m.ticksSinceRoster++
+	if len(roster) > 0 && (!sameRoster(roster,
+		m.lastDiskRoster) ||
+		m.ticksSinceRoster >= retainedRosterEveryTicks) {
+		rec.DiskRoster = roster
+		m.lastDiskRoster = roster
+		m.ticksSinceRoster = 0
+	}
 	line, err := json.Marshal(rec)
 	if err != nil {
 		line = nil
 	}
 	// Estimate first: tracked regardless of toggle/pressure/pool.
-	m.estimate.observe(now, len(line)+1, snap.WindowSec)
+	// The observed sidecar index/segment ratio inflates the
+	// would-be record size so caps/depth estimates stay honest
+	// once indexes exist.
+	estimateBytes := len(line) + 1
+	if m.indexRatio > 0 {
+		estimateBytes = int(float64(estimateBytes)*
+			(1+m.indexRatio) + 0.5)
+	}
+	m.estimate.observe(now, estimateBytes, snap.WindowSec)
 	m.estimateDirty = true
 	m.maybeSaveEstimate(now)
 	if m.cfg.Enabled && line != nil {
@@ -1716,8 +1989,48 @@ func (m *retainedManager) tick(snap Snapshot, statuses []MountStatus) RetainedSt
 		st.LastError = "retained history: " + m.poolUnavailableReason() +
 			"; buffering in RAM"
 	}
+	if hasPool &&
+		(m.lastIndexBackfill.IsZero() ||
+			now.Sub(m.lastIndexBackfill) >= m.flushEvery()) {
+		// Bounded backfill: orphan sweep plus at most one
+		// sealed segment enqueued per flush interval, newest
+		// first, only while extended history is enabled. The
+		// shared async builder paces the actual build; the
+		// tick never builds or sleeps for indexing. Orphan
+		// sweeping runs even when disabled so a
+		// filename-bearing index never lingers segmentless.
+		// Fail-soft; segments stay scan-served on any error.
+		m.lastIndexBackfill = now
+		if segs, err := m.scanSegments(dir); err == nil {
+			sweepOrphanIndexesWithBuilder(dir, segs,
+				historyIndexSweepLimit, m.builder())
+			if m.cfg.Enabled {
+				m.indexState.backfillOne(dir, segs)
+				m.warmMinuteSummary(dir, segs, now)
+			}
+		}
+	}
 	m.finishStats(&st, dir, hasPool, now)
 	return st
+}
+
+// cachedScanSegments bounds directory/stat scans to once per
+// flush interval; segment bytes/progress may lag one interval,
+// buffered bytes stay current. Startup/install ticks do not
+// stat every segment+sidecar every 2s.
+func (m *retainedManager) cachedScanSegments(dir string,
+	now time.Time) ([]segmentInfo, error) {
+	if m.statsSegs != nil && m.statsSegsDir == dir &&
+		m.statsSegsVersion == m.indexState.outcomeVersion() &&
+		now.Sub(m.statsSegsAt) < retainedFlushInterval {
+		return m.statsSegs, nil
+	}
+	segs, err := m.scanSegments(dir)
+	if err == nil {
+		m.statsSegs, m.statsSegsDir, m.statsSegsAt = segs, dir, now
+		m.statsSegsVersion = m.indexState.outcomeVersion()
+	}
+	return segs, err
 }
 
 func (m *retainedManager) finishStats(st *RetainedStats, dir string, hasPool bool, now time.Time) {
@@ -1735,9 +2048,23 @@ func (m *retainedManager) finishStats(st *RetainedStats, dir string, hasPool boo
 	}
 	st.Paused = m.stats.Paused && st.Pressure
 	if hasPool {
-		if segs, err := m.scanSegments(dir); err == nil {
+		segs, err := m.cachedScanSegments(dir, now)
+		if err == nil {
 			st.Segments = len(segs)
-			// Bytes = on-disk segments + RAM batch.
+			var segmentOnly int64
+			st.IndexBytes, st.IndexedSegments, segmentOnly =
+				indexStats(segs)
+			st.IndexProgress = computeIndexProgress(dir, segs,
+				&m.indexState, m.builder())
+			if segmentOnly > 0 {
+				m.indexRatio = float64(st.IndexBytes) /
+					float64(segmentOnly)
+				if m.indexRatio > 0.5 {
+					m.indexRatio = 0.5
+				}
+			}
+			// Bytes = on-disk segments + sidecar indexes +
+			// RAM batch.
 			st.Bytes = segmentsBytes(segs) + m.bufferedBytes
 			if len(segs) > 0 {
 				st.Oldest = utcTime(segs[0].oldest)
@@ -1828,10 +2155,19 @@ func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync
 		var activeSize int64
 		if needNew {
 			if len(segs) > 0 {
-				// Rotation: fsync the segment we are leaving.
-				if err := m.syncSegment(dir, segs[len(segs)-1].name, now); err != nil {
+				// Rotation: fsync the segment we are leaving,
+				// then enqueue its sidecar build now that it
+				// is sealed (priority: jumps queued backfill).
+				// The paced async builder does the work;
+				// failure is fail-soft (scan fallback,
+				// backfill retries) and never blocks flush.
+				sealed := segs[len(segs)-1]
+				if err := m.syncSegment(dir, sealed.name, now); err != nil {
 					return err
 				}
+				m.builder()
+				m.indexState.enqueueBuild(dir, sealed, true)
+				m.lastIndexBackfill = now
 			}
 			m.seq++
 			name = segmentName(now, m.seq)
@@ -1845,6 +2181,24 @@ func (m *retainedManager) flush(statuses []MountStatus, now time.Time, forceSync
 		} else {
 			name = active.name
 			activeSize = active.size
+			// Appending to a previously sealed segment (e.g.
+			// after restart) invalidates its sidecar and any
+			// queued/running build for it, whether or not a
+			// sidecar exists yet; sealed segments only are
+			// indexed.
+			removeHistoryIndexWithBuilder(dir, name,
+				m.builder())
+			m.indexState.deleteDone(name)
+		}
+		if needNew && len(m.buffer) > 0 {
+			// First record of a new segment carries the disk
+			// roster so sparse reconstruction needs no state
+			// from earlier segments.
+			injected := injectDiskRoster(m.buffer[0],
+				m.lastDiskRoster)
+			m.bufferedBytes += int64(len(injected) -
+				len(m.buffer[0]))
+			m.buffer[0] = injected
 		}
 		// Take records fitting this segment; always at least one,
 		// even if a single record exceeds the segment cap.
@@ -1977,11 +2331,18 @@ const (
 // not jump. Only on full success does the manager flip to
 // filenames-off for new records.
 func (m *retainedManager) aggregateExisting(statuses []MountStatus) error {
+	// Cancel every in-flight index build first: no
+	// filename-bearing sidecar may be published after the
+	// privacy switch begins, even for a store whose
+	// directory is currently unreachable. Backfill
+	// re-enqueues aggregate-only builds afterwards.
+	m.builder().invalidateAll()
 	m.aggregateAttempts++
 	// Rewrites preserve segment mtimes and may partially
 	// rename before failing; never trust cached detail counts
 	// across an aggregate attempt.
 	m.detailCache = nil
+	m.detailCacheDirty = true
 	err := m.aggregateExistingInner(statuses)
 	if err != nil {
 		m.aggregateError = err.Error()
@@ -2065,6 +2426,24 @@ func (m *retainedManager) aggregateExistingInner(statuses []MountStatus) error {
 		}
 		pend = append(pend, pending{tmp: tmp, final: final})
 	}
+	// Delete every sidecar before any rename begins, so a
+	// crash mid-rename cannot leave a filename-bearing index
+	// beside an aggregate segment. Failure aborts with
+	// originals (and their indexes) unchanged. Backfill
+	// rebuilds aggregate-only sidecars afterwards.
+	if err := deleteAllHistoryIndexesWithBuilder(dir,
+		m.builder()); err != nil {
+		cleanup()
+		return fmt.Errorf("aggregate existing history: delete sidecar indexes: %w; originals unchanged", err)
+	}
+	m.indexState.reset()
+	m.indexRatio = 0
+	if len(pend) > 0 {
+		if d, err := os.Open(dir); err == nil {
+			_ = m.doSync(d)
+			d.Close()
+		}
+	}
 	for i, p := range pend {
 		if err := os.Rename(p.tmp, p.final); err != nil {
 			for _, rest := range pend[i:] {
@@ -2134,7 +2513,48 @@ func aggregateRetainedLine(line []byte) ([]byte, error) {
 // mid-flush, no newline, unparseable) is dropped: it cannot be
 // kept without risking filename retention. Any other malformed
 // or oversized line fails the whole switch with originals intact.
+// segmentDiskRoster collects the disk roster union for a
+// segment (disk_roster fields plus legacy disks devices, in
+// first-seen order) so an aggregate rewrite can stamp it on
+// the first record and sparse reconstruction stays exact.
+func segmentDiskRoster(src string) []string {
+	in, err := os.Open(src)
+	if err != nil {
+		return nil
+	}
+	defer in.Close()
+	reader := bufio.NewReaderSize(in, 64<<10)
+	var roster []string
+	seen := make(map[string]bool)
+	add := func(name string) {
+		if name != "" && !seen[name] {
+			seen[name] = true
+			roster = append(roster, name)
+		}
+	}
+	for {
+		line, _, rerr := readBoundedLine(reader,
+			aggregateLineBytes)
+		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+			var rec retainedRecord
+			if json.Unmarshal(trimmed, &rec) == nil {
+				for _, name := range rec.DiskRoster {
+					add(name)
+				}
+				for _, d := range rec.Disks {
+					add(d.Device)
+				}
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	return roster
+}
+
 func transformSegmentFile(src, tmp string, mtime time.Time, recordBudget int) (int, error) {
+	roster := segmentDiskRoster(src)
 	in, err := os.Open(src)
 	if err != nil {
 		return 0, err
@@ -2166,6 +2586,11 @@ func transformSegmentFile(src, tmp string, mtime time.Time, recordBudget int) (i
 				records++
 				if records > recordBudget {
 					return fail(fmt.Errorf("record bound exceeded; export or purge first"))
+				}
+				if records == 1 {
+					agg = bytes.TrimSuffix(
+						injectDiskRoster(agg, roster),
+						[]byte{'\n'})
 				}
 				if _, werr := writer.Write(agg); werr != nil {
 					return fail(werr)
@@ -2232,7 +2657,13 @@ func (m *retainedManager) purgeExtended(statuses []MountStatus) error {
 }
 
 func (m *retainedManager) purgeExtendedSync(statuses []MountStatus, syncDir bool) error {
+	// Cancel in-flight index builds before deleting
+	// anything, so none can recreate a sidecar afterwards.
+	m.builder().invalidateAll()
 	m.detailCache = nil
+	m.detailCacheDirty = true
+	m.indexState.reset()
+	m.indexRatio = 0
 	// RAM batch first: purged records must never flush later.
 	m.buffer = nil
 	m.bufferedBytes = 0
@@ -2249,12 +2680,19 @@ func (m *retainedManager) purgeExtendedSync(statuses []MountStatus, syncDir bool
 			}
 		}
 	}
+	// Sidecars (incl. orphans) go with the segments: they
+	// carry the same filename sensitivity.
+	if err := deleteAllHistoryIndexesWithBuilder(dir,
+		m.builder()); err != nil {
+		return err
+	}
 	segs, err := m.scanSegments(dir)
 	if err != nil {
 		return err
 	}
 	for _, s := range segs {
-		if err := os.Remove(filepath.Join(dir, s.name)); err != nil && !os.IsNotExist(err) {
+		if err := removeSegmentPairWithBuilder(dir, s.name,
+			m.builder()); err != nil {
 			return err
 		}
 	}

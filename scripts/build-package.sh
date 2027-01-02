@@ -30,6 +30,18 @@ echo "== assembling package tree =="
 cp -a source/. "$STAGE/pkg/"
 mkdir -p "$STAGE/pkg/usr/local/emhttp/plugins/io.lens"
 printf '%s\n' "$VERSION" > "$STAGE/pkg/usr/local/emhttp/plugins/io.lens/version.txt"
+# Per-build unique asset stamp (2026-12-28): pages append it to
+# io-lens.js/css URLs. Version alone repeats across same-version
+# feature/test builds and tar mtimes are normalized below, so
+# browsers (iOS Safari especially) served a previous build's JS
+# under an identical URL. Build time + PID/random + content
+# hashes make every package build's asset URLs unique.
+IOLENS_PLUGIN_DIR="$STAGE/pkg/usr/local/emhttp/plugins/io.lens"
+IOLENS_JS_HASH="$(sha256sum "$IOLENS_PLUGIN_DIR/io-lens.js" | cut -c1-8)"
+IOLENS_CSS_HASH="$(sha256sum "$IOLENS_PLUGIN_DIR/io-lens.css" | cut -c1-8)"
+IOLENS_ASSET_STAMP="$(date -u +%Y%m%d%H%M%S)-$$-$(printf '%04x' "$RANDOM")-${IOLENS_JS_HASH}${IOLENS_CSS_HASH}"
+printf '%s\n' "$IOLENS_ASSET_STAMP" > "$IOLENS_PLUGIN_DIR/asset-version.txt"
+echo "asset stamp: $IOLENS_ASSET_STAMP"
 install -m 0755 "$STAGE/io-lensd" \
   "$STAGE/pkg/usr/local/emhttp/plugins/io.lens/io-lensd"
 chmod 0755 "$STAGE/pkg/etc/rc.d/rc.io.lens"
@@ -57,7 +69,8 @@ chmod 0755 "$STAGE/pkg/etc/rc.d/rc.io.lens" \
   "$STAGE/pkg/usr/local/emhttp/plugins/io.lens/io-lensd"
 
 echo "== creating ${PKG_NAME} =="
-# Deterministic-ish tar: sorted names, fixed owner/mtime.
+# Sorted names, fixed owner/mtime. (Asset stamp above is
+# deliberately per-build unique, so package bytes differ per build.)
 tar --sort=name --owner=0 --group=0 --numeric-owner \
     --mtime='2026-01-01 00:00:00' \
     -cJf "$DIST/$PKG_NAME" -C "$STAGE/pkg" .

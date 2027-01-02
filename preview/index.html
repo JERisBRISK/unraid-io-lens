@@ -314,6 +314,16 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       path: '/mnt/cache/.io-lens/history',
       bytes: empty ? 0 : PREVIEW_RETAINED_BYTES,
       segments: empty ? 0 : PREVIEW_RETAINED_SEGMENTS,
+      indexed_segments: empty ? 0 : 161,
+      sealed_segments: empty ? 0 : 163,
+      index_remaining_segments: empty ? 0 : 2,
+      indexed_segment_bytes: empty ? 0 : 671088640,
+      index_remaining_segment_bytes: empty ? 0 : 8388608,
+      indexed_records: empty ? 0 : 289800,
+      index_remaining_records: empty ? 0 : 3600,
+      index_queued_segments: empty ? 0 : 2,
+      index_building: !empty,
+      eta_seconds: empty ? null : 95,
       oldest: new Date(nowMs -
         PREVIEW_RETAINED_SPAN_SEC * 1000).toISOString(),
       newest: new Date(nowMs).toISOString(),
@@ -340,6 +350,18 @@ document.getElementById('preview-fold').addEventListener('click', function () {
       dropped_records: 0, dropped_bytes: 0,
       last_flush: new Date(nowMs - 7000).toISOString(),
       last_sync: new Date(nowMs - 37000).toISOString(),
+      index_progress: empty
+        ? { sealed_segments: 0, indexed_segments: 0,
+            remaining_segments: 0, refused_segments: 0,
+            percent: 100, eta_seconds: null }
+        : { sealed_segments: 163, indexed_segments: 161,
+            remaining_segments: 2, refused_segments: 0,
+            queued_segments: 2, building: true,
+            percent: 98.8, sealed_segment_bytes: 679477248,
+            indexed_segment_bytes: 671088640,
+            remaining_segment_bytes: 8388608,
+            indexed_records: 289800,
+            remaining_records: null, eta_seconds: 95 },
       aggregate_attempts: previewAggregateAttempts,
       estimate: estimate
     };
@@ -567,6 +589,281 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     });
     return result === null ? true : result;
   }
+  /* Synthetic word-wheel + search grammar for the preview.
+     Grammar-ish only: AND/OR/NOT/-term, parentheses,
+     "phrases", field:term, * ? wildcards; regex deferred
+     (a /pattern/ term is just a bare term here). Parse
+     errors answer bad_q with position/message, like the
+     server contract, so the UI error path is previewable. */
+  var PREVIEW_SEARCH_FIELDS = ['file', 'share', 'client',
+    'user', 'process', 'disk', 'type', 'access', 'source',
+    'dir', 'correlation'];
+  function previewQueryParse(q) {
+    var tokens = [], i = 0;
+    function fail(position, message) {
+      var err = new Error(message);
+      err.position = position;
+      throw err;
+    }
+    while (i < q.length) {
+      var ch = q[i];
+      if (/\s/.test(ch)) { i++; continue; }
+      if (ch === '(' || ch === ')') {
+        tokens.push({ type: ch === '(' ? 'lparen' : 'rparen',
+          pos: i });
+        i++; continue;
+      }
+      if (ch === '"') {
+        var close = q.indexOf('"', i + 1);
+        if (close < 0) fail(i, 'unterminated phrase');
+        tokens.push({ type: 'phrase',
+          value: q.slice(i + 1, close), pos: i });
+        i = close + 1; continue;
+      }
+      var start = i;
+      while (i < q.length && !/[\s()]/.test(q[i]) &&
+             q[i] !== '"') i++;
+      var bare = q.slice(start, i);
+      if (bare === '-' && q[i] === '"') {
+        tokens.push({ type: 'not', pos: start });
+        continue;
+      }
+      if (/^(AND|OR|NOT)$/.test(bare)) {
+        tokens.push({ type: bare.toLowerCase(), pos: start });
+        continue;
+      }
+      if (bare[0] === '-' && bare.length > 1) {
+        tokens.push({ type: 'not', pos: start });
+        bare = bare.slice(1);
+        start++;
+      }
+      var colon = bare.indexOf(':');
+      if (colon > 0 &&
+          /^[A-Za-z][A-Za-z0-9_]*$/.test(bare.slice(0, colon))) {
+        var field = bare.slice(0, colon).toLowerCase();
+        if (PREVIEW_SEARCH_FIELDS.indexOf(field) < 0) {
+          fail(start, 'unknown field "' + field + '" (valid: ' +
+            PREVIEW_SEARCH_FIELDS.join(', ') + ')');
+        }
+        var rest = bare.slice(colon + 1);
+        if (!rest && q[i] === '"') {
+          var close2 = q.indexOf('"', i + 1);
+          if (close2 < 0) fail(i, 'unterminated phrase');
+          tokens.push({ type: 'scoped', field: field,
+            value: q.slice(i + 1, close2), phrase: true,
+            pos: start });
+          i = close2 + 1; continue;
+        }
+        if (!rest) fail(start + colon, 'missing term after ' +
+          field + ':');
+        tokens.push({ type: 'scoped', field: field,
+          value: rest, pos: start });
+        continue;
+      }
+      if (/^[*?]+$/.test(bare)) {
+        fail(start, 'a term of only wildcards matches ' +
+          'everything; add some letters');
+      }
+      tokens.push({ type: 'term', value: bare, pos: start });
+    }
+    var at = 0;
+    function peek() { return tokens[at]; }
+    function parseOr() {
+      var node = parseAnd();
+      while (peek() && peek().type === 'or') {
+        at++;
+        node = { type: 'or', left: node, right: parseAnd() };
+      }
+      return node;
+    }
+    function parseAnd() {
+      var node = parseUnary();
+      for (;;) {
+        var next = peek();
+        if (!next || next.type === 'or' ||
+            next.type === 'rparen') return node;
+        if (next.type === 'and') at++;
+        node = { type: 'and', left: node,
+          right: parseUnary() };
+      }
+    }
+    function parseUnary() {
+      var next = peek();
+      if (next && next.type === 'not') {
+        at++;
+        return { type: 'not', node: parseUnary() };
+      }
+      return parseAtom();
+    }
+    function parseAtom() {
+      var next = peek();
+      if (!next) fail(q.length, 'expected a term');
+      if (next.type === 'lparen') {
+        at++;
+        var node = parseOr();
+        if (!peek() || peek().type !== 'rparen') {
+          fail(next.pos, 'unbalanced parenthesis');
+        }
+        at++;
+        return node;
+      }
+      if (next.type === 'term' || next.type === 'phrase' ||
+          next.type === 'scoped') {
+        at++;
+        return next;
+      }
+      fail(next.pos, 'expected a term');
+    }
+    if (!tokens.length) return null;
+    var ast = parseOr();
+    if (at < tokens.length) {
+      fail(tokens[at].pos, 'unexpected "' +
+        (tokens[at].value || tokens[at].type) + '"');
+    }
+    return ast;
+  }
+  function previewFieldValues(row, field) {
+    switch (field) {
+    case 'file':
+      return [row.rel, row.path, row.old, row.new];
+    case 'share': return [row.share];
+    case 'client': return [row.client].concat(row.sources || []);
+    case 'user': return [row.user].concat(row.sources || []);
+    case 'process':
+      return [row.comm, row.process, row.source]
+        .concat(row.sources || []);
+    case 'disk': return previewRowDisks(row);
+    case 'type': return [row.type];
+    case 'access': return [row.access];
+    case 'source': return [row.source].concat(row.sources || []);
+    case 'dir': return [row.dir, row.rel, row.path];
+    case 'correlation': return [row.correlation_id];
+    default: return [];
+    }
+  }
+  function previewTermMatch(value, pattern, anchored) {
+    var text = String(value == null ? '' : value)
+      .toLowerCase();
+    var needle = String(pattern || '').toLowerCase();
+    if (/[*?]/.test(needle)) {
+      var re = new RegExp((anchored ? '^' : '') +
+        needle.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+          .replace(/\*/g, '.*').replace(/\?/g, '.') +
+        (anchored ? '$' : ''));
+      return re.test(text);
+    }
+    return text.indexOf(needle) >= 0;
+  }
+  function previewQueryMatch(node, row) {
+    if (!node) return true;
+    switch (node.type) {
+    case 'and':
+      return previewQueryMatch(node.left, row) &&
+        previewQueryMatch(node.right, row);
+    case 'or':
+      return previewQueryMatch(node.left, row) ||
+        previewQueryMatch(node.right, row);
+    case 'not':
+      return !previewQueryMatch(node.node, row);
+    case 'scoped':
+      return previewFieldValues(row, node.field).some(
+        function (value) {
+          return previewTermMatch(value, node.value,
+            !node.phrase);
+        });
+    default: /* term | phrase: whole-row haystack */
+      return previewTermMatch(JSON.stringify(row), node.value,
+        false);
+    }
+  }
+  var PREVIEW_SUGGESTIONS = [
+    { value: 'Harbor Lights (2024)', field: 'file',
+      label: 'File', kind: 'value', count: 42,
+      matched_token: 'harbor' },
+    { value: 'media/Movies/Harbor Lights (2024)/' +
+        'harbor-lights.mkv', field: 'file', label: 'File',
+      kind: 'value', count: 18, matched_token: 'harbor' },
+    { value: 'Harbor City Philharmonic - Winter Lights ' +
+        'Concert 1080p.mp4', field: 'file', label: 'File',
+      kind: 'value', count: 7, matched_token: 'harbor' },
+    { value: 'media', field: 'share', label: 'Share',
+      kind: 'identity', count: 128 },
+    { value: 'movies', field: 'dir', label: 'Folder',
+      kind: 'token', count: 64 },
+    { value: 'Northern Lights', field: 'file', label: 'File',
+      kind: 'value', count: 23, matched_token: 'lights' },
+    { value: 'Quarterly Report.docx', field: 'file',
+      label: 'File', kind: 'value', count: 9,
+      insert: '"Quarterly Report.docx"' },
+    { value: 'example.mkv', field: 'file', label: 'File',
+      kind: 'token', count: 31 },
+    { value: 'smbd', field: 'process', label: 'Process',
+      kind: 'identity', count: 96 },
+    { value: 'rsync', field: 'process', label: 'Process',
+      kind: 'identity', count: 54 },
+    { value: '192.0.2.25', field: 'client', label: 'Client',
+      kind: 'identity', count: 87 },
+    { value: 'alex', field: 'user', label: 'User',
+      kind: 'identity', count: 87 },
+    { value: 'disk2', field: 'disk', label: 'Disk',
+      kind: 'identity', count: 73 },
+    { value: 'sync', field: 'share', label: 'Share',
+      kind: 'identity', count: 49 }
+  ];
+  function previewRetainedSuggest(params) {
+    var kind = params.get('kind') || 'search';
+    var prefix = (params.get('prefix') || '').toLowerCase();
+    var field = (params.get('field') || '').toLowerCase();
+    var limit = Math.max(1, Math.min(20,
+      parseInt(params.get('limit'), 10) || 10));
+    var pool;
+    if (kind === 'correlation') {
+      pool = [1, 2, 3].map(function (n) {
+        var id = '176650000000000000' + n +
+          '-abcd-00000000000' + n;
+        return { value: id, field: 'correlation',
+          label: 'Correlation', kind: 'correlation',
+          insert: id, count: 12 * n };
+      });
+    } else {
+      pool = PREVIEW_SUGGESTIONS.filter(function (entry) {
+        return !field || entry.field === field;
+      }).map(function (entry) {
+        return Object.assign({ insert: entry.value }, entry);
+      });
+    }
+    var scored = pool.map(function (entry) {
+      var value = entry.value.toLowerCase();
+      var tokens = value.split(/[^a-z0-9.]+/)
+        .filter(Boolean);
+      var score = -1, matched = entry.matched_token || '';
+      if (tokens.some(function (t) {
+            return t.indexOf(prefix) === 0;
+          })) {
+        score = 0;
+        matched = matched || tokens.filter(function (t) {
+          return t.indexOf(prefix) === 0;
+        })[0];
+      } else if (value.indexOf(prefix) === 0) score = 1;
+      else if (value.indexOf(prefix) >= 0) score = 2;
+      var out = Object.assign({}, entry);
+      if (matched && matched !== entry.value) {
+        out.matched_token = matched;
+      }
+      return { entry: out, score: score };
+    }).filter(function (s) { return s.score >= 0; })
+      .sort(function (a, b) {
+        return a.score - b.score ||
+          (b.entry.count || 0) - (a.entry.count || 0);
+      }).slice(0, limit)
+      .map(function (s) { return s.entry; });
+    /* complete=false on purpose: the preview always has a
+       few recent/unindexed synthetic segments, so the
+       incomplete-suggestions note is visible in shots. */
+    return previewJson({ ok: true, suggestions: scored,
+      complete: false, indexed_segments: 161,
+      scanned_segments: 1, skipped_segments: 2 });
+  }
   function previewRetainedQuery(params) {
     var table = params.get('table') || 'reads';
     var now = Math.floor(Date.now() / 1000);
@@ -575,7 +872,14 @@ document.getElementById('preview-fold').addEventListener('click', function () {
     var limit = Math.max(1,
       Math.min(50000, parseInt(params.get('limit'), 10) || 25));
     var diskNames = previewDiskFilter(params);
-    var q = (params.get('q') || '').toLowerCase();
+    var q = params.get('q') || '';
+    var queryAst = null;
+    try {
+      queryAst = previewQueryParse(q);
+    } catch (err) {
+      return previewJson({ ok: false, error: 'bad_q',
+        position: err.position, message: err.message }, 400);
+    }
     var corr = params.get('correlation_id') || '';
     var filters = previewFilters(params);
     var rows = previewRetainedRows(table, from, to,
@@ -586,8 +890,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
           return false;
         }
         if (!previewFilterMatch(row, filters)) return false;
-        return !q ||
-          JSON.stringify(row).toLowerCase().indexOf(q) >= 0;
+        return previewQueryMatch(queryAst, row);
       });
     if (corr) {
       /* Exact-focus mock: the scoped record exists in range. */
@@ -642,8 +945,7 @@ document.getElementById('preview-fold').addEventListener('click', function () {
                   return diskNames.indexOf(d) >= 0;
                 })) return false;
             if (!previewFilterMatch(row, filters)) return false;
-            return !q || JSON.stringify(row).toLowerCase()
-              .indexOf(q) >= 0;
+            return previewQueryMatch(queryAst, row);
           }).length;
       });
       if (corr) {
@@ -753,6 +1055,12 @@ document.getElementById('preview-fold').addEventListener('click', function () {
               bytes: 0, segments: 0 }
           : { path: '/var/local/emhttp/plugins/io.lens/ram-history',
               bytes: 7340032, segments: 2,
+              indexed_segments: 1, sealed_segments: 1,
+              index_remaining_segments: 0,
+              indexed_segment_bytes: 4194304,
+              index_remaining_segment_bytes: 0,
+              indexed_records: 1800,
+              index_remaining_records: 0,
               oldest: new Date(Date.now() - 3600000).toISOString(),
               newest: new Date().toISOString() };
         copy.capture_filenames =
@@ -870,7 +1178,8 @@ document.getElementById('preview-fold').addEventListener('click', function () {
         window.__previewPosts.push(Object.fromEntries(params));
         var previewAction = params.get('action');
         var readOnlyAction = ['get_file', 'retained_query',
-          'retained_disk_series', 'retained_download']
+          'retained_disk_series', 'retained_download',
+          'retained_suggest']
           .indexOf(previewAction) >= 0;
         if (previewCfg.update_in_progress && previewAction &&
             !readOnlyAction) {
@@ -881,7 +1190,20 @@ document.getElementById('preview-fold').addEventListener('click', function () {
           return previewRetainedQuery(params);
         }
         if (previewAction === 'retained_disk_series') {
+          var snapDelay = parseInt(new URLSearchParams(
+            location.search).get('snapdelay'), 10) || 0;
+          if (snapDelay && params.get('buckets') === '360' &&
+              params.get('source') === 'extended') {
+            return new Promise(function (resolve) {
+              setTimeout(function () {
+                resolve(previewDiskSeries(params));
+              }, snapDelay);
+            });
+          }
           return previewDiskSeries(params);
+        }
+        if (previewAction === 'retained_suggest') {
+          return previewRetainedSuggest(params);
         }
         if (previewAction === 'retained_download') {
           /* Minimal ustar stream: manifest + one synthetic

@@ -361,7 +361,7 @@ async function main() {
     };
 
     const url = 'http://iolens.preview' +
-      '/preview/index.html?action=1&disk=disk2';
+      '/preview/index.html?action=1&disk=disk2&snapdelay=20000';
     await send('Page.navigate', { url });
     await waitFor(
       `document.querySelector('#iolens-tile') &&
@@ -481,6 +481,18 @@ async function main() {
         width: right - x + 12, height: bottom - y + 12 };
     })()`;
 
+    /* 0. Snapshots loading: reserved full domain +
+       placeholder while the Extended series is delayed
+       (snapdelay), proving no RAM-only snap on load. */
+    await scrollTo('#iol-snapshots');
+    await waitFor(
+      `document.querySelector('.iol-snap-graph') &&
+       document.querySelector('.iol-snap-graph')
+         .getAttribute('data-extended-state') === 'loading'`,
+      'snapshots loading placeholder');
+    await capture('snapshots-loading.png',
+      sectionRect('iol-snapshots'));
+
     /* 1. Dashboard tile */
     await scrollTo('.preview-tile');
     await capture('dashboard-tile.png',
@@ -545,9 +557,12 @@ async function main() {
     await sleep(1600); /* let the Colors saved toast clear */
     await scrollTo('#iol-snapshots');
     await waitFor(
-      `document.querySelector('.iol-snap-readout') &&
-       document.querySelector('.iol-snap-graph')`,
-      'snapshots timeline');
+      `document.querySelector('.iol-snap-graph') &&
+       document.querySelector('.iol-snap-graph')
+         .getAttribute('data-extended-state') === 'ready' &&
+       document.querySelector('.iol-snap-graph')
+         .getAttribute('data-axis') === 'broken'`,
+      'snapshots broken-axis timeline', 60000);
     await sleep(350);
     await capture('snapshots.png', sectionRect('iol-snapshots'));
     await evaluate(`(() => {
@@ -580,6 +595,80 @@ async function main() {
     await scrollTo('#iol-history');
     await capture('history.png',
       sectionRect('iol-history'));
+
+    /* 6a. History search word-wheel: type a field-scoped
+       multi-term query, let retained_suggest answer from the
+       synthetic dictionary, highlight the first suggestion.
+       Rows show field labels + exact counts; the footer is
+       the complete=false (recent/unindexed) note. */
+    const typed = await evaluate(`(() => {
+      const input = document.querySelector(
+        'input[aria-label="Search history"]');
+      if (!input) return false;
+      input.focus();
+      input.value = 'share:media har';
+      input.setSelectionRange(input.value.length,
+        input.value.length);
+      input.dispatchEvent(new Event('input',
+        { bubbles: true }));
+      return true;
+    })()`);
+    if (!typed) throw new Error('history search input not found');
+    await waitFor(
+      `document.querySelectorAll(
+         '#iol-retained-suggest-search [role="option"]')
+         .length >= 3 &&
+       document.querySelector('.iol-retained-suggest-note')
+         .textContent.includes('unindexed')`,
+      'word-wheel suggestions with incomplete note');
+    await evaluate(`(() => {
+      const input = document.querySelector(
+        'input[aria-label="Search history"]');
+      input.dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'ArrowDown', bubbles: true,
+          cancelable: true }));
+      return input.getAttribute('aria-expanded') === 'true';
+    })()`);
+    /* Let the 400ms search-query debounce land so the table
+       behind the popup shows the filtered rows. */
+    await sleep(900);
+    await scrollTo('#iol-history');
+    await sleep(350);
+    await capture('history-search-suggestions.png', `(() => {
+      const controls = document.querySelector(
+        '.iol-retained-controls');
+      const pop = document.querySelector(
+        '.iol-retained-suggest');
+      const app = document.querySelector('#iolens-app');
+      if (!controls || !pop || !app) return null;
+      const cr = controls.getBoundingClientRect();
+      const pr = pop.getBoundingClientRect();
+      const ar = app.getBoundingClientRect();
+      return { x: ar.x + window.scrollX - 6,
+        y: cr.y + window.scrollY - 6,
+        width: ar.width + 12,
+        height: pr.bottom - cr.y + 110 };
+    })()`);
+    await evaluate(`(() => {
+      const input = document.querySelector(
+        'input[aria-label="Search history"]');
+      input.dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'Escape', bubbles: true, cancelable: true }));
+      input.value = '';
+      input.dispatchEvent(new Event('input',
+        { bubbles: true }));
+      input.blur();
+      return true;
+    })()`);
+    await waitFor(
+      `document.querySelector('.iol-retained-status') &&
+       /rows · \\d+ matching/.test(
+         document.querySelector('.iol-retained-status')
+           .textContent) &&
+       document.querySelectorAll(
+         '.iol-retained-table tbody tr').length >= 10`,
+      'history rows restored after word-wheel scene');
+    await sleep(500);
 
     /* 6b. Filter pivot flyover: Ctrl+Click a File cell in
        History, then Shift+Ctrl+Click its Source cell to AND a
@@ -740,6 +829,90 @@ async function main() {
         width: Math.max(tr.width, ar.width) + 12,
         height: 760 };
     })()`);
+
+    /* 10. Phone-width tables + row-action cell picker:
+       no per-cell chips; the row copy column is the one
+       44px touch action opening a bottom-sheet picker. */
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: 390, height: 844, deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await send('Emulation.setTouchEmulationEnabled', {
+      enabled: true, maxTouchPoints: 5,
+    });
+    await sleep(700);
+    for (const [section, name] of [
+      ['iol-reads', 'mobile-table-reads.png'],
+      ['iol-writes', 'mobile-table-writes.png'],
+      ['iol-by-disk', 'mobile-table-by-disk.png'],
+      ['iol-metadata', 'mobile-table-metadata.png'],
+      ['iol-processes', 'mobile-table-processes.png'],
+      ['iol-smb', 'mobile-table-smb.png'],
+      ['iol-history', 'mobile-table-history.png'],
+    ]) {
+      await scrollTo('#' + section);
+      await sleep(350);
+      await capture(name, `(() => {
+        return { x: window.scrollX, y: window.scrollY,
+          width: window.innerWidth,
+          height: window.innerHeight };
+      })()`, { beyondViewport: false });
+    }
+    await scrollTo('#iol-history');
+    await sleep(500);
+    const picked = await evaluate(`(() => {
+      const btn = document.querySelector(
+        '.iol-retained-table [data-iol-copy="row"]');
+      if (!btn) return false;
+      btn.scrollIntoView({ block: 'center' });
+      return true;
+    })()`);
+    if (!picked) throw new Error('mobile row action not found');
+    await sleep(600); /* scroll-close must not eat the tap */
+    await evaluate(`(() => {
+      const btn = document.querySelector(
+        '.iol-retained-table [data-iol-copy="row"]');
+      if (btn) btn.click();
+      return !!btn;
+    })()`);
+    await waitFor(
+      `document.querySelector('.iol-cell-menu') &&
+       document.querySelector('.iol-cell-menu').style.display !== 'none' &&
+       document.querySelector('.iol-cell-menu')
+         .textContent.includes('pick a cell')`,
+      'mobile row cell picker');
+    await sleep(50);
+    await capture('mobile-pivot-menu.png', `(() => {
+      return { x: window.scrollX, y: window.scrollY,
+        width: window.innerWidth, height: window.innerHeight };
+    })()`, { beyondViewport: false });
+
+    /* 11. Phone touch range-select mode on Snapshots:
+       SELECT RANGE, handles + APPLY/CANCEL/CLEAR visible. */
+    await evaluate(`(() => {
+      document.querySelector('.iol-cell-menu')
+        .style.display = 'none';
+      const btn = Array.from(document.querySelectorAll(
+        '.iol-range-select-btn')).find((b) =>
+        b.getAttribute('aria-label').includes('Snapshots'));
+      if (btn) {
+        btn.scrollIntoView({ block: 'center' });
+        btn.click();
+      }
+      return !!btn;
+    })()`);
+    await sleep(500);
+    await waitFor(
+      `document.querySelector('.iol-snap-graph.iol-range-selecting')`,
+      'touch range-select mode');
+    await capture('mobile-range-select.png', `(() => {
+      return { x: window.scrollX, y: window.scrollY,
+        width: window.innerWidth, height: window.innerHeight };
+    })()`, { beyondViewport: false });
+    await send('Emulation.clearDeviceMetricsOverride', {});
+    await send('Emulation.setTouchEmulationEnabled', {
+      enabled: false,
+    });
 
     if (pageErrors.length) {
       throw new Error('page exceptions during capture:\n' +

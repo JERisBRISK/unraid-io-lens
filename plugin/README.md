@@ -11,7 +11,7 @@ a release is a separate, deliberate step (see
 
 Release notes live in `CHANGES.md` in this directory, grouped by
 version, newest first. Work in progress accumulates under the
-`### Unreleased - feature/extended-history` section at the top. The
+`### Unreleased` section at the top. The
 build **fails if `CHANGES.md` has no `### <VERSION> ` section** for
 the version being built, so at release time the Unreleased section
 is renamed to the dated release version first and its notes never
@@ -21,7 +21,7 @@ XML-escaped into the `.plg` `<CHANGES>` element.
 Versions are Unraid date versions (`YYYY.MM.DD` plus an optional
 single trailing letter) and compare **lexically**: every published
 version must sort strictly after the previous one (latest public:
-2026.12.24e on `main`). Never use two trailing letters.
+2026.12.25 on `main`). Never use two trailing letters.
 
 ## Feature-branch builds
 

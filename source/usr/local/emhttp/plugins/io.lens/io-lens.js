@@ -851,7 +851,7 @@
   // POST to config.php with the dual CSRF fields; resolves
   // {status, res, text} (res = parsed JSON or null), rejects
   // only on network failure.
-  function postConfig(fields) {
+  function postConfig(fields, signal) {
     var body = new URLSearchParams();
     Object.keys(fields).forEach(function (k) { body.set(k, fields[k]); });
     if (CFG.csrf) {
@@ -861,7 +861,12 @@
       body.set('csrf_token', CFG.csrf);
       body.set('iolens_csrf', CFG.csrf);
     }
-    return fetch(CONFIG_URL, { method: 'POST', body: body })
+    var opts = { method: 'POST', body: body };
+    /* Optional AbortSignal (word-wheel suggestions): a newer
+       keystroke aborts the in-flight suggest instead of letting
+       it land after the term has moved on. */
+    if (signal) opts.signal = signal;
+    return fetch(CONFIG_URL, opts)
       .then(function (r) {
         return r.text().then(function (text) {
           var res = null;
@@ -973,6 +978,50 @@
     if (!v || v === '—' || v === '[REDACTED]') return '';
     return v;
   }
+  var NUMERIC_BUCKET_FIELDS = {
+    read_mbs: 1, write_mbs: 1, block_read_mbs: 1,
+    block_write_mbs: 1, read_iops: 1, write_iops: 1,
+    util_pct: 1, count: 1, events: 1, reads: 1,
+    writes: 1, files: 1, opens: 1, distinct_refused: 1
+  };
+  /* Numeric pivot by displayed precision (Jer): exact
+     0.054804... is useless as a filter. Displayed 0.05
+     buckets to 0.045–<0.055; copy keeps the exact value.
+     Integer displays of integer values stay exact. */
+  function numericBucket(field, exactValue, displayed) {
+    if (!NUMERIC_BUCKET_FIELDS[field]) return null;
+    var exact = Number(exactValue);
+    if (!isFinite(exact)) return null;
+    var text = String(displayed || '').trim()
+      .replace(/,/g, '').replace(/%$/, '');
+    if (!/^-?\d+(\.\d+)?$/.test(text)) return null;
+    var shown = Number(text);
+    if (!isFinite(shown)) return null;
+    var decimals = text.indexOf('.') >= 0
+      ? text.split('.')[1].length : 0;
+    if (!decimals && Number.isInteger(exact) &&
+        shown === exact) return null;
+    var step = Math.pow(10, -decimals);
+    var min = shown - step / 2;
+    var max = shown + step / 2;
+    function fmt(n) {
+      return String(Number(n.toPrecision(12)));
+    }
+    return { min: min, max: max, label: text,
+      rangeLabel: fmt(min) + '–<' + fmt(max) };
+  }
+  function filterValueText(v) {
+    if (v && typeof v === 'object') {
+      if (v.path_prefix) {
+        return v.label || (v.path_prefix + '/\u2026');
+      }
+      return v.label || ((v.min !== null && v.min !== undefined
+          ? '≥' + v.min : '') +
+        (v.max !== null && v.max !== undefined
+          ? '<' + v.max : ''));
+    }
+    return String(v);
+  }
   function markFilterCell(td, columnId, value, row) {
     var field = FILTER_FIELD_BY_COLUMN[columnId];
     var v = filterValueClean(value);
@@ -984,6 +1033,21 @@
     td.setAttribute('data-filter-value', v);
     td.setAttribute('data-filter-label',
       FILTER_LABELS[field] || columnId);
+    var mainEl = td.querySelector
+      ? td.querySelector('.iol-cell-main') : null;
+    var bucket = numericBucket(field, v,
+      mainEl ? mainEl.textContent : td.textContent);
+    if (bucket) {
+      td.setAttribute('data-filter-min', String(bucket.min));
+      td.setAttribute('data-filter-max', String(bucket.max));
+      td.setAttribute('data-filter-display', bucket.label);
+      td.setAttribute('data-filter-range', bucket.rangeLabel);
+    } else {
+      td.removeAttribute('data-filter-min');
+      td.removeAttribute('data-filter-max');
+      td.removeAttribute('data-filter-display');
+      td.removeAttribute('data-filter-range');
+    }
     if (row) {
       td.setAttribute('data-window-start',
         row._window_start_utc || row.window_start_utc || '');
@@ -1014,55 +1078,934 @@
       '. Shift+Ctrl/Cmd+Click: AND a dimension. ' +
       'Alt+Ctrl/Cmd+Click: OR (same dimension values ' +
       'always OR; expression is left-to-right). ' +
-      'Plain click copies.';
+      'Plain click copies. On touch, press and hold ' +
+      'for Pivot / AND / OR / Copy.';
     if (td.title && td.title.indexOf('pivot filter') < 0) {
       td.title += hint;
     }
   }
+  /* Explicit touch range-select mode (iOS/mobile): dragging
+     on a graph fights page scroll and native gestures, so
+     SELECT RANGE enters a mode where tap-start / tap-end
+     (or drag, or drag the handles) sets the range, then
+     APPLY / CANCEL / CLEAR decide. touch-action:none applies
+     only while selecting; outside the mode graphs keep
+     pan-y scroll and existing mouse/keyboard behavior. */
+  function makeRangeSelectMode(opts) {
+    var toolbar = el('div', 'iol-range-select-bar');
+    var selectBtn = el('button', 'iol-pager-btn iol-range-select-btn',
+      'SELECT RANGE');
+    selectBtn.type = 'button';
+    selectBtn.setAttribute('aria-pressed', 'false');
+    selectBtn.setAttribute('aria-label',
+      'Select a time range on the ' + opts.label + ' graph');
+    var status = el('span', 'iol-range-select-status', '');
+    status.setAttribute('aria-live', 'polite');
+    var applyBtn = el('button', 'iol-pager-btn', 'APPLY');
+    applyBtn.type = 'button'; applyBtn.disabled = true;
+    var cancelBtn = el('button', 'iol-pager-btn', 'CANCEL');
+    cancelBtn.type = 'button';
+    var clearBtn = el('button', 'iol-pager-btn', 'CLEAR');
+    clearBtn.type = 'button';
+    [applyBtn, cancelBtn, clearBtn].forEach(function (b) {
+      b.style.display = 'none'; });
+    toolbar.appendChild(selectBtn);
+    toolbar.appendChild(status);
+    toolbar.appendChild(applyBtn);
+    toolbar.appendChild(cancelBtn);
+    toolbar.appendChild(clearBtn);
+    var handles = ['start', 'end'].map(function (which) {
+      var h = el('button', 'iol-range-handle iol-range-handle-' +
+        which, which === 'start' ? '◂' : '▸');
+      h.type = 'button';
+      h.style.display = 'none';
+      h.setAttribute('aria-label', which === 'start'
+        ? 'Range start handle. Arrow keys adjust.'
+        : 'Range end handle. Arrow keys adjust.');
+      opts.box.appendChild(h);
+      return h;
+    });
+    var state = { active: false, start: null, end: null,
+      down: null, handleDrag: null, dragging: false,
+      frozenDomain: null };
+    /* Freeze the domain for the whole select interaction:
+       a poll or a completing selection query must not
+       slide the axis (and handles) under the finger. */
+    function domain() {
+      if (state.active && state.frozenDomain) {
+        return state.frozenDomain;
+      }
+      return opts.domain() || null;
+    }
+    function valid() {
+      return state.start !== null && state.end !== null &&
+        Math.abs(state.end - state.start) >= (opts.minSpan || 2);
+    }
+    function paint() {
+      var on = state.active;
+      selectBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      selectBtn.textContent = on ? 'SELECTING…' : 'SELECT RANGE';
+      [applyBtn, cancelBtn, clearBtn].forEach(function (b) {
+        b.style.display = on ? '' : 'none'; });
+      applyBtn.disabled = !valid();
+      if (opts.surface.classList) {
+        opts.surface.classList.toggle('iol-range-selecting', on);
+      }
+      if (opts.box.classList) {
+        opts.box.classList.toggle('iol-range-selecting', on);
+      }
+      status.textContent = !on ? (state._statusMsg || '') :
+        state._statusMsg ? state._statusMsg :
+        state.down && Math.abs((state.down.lastX || state.down.x) -
+            state.down.x) >= 8
+          ? 'Release to filter'
+          : state._tapStage === 'end'
+            ? 'Tap the range end, or drag a handle'
+            : 'Tap the range start, drag to filter, or drag a handle';
+      handles.forEach(function (h, i) {
+        var t = i === 0 ? state.start : state.end;
+        if (!on || t === null || !opts.xPct) {
+          h.style.display = 'none'; return;
+        }
+        var pct = opts.xPct(t);
+        if (pct === null || !isFinite(pct)) {
+          h.style.display = 'none'; return;
+        }
+        h.style.display = '';
+        h.style.left = Math.max(0, Math.min(100, pct)) + '%';
+        h.setAttribute('aria-valuetext',
+          new Date(t * 1000).toISOString());
+      });
+      if (opts.paint) opts.paint(state);
+    }
+    function setTimes(a, b) {
+      state.start = a; state.end = b; paint();
+    }
+    function enter() {
+      var d = opts.domain() || null;
+      state.frozenDomain = d
+        ? { from: d.from, to: d.to } : null;
+      state.active = true;
+      state._statusMsg = '';
+      if (state.start === null && d) {
+        state.start = d.from + (d.to - d.from) * 0.25;
+        state.end = d.from + (d.to - d.from) * 0.75;
+      }
+      paint();
+      if (opts.surface.focus) {
+        try { opts.surface.focus({ preventScroll: true }); }
+        catch (e) { /* focus is best-effort */ }
+      }
+    }
+    function exit(clearPaint) {
+      state.active = false;
+      state.down = null; state.handleDrag = null;
+      state.dragging = false;
+      state.frozenDomain = null;
+      if (clearPaint) { state.start = null; state.end = null; }
+      paint();
+      if (opts.onExit) opts.onExit();
+    }
+    selectBtn.addEventListener('click', function () {
+      if (state.active) exit(true); else enter();
+    });
+    cancelBtn.addEventListener('click', function () {
+      exit(true);
+      if (opts.cancel) opts.cancel();
+    });
+    clearBtn.addEventListener('click', function () {
+      exit(true);
+      if (opts.clear) opts.clear();
+    });
+    function applySelection() {
+      if (!valid()) return false;
+      var from = Math.floor(Math.min(state.start, state.end));
+      var to = Math.ceil(Math.max(state.start, state.end));
+      exit(false);
+      state._statusMsg = 'Range applied';
+      paint();
+      opts.apply(from, to);
+      return true;
+    }
+    applyBtn.addEventListener('click', applySelection);
+    function timeAt(ev) {
+      var t = opts.timeAt(ev.clientX);
+      var d = domain();
+      if (t === null || t === undefined || !isFinite(t)) return null;
+      if (d) t = Math.max(d.from, Math.min(d.to, t));
+      return t;
+    }
+    function eventClientX(ev) {
+      if (!ev) return null;
+      var x = ev.clientX;
+      if ((x === undefined || x === null || !isFinite(x)) &&
+          ev.changedTouches && ev.changedTouches.length) {
+        x = ev.changedTouches[0].clientX;
+      }
+      if (x === undefined || x === null || !isFinite(x)) {
+        return null;
+      }
+      /* iOS sometimes reports pointerup at clientX 0 after a
+         drag far from the left edge; that is a lost point,
+         not a jump to the domain start. */
+      var last = state.down ? state.down.lastX
+        : (state.handleDrag ? state.handleDrag.lastX : null);
+      if (x === 0 && last !== null && last !== undefined &&
+          Math.abs(last) > 40) return null;
+      return x;
+    }
+    function updateDownPoint(ev) {
+      if (!state.down) return;
+      var x = eventClientX(ev);
+      if (x === null) return;
+      var t = timeAt({ clientX: x });
+      if (t !== null) {
+        state.down.lastX = x;
+        state.down.lastT = t;
+      }
+    }
+    function stopEv(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.stopImmediatePropagation) {
+        ev.stopImmediatePropagation();
+      }
+    }
+    function finishDown(cancelled, ev) {
+      if (!state.down) return;
+      updateDownPoint(ev);
+      var down = state.down;
+      state.down = null;
+      state.dragging = false;
+      /* Any release finalizes a real drag: pointerup,
+         touchend, pointercancel, lost capture, or a release
+         outside the surface (window fallback below), all at
+         the last known point. A drag is release-to-filter;
+         only taps and handle adjustments stay staged for
+         APPLY, preserving tap-start/tap-end exactness. */
+      var t = down.lastT !== undefined ? down.lastT : down.t;
+      if (Math.abs((down.lastX || down.x) - down.x) >= 8) {
+        state.start = down.t; state.end = t;
+        state._tapStage = 'start';
+        if (!applySelection()) {
+          state._statusMsg = 'Range too small — drag wider';
+          paint();
+        }
+      } else if (!cancelled) {
+        if (state._tapStage === 'end') {
+          state._statusMsg = valid() || Math.abs(t - state.start) >= (opts.minSpan || 2)
+            ? 'Tap range set — tap APPLY to filter' : '';
+          setTimes(state.start, t);
+          state._tapStage = 'start';
+        } else {
+          state._statusMsg = '';
+          setTimes(t, state.end);
+          state._tapStage = 'end';
+        }
+      } else {
+        paint();
+      }
+    }
+    opts.surface.addEventListener('pointerdown', function (ev) {
+      if (!state.active) return;
+      stopEv(ev);
+      var t = timeAt(ev);
+      if (t === null) return;
+      state._statusMsg = '';
+      state.down = { x: ev.clientX, t: t, id: ev.pointerId,
+        lastX: ev.clientX, lastT: t };
+      state.dragging = true;
+      try { opts.surface.setPointerCapture(ev.pointerId); }
+      catch (e) { /* best-effort */ }
+    }, true);
+    opts.surface.addEventListener('pointermove', function (ev) {
+      if (!state.active || !state.down ||
+          ev.pointerId !== state.down.id) return;
+      stopEv(ev);
+      var t = timeAt(ev);
+      if (t !== null) {
+        state.down.lastX = ev.clientX;
+        state.down.lastT = t;
+      }
+      if (Math.abs(ev.clientX - state.down.x) < 8) return;
+      if (t !== null) setTimes(state.down.t, t); else paint();
+    }, true);
+    opts.surface.addEventListener('pointerup', function (ev) {
+      if (!state.active || !state.down ||
+          ev.pointerId !== state.down.id) return;
+      stopEv(ev);
+      try {
+        opts.surface.releasePointerCapture(ev.pointerId);
+      } catch (e) { /* already released */ }
+      finishDown(false, ev);
+    }, true);
+    opts.surface.addEventListener('pointercancel', function (ev) {
+      if (!state.active || !state.down ||
+          ev.pointerId !== state.down.id) return;
+      stopEv(ev);
+      finishDown(true, ev);
+    }, true);
+    opts.surface.addEventListener('lostpointercapture',
+      function (ev) {
+        if (state.active && state.down &&
+            ev.pointerId === state.down.id) finishDown(true, ev);
+      }, true);
+    /* Release outside the surface: pointer capture is
+       unreliable on iOS, and handles/toolbar can become the
+       target. Window fallbacks finalize idempotently with
+       the last tracked point. */
+    ['pointerup', 'pointercancel', 'touchend', 'touchcancel']
+      .forEach(function (type) {
+        window.addEventListener(type, function (ev) {
+          if (!state.active) return;
+          var cancelled = type.indexOf('cancel') >= 0;
+          if (state.down &&
+              (ev.pointerId === undefined ||
+               ev.pointerId === state.down.id)) {
+            finishDown(cancelled, ev);
+          } else if (state.handleDrag &&
+              (ev.pointerId === undefined ||
+               ev.pointerId === state.handleDrag.id)) {
+            finishHandle(ev);
+          }
+        }, true);
+      });
+    window.addEventListener('pointermove', function (ev) {
+      if (!state.active || !state.down ||
+          ev.pointerId !== state.down.id) return;
+      updateDownPoint(ev);
+      if (Math.abs(state.down.lastX - state.down.x) >= 8) {
+        setTimes(state.down.t, state.down.lastT);
+      }
+    }, true);
+    /* iOS Safari: touch-action alone does not reliably stop
+       scroll/gesture takeover, so block touch scrolling
+       with non-passive listeners while selecting. */
+    [opts.surface, opts.box].forEach(function (node) {
+      if (!node || !node.addEventListener) return;
+      ['touchstart', 'touchmove', 'gesturestart'].forEach(
+        function (type) {
+          node.addEventListener(type, function (ev) {
+            if (state.active) stopEv(ev);
+          }, { passive: false, capture: true });
+        });
+    });
+    ['mousedown', 'mousemove', 'mouseup', 'click'].forEach(
+      function (type) {
+        opts.surface.addEventListener(type, function (ev) {
+          if (state.active) stopEv(ev);
+        }, true);
+      });
+    opts.surface.addEventListener('keydown', function (ev) {
+      if (!state.active) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault(); ev.stopPropagation();
+        exit(true);
+        if (opts.cancel) opts.cancel();
+      } else if (ev.key === 'Enter' && valid()) {
+        ev.preventDefault(); ev.stopPropagation();
+        applyBtn.click();
+      }
+    }, true);
+    function finishHandle(ev) {
+      var drag = state.handleDrag;
+      if (!drag) return;
+      var x = eventClientX(ev);
+      if (x !== null) {
+        var t = timeAt({ clientX: x });
+        if (t !== null) {
+          if (drag.which === 0) state.start = t;
+          else state.end = t;
+        }
+      }
+      state.handleDrag = null;
+      state.dragging = false;
+      /* Handles refine a staged tap range; they do not
+         auto-apply, so both ends can be adjusted. */
+      state._statusMsg = valid()
+        ? 'Handle set — tap APPLY to filter'
+        : 'Range too small — drag wider';
+      paint();
+    }
+    handles.forEach(function (h, i) {
+      h.addEventListener('pointerdown', function (ev) {
+        if (!state.active) return;
+        stopEv(ev);
+        state.handleDrag = { which: i, id: ev.pointerId,
+          lastX: ev.clientX };
+        state.dragging = true;
+        try { h.setPointerCapture(ev.pointerId); }
+        catch (e) { /* best-effort */ }
+      });
+      h.addEventListener('pointermove', function (ev) {
+        if (!state.handleDrag ||
+            ev.pointerId !== state.handleDrag.id) return;
+        stopEv(ev);
+        var x = eventClientX(ev);
+        if (x === null) return;
+        state.handleDrag.lastX = x;
+        var t = timeAt({ clientX: x });
+        if (t === null) return;
+        state._statusMsg = '';
+        if (i === 0) setTimes(t, state.end);
+        else setTimes(state.start, t);
+      });
+      ['pointerup', 'pointercancel', 'lostpointercapture']
+        .forEach(function (type) {
+          h.addEventListener(type, function (ev) {
+            if (!state.handleDrag ||
+                ev.pointerId !== state.handleDrag.id) return;
+            stopEv(ev);
+            finishHandle(ev);
+          });
+        });
+      ['touchstart', 'touchmove', 'gesturestart'].forEach(
+        function (type) {
+          h.addEventListener(type, function (ev) {
+            if (state.active) stopEv(ev);
+          }, { passive: false, capture: true });
+        });
+      h.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') {
+          return;
+        }
+        var d = domain();
+        if (!d) return;
+        ev.preventDefault();
+        var step = (d.to - d.from) / (ev.shiftKey ? 20 : 100);
+        var delta = ev.key === 'ArrowLeft' ? -step : step;
+        if (i === 0) setTimes(state.start + delta, state.end);
+        else setTimes(state.start, state.end + delta);
+      });
+    });
+    paint();
+    return { toolbar: toolbar, state: state, paint: paint,
+      enter: enter, exit: exit, setTimes: setTimes };
+  }
   function wireCopy(root, getSnapshot, onCorrelationFocus,
                     onElementFilter) {
+    function cellFacts(cell, add, or) {
+      var sectionEl = cell.closest
+        ? cell.closest('[data-iol-section]') : null;
+      return {
+        field: cell.getAttribute('data-filter-field') ||
+          'correlation_id',
+        value: cell.getAttribute('data-filter-value') || '',
+        label: cell.getAttribute('data-filter-label') || '',
+        correlationId:
+          cell.getAttribute('data-correlation-id') || '',
+        windowStart: cell.getAttribute('data-window-start'),
+        windowEnd: cell.getAttribute('data-window-end'),
+        captureTime: cell.getAttribute('data-capture-time'),
+        legacy:
+          cell.getAttribute('data-correlation-legacy') ===
+            'true',
+        source: cell.getAttribute('data-history-source') || '',
+        bucket: cell.getAttribute('data-filter-min') !== null
+          ? { min: Number(cell.getAttribute('data-filter-min')),
+              max: Number(cell.getAttribute('data-filter-max')),
+              label: cell.getAttribute('data-filter-display') || '',
+              rangeLabel:
+                cell.getAttribute('data-filter-range') || '' }
+          : null,
+        add: !!add,
+        or: !!or,
+        pathPrefix: false,
+        anchorSectionId: sectionEl
+          ? sectionEl.getAttribute('data-iol-section') : ''
+      };
+    }
+    function dispatchCell(cell, add, or) {
+      dispatchCellFacts(cellFacts(cell, add, or));
+    }
+    function dispatchCellFacts(facts) {
+      if ((facts.field === 'correlation_id' ||
+           facts.field === 'time') && onCorrelationFocus) {
+        onCorrelationFocus(facts);
+      } else if (onElementFilter) {
+        onElementFilter(facts);
+      }
+    }
+    function filterCellFrom(target) {
+      if (!target || !target.closest) return null;
+      return target.closest('[data-filter-field]') ||
+        target.closest('[data-correlation-id]');
+    }
+    /* Capability-first touch detection (Jer asked about UA):
+       primary pointer coarse, or no-hover with touch points,
+       decides. UA/platform is never the sole gate; it only
+       adds the iOS/iPadOS callout workaround when media
+       queries misreport (iPadOS desktop UA + touch points),
+       and even then requires real touch capability. A
+       touchscreen desktop (fine pointer, hover, touch
+       points) keeps desktop selection/modifiers. An actual
+       touch/pen pointerdown also proves capability. */
+    var sawTouchPointer = false;
+    function mediaMatches(query) {
+      return !!(window.matchMedia &&
+        window.matchMedia(query).matches);
+    }
+    function touchPivotControls() {
+      if (sawTouchPointer) return true;
+      if (mediaMatches('(pointer: coarse)')) return true;
+      var nav = window.navigator || {};
+      var touchPoints = nav.maxTouchPoints || 0;
+      if (touchPoints > 0 &&
+          mediaMatches('(hover: none)')) return true;
+      var ua = nav.userAgent || '';
+      var platform = nav.platform || '';
+      var iosLike = /iPhone|iPad|iPod/.test(ua) ||
+        (platform === 'MacIntel' && touchPoints > 1);
+      return iosLike && touchPoints > 0;
+    }
+    function syncTouchPivotClass() {
+      var on = touchPivotControls();
+      if (root.classList) {
+        root.classList.toggle('iol-touch-pivot', on);
+      }
+      return on;
+    }
+
+    /* Touch/focus cell action menu: desktop modifiers are
+       undiscoverable on a phone, and iOS Safari wins a plain
+       long-press with native selection/callout. So the
+       visible ⋯ chip on each pivotable cell is primary;
+       a shorter press-and-hold is fallback, with selection
+       and context menu suppressed only on those cells (CSS
+       touch-callout/user-select plus selectstart below).
+       Plain tap elsewhere still copies via the cell, Copy
+       remains in the menu, scrolling cancels press-and-hold,
+       and ordinary page text stays selectable. */
+    syncTouchPivotClass();
+    var cellMenu = el('div', 'iol-cell-menu');
+    cellMenu.setAttribute('role', 'menu');
+    cellMenu.style.display = 'none';
+    root.appendChild(cellMenu);
+    var cellMenuBtn = el('button', 'iol-cell-menu-btn', '⋯');
+    cellMenuBtn.type = 'button';
+    cellMenuBtn.setAttribute('aria-haspopup', 'menu');
+    cellMenuBtn.setAttribute('aria-expanded', 'false');
+    cellMenuBtn.setAttribute('aria-label',
+      'Cell actions: pivot, AND, OR, or copy');
+    cellMenuBtn.title = 'Cell actions';
+    cellMenuBtn.style.display = 'none';
+    root.appendChild(cellMenuBtn);
+    var menuCell = null;
+    var menuOpenedAt = 0;
+    var focusCell = null;
+    var suppressClickUntil = 0;
+    /* Focus ⋯ chip is a keyboard affordance only. On touch,
+       tapping a tabindex cell focused it and the chip popped
+       up instead of (or over) the long-press Pivot menu —
+       the remnant Jer saw on some cells. Track modality:
+       chip shows only after keyboard input. */
+    var lastInputModality = 'keyboard';
+    var titleStash = null;
+    function stashTitle(cell) {
+      restoreTitle();
+      if (!cell || !cell.title) return;
+      titleStash = { cell: cell, title: cell.title };
+      cell.removeAttribute('title');
+    }
+    function restoreTitle() {
+      if (titleStash && titleStash.cell.isConnected &&
+          !titleStash.cell.title) {
+        titleStash.cell.title = titleStash.title;
+      }
+      titleStash = null;
+    }
+    function closeCellMenu(returnFocus) {
+      if (cellMenu.style.display === 'none') return;
+      cellMenu.style.display = 'none';
+      if (document.body && document.body.classList) {
+        document.body.classList.remove('iol-cell-menu-open');
+      }
+      cellMenuBtn.setAttribute('aria-expanded', 'false');
+      if (menuCell) {
+        menuCell.removeAttribute('aria-expanded');
+      }
+      var cell = menuCell;
+      menuCell = null;
+      if (returnFocus && cell && cell.isConnected) {
+        cell.focus();
+      }
+    }
+    function positionCellMenu(cell) {
+      if (syncTouchPivotClass()) {
+        cellMenu.style.display = '';
+        cellMenu.style.left = '8px';
+        cellMenu.style.right = '8px';
+        cellMenu.style.bottom = '8px';
+        cellMenu.style.top = 'auto';
+        return;
+      }
+      var rect = cell.getBoundingClientRect();
+      cellMenu.style.display = '';
+      var width = Math.min(320,
+        Math.max(240, cellMenu.offsetWidth || 280));
+      var left = Math.max(8, Math.min(rect.left,
+        window.innerWidth - width - 8));
+      var top = rect.bottom + 4;
+      var height = cellMenu.offsetHeight || 220;
+      if (top + height > window.innerHeight - 8) {
+        top = Math.max(8, rect.top - height - 4);
+      }
+      cellMenu.style.left = left + 'px';
+      cellMenu.style.top = top + 'px';
+    }
+    function openCellMenu(cell) {
+      menuOpenedAt = Date.now();
+      showFocusMenuBtn(null);
+      restoreTitle();
+      if (document.body && document.body.classList) {
+        document.body.classList.add('iol-cell-menu-open');
+      }
+      if (!cell) return;
+      menuCell = cell;
+      if (window.getSelection) {
+        window.getSelection().removeAllRanges();
+      }
+      var facts = cellFacts(cell, false, false);
+      var isCapture = facts.field === 'correlation_id' ||
+        facts.field === 'time';
+      var label = facts.label ||
+        (isCapture ? 'Capture' : facts.field);
+      var value = facts.bucket
+        ? facts.bucket.label + ' (' + facts.bucket.rangeLabel + ')'
+        : facts.value || facts.correlationId ||
+          cell.getAttribute('data-copy') || '';
+      cellMenu.textContent = '';
+      cellMenu.setAttribute('aria-label',
+        'Actions for ' + label + ' ' + value);
+      var head = el('div', 'iol-cell-menu-head',
+        label + ': ' + value);
+      head.title = value;
+      cellMenu.appendChild(head);
+      /* Non-pivotable copyable cells (empty/redacted/unknown
+         column, diagnostics values) get the same menu with
+         Copy only, never the native callout or focus chip. */
+      var pivotable = !!(cell.getAttribute('data-filter-field') ||
+        cell.getAttribute('data-correlation-id')) &&
+        !!(onElementFilter || onCorrelationFocus);
+      var actions = pivotable ? [
+        ['pivot', isCapture
+          ? 'Pivot — focus this capture'
+          : 'Pivot — filter to this ' + label],
+        ['and', isCapture
+          ? 'AND — add this capture'
+          : 'AND — add this ' + label],
+        ['or', isCapture
+          ? 'OR — add this capture'
+          : 'OR — add this ' + label],
+        ['copy', 'Copy value']
+      ] : [['copy', 'Copy value']];
+      if (pivotable && facts.bucket) {
+        actions.splice(3, 0,
+          ['gte', 'Pivot — ≥' + facts.bucket.min],
+          ['lt', 'Pivot — <' + facts.bucket.max]);
+      }
+      /* Path pivot exact-vs-under (Jer, Nfk* screenshot):
+         exact File:nfk excludes nfk/... by design, which
+         reads as a broken wildcard when search is ANDed
+         with it. Offer the under-this-path form beside
+         the exact pivot/AND/OR for File and Share cells. */
+      var isPathCell = pivotable && !isCapture &&
+        (facts.field === 'file' || facts.field === 'share') &&
+        !!facts.value;
+      if (isPathCell) {
+        actions[0][1] = 'Pivot exact — filter to this ' +
+          label;
+        actions.splice(3, 0,
+          ['pivot-under', 'Pivot under this path — ' +
+            facts.value + '/\u2026'],
+          ['and-under', 'AND under this path — ' +
+            facts.value + '/\u2026'],
+          ['or-under', 'OR under this path — ' +
+            facts.value + '/\u2026']);
+      }
+      actions.forEach(function (pair) {
+        var item = el('button', 'iol-cell-menu-item',
+          pair[1]);
+        item.type = 'button';
+        item.setAttribute('role', 'menuitem');
+        item.setAttribute('data-cell-action', pair[0]);
+        item.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          var action = pair[0];
+          var target = menuCell;
+          suppressClickUntil = 0;
+          closeCellMenu(false);
+          if (!target) return;
+          if (action === 'copy') {
+            copyText(root,
+              target.getAttribute('data-copy') || facts.value);
+          } else {
+            var f = cellFacts(target,
+              action === 'and' || action === 'and-under',
+              action === 'or' || action === 'or-under');
+            if (action.indexOf('under') >= 0) {
+              f.pathPrefix = true;
+            }
+            if (action === 'gte' && f.bucket) {
+              f.bucket = { min: f.bucket.min, max: null,
+                label: '≥' + f.bucket.min,
+                rangeLabel: '≥' + f.bucket.min };
+            } else if (action === 'lt' && f.bucket) {
+              f.bucket = { min: null, max: f.bucket.max,
+                label: '<' + f.bucket.max,
+                rangeLabel: '<' + f.bucket.max };
+            }
+            dispatchCellFacts(f);
+          }
+        });
+        cellMenu.appendChild(item);
+      });
+      cell.setAttribute('aria-haspopup', 'menu');
+      cell.setAttribute('aria-expanded', 'true');
+      cellMenuBtn.setAttribute('aria-expanded', 'true');
+      positionCellMenu(cell);
+      var first = cellMenu.querySelector(
+        '[data-cell-action="pivot"]') ||
+        cellMenu.querySelector('[data-cell-action="copy"]');
+      /* Focusing on touch scrolls the sheet into view and
+         our scroll-close would instantly dismiss it. */
+      if (first && !syncTouchPivotClass()) first.focus();
+    }
+    function openRowPicker(tr) {
+      menuOpenedAt = Date.now();
+      if (document.body && document.body.classList) {
+        document.body.classList.add('iol-cell-menu-open');
+      }
+      var cells = Array.prototype.slice.call(
+        tr.querySelectorAll(
+          'td[data-filter-field], td[data-correlation-id]'));
+      if (!cells.length) return false;
+      menuCell = tr;
+      cellMenu.textContent = '';
+      cellMenu.setAttribute('aria-label', 'Row actions');
+      cellMenu.appendChild(el('div', 'iol-cell-menu-head',
+        'Row actions \u2014 pick a cell'));
+      var seen = {};
+      cells.forEach(function (cell) {
+        var facts = cellFacts(cell, false, false);
+        var key = facts.field + '\u0000' + facts.value;
+        if (seen[key]) return;
+        seen[key] = true;
+        var label = facts.label || facts.field;
+        var value = facts.value || facts.correlationId ||
+          cell.getAttribute('data-copy') || '';
+        var item = el('button', 'iol-cell-menu-item',
+          label + ': ' + value);
+        item.type = 'button';
+        item.setAttribute('role', 'menuitem');
+        item.setAttribute('data-row-cell', facts.field);
+        item.addEventListener('click', function (ev) {
+          ev.preventDefault(); ev.stopPropagation();
+          openCellMenu(cell);
+        });
+        cellMenu.appendChild(item);
+      });
+      var copyRow = el('button', 'iol-cell-menu-item',
+        'Copy row');
+      copyRow.type = 'button';
+      copyRow.setAttribute('role', 'menuitem');
+      copyRow.addEventListener('click', function (ev) {
+        ev.preventDefault(); ev.stopPropagation();
+        closeCellMenu(false);
+        copyText(root, rowTSV(tr));
+      });
+      cellMenu.appendChild(copyRow);
+      positionCellMenu(tr);
+      var first = cellMenu.querySelector('[role="menuitem"]');
+      if (first && !syncTouchPivotClass()) first.focus();
+      return true;
+    }
+    function showFocusMenuBtn(cell) {
+      focusCell = cell;
+      if (!cell) {
+        cellMenuBtn.style.display = 'none';
+        return;
+      }
+      var rect = cell.getBoundingClientRect();
+      cellMenuBtn.style.display = '';
+      cellMenuBtn.style.left = Math.max(4,
+        Math.min(rect.right - 44,
+          window.innerWidth - 48)) + 'px';
+      cellMenuBtn.style.top = Math.max(4,
+        rect.top + (rect.height - 44) / 2) + 'px';
+    }
+    cellMenuBtn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (focusCell) openCellMenu(focusCell);
+    });
+    cellMenu.addEventListener('keydown', function (ev) {
+      var items = Array.prototype.slice.call(
+        cellMenu.querySelectorAll('[role="menuitem"]'));
+      var index = items.indexOf(document.activeElement);
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeCellMenu(true);
+      } else if (ev.key === 'ArrowDown' ||
+                 ev.key === 'ArrowUp' ||
+                 ev.key === 'Home' || ev.key === 'End') {
+        ev.preventDefault();
+        var next = ev.key === 'Home' ? 0
+          : ev.key === 'End' ? items.length - 1
+          : (index + (ev.key === 'ArrowDown' ? 1 : -1) +
+             items.length) % items.length;
+        if (items[next]) items[next].focus();
+      } else if (ev.key === 'Tab') {
+        closeCellMenu(false);
+      }
+    });
+    document.addEventListener('pointerdown', function (ev) {
+      if (cellMenu.style.display !== 'none' &&
+          !cellMenu.contains(ev.target) &&
+          ev.target !== cellMenuBtn) {
+        closeCellMenu(false);
+      }
+    }, true);
+    window.addEventListener('resize', function () {
+      closeCellMenu(false);
+      showFocusMenuBtn(null);
+    });
+    /* Menu must not persist through scroll or a poll
+       rerender replacing its cell (Jer video). */
+    ['scroll', 'wheel', 'touchmove'].forEach(function (type) {
+      document.addEventListener(type, function (ev) {
+        if (Date.now() - menuOpenedAt < 400) return;
+        if (cellMenu.style.display !== 'none' &&
+            !cellMenu.contains(ev.target)) {
+          closeCellMenu(false);
+        }
+        showFocusMenuBtn(null);
+      }, { capture: true, passive: true });
+    });
+    root.addEventListener('focusin', function (ev) {
+      if (lastInputModality !== 'keyboard') {
+        showFocusMenuBtn(null);
+        return;
+      }
+      var cell = filterCellFrom(ev.target);
+      if (cell && ev.target === cell) showFocusMenuBtn(cell);
+    });
+    document.addEventListener('keydown', function () {
+      lastInputModality = 'keyboard';
+    }, true);
+    root.addEventListener('focusout', function (ev) {
+      if (ev.relatedTarget === cellMenuBtn ||
+          (ev.relatedTarget &&
+           cellMenu.contains(ev.relatedTarget))) return;
+      if (filterCellFrom(ev.target) === focusCell) {
+        showFocusMenuBtn(null);
+      }
+    });
+
+    var pressTimer = null;
+    var pressStart = null;
+    function cancelPress() {
+      if (pressTimer) clearTimeout(pressTimer);
+      pressTimer = null;
+      pressStart = null;
+    }
+    function pressCellFrom(target) {
+      return filterCellFrom(target) ||
+        (target && target.closest
+          ? target.closest('td[data-copy]') : null);
+    }
+    root.addEventListener('pointerdown', function (ev) {
+      if (ev.pointerType === 'mouse') {
+        lastInputModality = 'mouse';
+        return;
+      }
+      if (ev.pointerType !== 'touch' &&
+          ev.pointerType !== 'pen') return;
+      lastInputModality = 'touch';
+      sawTouchPointer = true;
+      syncTouchPivotClass();
+      showFocusMenuBtn(null);
+      var cell = pressCellFrom(ev.target);
+      if (!cell) return;
+      /* Suppress Safari title tooltip/callout for the hold:
+         title carries the full value + pivot hint on most
+         cells and pops instead of our menu on some. */
+      stashTitle(cell);
+      cancelPress();
+      pressStart = { x: ev.clientX, y: ev.clientY,
+        cell: cell, pointerId: ev.pointerId };
+      pressTimer = setTimeout(function () {
+        var start = pressStart;
+        cancelPress();
+        if (start && start.cell.isConnected) {
+          suppressClickUntil = Date.now() + 800;
+          openCellMenu(start.cell);
+        }
+      }, 300);
+    });
+    /* touchstart fallback: some iOS cell targets (nested
+       spans/buttons) delay pointer events; stashing the
+       title early keeps the native popup from winning. */
+    root.addEventListener('touchstart', function (ev) {
+      lastInputModality = 'touch';
+      sawTouchPointer = true;
+      syncTouchPivotClass();
+      showFocusMenuBtn(null);
+      var cell = pressCellFrom(ev.target);
+      if (cell) stashTitle(cell);
+    }, { passive: true, capture: true });
+    root.addEventListener('pointermove', function (ev) {
+      if (!pressStart || ev.pointerId !== pressStart.pointerId) {
+        return;
+      }
+      if (Math.abs(ev.clientX - pressStart.x) > 10 ||
+          Math.abs(ev.clientY - pressStart.y) > 10) {
+        cancelPress();
+      }
+    });
+    root.addEventListener('pointerup', function () {
+      cancelPress();
+      setTimeout(restoreTitle, 350);
+    });
+    root.addEventListener('pointercancel', function () {
+      cancelPress();
+      restoreTitle();
+    });
+    root.addEventListener('contextmenu', function (ev) {
+      var cell = pressCellFrom(ev.target);
+      if (cell && syncTouchPivotClass()) {
+        ev.preventDefault();
+        suppressClickUntil = Date.now() + 800;
+        openCellMenu(cell);
+      }
+    });
+    root.addEventListener('selectstart', function (ev) {
+      if (syncTouchPivotClass() && pressCellFrom(ev.target)) {
+        ev.preventDefault();
+      }
+    });
+
     root.addEventListener('mousedown', function (ev) {
       if (!ev.shiftKey || !(ev.ctrlKey || ev.metaKey) ||
           !ev.target.closest) return;
-      var cell = ev.target.closest('[data-filter-field]') ||
-        ev.target.closest('[data-correlation-id]');
+      var cell = filterCellFrom(ev.target);
       if (cell && (onElementFilter || onCorrelationFocus))
         preventAccidentalTextSelection(ev);
     });
     root.addEventListener('click', function (ev) {
+      if (Date.now() < suppressClickUntil &&
+          pressCellFrom(ev.target)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
       if ((ev.ctrlKey || ev.metaKey) && ev.target.closest) {
-        var ftd = ev.target.closest('[data-filter-field]');
-        var corr0 = ev.target.closest('[data-correlation-id]');
-        var cell = ftd || corr0;
+        var cell = filterCellFrom(ev.target);
         if (cell && (onElementFilter || onCorrelationFocus)) {
           ev.preventDefault(); ev.stopPropagation();
           if (ev.shiftKey) preventAccidentalTextSelection(null);
-          var sectionEl = cell.closest('[data-iol-section]');
-          var facts = {
-            field: cell.getAttribute('data-filter-field') ||
-              'correlation_id',
-            value: cell.getAttribute('data-filter-value') || '',
-            label: cell.getAttribute('data-filter-label') || '',
-            correlationId:
-              cell.getAttribute('data-correlation-id') || '',
-            windowStart: cell.getAttribute('data-window-start'),
-            windowEnd: cell.getAttribute('data-window-end'),
-            captureTime: cell.getAttribute('data-capture-time'),
-            legacy:
-              cell.getAttribute('data-correlation-legacy') ===
-                'true',
-            source: cell.getAttribute('data-history-source') || '',
-            add: !!ev.shiftKey,
-            or: !!ev.altKey,
-            anchorSectionId: sectionEl
-              ? sectionEl.getAttribute('data-iol-section') : ''
-          };
-          if ((facts.field === 'correlation_id' ||
-               facts.field === 'time') && onCorrelationFocus) {
-            onCorrelationFocus(facts);
-          } else if (onElementFilter) {
-            onElementFilter(facts);
-          }
+          dispatchCell(cell, !!ev.shiftKey, !!ev.altKey);
           return;
         }
       }
@@ -1070,6 +2013,10 @@
       if (btn) {
         ev.preventDefault(); ev.stopPropagation();
         var kind = btn.getAttribute('data-iol-copy');
+        if (kind === 'row' && syncTouchPivotClass()) {
+          var pickerRow = btn.closest('tr');
+          if (pickerRow && openRowPicker(pickerRow)) return;
+        }
         if (kind === 'row') {
           var tr = btn.closest('tr');
           if (tr) copyText(root, rowTSV(tr));
@@ -1085,39 +2032,24 @@
       }
     });
     root.addEventListener('keydown', function (ev) {
+      if ((ev.key === 'ContextMenu' ||
+           (ev.key === 'F10' && ev.shiftKey)) &&
+          ev.target.closest) {
+        var menuTarget = filterCellFrom(ev.target);
+        if (menuTarget) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openCellMenu(menuTarget);
+          return;
+        }
+      }
       if (ev.key !== 'Enter' && ev.key !== ' ') return;
       if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) &&
           ev.target.closest) {
-        var cell = ev.target.closest('[data-filter-field]') ||
-          ev.target.closest('[data-correlation-id]');
+        var cell = filterCellFrom(ev.target);
         if (cell && (onElementFilter || onCorrelationFocus)) {
           ev.preventDefault(); ev.stopPropagation();
-          var sectionEl = cell.closest('[data-iol-section]');
-          var facts = {
-            field: cell.getAttribute('data-filter-field') ||
-              'correlation_id',
-            value: cell.getAttribute('data-filter-value') || '',
-            label: cell.getAttribute('data-filter-label') || '',
-            correlationId:
-              cell.getAttribute('data-correlation-id') || '',
-            windowStart: cell.getAttribute('data-window-start'),
-            windowEnd: cell.getAttribute('data-window-end'),
-            captureTime: cell.getAttribute('data-capture-time'),
-            legacy:
-              cell.getAttribute('data-correlation-legacy') ===
-                'true',
-            source: cell.getAttribute('data-history-source') || '',
-            add: !!ev.shiftKey,
-            or: !!ev.altKey,
-            anchorSectionId: sectionEl
-              ? sectionEl.getAttribute('data-iol-section') : ''
-          };
-          if ((facts.field === 'correlation_id' ||
-               facts.field === 'time') && onCorrelationFocus) {
-            onCorrelationFocus(facts);
-          } else if (onElementFilter) {
-            onElementFilter(facts);
-          }
+          dispatchCell(cell, !!ev.shiftKey, !!ev.altKey);
           return;
         }
       }
@@ -3362,6 +4294,34 @@
     return 'Running — no copy in flight this window';
   }
 
+  /* Array operation (parity check/sync, data rebuild/clear,
+     read check): raw-sector md-driver load with no files for
+     fanotify to name. The daemon reads Unraid's own resync
+     state; the UI labels it wherever unattributed array load
+     would otherwise look mysterious. */
+  function arrayOperationText(snap) {
+    var op = snap && snap.array_operation;
+    if (!op || !op.label) return '';
+    var pct = Math.max(0, Math.min(100, +op.percent || 0));
+    return op.label + ' ' + pct.toFixed(1) + '%' +
+      (op.state === 'paused' ? ' · paused' : '') +
+      (op.correcting && /check/i.test(op.label)
+        ? ' · correcting' : '') +
+      (+op.errors > 0 ? ' · ' + op.errors + ' errors' : '');
+  }
+
+  /* Canvas graph labels get a translucent black mask behind
+     the text (Jer): user color choices can put orange/grey
+     labels straight over saturated bars, and contrast should
+     not depend on the preset. */
+  function maskedCanvasText(ctx, text, x, y, color) {
+    var w = ctx.measureText(text).width;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(x - 3, y - 10, w + 6, 14);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
+
   /* ---------- sparkline ---------- */
   /* Fluid width: the viewBox is a fixed coordinate space, CSS sizes
      the svg to 100% of the card's inner width, and
@@ -3588,6 +4548,7 @@
        ?popout=support falls back to the full page anchored at
        Support instead of a dedicated window. */
     var POPOUT_SECTIONS = {
+      overview: 'iol-overview',
       settings: 'iol-settings', disks: 'iol-disks',
       reads: 'iol-reads', writes: 'iol-writes',
       'by-disk': 'iol-by-disk',
@@ -3629,6 +4590,21 @@
           ? new Date(frozenInit.pausedAt) : new Date())
       : null;
     function isPaused() { return refreshSec === 0; }
+    /* Reload fan burst (Jer): a plain page reload used to
+       fire every heavyweight request at once -- Snapshots
+       full-depth series, History auto-query + counts +
+       graph series, the file viewer's state.json, the
+       compaction report -- several PHP workers scanning in
+       parallel. Non-urgent initial work now waits for idle,
+       History auto-query staggers behind the Snapshots
+       series, and the viewer loads only when visible. */
+    function whenIdle(fn) {
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(fn, { timeout: 1500 });
+      } else {
+        setTimeout(fn, 100);
+      }
+    }
 
     root.textContent = '';
     var toolbar = el('div', 'iol-toolbar iol-top-toolbar');
@@ -3690,6 +4666,10 @@
        snapshot goes stale or the daemon becomes unreachable,
        the last-seen mover state is retained but marked stale
        with its last-seen time — never presented as live. */
+    /* Array-operation text for the Disks graph note; the
+       visible stripe lives in the Overview widget's file
+       area, so no duplicate full-page banner (Jer). */
+    var lastArrayText = '';
     var moverBanner = el('div', 'iol-mover-banner');
     moverBanner.style.display = 'none';
     var moverHead = el('span', 'iol-mover-head', 'Mover');
@@ -4198,6 +5178,7 @@
       return FULL_URL + (qs ? '?' + qs : '') + '#' + id;
     }
     var POPOUT_SIZES = {
+      overview: [780, 560],
       settings: [980, 920], disks: [1240, 880],
       reads: [1120, 820], writes: [1120, 820],
       'by-disk': [1120, 860], history: [1180, 880],
@@ -4367,6 +5348,10 @@
         'aria-hidden="true">' + paths + '</svg>';
     }
     var ICONS = {
+      overview: sectionIcon(
+        '<rect x="8" y="10" width="48" height="34" rx="5"/>' +
+        '<path d="M16 34 h8 l4-10 7 18 5-8 h8"/>' +
+        '<path d="M22 54 h20"/>'),
       settings: sectionIcon(
         '<circle cx="32" cy="32" r="8"/>' +
         '<path stroke-width="6" d="M32 10 v8 M32 46 v8 M10 32 h8 ' +
@@ -4411,6 +5396,22 @@
       filter: sectionIcon(
         '<path d="M10 12 h44 L38 34 v16 l-12 6 V34 Z"/>')
     };
+    /* Overview: the dashboard/Main summary widget at the top
+       of the full Settings page, so the at-a-glance answer is
+       here without leaving for Dashboard or Main. It is a
+       normal section, so it collapses, persists, deep-links
+       (#iol-overview), and pops out (?popout=overview) as a
+       minimal monitoring window whose footer links tie back
+       to the full page sections. */
+    var overviewHolder = section('Overview',
+      'The dashboard widget, live: per-disk share of current ' +
+      'I/O, top attributed files, array-operation state, and ' +
+      'footer links into the full page. Pop it out for a ' +
+      'minimal monitoring window.',
+      'iol-overview', ICONS.overview);
+    var overviewTile = el('div', 'iol-overview-tile');
+    overviewHolder.appendChild(overviewTile);
+    initTile(overviewTile, { overview: true });
     var diskHolder = section('Disks',
       'Measured — /proc/diskstats deltas. Time is the capture window. Click a card to graph it; ' +
       'click the only selected card again to graph all disks in the current set. ' +
@@ -4556,7 +5557,8 @@
     var retainedExplorer = {
       rows: [], columns: [],
       stack: [], loading: false, queried: false, canQuery: false,
-      seq: 0, exporting: false, exportCancel: false, exportSeq: 0,
+      seq: 0, pendingQuery: null,
+      exporting: false, exportCancel: false, exportSeq: 0,
       purgedAwaitingEmpty: purgeGateAtLoad,
       scannedRecords: 0, scannedBytes: 0, truncated: false,
       preset: '1h', presetSeconds: 3600,
@@ -4567,13 +5569,221 @@
       sort: { col: 'time', dir: 1 }, complete: true,
       columnsTable: null, columnsKey: '', detailCounts: null,
       tableCounts: null, tableCountsComplete: true,
+      tableCountsKey: '', pendingCountsKey: '',
       sortTruncated: false,
       hasData: false, graphSeries: [], graphMeta: null,
       graphLoading: false, graphError: '', graphSeq: 0,
       graphKey: '', graphHover: -1, graphGeom: null,
+      graphDeferrableOnce: false, graphRetryTimer: null,
+      graphRetryCount: 0,
       graphColorKey: '', graphFocused: false,
       graphDrag: null, graphSelection: null
     };
+    /* Indexing progress (RAM + Extended): daemon stats when
+       present, derived sealed/indexed counts otherwise. The
+       active segment is never indexed (it scans live), so
+       percent covers sealed segments only; refused/scan-only
+       segments are excluded from the denominator and named
+       separately. ETA is shown only when the daemon reports
+       one from measured build rate. */
+    var indexProgressState = null;
+    function indexNum(stats, names) {
+      for (var i = 0; i < names.length; i++) {
+        if (stats && typeof stats[names[i]] === 'number' &&
+            isFinite(stats[names[i]])) return stats[names[i]];
+      }
+      return null;
+    }
+    function indexStoreModel(label, stats) {
+      if (!stats) return null;
+      /* Daemon nests progress as index_progress; older
+         snapshots carry only segments/indexed_segments. */
+      var progress = stats.index_progress || stats;
+      stats = Object.assign({}, stats, progress);
+      var segments = indexNum(stats, ['segments']) || 0;
+      var indexed = indexNum(stats, ['indexed_segments']) || 0;
+      var sealed = indexNum(stats, ['sealed_segments',
+        'index_sealed_segments']);
+      if (sealed === null) {
+        sealed = Math.max(0, segments - (segments > 0 ? 1 : 0));
+      }
+      var refused = indexNum(stats, ['refused_segments',
+        'index_refused_segments',
+        'index_scan_only_segments']) || 0;
+      var remaining = indexNum(stats,
+        ['remaining_segments', 'index_remaining_segments']);
+      if (remaining === null) {
+        remaining = Math.max(0, sealed - indexed - refused);
+      }
+      var indexedBytes = indexNum(stats,
+        ['indexed_segment_bytes', 'index_indexed_bytes']);
+      var remainingBytes = indexNum(stats,
+        ['remaining_segment_bytes',
+         'index_remaining_segment_bytes']);
+      var sealedBytes = indexNum(stats,
+        ['sealed_segment_bytes', 'index_total_segment_bytes']);
+      if (remainingBytes === null && sealedBytes !== null &&
+          indexedBytes !== null) {
+        remainingBytes = Math.max(0,
+          sealedBytes - indexedBytes);
+      }
+      var indexedRecords = indexNum(stats,
+        ['indexed_records', 'index_indexed_records']);
+      var remainingRecords = indexNum(stats,
+        ['remaining_records', 'index_remaining_records']);
+      var sealedRecords = indexNum(stats,
+        ['sealed_records', 'index_total_records']);
+      if (remainingRecords === null &&
+          sealedRecords !== null && indexedRecords !== null) {
+        remainingRecords = Math.max(0,
+          sealedRecords - indexedRecords);
+      }
+      var eligible = indexed + remaining;
+      var percent = indexNum(stats, ['percent']);
+      if (percent !== null) {
+        /* daemon percent is indexed/sealed */
+      } else if (indexedBytes !== null &&
+          remainingBytes !== null &&
+          indexedBytes + remainingBytes > 0) {
+        percent = 100 * indexedBytes /
+          (indexedBytes + remainingBytes);
+      } else if (eligible > 0) {
+        percent = 100 * indexed / eligible;
+      } else {
+        percent = 100;
+      }
+      return { label: label, segments: segments,
+        sealed: sealed, indexed: indexed,
+        remaining: remaining, refused: refused,
+        eligible: eligible, percent: percent,
+        indexedBytes: indexedBytes,
+        remainingBytes: remainingBytes,
+        indexedRecords: indexedRecords,
+        remainingRecords: remainingRecords,
+        queued: indexNum(stats, ['queued_segments',
+          'index_queued_segments']) || 0,
+        building: !!(stats.building || stats.index_building),
+        deferred: !!stats.deferred,
+        etaSec: indexNum(stats, ['eta_seconds',
+          'index_eta_sec']),
+        complete: remaining <= 0 };
+    }
+    function indexProgressModel(snap) {
+      if (!snap) return null;
+      var stores = [];
+      var ram = indexStoreModel('RAM', snap.ram_history);
+      if (ram) stores.push(ram);
+      var ext = indexStoreModel('Extended History',
+        snap.retained);
+      if (ext && (ext.segments > 0 || ext.sealed > 0 ||
+          (snap.retained && snap.retained.enabled))) {
+        stores.push(ext);
+      }
+      if (!stores.length) return null;
+      var total = { label: 'All history', segments: 0,
+        sealed: 0, indexed: 0, remaining: 0, refused: 0,
+        eligible: 0, indexedBytes: 0, remainingBytes: 0,
+        indexedRecords: 0, remainingRecords: 0,
+        queued: 0, building: false, etaSec: null,
+        complete: true, hasBytes: true, hasRecords: true };
+      stores.forEach(function (store) {
+        total.segments += store.segments;
+        total.sealed += store.sealed;
+        total.indexed += store.indexed;
+        total.remaining += store.remaining;
+        total.refused += store.refused;
+        total.eligible += store.eligible;
+        total.queued += store.queued;
+        total.building = total.building || store.building;
+        if (store.indexedBytes === null ||
+            store.remainingBytes === null) {
+          total.hasBytes = false;
+        } else {
+          total.indexedBytes += store.indexedBytes;
+          total.remainingBytes += store.remainingBytes;
+        }
+        if (store.indexedRecords === null ||
+            store.remainingRecords === null) {
+          total.hasRecords = false;
+        } else {
+          total.indexedRecords += store.indexedRecords;
+          total.remainingRecords += store.remainingRecords;
+        }
+        if (store.etaSec !== null) {
+          total.etaSec = Math.max(total.etaSec || 0,
+            store.etaSec);
+        }
+        total.complete = total.complete && store.complete;
+      });
+      if (!total.hasBytes) {
+        total.indexedBytes = null;
+        total.remainingBytes = null;
+      }
+      if (!total.hasRecords) {
+        total.indexedRecords = null;
+        total.remainingRecords = null;
+      }
+      total.percent = total.hasBytes &&
+          total.indexedBytes + total.remainingBytes > 0
+        ? 100 * total.indexedBytes /
+            (total.indexedBytes + total.remainingBytes)
+        : total.eligible > 0
+          ? 100 * total.indexed / total.eligible : 100;
+      return { stores: stores, total: total,
+        ram: ram, extended: ext };
+    }
+    function indexPercentText(model) {
+      if (!model) return '';
+      var pct = Math.max(0, Math.min(100, model.percent));
+      return (pct >= 99.95 ? '100' :
+        pct.toFixed(pct < 10 ? 1 : 0)) + '%';
+    }
+    function indexStoreText(store) {
+      if (!store) return '';
+      var parts = [];
+      if (store.complete) {
+        parts.push(store.label + ' indexing complete');
+      } else {
+        parts.push(store.label + ' indexing ' +
+          indexPercentText(store));
+      }
+      parts.push(store.indexed + '/' + store.eligible +
+        ' sealed segments');
+      if (store.indexedRecords !== null &&
+          store.remainingRecords !== null) {
+        parts.push((store.indexedRecords).toLocaleString() +
+          '/' + (store.indexedRecords +
+            store.remainingRecords).toLocaleString() +
+          ' records');
+      }
+      if (store.indexedBytes !== null &&
+          store.remainingBytes !== null) {
+        parts.push(fmtBytes(store.indexedBytes) + '/' +
+          fmtBytes(store.indexedBytes +
+            store.remainingBytes));
+      }
+      if (store.remaining > 0) {
+        parts.push(store.remaining + ' remaining');
+      }
+      if (store.refused > 0) {
+        parts.push(store.refused + ' scan-only');
+      }
+      if (!store.complete && store.etaSec !== null &&
+          store.etaSec > 0) {
+        parts.push('ETA ~' + fmtSpan(store.etaSec));
+      }
+      return parts.join(' · ');
+    }
+    function indexProgressHint(source) {
+      if (!indexProgressState) return '';
+      var store = source === 'extended'
+        ? indexProgressState.extended
+        : indexProgressState.ram;
+      if (!store || store.complete) return '';
+      return 'Indexing ' + indexPercentText(store) +
+        ' complete; unindexed captures scan exactly and ' +
+        'suggestions may miss older unindexed values.';
+    }
     /* Auto-query once when the section first becomes visible
        (Jer): default 1H is RAM and always available, so it
        must not sit empty until another window is clicked.
@@ -4748,6 +5958,7 @@
     }
     function clearRetainedTableCounts() {
       retainedExplorer.tableCounts = null;
+      retainedExplorer.tableCountsKey = '';
       paintRetainedTableCounts();
     }
     retainedControl('Table', retainedTableSel);
@@ -4924,20 +6135,540 @@
         disks: retainedDiskSelection.join(',')
       };
     }
+    /* Word-wheel (suggestions) for Search + Correlation.
+       Server contract: POST action=retained_suggest with the
+       current History query context (table/source/range/disks/
+       filters/correlation_id), prefix = current term being
+       typed (<= 64 chars), limit <= 20, kind=search|correlation.
+       Response {ok, suggestions:[{value, field, label, kind,
+       insert, matched_token?, count?}], complete,
+       indexed_segments, skipped_segments}. Search grammar is
+       server-side (AND/OR/NOT/-term, parentheses, "phrases",
+       field:term, * ? wildcards; regex deferred to v2 RE2), so
+       the UI only has to find the current term at the cursor,
+       complete it, and leave the rest of the query untouched. */
+    var RETAINED_SEARCH_FIELDS = ['file', 'share', 'client',
+      'user', 'process', 'disk', 'type', 'access', 'source',
+      'dir', 'correlation'];
+    /* The term at the cursor: {prefix, start, end, field,
+       quoted} where [start,end) is the span an accepted
+       suggestion replaces. A field: scope and a leading -
+       stay outside the span (preserved verbatim); a cursor
+       inside a "phrase" completes inside the quotes. prefix is
+       the typed text from the term start to the cursor. */
+    function retainedCurrentTerm(value, cursor) {
+      value = String(value == null ? '' : value);
+      cursor = Math.max(0, Math.min(value.length,
+        cursor == null ? value.length : cursor));
+      var i, inQuote = false, quoteAt = -1;
+      for (i = 0; i < cursor; i++) {
+        if (value[i] === '\\') { i++; continue; }
+        if (value[i] === '"') {
+          inQuote = !inQuote;
+          quoteAt = inQuote ? i : -1;
+        }
+      }
+      if (inQuote) {
+        var qEnd = cursor;
+        while (qEnd < value.length && value[qEnd] !== '"') {
+          if (value[qEnd] === '\\') qEnd++;
+          qEnd++;
+        }
+        var before = value.slice(0, quoteAt);
+        var scoped = /([A-Za-z][A-Za-z0-9_]*):$/.exec(before);
+        return { prefix: value.slice(quoteAt + 1, cursor),
+          start: quoteAt + 1, end: qEnd,
+          field: scoped ? scoped[1].toLowerCase() : '',
+          quoted: true };
+      }
+      var start = cursor, end = cursor;
+      while (start > 0 && !/[\s()]/.test(value[start - 1])) {
+        start--;
+      }
+      while (end < value.length && !/[\s()]/.test(value[end])) {
+        end++;
+      }
+      var raw = value.slice(start, end);
+      if (!raw || /^(AND|OR|NOT)$/.test(raw)) {
+        return { prefix: '', start: cursor, end: cursor,
+          field: '', quoted: false };
+      }
+      var termStart = start;
+      if (raw[0] === '-' && raw.length > 1) {
+        termStart = start + 1;
+        raw = raw.slice(1);
+      }
+      var field = '';
+      var colon = raw.indexOf(':');
+      if (colon > 0 &&
+          /^[A-Za-z][A-Za-z0-9_]*$/.test(raw.slice(0, colon))) {
+        field = raw.slice(0, colon).toLowerCase();
+        termStart += colon + 1;
+        raw = raw.slice(colon + 1);
+      }
+      /* Cursor just past a closed phrase, e.g. share:"a b"| :
+         complete inside the quotes, not over them. */
+      if (raw.length >= 2 && raw[0] === '"' &&
+          raw[raw.length - 1] === '"') {
+        return { prefix: raw.slice(1, -1), start: termStart + 1,
+          end: end - 1, field: field, quoted: true };
+      }
+      return { prefix: value.slice(termStart, cursor),
+        start: termStart, end: end, field: field,
+        quoted: false };
+    }
+    /* Make an accepted insert safe as one grammar term without
+       double-quoting what the server already made safe: an
+       already-quoted phrase or a field:term stays as sent;
+       spaces/grammar characters get quoted (escaping \ and ");
+       a bare wildcard pattern (*.mkv) stays bare so the
+       wildcard keeps working. */
+    function retainedSafeInsert(insert, term) {
+      var text = String(insert == null ? '' : insert);
+      if (!text) return text;
+      if (term && term.field) {
+        /* The typed field: scope is preserved, so drop a
+           redundant scope the server prefixed to the insert. */
+        var scoped = /^([A-Za-z][A-Za-z0-9_]*):([\s\S]*)$/
+          .exec(text);
+        if (scoped &&
+            RETAINED_SEARCH_FIELDS.indexOf(
+              scoped[1].toLowerCase()) >= 0) {
+          text = scoped[2];
+        }
+      }
+      if (term && term.quoted) {
+        /* Already inside quotes: unwrap a quoted insert and
+           escape for the surrounding phrase. */
+        if (text.length >= 2 && text[0] === '"' &&
+            text[text.length - 1] === '"') {
+          text = text.slice(1, -1);
+        }
+        return text.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      }
+      if (text.length >= 2 && text[0] === '"' &&
+          text[text.length - 1] === '"') return text;
+      if (/^([A-Za-z][A-Za-z0-9_]*):/.test(text) &&
+          RETAINED_SEARCH_FIELDS.indexOf(
+            text.slice(0, text.indexOf(':')).toLowerCase()) >= 0) {
+        return text;
+      }
+      if (/[\s()"]/.test(text) || text[0] === '-' ||
+          /^(AND|OR|NOT)$/.test(text)) {
+        return '"' + text.replace(/\\/g, '\\\\')
+          .replace(/"/g, '\\"') + '"';
+      }
+      return text;
+    }
+    var retainedComboboxes = [];
+    function closeRetainedComboboxes(except) {
+      retainedComboboxes.forEach(function (box) {
+        if (box !== except) box.close();
+      });
+    }
+    /* Accessible combobox (listbox popup) around one input.
+       kind 'search' completes the current term; kind
+       'correlation' completes the whole value. */
+    function makeRetainedCombobox(input, kind, labelText) {
+      var wrap = el('span', 'iol-retained-combo');
+      var pop = el('div', 'iol-retained-suggest');
+      pop.style.display = 'none';
+      var list = el('div', 'iol-retained-suggest-list');
+      list.id = 'iol-retained-suggest-' + kind;
+      list.setAttribute('role', 'listbox');
+      list.setAttribute('aria-label', labelText + ' suggestions');
+      var note = el('div', 'iol-retained-suggest-note');
+      note.style.display = 'none';
+      pop.appendChild(list);
+      pop.appendChild(note);
+      wrap.appendChild(input);
+      wrap.appendChild(pop);
+      input.setAttribute('role', 'combobox');
+      input.setAttribute('aria-autocomplete', 'list');
+      input.setAttribute('aria-haspopup', 'listbox');
+      input.setAttribute('aria-expanded', 'false');
+      input.setAttribute('aria-controls', list.id);
+      input.setAttribute('autocomplete', 'off');
+      input.setAttribute('spellcheck', 'false');
+      var state = { items: [], active: -1, open: false,
+        seq: 0, timer: null, abort: null, term: null,
+        complete: true, indexed: null, scanned: null,
+        skipped: null, source: 'ram' };
+      function setActive(index) {
+        state.active = index;
+        Array.prototype.forEach.call(list.children,
+          function (row, i) {
+            row.setAttribute('aria-selected',
+              i === index ? 'true' : 'false');
+            row.classList.toggle('iol-suggest-active',
+              i === index);
+            if (i === index && row.scrollIntoView) {
+              row.scrollIntoView({ block: 'nearest' });
+            }
+          });
+        if (index >= 0 && list.children[index]) {
+          input.setAttribute('aria-activedescendant',
+            list.children[index].id);
+        } else {
+          input.removeAttribute('aria-activedescendant');
+        }
+      }
+      function close() {
+        state.seq++; // drop any in-flight response
+        if (state.abort) {
+          try { state.abort.abort(); } catch (e) { /* gone */ }
+          state.abort = null;
+        }
+        clearTimeout(state.timer);
+        state.open = false;
+        state.items = [];
+        setActive(-1);
+        pop.style.display = 'none';
+        input.setAttribute('aria-expanded', 'false');
+      }
+      function render() {
+        list.textContent = '';
+        state.items.forEach(function (item, i) {
+          var row = el('div', 'iol-retained-suggest-row');
+          row.id = list.id + '-opt-' + i;
+          row.setAttribute('role', 'option');
+          row.setAttribute('aria-selected', 'false');
+          var main = el('span', 'iol-suggest-main');
+          main.appendChild(el('span', 'iol-suggest-value',
+            item.value != null ? item.value : item.insert));
+          if (item.matched_token &&
+              String(item.matched_token).toLowerCase() !==
+                String(item.value || '').toLowerCase()) {
+            main.appendChild(el('span', 'iol-suggest-matched',
+              'matched “' + item.matched_token + '”'));
+          }
+          row.appendChild(main);
+          var meta = [];
+          var fieldLabel = item.label || item.field;
+          if (fieldLabel) meta.push(fieldLabel);
+          /* Generic kinds (value/token/identity) add nothing
+             next to the field label; show only specific ones. */
+          if (item.kind && item.kind !== kind &&
+              ['search', 'correlation', 'value', 'token',
+               'identity'].indexOf(item.kind) < 0) {
+            meta.push(item.kind);
+          }
+          /* Exact count only when the server sent one. */
+          if (typeof item.count === 'number' &&
+              isFinite(item.count)) {
+            meta.push('×' + item.count);
+          }
+          if (meta.length) {
+            row.appendChild(el('span', 'iol-suggest-meta',
+              meta.join(' · ')));
+          }
+          row.addEventListener('mousedown', function (ev) {
+            ev.preventDefault(); // keep focus in the input
+            accept(i);
+          });
+          row.addEventListener('mouseenter', function () {
+            setActive(i);
+          });
+          list.appendChild(row);
+        });
+        var notes = [];
+        if (!state.items.length) notes.push('No suggestions');
+        if (state.complete === false) {
+          var incomplete = 'Suggestions may miss older ' +
+            'unindexed captures; recent/active captures ' +
+            'are scanned live.';
+          var counts = [];
+          if (typeof state.indexed === 'number') {
+            counts.push(state.indexed + ' indexed');
+          }
+          if (typeof state.scanned === 'number' &&
+              state.scanned > 0) {
+            counts.push(state.scanned + ' scanned');
+          }
+          if (typeof state.skipped === 'number') {
+            counts.push(state.skipped + ' skipped');
+          }
+          if (counts.length) {
+            incomplete += ' (' + counts.join(', ') + ')';
+          }
+          notes.push(incomplete);
+        }
+        var hint = indexProgressHint(state.source);
+        if (hint && (!state.items.length ||
+            state.complete === false)) {
+          notes.push(hint);
+        }
+        note.textContent = notes.join(' ');
+        note.style.display = notes.length ? '' : 'none';
+        pop.style.display = '';
+        state.open = true;
+        input.setAttribute('aria-expanded', 'true');
+        setActive(-1);
+      }
+      function currentTerm() {
+        if (kind === 'correlation') {
+          var value = input.value;
+          return { prefix: value.trim(), start: 0,
+            end: value.length, field: '', quoted: false };
+        }
+        var cursor = input.selectionStart == null
+          ? input.value.length : input.selectionStart;
+        return retainedCurrentTerm(input.value, cursor);
+      }
+      function accept(index) {
+        var item = state.items[index];
+        if (!item) return false;
+        var term = state.term || currentTerm();
+        var insert = item.insert != null && item.insert !== ''
+          ? item.insert : item.value;
+        var text = kind === 'correlation'
+          ? String(insert == null ? '' : insert)
+          : retainedSafeInsert(insert, term);
+        var value = input.value;
+        input.value = value.slice(0, term.start) + text +
+          value.slice(term.end);
+        var caret = term.start + text.length;
+        close();
+        input.focus();
+        try { input.setSelectionRange(caret, caret); }
+        catch (e) { /* search inputs always allow this */ }
+        clearRetainedTableCounts();
+        resetRetainedPage();
+        if (kind === 'search') clearRetainedSearchError();
+        if (retainedExplorer.queried) {
+          clearTimeout(retainedSearchTimer);
+          runRetainedQuery(1, kind === 'correlation');
+        }
+        return true;
+      }
+      function fetchSuggestions(term) {
+        var range = retainedRange();
+        if (!range.valid || input.disabled) { close(); return; }
+        var diskParams = retainedDiskParams();
+        var params = {
+          action: 'retained_suggest',
+          kind: kind,
+          table: retainedTableSel.value,
+          source: retainedSource(),
+          from: String(range.from), to: String(range.to),
+          disk: diskParams.disk, disks: diskParams.disks,
+          /* Search suggestions respect the correlation filter;
+             correlation suggestions complete that very value,
+             so the partial prefix travels as prefix only. */
+          correlation_id: kind === 'correlation'
+            ? '' : retainedCorrelation.value.trim(),
+          filters: activeElementFilters.length
+            ? JSON.stringify(activeElementFilters.map(
+                function (f) {
+                  return { field: f.field, values: f.values,
+                    op: f.op || 'AND' };
+                }))
+            : '',
+          prefix: term.prefix.slice(0, 64),
+          limit: '10'
+        };
+        if (term.field) params.field = term.field;
+        var seq = ++state.seq;
+        if (state.abort) {
+          try { state.abort.abort(); } catch (e) { /* gone */ }
+        }
+        state.abort = typeof AbortController !== 'undefined'
+          ? new AbortController() : null;
+        postConfig(params,
+          state.abort ? state.abort.signal : null)
+          .then(function (out) {
+            if (seq !== state.seq) return; // stale: dropped
+            state.abort = null;
+            if (!out.res || out.res.error ||
+                !Array.isArray(out.res.suggestions)) {
+              close();
+              return;
+            }
+            state.term = term;
+            state.items = out.res.suggestions.slice(0, 20);
+            state.complete = out.res.complete !== false;
+            state.source = params.source;
+            state.indexed =
+              typeof out.res.indexed_segments === 'number'
+                ? out.res.indexed_segments : null;
+            state.scanned =
+              typeof out.res.scanned_segments === 'number'
+                ? out.res.scanned_segments : null;
+            state.skipped =
+              typeof out.res.skipped_segments === 'number'
+                ? out.res.skipped_segments : null;
+            closeRetainedComboboxes(box);
+            render();
+          })
+          .catch(function (err) {
+            if (seq !== state.seq) return;
+            state.abort = null;
+            if (err && err.name === 'AbortError') return;
+            close(); // suggestions fail unobtrusively
+          });
+      }
+      function schedule() {
+        clearTimeout(state.timer);
+        if (input.disabled) { close(); return; }
+        var term = currentTerm();
+        state.term = term;
+        if (term.prefix.trim().length < 2) { close(); return; }
+        state.timer = setTimeout(function () {
+          fetchSuggestions(term);
+        }, 150);
+      }
+      input.addEventListener('input', function () {
+        if (kind === 'search') clearRetainedSearchError();
+        schedule();
+      });
+      input.addEventListener('keydown', function (ev) {
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          if (!state.open) { schedule(); return; }
+          if (!state.items.length) return;
+          var delta = ev.key === 'ArrowDown' ? 1 : -1;
+          var next = state.active + delta;
+          if (next < 0) next = state.items.length - 1;
+          if (next >= state.items.length) next = 0;
+          setActive(next);
+          return;
+        }
+        if (ev.key === 'Enter') {
+          if (state.open && state.active >= 0) {
+            ev.preventDefault();
+            accept(state.active);
+            return;
+          }
+          /* No suggestion highlighted: Enter queries, as the
+             QUERY button would. */
+          ev.preventDefault();
+          close();
+          clearTimeout(retainedSearchTimer);
+          if (retainedExplorer.canQuery) {
+            runRetainedQuery(1, kind === 'correlation');
+          }
+          return;
+        }
+        if (ev.key === 'Tab') {
+          if (state.open && state.active >= 0) {
+            ev.preventDefault();
+            accept(state.active);
+          } else {
+            close(); // normal focus movement
+          }
+          return;
+        }
+        if (ev.key === 'Escape' && state.open) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          close();
+        }
+      });
+      input.addEventListener('blur', function () { close(); });
+      document.addEventListener('click', function (ev) {
+        if (state.open && !wrap.contains(ev.target)) close();
+      });
+      var box = { wrap: wrap, close: close, schedule: schedule,
+        state: state };
+      retainedComboboxes.push(box);
+      return box;
+    }
     var retainedSearch = document.createElement('input');
     retainedSearch.type = 'search';
+    retainedSearch.className = 'iol-retained-search-input';
     retainedSearch.placeholder =
-      'file, process, client, correlation ID…';
+      'e.g. share:media *.mkv -sample';
+    retainedSearch.title = 'Multi-term search: terms AND ' +
+      'together; OR, NOT / -term, parentheses and "phrases" ' +
+      'group; field:term scopes (share: file: process: ' +
+      'client: user: disk:); * and ? are wildcards. Regex is ' +
+      'not supported yet.';
     retainedSearch.setAttribute('aria-label', 'Search history');
-    retainedControl('Search', retainedSearch);
+    var retainedSearchBox = makeRetainedCombobox(
+      retainedSearch, 'search', 'Search history');
+    var retainedSearchHelp = el('span',
+      'iol-retained-search-help',
+      'Terms AND together · OR / NOT / -term · field:term · ' +
+      '"phrase" · * ? wildcards · regex not yet');
+    retainedSearchHelp.id = 'iol-retained-search-help';
+    var retainedSearchError = el('span',
+      'iol-retained-search-error');
+    retainedSearchError.id = 'iol-retained-search-error';
+    retainedSearchError.setAttribute('role', 'alert');
+    retainedSearchError.style.display = 'none';
+    retainedSearch.setAttribute('aria-describedby',
+      retainedSearchHelp.id);
+    function clearRetainedSearchError() {
+      retainedSearch.removeAttribute('aria-invalid');
+      retainedSearch.setAttribute('aria-describedby',
+        retainedSearchHelp.id);
+      retainedSearchError.textContent = '';
+      retainedSearchError.style.display = 'none';
+    }
+    function showRetainedSearchError(text) {
+      retainedSearch.setAttribute('aria-invalid', 'true');
+      retainedSearch.setAttribute('aria-describedby',
+        retainedSearchHelp.id + ' ' + retainedSearchError.id);
+      retainedSearchError.textContent = text;
+      retainedSearchError.style.display = '';
+    }
+    retainedControl('Search', retainedSearchBox.wrap);
+    /* Help + parse error ride under the Search control; the
+       label's flex column stacks them without extra chrome. */
+    retainedSearchBox.wrap.parentNode.appendChild(
+      retainedSearchHelp);
+    retainedSearchBox.wrap.parentNode.appendChild(
+      retainedSearchError);
+    /* Exact element filter + wildcard search (Jer, Nfk*
+       screenshot): the flyover filter and History search
+       AND together, so exact File:nfk excludes every
+       nfk/... path no matter what the wildcard says.
+       That is correct semantics reading as a broken
+       wildcard, so the search help/status say it out
+       loud whenever the pairing is on screen. */
+    function exactFilterWildcardWarning() {
+      var q = retainedSearch.value || '';
+      if (!/(^|[^\\])[*?]/.test(q)) return '';
+      var exact = [];
+      activeElementFilters.forEach(function (f) {
+        (f.values || []).forEach(function (v) {
+          if (typeof v === 'string') {
+            exact.push('(' + (f.label || f.field) + ': ' +
+              v + ')');
+          }
+        });
+      });
+      if (!exact.length) return '';
+      return '\u26a0\ufe0f Exact element filter ' +
+        exact.join(' ') + ' also applies (AND), so ' +
+        'wildcard results cannot include deeper paths ' +
+        'below it. Clear that filter chip, or pivot ' +
+        'with \u201cunder this path\u201d instead.';
+    }
+    function paintRetainedSearchHelp() {
+      var hint = indexProgressHint(retainedSource());
+      var warn = exactFilterWildcardWarning();
+      retainedSearchHelp.textContent =
+        'Terms AND together \u00b7 OR / NOT / -term \u00b7 ' +
+        'field:term \u00b7 "phrase" \u00b7 * ? wildcards \u00b7 ' +
+        'regex not yet' + (hint ? ' \u00b7 ' + hint : '') +
+        (warn ? ' \u00b7 ' + warn : '');
+      retainedSearchHelp.classList.toggle(
+        'iol-retained-search-warn', !!warn);
+    }
+    retainedSearch.addEventListener('input',
+      paintRetainedSearchHelp);
     var retainedCorrelation = document.createElement('input');
     retainedCorrelation.type = 'search';
     retainedCorrelation.placeholder = 'correlation ID or prefix';
     retainedCorrelation.setAttribute('aria-label',
       'Filter history by correlation ID');
     retainedCorrelation.title = 'Exact correlation ID or ' +
-      'prefix; legacy records match their derived legacy ID';
-    retainedControl('Correlation', retainedCorrelation);
+      'prefix (suggestions complete it); legacy records ' +
+      'match their derived legacy ID';
+    var retainedCorrelationBox = makeRetainedCombobox(
+      retainedCorrelation, 'correlation', 'Correlation');
+    retainedControl('Correlation', retainedCorrelationBox.wrap);
     var retainedQueryBtn = el('button', 'iol-pager-btn', 'QUERY');
     retainedQueryBtn.type = 'button';
     retainedControls.appendChild(retainedQueryBtn);
@@ -4968,7 +6699,7 @@
       'History disk activity graph for the selected ' +
       'range. Hover, tap, or use left and right arrow keys to ' +
       'inspect buckets; Home and End jump to the ends. Drag ' +
-      'horizontally to select a time slice and re-query it; ' +
+      'horizontally, or use SELECT RANGE and tap start and end, to select a time slice and re-query it; ' +
       'Shift plus arrow keys extends a selection and Enter ' +
       'applies it; Escape cancels.');
     retainedGraph.title = 'Drag to select a time slice';
@@ -4994,6 +6725,42 @@
       'iol-retained-graph-status',
       'Disk activity for the selected range will draw here.');
     retainedGraphWrap.appendChild(retainedGraphHead);
+    var retainedRangeMode = makeRangeSelectMode({
+      label: 'History', surface: retainedGraph,
+      box: retainedGraphBox, minSpan: 1,
+      domain: function () {
+        var g = retainedExplorer.graphGeom;
+        return g ? { from: g.from, to: g.to } : null;
+      },
+      timeAt: function (clientX) {
+        var pt = retainedGraphPoint({ clientX: clientX });
+        return pt ? pt.time : null;
+      },
+      xPct: function (t) {
+        var g = retainedExplorer.graphGeom;
+        if (!g) return null;
+        var frac = (t - g.from) / Math.max(1, g.to - g.from);
+        return (g.padL + frac * g.plotW) / g.width * 100;
+      },
+      paint: function (st) {
+        if (st.active && st.start !== null && st.end !== null) {
+          retainedExplorer.graphSelection = {
+            from: st.start, to: st.end, source: 'touch' };
+          paintRetainedGraphSelection();
+        }
+      },
+      apply: function (from, to) {
+        retainedExplorer.graphSelection = {
+          from: from, to: to, source: 'touch' };
+        applyRetainedGraphSelection();
+      },
+      cancel: function () { clearRetainedGraphSelection(); },
+      clear: function () { clearRetainedGraphSelection(); },
+      onExit: function () {
+        flushDeferredSelectionRender();
+      }
+    });
+    retainedGraphWrap.appendChild(retainedRangeMode.toolbar);
     retainedGraphWrap.appendChild(retainedGraphBox);
     retainedGraphWrap.appendChild(retainedGraphLegend);
     retainedGraphWrap.appendChild(retainedGraphStatus);
@@ -5247,7 +7014,18 @@
       params.page = String(page);
       params.sort = retainedExplorer.sort.col;
       params.dir = retainedExplorer.sort.dir > 0 ? 'asc' : 'desc';
-      params.count = '1';
+      /* Other-table dropdown counts do not depend on sort or
+         page, and recounting them is ~30% of a long-range
+         scan. Ask only when range/table/filters changed;
+         sort and page clicks reuse the counts on screen. */
+      var countsKey = [params.source, params.table, params.from,
+        params.to, params.disk, params.disks,
+        params.correlation_id, params.filters, params.q]
+        .join('|');
+      retainedExplorer.pendingCountsKey = countsKey;
+      params.count = retainedExplorer.tableCounts &&
+          retainedExplorer.tableCountsKey === countsKey
+        ? '' : '1';
       return params;
     }
     function resetRetainedPage() {
@@ -5283,11 +7061,48 @@
     function retainedPost(params) {
       return postConfig(params).then(function (out) {
         if (!out.res || out.res.error || !Array.isArray(out.res.rows)) {
-          throw new Error((out.res && out.res.error) ||
+          var code = out.res && out.res.error;
+          var err = new Error(
+            (code && typeof code === 'object'
+              ? (code.code || code.message) : code) ||
             ('HTTP ' + out.status));
+          /* Keep the server payload: a bad_q parse error
+             carries position/message the UI must show instead
+             of silently emptying the table. */
+          err.res = out.res || null;
+          err.status = out.status;
+          err.code = code && typeof code === 'object'
+            ? (code.code || '') : (code || '');
+          throw err;
         }
         return out.res;
       });
+    }
+    /* Human text for a retained_query failure, or '' when it
+       is not a search parse error. bad_q may arrive as
+       {error:'bad_q', position, message} or with the detail
+       nested under error; accept either. Position is shown
+       as sent (its base is the server's to define). */
+    function retainedSearchParseError(err) {
+      var res = err && err.res;
+      var nested = res && res.error &&
+        typeof res.error === 'object' ? res.error : {};
+      var code = (err && err.code) || nested.code ||
+        (res && res.error);
+      if (code !== 'bad_q') return '';
+      var position = [res && res.position,
+        res && res.error_position, res && res.pos,
+        nested.position].filter(function (v) {
+          return typeof v === 'number' && isFinite(v);
+        })[0];
+      var message = (res && (res.message || res.detail ||
+        res.error_message)) || nested.message || '';
+      var text = 'History search syntax error' +
+        (position != null ? ' at position ' + position : '') +
+        (message ? ': ' + message
+          : ' — check parentheses, quotes, and field names. ' +
+            'Regex is not supported yet; use * and ? wildcards.');
+      return text;
     }
     function retainedQuery(cursor, limit) {
       return retainedPost(retainedParams(cursor, limit));
@@ -5994,6 +7809,12 @@
     }
     function retainedGraphCompact(statusText) {
       var x = retainedExplorer;
+      /* Never let a loading/empty graph state cancel an
+         in-progress drag or staged selection. */
+      if (x.graphDrag || retainedRangeMode.state.active) {
+        retainedGraphStatus.textContent = statusText;
+        return;
+      }
       x.graphGeom = null;
       x.graphHover = -1;
       x.graphDrag = null;
@@ -6256,6 +8077,9 @@
       if (!pt) return;
       var drag = x.graphDrag;
       if (drag && ev.pointerId === drag.pointerId) {
+        drag.lastClientX = ev.clientX;
+        drag.lastTime = pt.time;
+        drag.lastIndex = pt.index;
         if (!drag.moved &&
             Math.abs(ev.clientX - drag.startClientX) <
               RETAINED_DRAG_MIN_PX) return;
@@ -6286,42 +8110,99 @@
       x.graphDrag = {
         pointerId: ev.pointerId,
         startClientX: ev.clientX, startTime: pt.time,
-        startIndex: pt.index, moved: false
+        startIndex: pt.index, moved: false,
+        lastClientX: ev.clientX, lastTime: pt.time,
+        lastIndex: pt.index
       };
       x.graphSelection = null;
       retainedGraph.classList.add('iol-dragging');
       inspectRetainedGraph(pt.index);
     });
-    retainedGraph.addEventListener('pointerup', function (ev) {
+    function finishRetainedDrag(ev, cancelled) {
       var x = retainedExplorer;
       var drag = x.graphDrag;
-      if (!drag || ev.pointerId !== drag.pointerId) return;
-      var pt = retainedGraphPoint(ev);
-      var moved = drag.moved && pt &&
-        Math.abs(ev.clientX - drag.startClientX) >=
-          RETAINED_DRAG_MIN_PX;
+      if (!drag || (ev.pointerId !== undefined &&
+          ev.pointerId !== drag.pointerId)) return;
+      /* Any release finalizes at the last tracked point:
+         pointerup, touchend, pointercancel, lost capture,
+         or release outside the canvas. iOS may report the
+         release at clientX 0 or not deliver it to the
+         canvas at all; neither may lose a real drag. */
+      var clientX = ev.clientX;
+      if ((clientX === undefined || !isFinite(clientX)) &&
+          ev.changedTouches && ev.changedTouches.length) {
+        clientX = ev.changedTouches[0].clientX;
+      }
+      var pt = null;
+      if (isFinite(clientX) &&
+          !(clientX === 0 &&
+            Math.abs(drag.lastClientX) > 40)) {
+        pt = retainedGraphPoint({ clientX: clientX });
+        if (pt) {
+          drag.lastClientX = clientX;
+          drag.lastTime = pt.time;
+          drag.lastIndex = pt.index;
+        }
+      }
+      var moved = Math.abs(drag.lastClientX -
+          drag.startClientX) >= RETAINED_DRAG_MIN_PX;
       x.graphDrag = null;
       retainedGraph.classList.remove('iol-dragging');
       try {
-        retainedGraph.releasePointerCapture(ev.pointerId);
+        retainedGraph.releasePointerCapture(drag.pointerId);
       } catch (e) { /* already released */ }
       if (moved) {
-        ev.preventDefault();
+        if (ev.preventDefault) ev.preventDefault();
         x.graphSelection = {
-          from: drag.startTime, to: pt.time, source: 'drag'
+          from: drag.startTime, to: drag.lastTime,
+          source: 'drag'
         };
         applyRetainedGraphSelection();
-      } else {
-        /* Small click: keep bucket tooltip inspection. */
+      } else if (!cancelled) {
+        /* Tap/small drag: bucket tooltip inspection only. */
         clearRetainedGraphSelection();
-        if (pt) inspectRetainedGraph(pt.index);
+        flushDeferredSelectionRender();
+        inspectRetainedGraph(drag.lastIndex);
+      } else {
+        clearRetainedGraphSelection();
+        flushDeferredSelectionRender();
       }
+    }
+    retainedGraph.addEventListener('pointerup', function (ev) {
+      finishRetainedDrag(ev, false);
     });
     retainedGraph.addEventListener('pointercancel', function (ev) {
+      finishRetainedDrag(ev, true);
+    });
+    retainedGraph.addEventListener('lostpointercapture',
+      function (ev) { finishRetainedDrag(ev, true); });
+    ['pointerup', 'pointercancel', 'touchend', 'touchcancel']
+      .forEach(function (type) {
+        window.addEventListener(type, function (ev) {
+          if (retainedExplorer.graphDrag) {
+            finishRetainedDrag(ev,
+              type.indexOf('cancel') >= 0);
+          }
+        }, true);
+      });
+    window.addEventListener('pointermove', function (ev) {
       var drag = retainedExplorer.graphDrag;
       if (!drag || ev.pointerId !== drag.pointerId) return;
-      clearRetainedGraphSelection();
-    });
+      var pt = retainedGraphPoint(ev);
+      if (!pt) return;
+      drag.lastClientX = ev.clientX;
+      drag.lastTime = pt.time;
+      drag.lastIndex = pt.index;
+      if (Math.abs(ev.clientX - drag.startClientX) >=
+          RETAINED_DRAG_MIN_PX) {
+        drag.moved = true;
+        retainedExplorer.graphSelection = {
+          from: drag.startTime, to: pt.time, source: 'drag'
+        };
+        retainedGraphTip.style.display = 'none';
+        paintRetainedGraphSelection();
+      }
+    }, true);
     retainedGraph.addEventListener('pointerleave', function () {
       if (retainedExplorer.graphDrag) return;
       if (!retainedExplorer.graphFocused) {
@@ -6337,9 +8218,8 @@
     });
     retainedGraph.addEventListener('blur', function () {
       retainedExplorer.graphFocused = false;
-      if (!retainedExplorer.graphDrag) {
-        clearRetainedGraphSelection();
-      }
+      if (retainedExplorer.graphDrag) return;
+      clearRetainedGraphSelection();
       hideRetainedGraphTip(true);
     });
     retainedGraph.addEventListener('keydown', function (ev) {
@@ -6395,7 +8275,19 @@
       }
     });
     function drawRetainedGraph() {
+      if ((retainedRangeMode.state.active ||
+           retainedExplorer.graphDrag ||
+           retainedExplorer.pendingQuery) &&
+          retainedExplorer.graphGeom) {
+        retainedExplorer.graphDrawPending = true;
+        paintRetainedGraphSelection();
+        if (retainedRangeMode.state.active) {
+          retainedRangeMode.paint();
+        }
+        return;
+      }
       var x = retainedExplorer;
+      x.graphDrawPending = false;
       var meta = x.graphMeta;
       x.graphColorKey = colors.read + '|' + colors.write + '|' +
         colors.preset;
@@ -6410,7 +8302,9 @@
         return;
       }
       if (!meta || !retainedGraphHasData()) {
-        retainedGraphCompact(meta
+        retainedGraphCompact(meta && meta.deferred
+          ? 'Disk activity deferred — loading shortly…'
+          : meta
           ? 'No disk activity samples in this range.'
           : 'Disk activity for the selected range will draw here.');
         return;
@@ -6479,8 +8373,14 @@
       var names = x.graphSeries.map(function (entry) {
         return entry.disk;
       });
-      var status = meta.complete
+      var status = meta.stale
+        ? 'stale cached range through ' +
+          fmtTime(new Date((+meta.to || 0) * 1000)) +
+          ' · refreshing'
+        : meta.complete
         ? 'complete range'
+        : meta.boundary_partial && !meta.truncated_scan
+        ? 'complete except partial boundary minutes'
         : '⚠️ partial scan' + (meta.scanned_through
             ? ' through ' +
               fmtTime(new Date(meta.scanned_through * 1000))
@@ -6493,7 +8393,12 @@
         ' · ' + (+meta.records_in_range || 0) +
         ' records in range · segment scan ' +
         (+meta.scanned_records || 0) +
-        ' records · drag to slice time');
+        ' records' +
+        (+meta.summary_segments
+          ? ' · minute summaries ×' +
+            (+meta.summary_segments)
+          : '') +
+        ' · drag to slice time');
       canvas.setAttribute('aria-label',
         'History disk activity (' + retainedSourceLabel() +
         ') for ' + names.join(', ') +
@@ -6501,7 +8406,7 @@
         'per ' + fmtBucketSec(bucketSec) + ' bucket, ' + status +
         '. Hover, tap, or use left and right arrow keys to ' +
         'inspect buckets; Home and End jump to the ends. Drag ' +
-        'horizontally to select a time slice and re-query it; ' +
+        'horizontally, or use SELECT RANGE and tap start and end, to select a time slice and re-query it; ' +
         'Shift plus arrow keys extends a selection and Enter ' +
         'applies it; Escape cancels.');
       var padL = 44, padR = 8, padT = 8, padB = 22;
@@ -6533,13 +8438,16 @@
       ctx.stroke();
       ctx.fillStyle = 'rgba(128,128,128,.95)';
       ctx.font = '11px sans-serif';
-      ctx.fillText(fmtMBs(maxV) + ' MB/s', 2, padT + 4);
-      ctx.fillText(fmtClockAxis(new Date(from * 1000)), padL,
-        height - 6);
+      maskedCanvasText(ctx, fmtMBs(maxV) + ' MB/s', 2,
+        padT + 4, 'rgba(230,230,230,0.95)');
+      maskedCanvasText(ctx,
+        fmtClockAxis(new Date(from * 1000)), padL,
+        height - 6, 'rgba(230,230,230,0.95)');
       var endLabel = fmtClockAxis(new Date(to * 1000));
-      ctx.fillText(endLabel,
+      maskedCanvasText(ctx, endLabel,
         Math.max(padL, width - padR -
-          ctx.measureText(endLabel).width), height - 6);
+          ctx.measureText(endLabel).width), height - 6,
+        'rgba(230,230,230,0.95)');
       function smoothSegment(xy) {
         /* Monotone cubic (Fritsch-Carlson), as the per-disk
            graph: never overshoots neighbouring bucket values. */
@@ -6714,8 +8622,32 @@
         ctx.globalAlpha = 1;
       }
     }
-    function runRetainedGraph(force, preserve) {
+    /* Stale-while-revalidate retry (History graph): a
+       stale/deferred series answer schedules ONE delayed
+       revalidation (single timer, exponential backoff,
+       capped) instead of computing on the first page.
+       A fresh answer resets the counter. */
+    function scheduleRetainedGraphRetry(seq, key, res) {
       var x = retainedExplorer;
+      if (x.graphRetryTimer) {
+        clearTimeout(x.graphRetryTimer);
+        x.graphRetryTimer = null;
+      }
+      if (x.graphRetryCount >= 4) return;
+      var base = Math.max(2,
+        +res.retry_after_sec || 30);
+      var delay = base * 1000 *
+        Math.pow(2, Math.min(3, x.graphRetryCount));
+      x.graphRetryCount++;
+      x.graphRetryTimer = setTimeout(function () {
+        x.graphRetryTimer = null;
+        if (seq !== x.graphSeq || key !== x.graphKey) return;
+        runRetainedGraph(true, true, { revalidate: true });
+      }, delay);
+    }
+    function runRetainedGraph(force, preserve, opts) {
+      var x = retainedExplorer;
+      opts = opts || {};
       if (!x.canQuery) {
         x.graphSeq++;
         x.graphSeries = []; x.graphMeta = null;
@@ -6755,7 +8687,9 @@
         from: String(range.from), to: String(range.to),
         disk: diskParams.disk, disks: diskParams.disks,
         correlation_id: retainedCorrelation.value.trim(),
-        buckets: '240'
+        buckets: '240',
+        deferrable: opts.deferrable ? '1' : '0',
+        revalidate: opts.revalidate ? '1' : '0'
       }).then(function (out) {
         if (seq !== x.graphSeq) return;
         if (!out.res || out.res.error ||
@@ -6763,8 +8697,28 @@
           throw new Error((out.res && out.res.error) ||
             ('HTTP ' + out.status));
         }
+        if (out.res.deferred) {
+          /* Cold multi-hour range, no cache yet: keep
+             the placeholder (or the preserved series)
+             and retry delayed; never a fan burst. */
+          if (!retainedGraphHasData()) {
+            x.graphMeta = out.res;
+            x.graphSeries = [];
+          }
+          scheduleRetainedGraphRetry(seq, key, out.res);
+          return;
+        }
         x.graphMeta = out.res;
         x.graphSeries = out.res.series;
+        if (out.res.stale) {
+          scheduleRetainedGraphRetry(seq, key, out.res);
+        } else {
+          x.graphRetryCount = 0;
+          if (x.graphRetryTimer) {
+            clearTimeout(x.graphRetryTimer);
+            x.graphRetryTimer = null;
+          }
+        }
       }).catch(function (err) {
         if (seq !== x.graphSeq) return;
         if (!preserve) { x.graphSeries = []; x.graphMeta = null; }
@@ -6788,7 +8742,7 @@
     }
     function retainedSortClicked(key) {
       var x = retainedExplorer;
-      if (!x.canQuery || x.loading || x.exporting) return;
+      if (!x.canQuery || x.exporting) return;
       if (x.sort.col === key) {
         x.sort.dir = -x.sort.dir;
       } else {
@@ -6805,7 +8759,17 @@
     }
     function runRetainedQuery(page, freshGraph, clampRetry, quiet) {
       var x = retainedExplorer;
-      if (!x.canQuery || x.loading || x.exporting) return;
+      if (!x.canQuery) return;
+      if (x.loading || x.exporting) {
+        /* Never drop the newest intent: typing/sorting while
+           a slow query runs queues one re-query with the
+           current controls, instead of leaving the stale
+           result (e.g. 0 rows for the previous search) on
+           screen. */
+        x.pendingQuery = { page: page || 1,
+          freshGraph: !!freshGraph, quiet: !!quiet };
+        return;
+      }
       if (!retainedRange().valid) {
         retainedStatus.textContent = 'Choose a valid From before To.';
         return;
@@ -6813,7 +8777,16 @@
       x.autoQueried = true;
       x.purgedAwaitingEmpty = false;
       clearPurgeGate();
-      if (freshGraph) runRetainedGraph(true, quiet);
+      if (freshGraph) {
+        /* Only the first-page auto-query graph is
+           deferrable (stale/deferred instead of a
+           synchronous multi-hour aggregation); every
+           manual query computes as before. */
+        var deferrable = x.graphDeferrableOnce;
+        x.graphDeferrableOnce = false;
+        runRetainedGraph(true, quiet,
+          { deferrable: deferrable });
+      }
       x.loading = true; x.queried = true;
       var seq = ++x.seq;
       if (!quiet) {
@@ -6824,6 +8797,7 @@
       retainedPagedQuery(page, parseInt(retainedPageSize.value, 10))
         .then(function (res) {
           if (seq !== x.seq) return;
+          clearRetainedSearchError();
           x.totalRows = +res.total_rows || 0;
           x.totalPages = Math.max(1, +res.total_pages || 1);
           x.complete = res.complete !== false;
@@ -6834,17 +8808,29 @@
           x.truncated = !!res.truncated_scan;
           if (!clampRetry && x.totalRows > 0 &&
               page > x.totalPages) {
-            /* Data shrank under us: land on the last page. */
+            /* Data shrank under us: land on the last page,
+               unless a newer queued query supersedes it. */
             x.loading = false;
-            runRetainedQuery(x.totalPages, false, true, quiet);
+            if (x.pendingQuery) {
+              var pending = x.pendingQuery;
+              x.pendingQuery = null;
+              runRetainedQuery(pending.page,
+                pending.freshGraph, false, pending.quiet);
+            } else {
+              runRetainedQuery(x.totalPages, false, true,
+                quiet);
+            }
             return;
           }
           x.page = Math.min(page, x.totalPages);
           x.rows = res.rows;
           x.detailCounts = res.detail || null;
-          x.tableCounts = res.table_counts || null;
-          x.tableCountsComplete =
-            res.table_counts_complete !== false;
+          if (res.table_counts) {
+            x.tableCounts = res.table_counts;
+            x.tableCountsKey = x.pendingCountsKey;
+            x.tableCountsComplete =
+              res.table_counts_complete !== false;
+          }
           paintRetainedTableCounts();
           var sortText = 'sorted by ' + retainedLabel(x.sort.col) +
             ' ' + (x.sort.dir > 0 ? '↑' : '↓') +
@@ -6861,11 +8847,26 @@
               fmtBytes(x.scannedBytes) + ')' +
               (x.complete ? ''
                 : ' · ⚠️ partial scan; totals cover the scanned ' +
-                  'prefix only');
+                  'prefix only') +
+              (indexProgressHint(retainedSource())
+                ? ' · ' + indexProgressHint(retainedSource())
+                : '') +
+              (exactFilterWildcardWarning()
+                ? ' · ' + exactFilterWildcardWarning()
+                : '');
           renderRetainedRows();
         })
         .catch(function (err) {
           if (seq !== x.seq) return;
+          var parseError = retainedSearchParseError(err);
+          if (parseError) {
+            /* A syntax error is not an empty result: keep the
+               rows on screen, flag the input, and say where
+               the query broke. */
+            showRetainedSearchError(parseError);
+            retainedStatus.textContent = parseError;
+            return;
+          }
           x.rows = []; x.detailCounts = null;
           clearRetainedTableCounts();
           retainedStatus.textContent = 'History query failed: ' +
@@ -6875,8 +8876,20 @@
         .then(function () {
           if (seq === x.seq) {
             x.loading = false; paintRetainedPager();
+            if (x.graphDrawPending && !x.pendingQuery &&
+                !x.graphDrag &&
+                !retainedRangeMode.state.active) {
+              x.graphDrawPending = false;
+              drawRetainedGraph();
+            }
             if (hashAnchorId() === 'iol-support') {
               scheduleAnchorScroll(false);
+            }
+            if (x.pendingQuery && !x.exporting) {
+              var pending = x.pendingQuery;
+              x.pendingQuery = null;
+              runRetainedQuery(pending.page,
+                pending.freshGraph, false, pending.quiet);
             }
           }
         });
@@ -6999,8 +9012,19 @@
         if (exportSeq !== x.exportSeq) return; // purged mid-export
         x.exporting = false;
         paintRetainedPager();
+        if (x.pendingQuery && !x.loading) {
+          var pending = x.pendingQuery;
+          x.pendingQuery = null;
+          setTimeout(function () {
+            runRetainedQuery(pending.page,
+              pending.freshGraph, false, pending.quiet);
+          }, 0);
+        }
         if (err) {
-          retainedStatus.textContent = 'Export failed: ' + err.message;
+          var parseError = retainedSearchParseError(err);
+          if (parseError) showRetainedSearchError(parseError);
+          retainedStatus.textContent = parseError ||
+            ('Export failed: ' + err.message);
           return;
         }
         if (!rows.length) {
@@ -7144,8 +9168,11 @@
        remains available and reads post-purge server truth. */
     function clearRetainedExplorerAfterPurge() {
       var x = retainedExplorer;
+      closeRetainedComboboxes(null);
+      clearRetainedSearchError();
       x.seq++; x.graphSeq++; x.exportSeq++;
-      x.loading = false; x.exporting = false; x.exportCancel = true;
+      x.loading = false; x.pendingQuery = null;
+      x.exporting = false; x.exportCancel = true;
       x.rows = []; x.columns = []; x.columnsTable = null;
       x.columnsKey = ''; x.detailCounts = null;
       clearRetainedTableCounts();
@@ -7189,11 +9216,49 @@
         x.autoQueried = true;
       }
     }
+    var autoQueryWaitingSnap = false;
     function maybeAutoRetainedQuery() {
       var x = retainedExplorer;
       if (x.autoQueried || x.loading || x.exporting ||
           x.purgedAwaitingEmpty ||
           !x.canQuery || !x.hasData || !retainedVisible) return;
+      /* Stagger behind the Snapshots series fetch: on a
+         reload with History in view, running the auto
+         query (+ table counts + graph series) in parallel
+         with the multi-day Snapshots aggregation is the
+         fan burst. History waits for that one fetch to
+         settle (capped), then queries as before. Manual
+         QUERY is never staggered. */
+      var snapBusy = snapExtendedPromise ||
+        snapExtendedDeferred;
+      if (snapBusy && !autoQueryWaitingSnap) {
+        autoQueryWaitingSnap = true;
+        var waited = false;
+        var go = function () {
+          if (waited) return;
+          waited = true;
+          autoQueryWaitingSnap = false;
+          maybeAutoRetainedQuery();
+        };
+        if (snapExtendedPromise) {
+          snapExtendedPromise.then(go, go);
+        } else {
+          /* Still idle-deferred: poll briefly until the
+           * fetch starts, then wait on its promise. */
+          var check = function () {
+            if (waited) return;
+            if (snapExtendedPromise) {
+              snapExtendedPromise.then(go, go);
+            } else if (snapExtendedDeferred) {
+              setTimeout(check, 25);
+            } else go();
+          };
+          setTimeout(check, 25);
+        }
+        setTimeout(go, 8000);
+        return;
+      }
+      if (snapBusy) return;
       /* Refresh a preset range to now: From/To were stamped at
          page build and go stale while the section sits below
          the fold or data is still accumulating. */
@@ -7203,6 +9268,7 @@
         resetRetainedPage();
       }
       if (!retainedRange().valid) return;
+      x.graphDeferrableOnce = true;
       runRetainedQuery(1, true);
     }
     function updateRetainedExplorerState(snap) {
@@ -7271,6 +9337,9 @@
       }
       paintRetainedWarning(retainedExplorerWarning, r);
       paintRetainedPresetAvailability(r);
+      if (typeof paintIndexProgress === 'function') {
+        paintIndexProgress(snap);
+      }
       var ram = snap && snap.ram_history;
       var ramHasData = !!((ram && (ram.bytes > 0 ||
         ram.segments > 0)) || arr(snap && snap.history).length);
@@ -7308,6 +9377,15 @@
             (r.pool || 'the cache pool') + ' · ' +
             fmtBytes(r.bytes || 0) + '.';
       }
+      if (snap && indexProgressState &&
+          !indexProgressState.total.complete) {
+        retainedStateEl.textContent += ' Indexing ' +
+          indexPercentText(indexProgressState.total) +
+          ' complete (' +
+          indexProgressState.total.remaining +
+          ' sealed segments remaining; unindexed captures ' +
+          'scan exactly).';
+      }
       /* A selected longer preset can become unavailable
          (purge, pool loss, Extended History disabled): fall
          back to the always-available RAM hour and re-query
@@ -7323,10 +9401,14 @@
         }
       }
       [retainedFrom, retainedTo, retainedTableSel, retainedDiskBtn,
-       retainedSearch, retainedPageSize].forEach(function (input) {
+       retainedSearch, retainedCorrelation,
+       retainedPageSize].forEach(function (input) {
         input.disabled = !x.canQuery;
       });
-      if (!x.canQuery) closeRetainedDiskPop(false);
+      if (!x.canQuery) {
+        closeRetainedDiskPop(false);
+        closeRetainedComboboxes(null);
+      }
       if (!x.canQuery && (x.graphMeta || x.graphLoading)) {
         runRetainedGraph(false);
       }
@@ -7451,7 +9533,7 @@
     snapGraph.tabIndex = 0;
     snapGraph.setAttribute('role', 'img');
     snapGraph.setAttribute('aria-label',
-      'Overall capture timeline. Drag to select a time range. ' +
+      'Overall capture timeline. Drag, or use SELECT RANGE and tap start and end, to select a time range. ' +
       'Keyboard: left and right arrows move the inspection ' +
       'point, Shift plus arrows extends a selection, Enter ' +
       'applies it, Escape clears to live.');
@@ -7460,12 +9542,17 @@
     var snapFocusLine = el('div', 'iol-snap-focus-line');
     snapFocusLine.style.display = 'none';
     snapFocusLine.setAttribute('aria-hidden', 'true');
+    var snapLoading = el('div', 'iol-snap-loading',
+      'Loading Extended History\u2026');
+    snapLoading.style.display = 'none';
+    snapLoading.setAttribute('role', 'status');
     var snapTip = el('div', 'iol-snap-tip');
     snapTip.style.display = 'none';
     snapTip.setAttribute('role', 'status');
     snapGraphBox.appendChild(snapGraph);
     snapGraphBox.appendChild(snapSelOverlay);
     snapGraphBox.appendChild(snapFocusLine);
+    snapGraphBox.appendChild(snapLoading);
     snapGraphBox.appendChild(snapTip);
     snapGraphWrap.appendChild(snapGraphBox);
     var snapLegend = el('div', 'iol-snap-legend');
@@ -7480,9 +9567,90 @@
     snapClearBtn.type = 'button';
     snapClearBtn.disabled = true;
     snapBar.appendChild(snapReadout);
+    var snapRangeMode = makeRangeSelectMode({
+      label: 'Snapshots', surface: snapGraph,
+      box: snapGraphBox, minSpan: 2,
+      domain: function () {
+        var d = snapDomain(lastSnap);
+        return d ? { from: d.from, to: d.to } : null;
+      },
+      timeAt: function (clientX) { return snapTimeAt(clientX); },
+      xPct: function (t) {
+        if (!snapGeom) return null;
+        return snapXAt(t, snapGeom) / snapGeom.width * 100;
+      },
+      paint: function (st) {
+        if (st.active && st.start !== null && st.end !== null) {
+          snapDrag = { from: st.start, to: st.end };
+          paintSnapOverlay();
+          snapDrag = null;
+        }
+      },
+      apply: function (from, to) {
+        applyExplicitRangeSelection(from, to);
+      },
+      cancel: function () { paintSnapOverlay(); },
+      clear: function () { clearSnapshotSelection(); },
+      onExit: function () {
+        flushDeferredSelectionRender();
+      }
+    });
+    snapBar.appendChild(snapRangeMode.toolbar);
     snapBar.appendChild(snapClearBtn);
     snapshotsHolder.appendChild(snapGraphWrap);
     snapshotsHolder.appendChild(snapBar);
+    var snapIndexWrap = el('div', 'iol-index-progress');
+    snapIndexWrap.setAttribute('role', 'progressbar');
+    snapIndexWrap.setAttribute('aria-label',
+      'History indexing progress');
+    snapIndexWrap.setAttribute('aria-valuemin', '0');
+    snapIndexWrap.setAttribute('aria-valuemax', '100');
+    snapIndexWrap.setAttribute('aria-valuenow', '100');
+    var snapIndexLabel = el('div', 'iol-index-progress-label',
+      'Indexing complete');
+    var snapIndexTrack = el('div', 'iol-index-progress-track');
+    var snapIndexFill = el('div', 'iol-index-progress-fill');
+    snapIndexFill.style.width = '100%';
+    snapIndexTrack.appendChild(snapIndexFill);
+    var snapIndexDetail = el('div',
+      'iol-index-progress-detail');
+    snapIndexWrap.appendChild(snapIndexLabel);
+    snapIndexWrap.appendChild(snapIndexTrack);
+    snapIndexWrap.appendChild(snapIndexDetail);
+    snapshotsHolder.appendChild(snapIndexWrap);
+    function paintIndexProgress(snap) {
+      indexProgressState = indexProgressModel(snap);
+      var model = indexProgressState;
+      if (!model) {
+        snapIndexWrap.style.display = 'none';
+        return;
+      }
+      snapIndexWrap.style.display = '';
+      var total = model.total;
+      var pct = Math.max(0, Math.min(100, total.percent));
+      snapIndexFill.style.width = pct + '%';
+      snapIndexWrap.setAttribute('aria-valuenow',
+        String(Math.round(pct)));
+      snapIndexWrap.classList.toggle('iol-index-complete',
+        total.complete);
+      snapIndexLabel.textContent = total.complete
+        ? 'Indexing complete · ' + total.indexed + '/' +
+          total.eligible + ' sealed segments indexed'
+        : 'Indexing history · ' + indexPercentText(total) +
+          ' · ' + total.remaining + ' segment' +
+          (total.remaining === 1 ? '' : 's') + ' remaining' +
+          (total.etaSec !== null && total.etaSec > 0
+            ? ' · ETA ~' + fmtSpan(total.etaSec) : '');
+      snapIndexDetail.textContent =
+        model.stores.map(indexStoreText).join('  |  ') +
+        ' · active tail scans live';
+      snapIndexWrap.title =
+        'Sealed history segments get a disposable sidecar ' +
+        'index in the background at a paced rate. The ' +
+        'active segment is never indexed; it scans live. ' +
+        'Unindexed segments still answer exactly by scan.';
+      paintRetainedSearchHelp();
+    }
     /* Sticky filter flyover: fixed just below the Unraid menu
        strip so the active Snapshots range / exact-capture
        focus stays visible while scrolling the filtered views.
@@ -7520,8 +9688,38 @@
     filterFlyover.appendChild(filterFlyoverClear);
     root.appendChild(filterFlyover);
     var snapshotSelection = null; // {from,to,source,records}
+    /* Selection queries are serialized latest-wins (Jer
+       video): drag 1 applies and queries; drag 2 starts
+       before it lands. The completing batch must not
+       rerender graphs/tables under drag 2, and drag 2's
+       batch must not start until drag 1's settles, or
+       the two completions race and the older one can
+       paint last / cancel the newer selection. */
+    var selectionQuerySeq = 0;
+    var selectionQueryRunning = null;
+    var selectionQueryPending = null;
+    var selectionDeferredRender = null;
+    function selectionDragActive() {
+      return !!(snapDrag ||
+        (typeof snapRangeMode !== 'undefined' &&
+          snapRangeMode.state.active) ||
+        (typeof retainedRangeMode !== 'undefined' &&
+          retainedRangeMode.state.active) ||
+        retainedExplorer.graphDrag ||
+        (typeof diskRangeMode !== 'undefined' &&
+          diskRangeMode &&
+          diskRangeMode.state.active));
+    }
+    function selectionQueryBusy() {
+      return !!(selectionQueryRunning ||
+        selectionQueryPending ||
+        (snapshotSelection &&
+          snapshotSelection.queryInFlight));
+    }
     var snapExtendedSeries = null; // {from,to,points:[{t,r,w}]}
     var snapExtendedFetchedAt = 0;
+    var snapExtendedState = 'none';
+    // none|loading|deferred|stale|ready|unavailable
     var snapGeom = null;
     var snapDrag = null;
     var snapHover = null;
@@ -7552,17 +9750,42 @@
       return snapExtendedSeries
         ? snapExtendedSeries.points : [];
     }
-    /* Domain is the actual collected data, oldest to newest:
-       no empty depth/RAM space before the first sample or
-       after the last one. A fixed selection slides left
-       inside this advancing domain; it never expands the
-       domain into empty time. */
+    /* Reserve the full collected domain immediately from
+       retained oldest/newest stats. The Extended series is
+       fetched asynchronously; without this the first paint
+       is RAM-only (often just the last minute after a daemon
+       restart) and then snaps to the multi-day domain when
+       the series lands. Bucket starts/ends from the series
+       are clamped to this reserved domain so arrival does
+       not move the axis either. A fixed selection slides
+       left inside the advancing live domain. */
+    function snapReservedExtended(snap) {
+      var r = snap && snap.retained;
+      if (!r || !r.enabled || !r.available) return null;
+      var oldest = parseInstant(r.oldest);
+      if (!oldest) return null;
+      var snapP = parseInstant(snap.time);
+      var to = snapP ? Math.floor(snapP.ms / 1000)
+        : Math.floor(Date.now() / 1000);
+      var depth = (+r.depth_hours || 24) * 3600;
+      var from = Math.max(to - depth,
+        Math.floor(oldest.ms / 1000));
+      var newest = parseInstant(r.newest);
+      return { from: from,
+        to: newest ? Math.max(from + 1,
+          newest.ms / 1000) : to,
+        fetchFrom: from, fetchTo: to };
+    }
     function snapDomain(snap) {
       var ram = snapHistoryPoints(snap);
       var ext = snapExtendedPoints();
+      var reserved = snapReservedExtended(snap);
       var boundary = ram.length ? ram[0].start : null;
       var from = null, to = null;
-      if (ext.length) {
+      if (reserved) {
+        from = reserved.from;
+        to = reserved.to;
+      } else if (ext.length) {
         from = ext[0].t;
         to = ext[ext.length - 1].t +
           (ext[ext.length - 1].bucket_sec || 0);
@@ -7581,31 +9804,120 @@
         to = now;
         boundary = null;
       }
+      var extendedState = !reserved ? 'none'
+        : (snapExtendedSeries
+          ? (snapExtendedState === 'stale'
+              ? 'stale' : 'ready')
+          : (snapExtendedState === 'unavailable' ||
+             snapExtendedState === 'deferred'
+            ? snapExtendedState : 'loading'));
       return { from: from, to: to, boundary: boundary,
-        ram: ram, ext: ext };
+        ram: ram, ext: ext, reserved: reserved,
+        extendedState: extendedState };
     }
-    function maybeFetchSnapExtended(snap) {
-      var r = snap && snap.retained;
-      if (!r || !r.enabled || !r.available) {
+    var snapExtendedKey = '';
+    var snapExtendedPromise = null;
+    var snapExtendedDeferred = false;
+    var snapExtendedIdleDone = false;
+    var snapExtendedRetryTimer = null;
+    var snapExtendedRetryCount = 0;
+    /* Stale-while-revalidate: the Snapshots fetch is
+       always deferrable, so a bucket roll serves the
+       prior complete series stale (or defers cold)
+       instead of aggregating multi-day history on the
+       first page. One delayed revalidation, backoff
+       capped, refreshes the cache off that path. */
+    function scheduleSnapExtendedRetry(res) {
+      if (snapExtendedRetryTimer) {
+        clearTimeout(snapExtendedRetryTimer);
+        snapExtendedRetryTimer = null;
+      }
+      if (snapExtendedRetryCount >= 4) return;
+      var base = Math.max(2,
+        +(res && res.retry_after_sec) || 30);
+      var delay = base * 1000 * Math.pow(2,
+        Math.min(3, snapExtendedRetryCount));
+      snapExtendedRetryCount++;
+      snapExtendedRetryTimer = setTimeout(function () {
+        snapExtendedRetryTimer = null;
+        if (lastSnap) {
+          maybeFetchSnapExtended(lastSnap, true);
+        }
+      }, delay);
+    }
+    function maybeFetchSnapExtended(snap, revalidate) {
+      var reserved = snapReservedExtended(snap);
+      if (!reserved) {
         snapExtendedSeries = null;
+        snapExtendedState = 'none';
+        snapExtendedKey = '';
         return;
       }
-      if (Date.now() - snapExtendedFetchedAt < 60000) return;
-      snapExtendedFetchedAt = Date.now();
-      var snapP = parseInstant(snap.time);
-      var to = snapP ? Math.floor(snapP.ms / 1000)
-        : Math.floor(Date.now() / 1000);
-      var depth = (+r.depth_hours || 24) * 3600;
-      var from = to - depth;
-      var oldest = parseInstant(r.oldest);
-      if (oldest) {
-        from = Math.max(from, Math.floor(oldest.ms / 1000));
+      /* Quantize the fetch window to bucket boundaries:
+         the Extended portion is historical (RAM covers the
+         live edge), so reloads and polls inside one bucket
+         (~16 min at 4 days) request identical parameters
+         and hit the server-side series cache instead of
+         re-aggregating every segment. Refetch only when
+         the quantized window rolls, or retry an
+         unavailable fetch after a minute. */
+      var span = Math.max(1,
+        reserved.fetchTo - reserved.fetchFrom);
+      var bucket = Math.max(60, Math.ceil(span / 360));
+      var from = Math.floor(reserved.fetchFrom / bucket) *
+        bucket;
+      var to = Math.floor(reserved.fetchTo / bucket) * bucket;
+      if (to <= from) to = reserved.fetchTo;
+      var key = from + '|' + to;
+      if (!revalidate && key === snapExtendedKey &&
+          (snapExtendedSeries || snapExtendedPromise ||
+           Date.now() - snapExtendedFetchedAt < 60000)) {
+        return;
       }
-      postConfig({ action: 'retained_disk_series',
+      if (snapExtendedPromise) return;
+      if (snapExtendedDeferred) return;
+      if (!revalidate && !snapExtendedSeries &&
+          !snapExtendedIdleDone) {
+        /* First fetch waits for idle so first paint and
+           the live tables are not competing with the
+           multi-day aggregation for CPU. The reserved
+           domain + loading placeholder already paint. */
+        snapExtendedDeferred = true;
+        snapExtendedState = 'loading';
+        whenIdle(function () {
+          snapExtendedDeferred = false;
+          snapExtendedIdleDone = true;
+          if (lastSnap) maybeFetchSnapExtended(lastSnap);
+        });
+        return;
+      }
+      snapExtendedKey = key;
+      snapExtendedFetchedAt = Date.now();
+      if (!snapExtendedSeries) snapExtendedState = 'loading';
+      snapExtendedPromise = postConfig({
+        action: 'retained_disk_series',
         source: 'extended', from: String(from),
-        to: String(to), buckets: '360', disk: '', disks: '' })
+        to: String(to), buckets: '360', disk: '', disks: '',
+        deferrable: '1',
+        revalidate: revalidate ? '1' : '0' })
         .then(function (out) {
-          if (!out.res || !out.res.ok) return;
+          if (!out.res || !out.res.ok) {
+            if (!snapExtendedSeries) {
+              snapExtendedState = 'unavailable';
+              drawSnapGraph(lastSnap);
+            }
+            return;
+          }
+          if (out.res.deferred) {
+            /* Cold, no cache: placeholder stays, one
+               delayed retry computes. With a series
+               already on screen it stays, marked stale. */
+            snapExtendedState = snapExtendedSeries
+              ? 'stale' : 'deferred';
+            drawSnapGraph(lastSnap);
+            scheduleSnapExtendedRetry(out.res);
+            return;
+          }
           var byBucket = {};
           arr(out.res.series).forEach(function (entry) {
             arr(entry.points).forEach(function (pt) {
@@ -7625,10 +9937,107 @@
           var points = Object.keys(byBucket).map(function (k) {
             return byBucket[k];
           }).sort(function (a, b) { return a.t - b.t; });
-          snapExtendedSeries = { from: from, to: to,
+          /* A stale answer carries its cached window in
+             from/to; keep that, never relabel it as the
+             requested window. */
+          snapExtendedSeries = {
+            from: +out.res.from || from,
+            to: +out.res.to || to,
             points: points };
-          drawSnapGraph(lastSnap);
-        }).catch(function () { /* RAM timeline still draws */ });
+          if (out.res.stale) {
+            snapExtendedState = 'stale';
+            drawSnapGraph(lastSnap);
+            scheduleSnapExtendedRetry(out.res);
+          } else {
+            snapExtendedState = 'ready';
+            snapExtendedRetryCount = 0;
+            if (snapExtendedRetryTimer) {
+              clearTimeout(snapExtendedRetryTimer);
+              snapExtendedRetryTimer = null;
+            }
+            drawSnapGraph(lastSnap);
+          }
+        }).catch(function () {
+          if (!snapExtendedSeries) {
+            snapExtendedState = 'unavailable';
+            drawSnapGraph(lastSnap);
+          }
+        }).then(function () {
+          snapExtendedPromise = null;
+          /* Window rolled while this fetch was in flight:
+             fetch the new window now (deferrable, so the
+             server serves stale/deferred, never a burst).
+             Same-window calls dedupe inside. */
+          if (lastSnap) maybeFetchSnapExtended(lastSnap);
+        });
+    }
+    /* Broken time axis (Jer): Extended History compresses
+       on the left, RAM always keeps a usable last inch on
+       the right (120px desktop, 88px phone) so the last
+       30 minutes stay selectable on multi-day domains.
+       Mapping is piecewise-linear and exact in both
+       segments; hover, drag, handles, ruler, overlay, and
+       keyboard all share these two functions. */
+    function snapAxisGeom(domain, width) {
+      var padL = 44, padR = 8;
+      var plotW = Math.max(1, width - padL - padR);
+      var geom = { from: domain.from, to: domain.to,
+        boundary: domain.boundary, width: width, height: 150,
+        padL: padL, padR: padR, padT: 8, padB: 20,
+        plotW: plotW, broken: false,
+        boundaryX: padL + plotW, ramWidth: 0,
+        extWidth: plotW };
+      var b = domain.boundary;
+      if (b === null || !(b > domain.from) ||
+          !(b < domain.to) ||
+          !(domain.reserved || domain.ext.length)) {
+        return geom;
+      }
+      var ramSpan = domain.to - b;
+      var natural = plotW * ramSpan /
+        Math.max(1, domain.to - domain.from);
+      var minRam = width < 560 ? 88 : 120;
+      var ramWidth = Math.min(
+        Math.max(natural, minRam), plotW * 0.45);
+      geom.ramWidth = ramWidth;
+      geom.extWidth = plotW - ramWidth;
+      geom.boundaryX = padL + geom.extWidth;
+      geom.broken = ramWidth > natural + 0.5;
+      return geom;
+    }
+    function snapXAt(t, geom) {
+      var plotW = geom.plotW ||
+        (geom.width - geom.padL - geom.padR);
+      if (!geom.broken && !geom.ramWidth) {
+        return geom.padL + plotW * (t - geom.from) /
+          Math.max(1, geom.to - geom.from);
+      }
+      if (t <= geom.boundary) {
+        return geom.padL + geom.extWidth *
+          (t - geom.from) /
+          Math.max(1, geom.boundary - geom.from);
+      }
+      return geom.boundaryX + geom.ramWidth *
+        (t - geom.boundary) /
+        Math.max(1, geom.to - geom.boundary);
+    }
+    function snapTimeFromPx(px, geom) {
+      var plotW = geom.plotW ||
+        (geom.width - geom.padL - geom.padR);
+      px = Math.max(geom.padL,
+        Math.min(geom.padL + plotW, px));
+      if (!geom.broken && !geom.ramWidth) {
+        return geom.from + (px - geom.padL) / plotW *
+          (geom.to - geom.from);
+      }
+      if (px <= geom.boundaryX) {
+        return geom.from + (px - geom.padL) /
+          Math.max(1, geom.extWidth) *
+          (geom.boundary - geom.from);
+      }
+      return geom.boundary + (px - geom.boundaryX) /
+        Math.max(1, geom.ramWidth) *
+        (geom.to - geom.boundary);
     }
     function paintSnapLegend(domain) {
       snapLegend.textContent = '';
@@ -7640,7 +10049,7 @@
         span.appendChild(document.createTextNode(label));
         snapLegend.appendChild(span);
       }
-      if (domain.ext.length) {
+      if (domain.ext.length || domain.reserved) {
         item('#9aa0a6', 'Extended History read');
         item('#5f6368', 'Extended History write');
       }
@@ -7648,20 +10057,42 @@
         item(colors.graphRead, 'RAM read');
         item(colors.graphWrite, 'RAM write');
       }
-      if (domain.ext.length && domain.ram.length &&
+      if (domain.extendedState === 'stale') {
+        var staleNote = el('span', 'iol-snap-legend-item',
+          'Extended History stale — refreshing…');
+        staleNote.title = 'Showing the last complete ' +
+          'Extended History series while a fresh one is ' +
+          'computed in the background.';
+        snapLegend.appendChild(staleNote);
+      }
+      if ((domain.ext.length || domain.reserved) && domain.ram.length &&
           domain.boundary !== null) {
         var boundary = el('span', 'iol-snap-legend-item',
           '┊ RAM begins ' + fmtInstant(new Date(
-            domain.boundary * 1000).toISOString()));
+            domain.boundary * 1000).toISOString()) +
+          ' · broken axis, RAM expanded');
         boundary.title = 'Boundary between historical ' +
-          'Extended History (grey) and current RAM capture ' +
-          '(read/write colors)';
+          'Extended History (grey, compressed) and current ' +
+          'RAM capture (read/write colors, expanded to a ' +
+          'usable width). Broken time axis: each side has ' +
+          'its own scale and ruler.';
         snapLegend.appendChild(boundary);
       }
       snapLegend.style.display =
         snapLegend.children.length ? '' : 'none';
     }
     function drawSnapGraph(snap) {
+      /* Freeze visual updates while selecting/dragging: a
+         poll redraw (canvas reset, domain slide) mid-drag
+         cancels iOS pointer tracking and moves the target
+         under the finger. Data keeps collecting; the graph
+         catches up on APPLY/CANCEL. */
+      if ((snapRangeMode.state.active || snapDrag ||
+           selectionQueryBusy()) && snapGeom) {
+        paintSnapOverlay();
+        if (snapRangeMode.state.active) snapRangeMode.paint();
+        return;
+      }
       var domain = snapDomain(snap);
       var width = snapGraphBox.clientWidth || 900;
       var height = 150;
@@ -7677,33 +10108,68 @@
         domain.boundary === null ? '' :
           String(domain.boundary));
       snapGraph.setAttribute('data-graph-type', 'stacked-bars');
+      snapGraph.setAttribute('data-extended-state',
+        domain.extendedState);
+      snapGraph.setAttribute('aria-busy',
+        domain.extendedState === 'loading' ||
+        domain.extendedState === 'deferred'
+          ? 'true' : 'false');
+      var snapPlaceholder =
+        domain.extendedState === 'loading' ||
+        domain.extendedState === 'deferred' ||
+        domain.extendedState === 'unavailable';
+      snapLoading.textContent =
+        domain.extendedState === 'unavailable'
+          ? 'Extended History unavailable \u2014 retrying\u2026'
+          : domain.extendedState === 'deferred'
+          ? 'Extended History deferred \u2014 loading shortly\u2026'
+          : 'Loading Extended History\u2026';
+      snapLoading.style.display = snapPlaceholder ? '' : 'none';
       paintSnapLegend(domain);
       var ctx = snapGraph.getContext &&
         snapGraph.getContext('2d');
-      snapGeom = { from: domain.from, to: domain.to,
-        boundary: domain.boundary,
-        width: width, height: height, padL: 44, padR: 8,
-        padT: 8, padB: 20 };
+      snapGeom = snapAxisGeom(domain, width);
+      snapGraph.setAttribute('data-axis',
+        snapGeom.broken ? 'broken' : 'linear');
+      snapGraph.setAttribute('data-ram-width',
+        String(Math.round(snapGeom.ramWidth)));
+      snapGraph.setAttribute('data-boundary-x',
+        String(Math.round(snapGeom.boundaryX)));
       paintSnapOverlay();
       var rulerSteps = [
-        [900, 3600], [3600, 21600], [21600, 86400],
+        [60, 900], [300, 900], [900, 3600],
+        [3600, 21600], [21600, 86400],
         [43200, 86400], [86400, 604800]
       ];
-      var ruler = rulerSteps[rulerSteps.length - 1];
-      var rulerPlotW = Math.max(1,
-        width - snapGeom.padL - snapGeom.padR);
-      var rulerSpan = Math.max(1, domain.to - domain.from);
-      for (var ri = 0; ri < rulerSteps.length; ri++) {
-        if (rulerPlotW * rulerSteps[ri][0] / rulerSpan >= 9 &&
-            rulerSpan / rulerSteps[ri][1] <= 10) {
-          ruler = rulerSteps[ri];
-          break;
+      function chooseRuler(segSpan, segWidth, minMinor) {
+        var chosen = rulerSteps[rulerSteps.length - 1];
+        for (var i = 0; i < rulerSteps.length; i++) {
+          if (rulerSteps[i][0] < (minMinor || 900)) continue;
+          if (segWidth * rulerSteps[i][0] /
+                Math.max(1, segSpan) >= 8 &&
+              segSpan / rulerSteps[i][1] <= 10) {
+            chosen = rulerSteps[i];
+            break;
+          }
         }
+        return chosen;
       }
+      var extRuler = chooseRuler(
+        (domain.boundary || domain.to) - domain.from,
+        snapGeom.extWidth);
+      var ramRuler = chooseRuler(
+        domain.to - (domain.boundary || domain.from),
+        snapGeom.ramWidth || snapGeom.plotW, 60);
+      var ruler = snapGeom.broken ? extRuler
+        : chooseRuler(domain.to - domain.from, snapGeom.plotW);
       snapGraph.setAttribute('data-ruler-minor-sec',
         String(ruler[0]));
       snapGraph.setAttribute('data-ruler-major-sec',
         String(ruler[1]));
+      snapGraph.setAttribute('data-ram-ruler-minor-sec',
+        String(ramRuler[0]));
+      snapGraph.setAttribute('data-ram-ruler-major-sec',
+        String(ramRuler[1]));
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
@@ -7711,9 +10177,7 @@
         width - snapGeom.padL - snapGeom.padR);
       var plotH = height - snapGeom.padT - snapGeom.padB;
       var span = Math.max(1, domain.to - domain.from);
-      function x(t) {
-        return snapGeom.padL + plotW * (t - domain.from) / span;
-      }
+      function x(t) { return snapXAt(t, snapGeom); }
       /* Always stacked bars (Jer), regardless of the shared
          graph_type preference: read stacks up, write stacks
          down. Samples are binned to pixel columns with
@@ -7722,7 +10186,11 @@
          hour. Historical Extended bars are greytones; the
          current RAM window uses the read/write colors. */
       var binCount = Math.max(1, Math.floor(plotW));
-      var binSec = span / binCount;
+      var binEdges = [];
+      for (var be = 0; be <= binCount; be++) {
+        binEdges.push(snapTimeFromPx(
+          snapGeom.padL + be * plotW / binCount, snapGeom));
+      }
       var bins = [];
       for (var bi = 0; bi < binCount; bi++) {
         bins.push({ extR: 0, extW: 0, extWeight: 0,
@@ -7730,15 +10198,15 @@
       }
       function addInterval(pt, start, end, prefix) {
         if (!(end > start)) return;
-        var first = Math.max(0,
-          Math.floor((start - domain.from) / binSec));
-        var last = Math.min(binCount - 1,
-          Math.floor((Math.min(end, domain.to) -
-            domain.from) / binSec));
+        var first = Math.max(0, Math.min(binCount - 1,
+          Math.floor((x(start) - snapGeom.padL) /
+            plotW * binCount)));
+        var last = Math.max(0, Math.min(binCount - 1,
+          Math.floor((x(Math.min(end, domain.to)) -
+            snapGeom.padL) / plotW * binCount)));
         for (var i = first; i <= last; i++) {
-          var binStart = domain.from + i * binSec;
-          var overlap = Math.min(end, binStart + binSec) -
-            Math.max(start, binStart);
+          var overlap = Math.min(end, binEdges[i + 1]) -
+            Math.max(start, binEdges[i]);
           if (!(overlap > 0)) continue;
           bins[i][prefix + 'R'] += pt.r * overlap;
           bins[i][prefix + 'W'] += pt.w * overlap;
@@ -7746,7 +10214,7 @@
         }
       }
       domain.ext.forEach(function (pt) {
-        var end = pt.t + (pt.bucket_sec || binSec);
+        var end = pt.t + (pt.bucket_sec || span / binCount);
         if (domain.boundary !== null) {
           end = Math.min(end, domain.boundary);
         }
@@ -7768,6 +10236,7 @@
       maxW = Math.max(1, maxW);
       var scale = plotH / (maxR + maxW);
       var baseline = snapGeom.padT + maxR * scale;
+      var axisY = snapGeom.padT + plotH;
       ctx.strokeStyle = 'rgba(128,128,128,0.35)';
       ctx.beginPath();
       ctx.moveTo(snapGeom.padL, snapGeom.padT);
@@ -7798,7 +10267,12 @@
         ctx.fillRect(left, baseline,
           Math.max(1, right - left), writeH);
       }
-      bins.forEach(function (bin, i) {
+      /* No bars until the Extended series lands: RAM-only
+         bars at a reserved multi-day scale (with a RAM-only
+         Y scale) would be misleading and would rescale on
+         arrival. Axes/ruler/labels/legend are already at
+         their final geometry behind the placeholder. */
+      if (!snapPlaceholder) bins.forEach(function (bin, i) {
         bin._index = i;
         var boundaryX = domain.boundary === null
           ? snapGeom.padL + plotW : x(domain.boundary);
@@ -7822,68 +10296,91 @@
         ctx.setLineDash([]);
         ctx.fillStyle = 'rgba(232,89,12,0.95)';
         ctx.font = '11px sans-serif';
-        var label = 'RAM →';
-        ctx.fillText(label,
+        var label = snapGeom.broken
+          ? 'RAM last ' + fmtSpan(domain.to - domain.boundary)
+          : 'RAM \u2192';
+        maskedCanvasText(ctx, label,
           Math.min(width - snapGeom.padR -
             ctx.measureText(label).width, bx + 4),
-          snapGeom.padT + 10);
+          snapGeom.padT + 10, 'rgba(255,150,80,0.98)');
+        if (snapGeom.broken) {
+          ctx.fillStyle = 'rgba(128,128,128,0.95)';
+          maskedCanvasText(ctx, 'Extended compressed',
+            snapGeom.padL + 72, snapGeom.padT + 10,
+            'rgba(230,230,230,0.95)');
+          /* Axis-break slashes at the boundary. */
+          ctx.strokeStyle = 'rgba(232,89,12,0.95)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          [-4, 2].forEach(function (off) {
+            ctx.moveTo(bx + off, axisY + 2);
+            ctx.lineTo(bx + off + 5, axisY - 8);
+          });
+          ctx.stroke();
+        }
       }
       ctx.fillStyle = 'rgba(128,128,128,0.9)';
       ctx.font = '11px sans-serif';
-      ctx.fillText(fmtMBs(maxR) + ' MB/s', 2,
-        snapGeom.padT + 10);
-      /* Adaptive ruler: quarter-hour minors with hour majors on
-         short domains, hourly minors with six-hour majors around
-         a day, then coarser steps so multi-day domains stay
-         readable. Major ticks are longer and labelled; minor
-         ticks are shorter and unlabelled. Steps align to the
-         selected display time zone, including DST offsets. */
-      function rulerTicks(step) {
+      maskedCanvasText(ctx, fmtMBs(maxR) + ' MB/s', 2,
+        snapGeom.padT + 10, 'rgba(230,230,230,0.95)');
+      /* Adaptive rulers, one per axis segment: Extended
+         ticks use the compressed scale, RAM ticks the
+         expanded scale (quarter-hour minors/hour majors on
+         an hour of RAM). Ticks align to the selected
+         display time zone, including DST offsets. */
+      function rulerTicks(step, segFrom, segTo) {
         var zone = displayTimeZone === 'UTC' ? 'UTC'
           : (effectiveTimeZone() || browserTimeZoneName());
         var offset = zone === 'UTC' ? 0
-          : zoneOffsetMinutesAt(domain.from * 1000, zone) * 60;
-        var first = Math.ceil((domain.from + offset) / step) *
+          : zoneOffsetMinutesAt(segFrom * 1000, zone) * 60;
+        var first = Math.ceil((segFrom + offset) / step) *
           step - offset;
         var ticks = [];
-        for (var t = first; t <= domain.to && ticks.length < 500;
+        for (var t = first; t <= segTo && ticks.length < 500;
              t += step) {
-          /* Re-align after a DST offset change inside the domain. */
           if (zone !== 'UTC') {
             var nextOffset =
               zoneOffsetMinutesAt(t * 1000, zone) * 60;
             if (nextOffset !== offset) {
               offset = nextOffset;
               t = Math.ceil((t + offset) / step) * step - offset;
-              if (t > domain.to) break;
+              if (t > segTo) break;
             }
           }
           ticks.push(t);
         }
         return ticks;
       }
-      var axisY = snapGeom.padT + plotH;
+      var rulerSegments = snapGeom.broken
+        ? [{ from: domain.from, to: domain.boundary,
+             ruler: extRuler },
+           { from: domain.boundary, to: domain.to,
+             ruler: ramRuler }]
+        : [{ from: domain.from, to: domain.to, ruler: ruler }];
       ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(128,128,128,0.55)';
-      ctx.beginPath();
-      rulerTicks(ruler[0]).forEach(function (t) {
-        var tx = x(t);
-        ctx.moveTo(tx, axisY);
-        ctx.lineTo(tx, axisY - 5);
+      rulerSegments.forEach(function (seg) {
+        ctx.strokeStyle = 'rgba(128,128,128,0.55)';
+        ctx.beginPath();
+        rulerTicks(seg.ruler[0], seg.from, seg.to)
+          .forEach(function (t) {
+            var tx = x(t);
+            ctx.moveTo(tx, axisY);
+            ctx.lineTo(tx, axisY - 5);
+          });
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(128,128,128,0.9)';
+        ctx.beginPath();
+        rulerTicks(seg.ruler[1], seg.from, seg.to)
+          .forEach(function (t) {
+            var tx = x(t);
+            ctx.moveTo(tx, axisY);
+            ctx.lineTo(tx, axisY - 10);
+          });
+        ctx.stroke();
       });
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(128,128,128,0.9)';
-      ctx.beginPath();
-      var majorTicks = rulerTicks(ruler[1]);
-      majorTicks.forEach(function (t) {
-        var tx = x(t);
-        ctx.moveTo(tx, axisY);
-        ctx.lineTo(tx, axisY - 10);
-      });
-      ctx.stroke();
-      function majorLabel(t) {
+      function majorLabel(t, majorStep) {
         var d = new Date(t * 1000);
-        if (ruler[1] < 86400) {
+        if (majorStep < 86400) {
           return fmtClockAxis(d).slice(0, 5);
         }
         if (displayTimeZone === 'UTC') {
@@ -7901,30 +10398,58 @@
           ? fmtInstant(d.toISOString()).slice(0, 10) + ' ' + clock
           : clock;
       }
-      var lastLabelRight = snapGeom.padL +
-        ctx.measureText(endpointLabel(domain.from)).width + 12;
-      var labelRightLimit = width - snapGeom.padR -
-        ctx.measureText(endpointLabel(domain.to)).width - 12;
-      majorTicks.forEach(function (t) {
-        var tx = x(t);
-        var label = majorLabel(t);
-        var labelW = ctx.measureText(label).width;
-        var left = tx - labelW / 2;
-        if (left < lastLabelRight ||
-            left + labelW > labelRightLimit) return;
-        ctx.fillText(label, left, height - 5);
-        lastLabelRight = left + labelW + 10;
+      var fromLabelW =
+        ctx.measureText(endpointLabel(domain.from)).width;
+      var toLabelW =
+        ctx.measureText(endpointLabel(domain.to)).width;
+      var boundaryLabel = snapGeom.broken
+        ? fmtClockAxis(new Date(domain.boundary * 1000))
+            .slice(0, 5) : '';
+      var boundaryLabelW = boundaryLabel
+        ? ctx.measureText(boundaryLabel).width : 0;
+      rulerSegments.forEach(function (seg, segIdx) {
+        var leftLimit = segIdx === 0
+          ? snapGeom.padL + fromLabelW + 12
+          : snapGeom.boundaryX + boundaryLabelW / 2 + 8;
+        var rightLimit = segIdx === rulerSegments.length - 1
+          ? width - snapGeom.padR - toLabelW - 12
+          : snapGeom.boundaryX - boundaryLabelW / 2 - 8;
+        var lastRight = leftLimit;
+        rulerTicks(seg.ruler[1], seg.from, seg.to)
+          .forEach(function (t) {
+            if (snapGeom.broken &&
+                Math.abs(t - domain.boundary) < 1) return;
+            var tx = x(t);
+            var label = majorLabel(t, seg.ruler[1]);
+            var labelW = ctx.measureText(label).width;
+            var left = tx - labelW / 2;
+            if (left < lastRight ||
+                left + labelW > rightLimit) return;
+            maskedCanvasText(ctx, label, left, height - 5,
+              'rgba(230,230,230,0.95)');
+            lastRight = left + labelW + 10;
+          });
       });
+      if (boundaryLabel &&
+          snapGeom.boundaryX + boundaryLabelW / 2 <
+            width - snapGeom.padR - toLabelW - 8) {
+        ctx.fillStyle = 'rgba(232,89,12,0.95)';
+        maskedCanvasText(ctx, boundaryLabel,
+          snapGeom.boundaryX - boundaryLabelW / 2,
+          height - 5, 'rgba(255,150,80,0.98)');
+        ctx.fillStyle = 'rgba(128,128,128,0.95)';
+      }
       ctx.fillStyle = 'rgba(128,128,128,0.9)';
       function axisLabel(t) {
         return endpointLabel(t);
       }
-      ctx.fillText(axisLabel(domain.from),
-        snapGeom.padL, height - 5);
+      maskedCanvasText(ctx, axisLabel(domain.from),
+        snapGeom.padL, height - 5, 'rgba(230,230,230,0.95)');
       var endLabel = axisLabel(domain.to);
-      ctx.fillText(endLabel,
+      maskedCanvasText(ctx, endLabel,
         width - snapGeom.padR -
-          ctx.measureText(endLabel).width, height - 5);
+          ctx.measureText(endLabel).width, height - 5,
+        'rgba(230,230,230,0.95)');
       if (snapHover) {
         ctx.strokeStyle = 'rgba(128,128,128,0.7)';
         ctx.beginPath();
@@ -7947,12 +10472,8 @@
         snapFocusLine.style.display = 'none';
         return;
       }
-      var plotW = snapGeom.width - snapGeom.padL - snapGeom.padR;
-      var span = Math.max(1, snapGeom.to - snapGeom.from);
-      var left = snapGeom.padL + plotW *
-        (sel.from - snapGeom.from) / span;
-      var right = snapGeom.padL + plotW *
-        (sel.to - snapGeom.from) / span;
+      var left = snapXAt(sel.from, snapGeom);
+      var right = snapXAt(sel.to, snapGeom);
       left = Math.max(snapGeom.padL, left);
       right = Math.min(snapGeom.width - snapGeom.padR, right);
       var mid = (left + right) / 2;
@@ -7987,11 +10508,7 @@
     function snapTimeAt(clientX) {
       if (!snapGeom) return null;
       var rect = snapGraph.getBoundingClientRect();
-      var px = clientX - rect.left;
-      var plotW = snapGeom.width - snapGeom.padL - snapGeom.padR;
-      var frac = (px - snapGeom.padL) / Math.max(1, plotW);
-      frac = Math.max(0, Math.min(1, frac));
-      return snapGeom.from + frac * (snapGeom.to - snapGeom.from);
+      return snapTimeFromPx(clientX - rect.left, snapGeom);
     }
     function snapNearest(t) {
       var domain = snapDomain(lastSnap);
@@ -8024,8 +10541,10 @@
       }
       var boundaryNear = domain.boundary !== null &&
         domain.ext.length && domain.ram.length &&
-        Math.abs(t - domain.boundary) <=
-          Math.max(2, (domain.to - domain.from) / 240);
+        Math.abs(t - domain.boundary) <= Math.max(2,
+          (t >= domain.boundary
+            ? domain.to - domain.boundary
+            : domain.boundary - domain.from) / 120);
       if (near && near.correlation_id) {
         lines.push(compactCorrelation(near.correlation_id));
       } else if (boundaryNear) {
@@ -8106,46 +10625,134 @@
       snapTip.style.display = 'none';
       paintSnapReadout();
     }
-    snapGraph.addEventListener('mousemove', function (ev) {
-      var t = snapTimeAt(ev.clientX);
-      if (t === null) return;
-      snapHover = { t: t };
-      if (snapDrag) snapDrag.to = t;
+    var SNAP_DRAG_MIN_PX = 6;
+    function snapDragPoint(ev) {
+      var clientX = ev && ev.clientX;
+      if ((clientX === undefined || !isFinite(clientX)) &&
+          ev && ev.changedTouches && ev.changedTouches.length) {
+        clientX = ev.changedTouches[0].clientX;
+      }
+      if (!isFinite(clientX)) return null;
+      if (snapDrag && clientX === 0 &&
+          Math.abs(snapDrag.lastX) > 40) return null;
+      var t = snapTimeAt(clientX);
+      return t === null ? null : { x: clientX, t: t };
+    }
+    function snapDragStart(ev) {
+      if (snapRangeMode.state.active || snapDrag) return;
+      if (ev.button !== undefined && ev.button !== 0) return;
+      var pt = snapDragPoint(ev);
+      if (!pt) return;
+      preventAccidentalTextSelection(ev);
+      snapDrag = { from: pt.t, to: pt.t, startX: pt.x,
+        lastX: pt.x, pointerId: ev.pointerId };
+      snapHover = { t: pt.t };
+      try {
+        if (ev.pointerId !== undefined) {
+          snapGraph.setPointerCapture(ev.pointerId);
+        }
+      } catch (e) { /* best-effort */ }
+      paintSnapOverlay();
+    }
+    function snapDragMove(ev) {
+      if (snapRangeMode.state.active) return;
+      var pt = snapDragPoint(ev);
+      if (!pt) return;
+      snapHover = { t: pt.t };
+      if (snapDrag && (ev.pointerId === undefined ||
+          snapDrag.pointerId === undefined ||
+          ev.pointerId === snapDrag.pointerId)) {
+        snapDrag.to = pt.t;
+        snapDrag.lastX = pt.x;
+      }
       var rect = snapGraphBox.getBoundingClientRect();
-      paintSnapTip(snapDrag
+      paintSnapTip(snapDrag &&
+          Math.abs(snapDrag.lastX - snapDrag.startX) >=
+            SNAP_DRAG_MIN_PX
         ? snapRangeTipInfo(snapDrag.from, snapDrag.to,
-            'release to apply')
-        : snapTipInfo(t), ev.clientX - rect.left);
+            'release to filter')
+        : snapTipInfo(pt.t), pt.x - rect.left);
       drawSnapGraph(lastSnap);
+    }
+    function snapDragFinish(ev, cancelled) {
+      if (!snapDrag || snapDrag.keyboard ||
+          snapRangeMode.state.active) return;
+      if (ev.pointerId !== undefined &&
+          snapDrag.pointerId !== undefined &&
+          ev.pointerId !== snapDrag.pointerId) return;
+      /* Any release finalizes a real drag at the last
+         tracked point, inside or outside the canvas. */
+      var pt = snapDragPoint(ev);
+      if (pt) { snapDrag.to = pt.t; snapDrag.lastX = pt.x; }
+      var drag = snapDrag;
+      snapDrag = null;
+      try {
+        if (drag.pointerId !== undefined) {
+          snapGraph.releasePointerCapture(drag.pointerId);
+        }
+      } catch (e) { /* already released */ }
+      var from = Math.floor(Math.min(drag.from, drag.to));
+      var to = Math.ceil(Math.max(drag.from, drag.to));
+      if (Math.abs(drag.lastX - drag.startX) >=
+            SNAP_DRAG_MIN_PX && to - from >= 2) {
+        applyExplicitRangeSelection(from, to);
+      } else {
+        /* Tap/small drag: inspection only, no filter.
+           A selection render deferred while this drag
+           was active may now land. */
+        flushDeferredSelectionRender();
+        paintSnapOverlay();
+        if (!cancelled) {
+          var rect = snapGraphBox.getBoundingClientRect();
+          paintSnapTip(snapTipInfo(drag.to),
+            drag.lastX - rect.left);
+        }
+      }
+    }
+    snapGraph.addEventListener('pointerdown', snapDragStart);
+    snapGraph.addEventListener('mousedown', snapDragStart);
+    snapGraph.addEventListener('pointermove', snapDragMove);
+    snapGraph.addEventListener('mousemove', snapDragMove);
+    snapGraph.addEventListener('pointerup', function (ev) {
+      snapDragFinish(ev, false);
     });
+    snapGraph.addEventListener('pointercancel', function (ev) {
+      snapDragFinish(ev, true);
+    });
+    snapGraph.addEventListener('lostpointercapture',
+      function (ev) { snapDragFinish(ev, true); });
+    ['pointerup', 'pointercancel', 'touchend', 'touchcancel',
+     'mouseup'].forEach(function (type) {
+      window.addEventListener(type, function (ev) {
+        if (snapDrag) {
+          snapDragFinish(ev, type.indexOf('cancel') >= 0);
+        }
+      }, true);
+    });
+    window.addEventListener('pointermove', function (ev) {
+      if (snapDrag) snapDragMove(ev);
+    }, true);
     snapGraph.addEventListener('mouseleave', function () {
+      if (snapDrag) return;
       snapHover = null;
       hideSnapTip();
       drawSnapGraph(lastSnap);
     });
     snapGraph.addEventListener('blur', function () {
+      if (snapDrag) return;
       snapHover = null;
       hideSnapTip();
       drawSnapGraph(lastSnap);
     });
-    snapGraph.addEventListener('mousedown', function (ev) {
-      var t = snapTimeAt(ev.clientX);
-      if (t === null) return;
-      preventAccidentalTextSelection(ev);
-      snapDrag = { from: t, to: t };
-      paintSnapOverlay();
-    });
-    document.addEventListener('mouseup', function () {
-      if (!snapDrag) return;
-      var from = Math.floor(Math.min(snapDrag.from, snapDrag.to));
-      var to = Math.ceil(Math.max(snapDrag.from, snapDrag.to));
-      snapDrag = null;
-      if (to - from >= 2) applyExplicitRangeSelection(from, to);
-      else paintSnapOverlay();
-    });
     snapGraph.addEventListener('keydown', function (ev) {
       var domain = snapDomain(lastSnap);
       var step = Math.max(2, (domain.to - domain.from) / 120);
+      if (snapKeyboard && domain.boundary !== null) {
+        step = Math.max(2, (snapKeyboard.cursor >=
+          domain.boundary
+          ? domain.to - domain.boundary
+          : domain.boundary - domain.from) / 60);
+      }
       if (!snapKeyboard) {
         snapKeyboard = { anchor: domain.to - step,
           cursor: domain.to - step };
@@ -8178,23 +10785,15 @@
         Math.min(domain.to, snapKeyboard.cursor));
       if (!ev.shiftKey) snapKeyboard.anchor = snapKeyboard.cursor;
       snapHover = { t: snapKeyboard.cursor };
-      var plotW = snapGeom.width - snapGeom.padL -
-        snapGeom.padR;
-      var cursorPx = snapGeom.padL + plotW *
-        (snapKeyboard.cursor - snapGeom.from) /
-        Math.max(1, snapGeom.to - snapGeom.from);
+      var cursorPx = snapXAt(snapKeyboard.cursor, snapGeom);
       paintSnapTip(ev.shiftKey
         ? snapRangeTipInfo(snapKeyboard.anchor,
             snapKeyboard.cursor, 'Enter applies')
         : snapTipInfo(snapKeyboard.cursor), cursorPx);
       if (ev.shiftKey) {
         snapDrag = { from: snapKeyboard.anchor,
-          to: snapKeyboard.cursor };
+          to: snapKeyboard.cursor, keyboard: true };
         paintSnapOverlay();
-        snapDrag = null;
-        /* Keep the pending keyboard selection visible. */
-        snapDrag = { from: snapKeyboard.anchor,
-          to: snapKeyboard.cursor };
       }
       drawSnapGraph(lastSnap);
       if (ev.shiftKey) paintSnapOverlay();
@@ -8615,7 +11214,7 @@
     function filterExpressionText(filters) {
       return (filters || []).reduce(function (expr, f, i) {
         var term = '(' + (f.label || f.field) + ': ' +
-          f.values.join(' OR ') + ')';
+          f.values.map(filterValueText).join(' OR ') + ')';
         return i === 0 ? term
           : '(' + expr + ' ' + (f.op || 'AND') + ' ' +
             term + ')';
@@ -8680,18 +11279,18 @@
         var chip = el('span', 'iol-filter-chip');
         chip.title = 'Filter term: (' +
           (f.label || f.field) + ': ' +
-          f.values.join(' OR ') + '). Expression evaluates ' +
+          f.values.map(filterValueText).join(' OR ') + '). Expression evaluates ' +
           'left-to-right; same-dimension values always OR. ' +
           'Ctrl/Cmd+Click pivots, Shift+Ctrl/Cmd+Click ' +
           'ANDs, Alt+Ctrl/Cmd+Click ORs.';
         chip.appendChild(el('span', 'iol-filter-chip-text',
           '(' + (f.label || f.field) + ': ' +
-          f.values.join(' OR ') + ')'));
+          f.values.map(filterValueText).join(' OR ') + ')'));
         var x = el('button', 'iol-filter-chip-x', '×');
         x.type = 'button';
         x.title = 'Remove this filter dimension';
         x.setAttribute('aria-label', 'Remove filter ' +
-          (f.label || f.field) + ' ' + f.values.join(' OR '));
+          (f.label || f.field) + ' ' + f.values.map(filterValueText).join(' OR '));
         x.addEventListener('click', function () {
           dismissElementFilter(i);
         });
@@ -8707,6 +11306,7 @@
       });
     }
     function paintSnapReadout() {
+      paintRetainedSearchHelp();
       if (!snapshotSelection) {
         snapReadout.textContent = 'Live — drag on the ' +
           'timeline to restrict every view to a selected range.';
@@ -8843,21 +11443,25 @@
           options.priorFilteredDiskNames || null,
         filteredDiskNames: null,
         queryInFlight: true,
+        seq: ++selectionQuerySeq,
         records: 0, truncated: false };
       activeElementFilters = sel.filters.slice();
       snapshotSelection = sel;
+      selectionDeferredRender = null;
       snapDrag = null;
       paintSnapReadout();
       drawSnapGraph(lastSnap);
       if (sel.liveRefresh) {
         /* Advance History in parallel with the selection
-           tables, preserving page/search/disk choices. */
-        retainedFrom.value = inputValueInZone(sel.from);
-        retainedTo.value = inputValueInZone(sel.to);
+           tables. sel.from/to are only the element filter's
+           internal full-store query scope, not a History
+           range the user chose: preserve the selected preset,
+           From/To, source, page, search, and disk choices
+           exactly, and re-query that range with the element
+           filters applied. Rewriting the controls here flipped
+           3D/7D back to a CUSTOM RAM-hour range on every poll
+           (Jer). */
         retainedCorrelation.value = '';
-        retainedExplorer.preset = 'custom';
-        retainedExplorer.presetSeconds = 0;
-        retainedExplorer.source = sel.source;
         if (retainedExplorer.canQuery &&
             !retainedExplorer.loading &&
             !retainedExplorer.exporting) {
@@ -8874,6 +11478,20 @@
             ? 'Querying element filter…'
             : 'Querying selected range…';
       }
+      startSelectionQuery(sel, options);
+    }
+    function startSelectionQuery(sel, options) {
+      if (selectionQueryRunning) {
+        /* Latest wins: replace any queued selection;
+           the running batch settles first, then only
+           this newest selection queries. */
+        selectionQueryPending = { sel: sel,
+          options: options };
+        sel.queryQueued = true;
+        return;
+      }
+      selectionQueryRunning = sel;
+      sel.queryQueued = false;
       var tables = ['reads', 'writes', 'metadata',
         'processes', 'smb', 'disks', 'overflow'];
       var measuredSel = Object.assign({}, sel,
@@ -8888,135 +11506,188 @@
         }).catch(function () {
           return ['measuredDisks', []];
         })])).then(function (pairs) {
+        if (selectionQueryRunning === sel) {
+          selectionQueryRunning = null;
+        }
         sel.queryInFlight = false;
-        if (snapshotSelection !== sel) return;
-        var byTable = {};
-        pairs.forEach(function (pair) {
-          byTable[pair[0]] = pair[1];
-        });
-        var all = [];
-        pairs.forEach(function (pair) {
-          pair[1].forEach(function (row) {
-            row._history_source = sel.source;
-          });
-          all = all.concat(pair[1]);
-        });
-        var corrs = all.map(function (r) {
-          return r.correlation_id;
-        }).filter(Boolean).sort();
-        sel.fromCorrelation = sel.correlationId ||
-          corrs[0] || null;
-        sel.toCorrelation = sel.correlationId ||
-          corrs[corrs.length - 1] || null;
-        if (sel.correlationId) sel.records = 1;
-        var reads = aggregateFileRows(byTable.reads, 'reads');
-        var writes = aggregateFileRows(byTable.writes, 'writes');
-        renderRows(readsTable, reads,
-          function (r) { return fileRowKey(r, 'read'); },
-          sel.elementOnly
-            ? 'No reads attributed for this filter.'
-            : 'No reads attributed in the selected range.');
-        renderRows(writesTable, writes,
-          function (r) { return fileRowKey(r, 'write'); },
-          sel.elementOnly
-            ? 'No writes attributed for this filter.'
-            : 'No writes attributed in the selected range.');
-        var clone = selectionSnapClone(sel, byTable.disks,
-          byTable.overflow, byTable,
-          byTable.measuredDisks);
-        clone.reads = reads;
-        clone.writes = writes;
-        /* Filter first, then disk selection: keep only
-           selected disks inside the filtered set; if none
-           survive, graph the busiest filtered disk. The
-           pre-filter selection is restored on CLEAR/LIVE. */
-        if (!sel.savedSelectedDisks) {
-          sel.savedSelectedDisks = selectedDisks.slice();
+        var pending = selectionQueryPending;
+        selectionQueryPending = null;
+        if (snapshotSelection !== sel) {
+          /* Stale batch: drop it entirely. It must not
+             render, clear the newer selection, or cancel
+             a drag that started while it ran. */
+          if (pending &&
+              pending.sel === snapshotSelection) {
+            startSelectionQuery(pending.sel,
+              pending.options);
+          }
+          return;
         }
-        var filteredNames = arr(clone.disks).map(
-          function (d) { return d.device; });
-        sel.filteredDiskNames = filteredNames.slice();
-        var priorNames = sel.priorFilteredDiskNames;
-        var wasAllFiltered = sel.liveRefresh && priorNames &&
-          priorNames.length &&
-          selectedDisks.length === priorNames.length &&
-          priorNames.every(function (d) {
-            return selectedDisks.indexOf(d) >= 0;
-          });
-        selectedDisks = wasAllFiltered
-          ? filteredNames.slice()
-          : selectedDisks.filter(function (d) {
-              return filteredNames.indexOf(d) >= 0;
-            });
-        if (!selectedDisks.length && clone.disks.length) {
-          selectedDisks = [clone.disks.slice().sort(
-            function (a, b) {
-              return ((b.read_mbs || 0) + (b.write_mbs || 0) +
-                (b._attributed_events || 0)) -
-                ((a.read_mbs || 0) + (a.write_mbs || 0) +
-                 (a._attributed_events || 0));
-            })[0].device];
+        if (selectionDragActive()) {
+          /* Completion landed mid-drag: defer the whole
+             render until the drag ends. If the drag
+             applies a newer selection, applySnapshot-
+             Selection supersedes this sel and the
+             deferred render is dropped there. */
+          selectionDeferredRender = { sel: sel,
+            pairs: pairs, options: options };
+          return;
         }
-        anchorDisk = selectedDisks[0] || null;
-        renderDisks(clone);
-        var byDiskCount = renderByDisk(clone);
-        var meta = aggregateMetadataRows(byTable.metadata);
-        setTableColumns(metaTable, metaColumns(meta.some(
-          function (m) { return m.type === 'rename'; })));
-        renderRows(metaTable, meta,
-          function (m) {
-            return m.type + '|' + (m.old || '') + '|' +
-              (m.new || '') + '|' + (m.path || '') + '|' +
-              (m.disk || '') + '|' + (m.source || '');
-          },
-          sel.elementOnly
-            ? 'No metadata events for this filter.'
-            : 'No metadata events in the selected range.');
-        var procRows = aggregateProcessRows(byTable.processes);
-        renderRows(procTable, procRows,
-          function (p) {
-            return (p.comm || '') + '|pid' + p.pid;
-          },
-          sel.elementOnly
-            ? 'No process activity for this filter.'
-            : 'No process activity in the selected range.');
-        var smbRows = aggregateSMBRows(byTable.smb);
-        renderRows(smbTable, smbRows,
-          function (f) {
-            return [f.rel || '', f.share || '', f.client || '',
-              f.user || '', f.pid || 0, f.access || '']
-              .join('|');
-          },
-          sel.elementOnly
-            ? 'No SMB files open for this filter.'
-            : 'No SMB files open in the selected range.');
-        renderDiagnostics(clone);
-        updateSectionCounts({
-          'iol-disks': arr(clone.disks).length,
-          'iol-reads': reads.length,
-          'iol-writes': writes.length,
-          'iol-by-disk': byDiskCount,
-          'iol-metadata': meta.length,
-          'iol-processes': procRows.length,
-          'iol-smb': smbRows.length
+        renderSelectionResults(sel, pairs, options);
+        if (pending && pending.sel === snapshotSelection) {
+          startSelectionQuery(pending.sel,
+            pending.options);
+        }
+      });
+    }
+    function flushDeferredSelectionRender() {
+      var deferred = selectionDeferredRender;
+      if (!deferred || selectionDragActive()) return;
+      selectionDeferredRender = null;
+      if (deferred.sel !== snapshotSelection) return;
+      renderSelectionResults(deferred.sel,
+        deferred.pairs, deferred.options);
+    }
+    function renderSelectionResults(sel, pairs, options) {
+      var byTable = {};
+      pairs.forEach(function (pair) {
+        byTable[pair[0]] = pair[1];
+      });
+      var all = [];
+      pairs.forEach(function (pair) {
+        pair[1].forEach(function (row) {
+          row._history_source = sel.source;
         });
-        /* History explorer follows the selection as CUSTOM,
-           querying the same source the selection used. */
+        all = all.concat(pair[1]);
+      });
+      var corrs = all.map(function (r) {
+        return r.correlation_id;
+      }).filter(Boolean).sort();
+      sel.fromCorrelation = sel.correlationId ||
+        corrs[0] || null;
+      sel.toCorrelation = sel.correlationId ||
+        corrs[corrs.length - 1] || null;
+      if (sel.correlationId) sel.records = 1;
+      var reads = aggregateFileRows(byTable.reads, 'reads');
+      var writes = aggregateFileRows(byTable.writes, 'writes');
+      renderRows(readsTable, reads,
+        function (r) { return fileRowKey(r, 'read'); },
+        sel.elementOnly
+          ? 'No reads attributed for this filter.'
+          : 'No reads attributed in the selected range.');
+      renderRows(writesTable, writes,
+        function (r) { return fileRowKey(r, 'write'); },
+        sel.elementOnly
+          ? 'No writes attributed for this filter.'
+          : 'No writes attributed in the selected range.');
+      var clone = selectionSnapClone(sel, byTable.disks,
+        byTable.overflow, byTable,
+        byTable.measuredDisks);
+      clone.reads = reads;
+      clone.writes = writes;
+      /* Filter first, then disk selection: keep only
+         selected disks inside the filtered set; if none
+         survive, graph the busiest filtered disk. The
+         pre-filter selection is restored on CLEAR/LIVE. */
+      if (!sel.savedSelectedDisks) {
+        sel.savedSelectedDisks = selectedDisks.slice();
+      }
+      var filteredNames = arr(clone.disks).map(
+        function (d) { return d.device; });
+      sel.filteredDiskNames = filteredNames.slice();
+      var priorNames = sel.priorFilteredDiskNames;
+      var wasAllFiltered = sel.liveRefresh && priorNames &&
+        priorNames.length &&
+        selectedDisks.length === priorNames.length &&
+        priorNames.every(function (d) {
+          return selectedDisks.indexOf(d) >= 0;
+        });
+      selectedDisks = wasAllFiltered
+        ? filteredNames.slice()
+        : selectedDisks.filter(function (d) {
+            return filteredNames.indexOf(d) >= 0;
+          });
+      if (!selectedDisks.length && clone.disks.length) {
+        selectedDisks = [clone.disks.slice().sort(
+          function (a, b) {
+            return ((b.read_mbs || 0) + (b.write_mbs || 0) +
+              (b._attributed_events || 0)) -
+              ((a.read_mbs || 0) + (a.write_mbs || 0) +
+               (a._attributed_events || 0));
+          })[0].device];
+      }
+      anchorDisk = selectedDisks[0] || null;
+      renderDisks(clone);
+      var byDiskCount = renderByDisk(clone);
+      var meta = aggregateMetadataRows(byTable.metadata);
+      setTableColumns(metaTable, metaColumns(meta.some(
+        function (m) { return m.type === 'rename'; })));
+      renderRows(metaTable, meta,
+        function (m) {
+          return m.type + '|' + (m.old || '') + '|' +
+            (m.new || '') + '|' + (m.path || '') + '|' +
+            (m.disk || '') + '|' + (m.source || '');
+        },
+        sel.elementOnly
+          ? 'No metadata events for this filter.'
+          : 'No metadata events in the selected range.');
+      var procRows = aggregateProcessRows(byTable.processes);
+      renderRows(procTable, procRows,
+        function (p) {
+          return (p.comm || '') + '|pid' + p.pid;
+        },
+        sel.elementOnly
+          ? 'No process activity for this filter.'
+          : 'No process activity in the selected range.');
+      var smbRows = aggregateSMBRows(byTable.smb);
+      renderRows(smbTable, smbRows,
+        function (f) {
+          return [f.rel || '', f.share || '', f.client || '',
+            f.user || '', f.pid || 0, f.access || '']
+            .join('|');
+        },
+        sel.elementOnly
+          ? 'No SMB files open for this filter.'
+          : 'No SMB files open in the selected range.');
+      renderDiagnostics(clone);
+      updateSectionCounts({
+        'iol-disks': arr(clone.disks).length,
+        'iol-reads': reads.length,
+        'iol-writes': writes.length,
+        'iol-by-disk': byDiskCount,
+        'iol-metadata': meta.length,
+        'iol-processes': procRows.length,
+        'iol-smb': smbRows.length
+      });
+      /* History follows an explicit range/capture as CUSTOM,
+         querying the same source that selection used. An
+         element-only pivot has no time term, though: its
+         from/to are only the internal full-store scope for
+         the other views, so History keeps the preset, From/To,
+         and source the user selected (3D stays 3D under a
+         path filter) and simply re-queries that range with
+         the element filters applied. Only the correlation
+         input follows the selection, so replacing an exact
+         capture with an element pivot cannot leave a stale
+         correlation filter hiding the pivoted records. */
+      if (!sel.elementOnly) {
         retainedFrom.value = inputValueInZone(sel.from);
         retainedTo.value = inputValueInZone(sel.to);
-        retainedCorrelation.value = sel.correlationId || '';
-        if (!sel.liveRefresh &&
-            (sel.correlationId || sel.filters.length)) {
-          /* Focus/pivot must show the scoped records: leftover
-             search/disk filters from browsing must not hide
-             them (counts then reflect the active filters).
-             Live element refresh preserves the user's History
-             search/disk/page choices instead. */
-          retainedSearch.value = '';
-          retainedDiskSelection = [];
-          paintRetainedDiskBtn();
-          closeRetainedDiskPop(false);
-        }
+      }
+      retainedCorrelation.value = sel.correlationId || '';
+      if (!sel.liveRefresh &&
+          (sel.correlationId || sel.filters.length)) {
+        /* Focus/pivot must show the scoped records: leftover
+           search/disk filters from browsing must not hide
+           them (counts then reflect the active filters).
+           Live element refresh preserves the user's History
+           search/disk/page choices instead. */
+        retainedSearch.value = '';
+        retainedDiskSelection = [];
+        paintRetainedDiskBtn();
+        closeRetainedDiskPop(false);
+      }
+      if (!sel.elementOnly) {
         retainedExplorer.preset = 'custom';
         retainedExplorer.presetSeconds = 0;
         retainedExplorer.source = sel.source;
@@ -9024,19 +11695,22 @@
           retainedPresetBtns[k].setAttribute('aria-pressed',
             k === 'custom' ? 'true' : 'false');
         });
-        if (!sel.liveRefresh) resetRetainedPage();
-        if (retainedExplorer.canQuery &&
-            !(sel.liveRefresh && sel.historyLiveStarted)) {
-          runRetainedQuery(
-            sel.liveRefresh ? retainedExplorer.page || 1 : 1,
-            true, false, sel.liveRefresh);
-        }
-        paintSnapReadout();
-        drawSnapGraph(lastSnap);
-        restorePivotScrollAnchor(options.scrollAnchor);
-      });
+      }
+      if (!sel.liveRefresh) resetRetainedPage();
+      if (retainedExplorer.canQuery &&
+          !(sel.liveRefresh && sel.historyLiveStarted)) {
+        runRetainedQuery(
+          sel.liveRefresh ? retainedExplorer.page || 1 : 1,
+          true, false, sel.liveRefresh);
+      }
+      paintSnapReadout();
+      drawSnapGraph(lastSnap);
+      restorePivotScrollAnchor(options.scrollAnchor);
     }
     function clearSnapshotSelection() {
+      selectionQuerySeq++;
+      selectionQueryPending = null;
+      selectionDeferredRender = null;
       if (!snapshotSelection) {
         paintSnapReadout();
         return;
@@ -9185,8 +11859,16 @@
     }
     function applyElementFilter(facts) {
       if (!facts || !facts.field || !facts.value) return;
+      var filterValue = facts.bucket
+        ? { min: facts.bucket.min, max: facts.bucket.max,
+            label: facts.bucket.label }
+        : facts.pathPrefix
+          ? { path_prefix: facts.value.replace(/\/+$/, ''),
+              label: facts.value.replace(/\/+$/, '') +
+                '/\u2026' }
+          : facts.value;
       var filter = { field: facts.field,
-        values: [facts.value], op: facts.or ? 'OR' : 'AND',
+        values: [filterValue], op: facts.or ? 'OR' : 'AND',
         label: facts.label || facts.field };
       var filters;
       if (facts.add || facts.or) {
@@ -9199,8 +11881,11 @@
           if (f.field !== filter.field) return f;
           merged = true;
           var values = f.values.slice();
-          if (values.indexOf(facts.value) < 0) {
-            values.push(facts.value);
+          var key = JSON.stringify(filterValue);
+          if (!values.some(function (v) {
+                return JSON.stringify(v) === key;
+              })) {
+            values.push(filterValue);
           }
           return { field: f.field, values: values,
             op: f.op || 'AND', label: f.label };
@@ -9301,6 +11986,7 @@
       snapHover = null;
       snapExtendedSeries = null;
       snapExtendedFetchedAt = 0;
+      snapExtendedState = 'none';
       paintSnapReadout();
       clearRetainedExplorerAfterPurge();
       if (isPaused()) setRefresh(lastNonZeroSec || 2);
@@ -11438,7 +14124,95 @@
       }, null, false);
     });
     retainedDataActions.appendChild(retainedAggregateBtn);
+    /* Sparse compaction of existing segments: dry-run first,
+       apply only after confirm; daemon verifies each segment
+       differentially, keeps a .pre-sparse.bak backup counted
+       toward caps, and rebuilds indexes paced. */
+    var migrateReportEl = el('div', 'iol-data-file-detail');
+    migrateReportEl.setAttribute('role', 'status');
+    function paintMigrateReport(report) {
+      if (!report) {
+        migrateReportEl.textContent =
+          'Compaction: no dry-run report yet.';
+        return;
+      }
+      migrateReportEl.textContent = 'Compaction ' +
+        report.mode + ': ' + (report.records || 0) +
+        ' records · ' + fmtBytes(report.before_bytes || 0) +
+        ' → ' + fmtBytes(report.after_bytes || 0) + ' (' +
+        (report.percent_saved || 0).toFixed(1) + '% saved)' +
+        (report.backup_bytes
+          ? ' · backups ' + fmtBytes(report.backup_bytes)
+          : '') +
+        (report.error ? ' · error: ' + report.error : '') +
+        ' · ' + (report.finished_at || '');
+    }
+    function pollMigrateReport(tries) {
+      postConfig({ action: 'migrate_sparse_report' })
+        .then(function (out) {
+          var report = out.res && out.res.report;
+          paintMigrateReport(report);
+          if (!report && tries > 0) {
+            setTimeout(function () {
+              pollMigrateReport(tries - 1);
+            }, 2000);
+          }
+        })
+        .catch(function () {});
+    }
+    function requestMigrate(mode) {
+      var fields = { action: 'migrate_sparse', mode: mode };
+      if (mode === 'apply') fields.confirm = 'migrate-sparse';
+      postConfig(fields).then(function (out) {
+        if (out.res && out.res.ok) {
+          toast(root, 'Compaction ' + mode + ' requested…',
+            4000);
+          setTimeout(function () { pollMigrateReport(30); },
+            3000);
+        } else {
+          toast(root, 'Compaction failed: ' +
+            ((out.res && out.res.error) || out.status), 5000);
+        }
+      }).catch(function () {
+        toast(root, 'Compaction failed: network error', 5000);
+      });
+    }
+    var migrateDryBtn = el('button', 'iol-purge-btn',
+      'COMPACT HISTORY (DRY RUN)');
+    migrateDryBtn.type = 'button';
+    migrateDryBtn.title = 'Dry-run sparse compaction of ' +
+      'existing sealed segments: reports before/projected ' +
+      'bytes and records, verifies semantics, writes nothing.';
+    migrateDryBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      requestMigrate('dry-run');
+    });
+    retainedDataActions.appendChild(migrateDryBtn);
+    var migrateApplyBtn = el('button', 'iol-purge-btn',
+      'APPLY COMPACTION');
+    migrateApplyBtn.type = 'button';
+    migrateApplyBtn.title = 'Apply sparse compaction after ' +
+      'a dry run. Each sealed segment is rewritten, verified, ' +
+      'atomically replaced, backed up as .pre-sparse.bak ' +
+      '(counted toward caps), and re-indexed paced.';
+    migrateApplyBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      if (!window.confirm('Apply sparse compaction?\n\n' +
+          'Run the dry run first and review its report. ' +
+          'Sealed segments are rewritten sparse, verified ' +
+          'against the originals, atomically replaced, and ' +
+          'backed up (.pre-sparse.bak, counted toward caps) ' +
+          'for rollback. The active segment is untouched.')) {
+        return;
+      }
+      requestMigrate('apply');
+    });
+    retainedDataActions.appendChild(migrateApplyBtn);
     retainedDataSec.appendChild(retainedDataActions);
+    retainedDataSec.appendChild(migrateReportEl);
+    /* Idle, not page-build: the report is Settings
+       bookkeeping, not worth competing with first paint. */
+    whenIdle(function () { pollMigrateReport(0); });
     dataControl.parentNode.classList.add('iol-setting-data');
     dataControl.appendChild(dataBox);
     function paintDataFiles() {
@@ -11489,7 +14263,11 @@
           : (r.path || '') + ' · actual ' + fmtBytes(r.bytes || 0) +
             ' · guaranteed ' + fmtBytes(r.min_cap_bytes || 0) +
             ' · maximum ' + fmtBytes(r.max_cap_bytes || 0) +
-            ' · ' + (r.segments || 0) + ' segments · span ' +
+            ' · ' + (r.segments || 0) + ' segments' +
+            (r.index_bytes ? ' · index ' +
+              fmtBytes(r.index_bytes) + ' (' +
+              (r.indexed_segments || 0) + ' indexed)' : '') +
+            ' · span ' +
             ((r.span_sec || 0) / 3600).toFixed(1) + ' hours' +
             (r.buffered_bytes ? ' · buffered ' +
               fmtBytes(r.buffered_bytes) + ' in RAM' : '') +
@@ -11549,7 +14327,10 @@
           ? ' · Snapshots RAM ring ' +
             fmtBytes(snap.ram_history.bytes || 0) + ' (' +
             (snap.ram_history.segments || 0) +
-            ' segments, last hour, tmpfs)' : '') + '.';
+            ' segments' +
+            (snap.ram_history.index_bytes ? ', index ' +
+              fmtBytes(snap.ram_history.index_bytes) : '') +
+            ', last hour, tmpfs)' : '') + '.';
     }
     var purging = false;
     purgeBtn.addEventListener('click', function () {
@@ -11899,7 +14680,33 @@
       }
     }, 5000);
     paintViewerTabs();
-    loadViewerFile();
+    /* Lazy initial viewer load: state.json can be ~1.4 MB
+       and the viewer sits in Settings, often below the
+       fold. Load once config prefs are known, the viewer
+       is open, and it first scrolls into view (idle
+       fallback without IntersectionObserver). Manual
+       open/tab/refresh loads immediately as before. */
+    var viewerVisible = typeof IntersectionObserver ===
+      'undefined';
+    var viewerInitialLoaded = false;
+    function maybeInitialViewerLoad() {
+      if (viewerInitialLoaded || !viewerPrefsLoaded ||
+          !viewerOpen || !viewerVisible) return;
+      viewerInitialLoaded = true;
+      loadViewerFile();
+    }
+    if (typeof IntersectionObserver !== 'undefined') {
+      new IntersectionObserver(function (entries) {
+        if (entries.some(function (entry) {
+              return entry.isIntersecting;
+            })) {
+          viewerVisible = true;
+          maybeInitialViewerLoad();
+        }
+      }, { threshold: 0.01 }).observe(viewer);
+    } else {
+      whenIdle(maybeInitialViewerLoad);
+    }
 
     updateNotice = el('div', 'iol-update-notice',
       '⏳ Update in progress — plugin install/remove is running; ' +
@@ -12026,6 +14833,14 @@
      settingsHolder.previousSibling, settingsHolder].forEach(function (n) {
       root.insertBefore(n, disksH3);
     });
+    /* Overview above Settings: the widget is the first thing
+       on the page, before configuration. */
+    var settingsH3 = sectionEls['iol-settings'].h;
+    [overviewHolder.previousSibling.previousSibling,
+     overviewHolder.previousSibling, overviewHolder]
+      .forEach(function (n) {
+        root.insertBefore(n, settingsH3);
+      });
     /* Snapshots immediately after Settings, above Disks. */
     [snapshotsHolder.previousSibling.previousSibling,
      snapshotsHolder.previousSibling, snapshotsHolder]
@@ -12055,12 +14870,10 @@
          the full page. */
       exportSnapBtn.style.display = 'none';
       pauseBar.classList.add('iol-popout-bar');
-      var fullLink = el('a', 'iol-popout-full-link',
-        'OPEN FULL PAGE');
-      fullLink.href = fullPageUrl(popoutId);
-      fullLink.title = 'Open the full I/O Lens page at ' +
-        'this section';
-      pauseBar.appendChild(fullLink);
+      /* No OPEN FULL PAGE link: the Overview footer already
+         carries Full page + section links back to the full
+         settings page, and a second link inches away is
+         redundant chrome in a minimal window (Jer). */
       var pv = pluginVersion();
       if (pv) {
         var vSpan = el('span', 'iol-version', 'v' + pv);
@@ -12290,7 +15103,7 @@
         viewerOpen = cfg.viewer_open !== 'no';
         paintViewerOpen();
         viewerPrefsLoaded = true;
-        if (viewerOpen) loadViewerFile();
+        maybeInitialViewerLoad();
         applyPersistedTableSorts(cfg.table_sorts);
         applyPersistedTableColumns(cfg.table_columns);
         applyPersistedPageSizes(cfg.page_sizes, root);
@@ -12345,6 +15158,7 @@
        if an install starts while this page is open (and
        re-enable when it finishes). Config GET only. */
     setInterval(function () {
+      if (document.hidden) return;
       fetch(CONFIG_URL, { cache: 'no-store' })
         .then(function (r) { return r.json(); })
         .then(function (cfg) {
@@ -12504,6 +15318,7 @@
     graphHead.appendChild(graphSpanSel);
     graphHead.appendChild(graphTypeSel);
     graphHead.appendChild(graphToggle);
+    var diskGraphDomain = null;
     var graphLegend = el('div', 'iol-graph-legend');
     var graphBox = el('div', 'iol-graph-box');
     var graphTip = el('div', 'iol-graph-tip');
@@ -12518,6 +15333,37 @@
     graphMain.appendChild(graphBox);
     graphMain.appendChild(graphFiles);
     graphPanel.appendChild(graphHead);
+    var diskRangeMode = makeRangeSelectMode({
+      label: 'Disks', surface: graphBox, box: graphBox,
+      minSpan: 2,
+      domain: function () { return diskGraphDomain; },
+      timeAt: function (clientX) {
+        var d = diskGraphDomain;
+        if (!d) return null;
+        var rect = graphBox.getBoundingClientRect();
+        if (!rect.width) return null;
+        var frac = ((clientX - rect.left) / rect.width -
+          d.padLFrac) / Math.max(0.01, d.plotWFrac);
+        frac = Math.max(0, Math.min(1, frac));
+        return d.from + frac * (d.to - d.from);
+      },
+      xPct: function (t) {
+        var d = diskGraphDomain;
+        if (!d) return null;
+        var frac = (t - d.from) / Math.max(1, d.to - d.from);
+        return (d.padLFrac + frac * d.plotWFrac) * 100;
+      },
+      paint: function () {},
+      apply: function (from, to) {
+        applyExplicitRangeSelection(from, to);
+      },
+      cancel: function () {},
+      clear: function () { clearSnapshotSelection(); },
+      onExit: function () {
+        flushDeferredSelectionRender();
+      }
+    });
+    graphPanel.appendChild(diskRangeMode.toolbar);
     graphPanel.appendChild(graphLegend);
     graphPanel.appendChild(graphMain);
     graphPanel.appendChild(graphStats);
@@ -12827,13 +15673,24 @@
           'iol-graph-files-empty iol-unattributed',
           'Active with no attributed file: ' +
           activeUnattributed.join(', ') +
-          ' — likely writeback / parity flush or metadata.'));
+          (lastArrayText
+            ? ' — ' + lastArrayText + ' (raw-sector array load).'
+            : ' — likely writeback / parity flush or metadata.')));
       } else if (!shown) {
         graphFiles.appendChild(el('div', 'iol-graph-files-empty',
           'No attributed files at this point.'));
       }
     }
     function renderDiskGraph(snap) {
+      /* Poll replaces the SVG node; doing that mid-drag
+         fires pointercancel on iOS and kills the selection.
+         Freeze the graph (cards/tables still update) while
+         range-selecting. */
+      if ((diskRangeMode.state.active || snapDrag ||
+           selectionQueryBusy()) && diskGraphDomain) {
+        diskRangeMode.paint();
+        return;
+      }
       var unit = graphMetric === 'iops' ? 'IOPS' : 'MB/s';
       Object.keys(metricBtns).forEach(function (m) {
         metricBtns[m].classList.toggle('iol-on', m === graphMetric);
@@ -13041,6 +15898,9 @@
         if (graphType === 'bars' && t1 <= lastT) t1 += binMs;
         t0 = t1 - spanSec * 1000;
       }
+      diskGraphDomain = { from: t0 / 1000, to: t1 / 1000,
+        padLFrac: L / W, plotWFrac: iw / W };
+      if (diskRangeMode.state.active) diskRangeMode.paint();
       /* Scrolling window: points older than the held span fall
          off the left edge instead of compressing the axis.
          Bars keep whole bins only; other types keep one point
@@ -14310,6 +17170,14 @@
     }
     function render(snap) {
       lastSnap = snap;
+      /* Freeze poll visual updates while a cell menu /
+         row picker is open: rerendering tables replaces
+         its row and would dismiss it before a tap lands.
+         Scroll/outside/action still close it; data catches
+         up on the next poll after close. */
+      if (document.body && document.body.classList &&
+          document.body.classList.contains(
+            'iol-cell-menu-open')) return;
       var snapFacts = stampLiveRows(snap);
       if (daemonState !== 'running') setDaemonState('running');
       if (snap.window_sec) {
@@ -14332,6 +17200,9 @@
         '\nDisplay time zone: ' + displayZoneName();
       status.classList.toggle('iol-warn', stale);
       if (stale) status.textContent += ' — stale, is the daemon running?';
+      var arrayText = arrayOperationText(snap);
+      if (arrayText) lastArrayText = arrayText;
+      else if (!stale) lastArrayText = '';
       maybeFetchSnapExtended(snap);
       drawSnapGraph(snap);
       if (snapshotSelection) {
@@ -14490,6 +17361,19 @@
        keep natural height and pack at the top; the empty
        reserve sits below them (Jer, 2026-12-22). */
     var filesWrap = el('div', 'iol-tile-files-wrap');
+    /* Array-operation stripe sits where the active-file list
+       would normally explain the load (Jer, 2027-01-01):
+       parity/rebuild/clear/read-check is the answer, so it
+       takes the top row of the file area, above any files. */
+    var arrayStripe = el('div', 'iol-tile-array-stripe');
+    arrayStripe.style.display = 'none';
+    var arrayStripeHead = el('span', 'iol-tile-array-head', 'ARRAY');
+    var arrayStripeBody = el('span', 'iol-tile-array-body');
+    arrayStripe.appendChild(arrayStripeHead);
+    arrayStripe.appendChild(arrayStripeBody);
+    arrayStripe.title = 'Unraid array operation: raw-sector ' +
+      'load from the md driver, so there are no files to attribute.';
+    filesWrap.appendChild(arrayStripe);
     filesWrap.appendChild(filesTable);
     var foot = el('div', 'iol-tile-foot');
     var footNote = el('span', 'iol-tile-note',
@@ -14507,6 +17391,14 @@
       if (i) nav.appendChild(document.createTextNode(' · '));
       var a = el('a', '', pair[0]);
       a.href = FULL_URL + pair[1];
+      if (opts && opts.overview &&
+          /[?&]popout=overview(?:&|$)/.test(location.search)) {
+        /* In the Overview pop-out, footer links tie back to
+           the full page in a named window instead of turning
+           the minimal widget window into the full page. */
+        a.target = 'iolens-full-page';
+        a.rel = 'opener';
+      }
       nav.appendChild(a);
     });
     footNote.style.display = 'none';
@@ -14805,6 +17697,12 @@
       }
       totalError = false;
       errorBase = '';
+      var arrayOp = arrayOperationText(snap);
+      arrayStripe.style.display = arrayOp ? '' : 'none';
+      if (arrayOp) {
+        arrayStripeBody.textContent = arrayOp +
+          ' — raw-sector array load, no files to attribute';
+      }
       totalBase = verPrefix() + fmtMBs(total) + ' MB/s total · % = share ' +
         'of current I/O';
       // Subtitle is the tagline, never a copy of the status

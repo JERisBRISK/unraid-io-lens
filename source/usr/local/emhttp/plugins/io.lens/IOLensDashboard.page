@@ -20,7 +20,33 @@ Tag="io-lens-icon.png"
    the layout include dir, not this plugin's dir (version read
    as empty/unknown that way in 2026.12.23c). */
 $iolVersion = trim(@file_get_contents('/usr/local/emhttp/plugins/io.lens/version.txt') ?: '');
-$iolAssetV = $iolVersion !== '' ? '?v=' . rawurlencode($iolVersion) : '';
+/* Cache-buster: version alone is NOT enough. Same-version
+   feature/test builds (and the package's normalized mtimes)
+   made the JS/CSS URL and Last-Modified identical across
+   builds, so iOS Safari kept running a previous build's
+   io-lens.js with no touch-pivot chips or SELECT RANGE
+   (2026-12-28). build-package.sh stamps asset-version.txt
+   with a per-build unique stamp (build time + content
+   hashes); fall back to a runtime content hash of each
+   asset, then to the version, so any content change also
+   changes the URL. */
+$iolAssetStamp = trim(@file_get_contents(
+  '/usr/local/emhttp/plugins/io.lens/asset-version.txt') ?: '');
+if (!preg_match('/^[A-Za-z0-9._-]{1,128}$/', $iolAssetStamp)) {
+  $iolAssetStamp = '';
+}
+$iolAssetV = function ($file) use ($iolVersion, $iolAssetStamp) {
+  $tag = $iolAssetStamp;
+  if ($tag === '') {
+    $hash = @hash_file('sha256',
+      '/usr/local/emhttp/plugins/io.lens/' . $file);
+    $tag = $hash ? substr($hash, 0, 16) : '';
+  }
+  $v = $iolVersion . ($tag !== '' ? '-' . $tag : '');
+  return $v !== '' ? '?v=' . rawurlencode($v) : '';
+};
+$iolJsV = $iolAssetV('io-lens.js');
+$iolCssV = $iolAssetV('io-lens.css');
 $mytiles['io.lens']['column1'] = <<<EOT
 <tbody title="I/O Lens">
 <tr><td>
@@ -34,6 +60,7 @@ $mytiles['io.lens']['column1'] = <<<EOT
   </span>
   <span class="tile-header-right">
     <span class="tile-header-right-controls">
+      <a id="iolens-tile-popout" href="/Settings/IOLens?popout=overview" title="Open Overview in new window"><i class="fa fa-fw fa-external-link control"></i></a>
       <a href="/Settings/IOLens#iol-settings" title="I/O Lens settings"><i class="fa fa-fw fa-cog control"></i></a>
     </span>
   </span>
@@ -45,7 +72,7 @@ $mytiles['io.lens']['column1'] = <<<EOT
 </tbody>
 EOT;
 ?>
-<link rel="stylesheet" href="/plugins/io.lens/io-lens.css<?= $iolAssetV ?>">
+<link rel="stylesheet" href="/plugins/io.lens/io-lens.css<?= $iolCssV ?>">
 <script>
 window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
   stateUrl: '/plugins/io.lens/state.php',
@@ -54,7 +81,7 @@ window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
   version: <?= json_encode($iolVersion) ?>
 };
 </script>
-<script src="/plugins/io.lens/io-lens.js<?= $iolAssetV ?>"></script>
+<script src="/plugins/io.lens/io-lens.js<?= $iolJsV ?>"></script>
 <script>
 /* The $mytiles tbody above is NOT in the document yet: DashStats
    echoes it via customTiles() when it renders the dashboard columns,
@@ -78,6 +105,23 @@ window.IOLENS_CONFIG = window.IOLENS_CONFIG || {
     if (!root) {
       if (++tries < 50) setTimeout(go, 200);
       return; // dismissed in Content Manager: no-op
+    }
+    var popout = document.getElementById('iolens-tile-popout');
+    if (popout && !popout._iolWired) {
+      popout._iolWired = true;
+      popout.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        var w = Math.min(780, (window.screen &&
+          screen.availWidth) || 780);
+        var h = Math.min(560, (window.screen &&
+          screen.availHeight) || 560);
+        var win = window.open(popout.href,
+          'iolens-popout-overview',
+          'popup=yes,toolbar=no,menubar=no,location=no,' +
+          'status=no,scrollbars=yes,resizable=yes,width=' +
+          w + ',height=' + h);
+        if (win) win.focus();
+      });
     }
     try {
       IOLens.initTile(root);

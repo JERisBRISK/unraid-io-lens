@@ -36,14 +36,17 @@ function snapshot(scenario) {
       read_iops: 40 - i * 10, write_iops: 10, util_pct: 5 })),
     reads: [], writes: [], smb_open: [], metadata: [],
     metadata_counts: {}, metadata_mounts: [],
-    history: [{ time: new Date((NOW - 60) * 1000).toISOString(),
+    history: (scenario.ramSpanSec
+      ? [NOW - scenario.ramSpanSec, NOW - 1800, NOW - 60]
+      : [NOW - 60]).map((ht) => ({
+      time: new Date(ht * 1000).toISOString(),
       window_sec: 2, correlation_id: CORR,
-      window_start: new Date((NOW - 62) * 1000).toISOString(),
-      window_end: new Date((NOW - 60) * 1000).toISOString(),
+      window_start: new Date((ht - 2) * 1000).toISOString(),
+      window_end: new Date(ht * 1000).toISOString(),
       disks: { disk1: [12, 3], disk3: [9, 3],
         disk5: [6, 3] },
       iops: { disk1: [40, 10], disk3: [30, 10],
-        disk5: [20, 10] } }],
+        disk5: [20, 10] } })),
     extended_series: span > 3600 ? [{ t: NOW - span, r: 4, w: 1,
       bucket_sec: 3600, disks: {} }] : [],
     events_by_mount: {}, system_noise: 0, overflows: 0,
@@ -63,6 +66,7 @@ function snapshot(scenario) {
       oldest: span ? new Date((NOW - span) * 1000).toISOString()
         : null,
       newest: span ? new Date(now * 1000).toISOString() : null,
+      depth_hours: Math.max(24, Math.ceil(span / 3600)),
       filenames: true, stored_detail: 'full',
       pools: [{ logical: 'cache' }] }
   };
@@ -105,12 +109,27 @@ async function makePage(scenario) {
         .forEach((v, k) => { params[k] = v; });
       calls.posts.push(params);
       if (params.action === 'retained_disk_series') {
-        const ext = params.buckets === '360' && scenario.span
+        const ext = scenario.span &&
+          (params.buckets === '360' || scenario.graphSeries)
           ? [{ disk: 'disk1',
-              points: [[NOW - scenario.span, 4, 1]] }] : [];
-        return respond({ ok: true, series: ext,
-          buckets: ext.length, bucket_sec: 3600,
-          complete: true });
+              points: [[+params.from || NOW - scenario.span,
+                4, 1]] }] : [];
+        const body = { ok: true, series: ext,
+          from: +params.from || NOW - 3600,
+          to: +params.to || NOW,
+          buckets: +params.buckets || 240,
+          bucket_sec: Math.max(1,
+            ((+params.to || NOW) -
+             (+params.from || NOW - 3600)) /
+            (+params.buckets || 240)),
+          complete: true };
+        if (params.buckets === '360' &&
+            scenario.seriesDelayMs) {
+          return new Promise((resolve) =>
+            setTimeout(() => resolve(respond(body)),
+              scenario.seriesDelayMs)).then((r) => r);
+        }
+        return respond(body);
       }
       if (params.action === 'retained_query') {
         const scoped = params.correlation_id === CORR;
@@ -170,7 +189,7 @@ async function makePage(scenario) {
             : advanced && params.filters &&
                 params.filters.includes('"media"')
               ? mediaRows : rows;
-        return respond({ ok: true, rows: outRows,
+        const body = { ok: true, rows: outRows,
           total_rows: outRows.length,
           total_pages: 1, page: 1, complete: true,
           scanned_records: 1, records_in_range: 0,
@@ -182,7 +201,14 @@ async function makePage(scenario) {
             : { reads: advanced ? 13 : 12, writes: 0, metadata: 3,
                 processes: 44, smb: advanced ? 1366 : 1365,
                 overflow: 0, disks: 16 },
-          table_counts_complete: !scenario.partialCounts });
+          table_counts_complete: !scenario.partialCounts };
+        if (params.limit === '500' &&
+            scenario.selectionDelayMs) {
+          return new Promise((resolve) =>
+            setTimeout(() => resolve(respond(body)),
+              scenario.selectionDelayMs));
+        }
+        return respond(body);
       }
       return respond({ ok: true, cfg: {} });
     }
@@ -193,7 +219,12 @@ async function makePage(scenario) {
   };
   window.eval(jsSource);
   window.IOLens.initFull(window.document.getElementById('root'));
-  await settle();
+  if (scenario.initialWaitMs) {
+    await new Promise((r) =>
+      setTimeout(r, scenario.initialWaitMs));
+  } else {
+    await settle();
+  }
   return { window, document: window.document, calls, scenario };
 }
 function preset(document, label) {
@@ -460,6 +491,78 @@ function series(calls) {
     console.log('ok CUSTOM source inference');
   }
 
+  /* Snapshots load: full domain reserved from retained
+   * oldest/newest before the Extended series arrives, with
+   * a loading placeholder instead of RAM-only bars; domain
+   * and legend do not move when the series lands. */
+  {
+    const page = await makePage({ span: 259200, ramSpanSec: 3600,
+      seriesDelayMs: 400, initialWaitMs: 60 });
+    const graph = page.document.querySelector('.iol-snap-graph');
+    const loading = page.document.querySelector(
+      '.iol-snap-loading');
+    assert.strictEqual(graph.getAttribute(
+      'data-extended-state'), 'loading');
+    assert.strictEqual(graph.getAttribute('aria-busy'), 'true');
+    assert.notStrictEqual(loading.style.display, 'none',
+      'loading placeholder visible');
+    assert.match(loading.textContent,
+      /Loading Extended History/);
+    const fromBefore = graph.getAttribute('data-domain-from');
+    const toBefore = graph.getAttribute('data-domain-to');
+    assert.strictEqual(fromBefore, String(NOW - 259200),
+      'domain reserved at retained oldest, not RAM start');
+    assert.ok(+toBefore >= NOW - 60,
+      'domain reserved through newest/RAM');
+    assert.match(page.document.querySelector(
+      '.iol-snap-legend').textContent,
+      /Extended History read/,
+      'legend reserved before series arrives');
+    await new Promise((r) => setTimeout(r, 600));
+    await settle();
+    assert.strictEqual(graph.getAttribute(
+      'data-extended-state'), 'ready');
+    assert.strictEqual(loading.style.display, 'none',
+      'placeholder hides when series lands');
+    assert.strictEqual(graph.getAttribute('data-domain-from'),
+      fromBefore, 'domain does not snap on series arrival');
+    /* Broken axis: RAM keeps its last inch on a 3-day
+     * domain; hover/drag mapping is exact per segment. */
+    assert.strictEqual(graph.getAttribute('data-axis'),
+      'broken');
+    assert.strictEqual(graph.getAttribute('data-ram-width'),
+      '120', 'desktop RAM minimum width');
+    const boundaryX = +graph.getAttribute('data-boundary-x');
+    assert.strictEqual(boundaryX, 772);
+    assert.match(jsSource, /width < 560 \? 88 : 120/,
+      'phone RAM minimum width');
+    graph.dispatchEvent(new page.window.MouseEvent(
+      'mousemove', { bubbles: true,
+        clientX: boundaryX + 60 }));
+    assert.match(page.document.querySelector(
+      '.iol-snap-readout').textContent,
+      new RegExp(new Date((NOW - 1800) * 1000)
+        .toISOString().slice(0, 16)),
+      'RAM hover maps to boundary + 30m');
+    graph.dispatchEvent(new page.window.MouseEvent(
+      'mousedown', { bubbles: true, cancelable: true,
+        clientX: boundaryX + 10 }));
+    graph.dispatchEvent(new page.window.MouseEvent(
+      'mousemove', { bubbles: true,
+        clientX: boundaryX + 70 }));
+    assert.match(page.document.querySelector(
+      '.iol-snap-tip').textContent, /30m/,
+      'RAM drag selects 30 minutes');
+    page.document.dispatchEvent(new page.window.MouseEvent(
+      'mouseup', { bubbles: true }));
+    await settle();
+    assert.strictEqual(preset(page.document, 'CUSTOM')
+      .getAttribute('aria-pressed'), 'true',
+      'RAM range selection applies');
+    console.log('ok Snapshots reserved domain + placeholder');
+    console.log('ok Snapshots broken axis RAM inch');
+  }
+
   /* Snapshots tooltip: max 3 short lines, full detail in the
    * status line; drag shows range summary only. */
   {
@@ -491,7 +594,7 @@ function series(calls) {
     graph.dispatchEvent(new page.window.MouseEvent('mousemove',
       { bubbles: true, clientX: 700 }));
     assert.ok(tip.textContent.split('\n').length <= 2);
-    assert.match(tip.textContent, /release to apply/);
+    assert.match(tip.textContent, /release to filter/);
     assert.strictEqual(page.document.querySelector(
       '.iol-snap-focus-line').style.display, 'none',
       'dragging a range has no midpoint focus line');
@@ -904,6 +1007,510 @@ function series(calls) {
     console.log('ok element pivot/add/OR/chips');
   }
 
+  /* Mobile pivot: visible ⋯ chip / shorter press-and-hold /
+   * focus button open Pivot/AND/OR/Copy; iOS native
+   * selection/callout suppressed only on pivotable cells;
+   * scroll cancels press; correlation/time included. */
+  {
+    const page = await makePage({ span: 90000, focusRow: true });
+    preset(page.document, '24h').click();
+    await settle();
+    const cell = (field, value) => page.document.querySelector(
+      '.iol-retained-table td[data-filter-field="' + field +
+      '"][data-filter-value="' + value + '"]');
+    const menu = () => page.document.querySelector(
+      '.iol-cell-menu');
+    const action = (name) => page.document.querySelector(
+      '[data-cell-action="' + name + '"]');
+    const pointer = (type, x, y) => {
+      const ev = new page.window.Event(type,
+        { bubbles: true, cancelable: true });
+      ev.pointerType = 'touch';
+      ev.pointerId = 7;
+      ev.clientX = x; ev.clientY = y;
+      return ev;
+    };
+    // iOS: native selection/context callout must not win on
+    // pivotable cells; CSS scopes callout/user-select off.
+    // Capability-first detection combos: UA alone never
+    // gates; iOS/platform only with real touch points.
+    const setEnv = (ua, platform, touch, coarse, noHover) => {
+      Object.defineProperty(page.window.navigator,
+        'userAgent', { value: ua, configurable: true });
+      Object.defineProperty(page.window.navigator,
+        'platform', { value: platform, configurable: true });
+      Object.defineProperty(page.window.navigator,
+        'maxTouchPoints', { value: touch, configurable: true });
+      page.window.matchMedia = (q) => ({
+        matches: (q.includes('coarse') && coarse) ||
+          (q.includes('hover: none') && noHover),
+        media: q, addEventListener() {},
+        removeEventListener() {} });
+      const ev = new page.window.Event('selectstart',
+        { bubbles: true, cancelable: true });
+      cell('share', 'media').dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    assert.strictEqual(setEnv(
+      'Mozilla/5.0 (Windows NT 10.0) Chrome/140',
+      'Win32', 0, false, false), false, 'desktop: no touch pivot');
+    assert.strictEqual(setEnv(
+      'Mozilla/5.0 (Windows NT 10.0) Chrome/140',
+      'Win32', 10, false, false), false,
+      'touchscreen desktop (fine+hover): selection preserved');
+    assert.strictEqual(setEnv(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0) Safari/605',
+      'iPhone', 0, false, false), false,
+      'iPhone UA alone does not gate');
+    assert.strictEqual(setEnv(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0) Safari/605',
+      'iPhone', 5, false, false), true,
+      'iPhone UA + touch points: callout workaround');
+    assert.strictEqual(setEnv(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605',
+      'MacIntel', 5, false, false), true,
+      'iPadOS desktop UA + touch points');
+    assert.strictEqual(setEnv(
+      'Mozilla/5.0 (Linux; Android 16; Pixel) Chrome/140',
+      'Linux armv8l', 5, true, true), true,
+      'Android coarse pointer');
+    assert.strictEqual(setEnv(
+      'Mozilla/5.0 (X11; Linux x86_64) Chrome/140',
+      'Linux x86_64', 5, false, true), true,
+      'no-hover + touch points, no UA needed');
+    assert.ok(page.document.querySelector(
+      '.iolens.iol-touch-pivot'),
+      'touch pivot class synced for CSS chip/callout');
+    const css = require('fs').readFileSync(
+      'source/usr/local/emhttp/plugins/io.lens/io-lens.css',
+      'utf8');
+    assert.match(css, /\.iol-touch-pivot td\[data-filter-field\][\s\S]*-webkit-touch-callout: none/);
+    assert.match(css, /\.iol-touch-pivot td\[data-correlation-id\][\s\S]*-webkit-user-select: none/);
+    assert.doesNotMatch(css,
+      /\.iol-touch-pivot td\[data-filter-field\]::after/,
+      'no per-cell chip overlay');
+    assert.doesNotMatch(css, /padding-left: 42px/,
+      'no chip padding eating narrow columns');
+    assert.match(css,
+      /\.iol-touch-pivot \.iol-copybtn \{[\s\S]*width: 44px; height: 44px/,
+      'row action 44px target, compact glyph');
+    assert.match(css,
+      /\.iol-touch-pivot \.iol-cell-menu \{[\s\S]*bottom: 8px/,
+      'bottom-sheet menu on touch');
+    // Scroll movement cancels press-and-hold.
+    cell('share', 'media').dispatchEvent(
+      pointer('pointerdown', 10, 10));
+    cell('share', 'media').dispatchEvent(
+      pointer('pointermove', 10, 40));
+    await new Promise((r) => setTimeout(r, 450));
+    assert.strictEqual(menu().style.display, 'none',
+      'scroll cancels press-and-hold menu');
+    // Long-press opens; AND applies.
+    cell('share', 'media').dispatchEvent(
+      pointer('pointerdown', 10, 10));
+    await new Promise((r) => setTimeout(r, 450));
+    assert.notStrictEqual(menu().style.display, 'none',
+      '350ms press-and-hold opens cell menu before iOS callout');
+    assert.strictEqual(menu().getAttribute('role'), 'menu');
+    assert.match(menu().textContent, /Pivot/);
+    assert.match(menu().textContent, /AND/);
+    assert.match(menu().textContent, /OR/);
+    assert.match(menu().textContent, /Copy value/);
+    assert.notStrictEqual(
+      page.document.activeElement, action('pivot'),
+      'touch menu does not focus (focus scroll would close it)');
+    action('and').click();
+    await settle(); await settle();
+    assert.match(page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent,
+      /Share: media/);
+    // Plain tap copies consistently (no edge-zone guessing);
+    // the row action opens the cell picker bottom sheet.
+    const tap = new page.window.MouseEvent('click',
+      { bubbles: true, cancelable: true, clientX: 0 });
+    tap.pointerType = 'touch';
+    cell('share', 'nfk').dispatchEvent(tap);
+    assert.strictEqual(menu().style.display, 'none',
+      'plain tap does not open menu');
+    assert.ok(page.calls.copied.includes('nfk'),
+      'plain tap copies value');
+    const rowBtn = cell('share', 'nfk').closest('tr')
+      .querySelector('[data-iol-copy="row"]');
+    rowBtn.click();
+    assert.notStrictEqual(menu().style.display, 'none',
+      'row action opens cell picker');
+    assert.match(menu().textContent, /pick a cell/);
+    assert.match(menu().textContent, /Copy row/);
+    const pickerItem = Array.from(menu()
+      .querySelectorAll('[data-row-cell]')).find((b) =>
+      b.textContent.includes('nfk'));
+    pickerItem.click();
+    assert.match(menu().textContent, /OR/);
+    // Scroll closes the menu; reopen via picker for OR.
+    await new Promise((r) => setTimeout(r, 450));
+    page.document.dispatchEvent(new page.window.Event(
+      'scroll', { bubbles: true }));
+    assert.strictEqual(menu().style.display, 'none',
+      'scroll closes cell menu');
+    rowBtn.click();
+    Array.from(menu().querySelectorAll('[data-row-cell]'))
+      .find((b) => b.textContent.includes('nfk')).click();
+    action('or').click();
+    await settle(); await settle();
+    assert.match(page.document.querySelector(
+      '.iol-filter-flyover-chips').textContent,
+      /nfk/);
+    // Focus affordance is keyboard-only: Tab modality then
+    // focusing a cell shows the ⋯ button; Copy copies
+    // without filtering. Touch focus must not show it.
+    const corrCell = page.document.querySelector(
+      '.iol-retained-table td[data-correlation-id="' + CORR + '"]');
+    page.document.dispatchEvent(new page.window.KeyboardEvent(
+      'keydown', { bubbles: true, key: 'Tab' }));
+    corrCell.focus();
+    const menuBtn = page.document.querySelector(
+      '.iol-cell-menu-btn');
+    assert.notStrictEqual(menuBtn.style.display, 'none',
+      'focus shows cell-actions button');
+    assert.strictEqual(menuBtn.getAttribute('aria-haspopup'),
+      'menu');
+    menuBtn.click();
+    assert.match(menu().textContent, /focus this capture/);
+    action('copy').click();
+    await settle();
+    assert.ok(page.calls.copied.includes(CORR),
+      'menu Copy copies correlation ID');
+    // Time cell long-press pivots to its capture; Esc closes
+    // and returns focus first.
+    const timeCell = page.document.querySelector(
+      '.iol-retained-table td[data-filter-field="time"]');
+    timeCell.dispatchEvent(pointer('pointerdown', 5, 5));
+    await new Promise((r) => setTimeout(r, 450));
+    assert.match(menu().textContent, /Time:/);
+    menu().dispatchEvent(new page.window.KeyboardEvent(
+      'keydown', { bubbles: true, key: 'Escape' }));
+    assert.strictEqual(menu().style.display, 'none',
+      'Esc closes cell menu');
+    assert.strictEqual(page.document.activeElement, timeCell,
+      'Esc returns focus to cell');
+    console.log('ok mobile pivot row picker/bottom sheet');
+  }
+
+  /* Touch range-select mode on Snapshots/History/Disks:
+     explicit SELECT RANGE, tap start/end, handles,
+     APPLY/CANCEL/CLEAR, touch-action only while selecting. */
+  {
+    const page = await makePage({ span: 90000 });
+    const doc = page.document;
+    const selectBtns = Array.from(doc.querySelectorAll(
+      '.iol-range-select-btn'));
+    assert.strictEqual(selectBtns.length, 3,
+      'SELECT RANGE on Snapshots, History, and Disks graphs');
+    const css = require('fs').readFileSync(
+      'source/usr/local/emhttp/plugins/io.lens/io-lens.css',
+      'utf8');
+    assert.match(css, /\.iol-snap-graph \{[^}]*touch-action: pan-y;/,
+      'Snapshots scrolls vertically outside select mode');
+    assert.match(css, /\.iol-range-selecting \{ touch-action: none/,
+      'touch-action none only while selecting');
+    const snapBtn = selectBtns.find((b) =>
+      b.getAttribute('aria-label').includes('Snapshots'));
+    const graph = doc.querySelector('.iol-snap-graph');
+    assert.ok(!graph.classList.contains('iol-range-selecting'));
+    snapBtn.click();
+    assert.strictEqual(snapBtn.getAttribute('aria-pressed'),
+      'true');
+    assert.ok(graph.classList.contains('iol-range-selecting'),
+      'select mode locks touch-action');
+    const handles = doc.querySelectorAll(
+      '.iol-snap-graph-box .iol-range-handle');
+    assert.strictEqual(handles.length, 2);
+    assert.notStrictEqual(handles[0].style.display, 'none',
+      'start handle visible');
+    const tap = (x) => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        const ev = new page.window.Event(type,
+          { bubbles: true, cancelable: true });
+        ev.pointerType = 'touch'; ev.pointerId = 9;
+        ev.clientX = x; ev.clientY = 20;
+        graph.dispatchEvent(ev);
+      }
+    };
+    tap(300); tap(700);
+    const bar = snapBtn.closest('.iol-range-select-bar');
+    const apply = Array.from(bar.querySelectorAll('button'))
+      .find((b) => b.textContent === 'APPLY');
+    assert.strictEqual(apply.disabled, false,
+      'tap start/end enables APPLY');
+    // Handle keyboard adjust preserved.
+    handles[1].dispatchEvent(new page.window.KeyboardEvent(
+      'keydown', { bubbles: true, key: 'ArrowRight' }));
+    apply.click();
+    await settle(); await settle();
+    assert.ok(!graph.classList.contains('iol-range-selecting'),
+      'APPLY exits select mode');
+    assert.match(doc.querySelector('.iol-graph-range')
+      .textContent, /selected range/,
+      'touch range applies to every view');
+    // Cancel path on History graph.
+    const histBtn = selectBtns.find((b) =>
+      b.getAttribute('aria-label').includes('History'));
+    histBtn.click();
+    const histBar = histBtn.closest('.iol-range-select-bar');
+    Array.from(histBar.querySelectorAll('button'))
+      .find((b) => b.textContent === 'CANCEL').click();
+    assert.strictEqual(histBtn.getAttribute('aria-pressed'),
+      'false', 'CANCEL exits History select mode');
+    console.log('ok touch range-select mode (3 graphs)');
+  }
+
+  /* iOS drag cancellation: pointercancel mid-drag on any
+   * graph preserves mode/handles/selection; touchmove is
+   * blocked non-passively while selecting; poll graph
+   * rerenders freeze while selecting (source guards). */
+  {
+    const page = await makePage({ span: 90000,
+      disks: ['disk1', 'disk3'], graphSeries: true });
+    const doc = page.document;
+    preset(doc, '24h').click();
+    await settle(); await settle();
+    doc.querySelector('.iol-retained-graph')
+      .getBoundingClientRect = () => ({ left: 0, top: 0,
+        width: 720, height: 140, right: 720, bottom: 140 });
+    doc.querySelector('.iol-graph-box')
+      .getBoundingClientRect = () => ({ left: 0, top: 0,
+        width: 720, height: 340, right: 720, bottom: 340 });
+    doc.querySelector('.iol-snap-graph-box')
+      .getBoundingClientRect = () => ({ left: 0, top: 0,
+        width: 720, height: 150, right: 720, bottom: 150 });
+    const surfaces = [
+      ['Snapshots', doc.querySelector('.iol-snap-graph'),
+        '.iol-snap-graph-box'],
+      ['History', doc.querySelector('.iol-retained-graph'),
+        '.iol-retained-graph-box'],
+      ['Disks', doc.querySelector('.iol-graph-box'),
+        '.iol-graph-box']];
+    for (const [label, surface, boxSel] of surfaces) {
+      const btn = Array.from(doc.querySelectorAll(
+        '.iol-range-select-btn')).find((b) =>
+        b.getAttribute('aria-label').includes(label));
+      btn.click();
+      assert.strictEqual(btn.getAttribute('aria-pressed'),
+        'true', label + ' selecting');
+      const fire = (type, x) => {
+        const ev = new page.window.Event(type,
+          { bubbles: true, cancelable: true });
+        ev.pointerType = 'touch'; ev.pointerId = 7;
+        ev.clientX = x; ev.clientY = 20;
+        surface.dispatchEvent(ev);
+        return ev;
+      };
+      fire('pointerdown', 300);
+      fire('pointermove', 650);
+      const tm = fire('touchmove', 660);
+      assert.strictEqual(tm.defaultPrevented, true,
+        label + ' touchmove blocked while selecting');
+      fire('pointercancel', 650);
+      await settle(); await settle();
+      /* A real drag is release-to-filter on ANY release,
+         pointercancel included: mode exits, range applied. */
+      assert.strictEqual(btn.getAttribute('aria-pressed'),
+        'false', label + ' drag applies on pointercancel');
+      const bar = btn.closest('.iol-range-select-bar');
+      assert.match(bar.textContent, /Range applied/,
+        label + ' applied feedback after pointercancel');
+      if (label === 'History') {
+        assert.strictEqual(preset(doc, 'CUSTOM')
+          .getAttribute('aria-pressed'), 'true',
+          'History drag re-queries slice');
+      } else {
+        assert.ok(doc.querySelector('.iol-filter-range-chip'),
+          label + ' range chip after pointercancel drag');
+      }
+      const clearLive = Array.from(doc.querySelectorAll('button'))
+        .find((b) => b.textContent === 'CLEAR / LIVE');
+      if (clearLive && !clearLive.disabled) clearLive.click();
+      await settle(); await settle();
+    }
+    assert.match(jsSource,
+      /snapRangeMode\.state\.active \|\| snapDrag/,
+      'Snapshots poll freeze guard');
+    assert.match(jsSource,
+      /retainedRangeMode\.state\.active/,
+      'History poll freeze guard');
+    assert.match(jsSource,
+      /diskRangeMode\.state\.active \|\| snapDrag \|\|\s+selectionQueryBusy\(\)\) && diskGraphDomain/,
+      'Disks poll freeze guard (no SVG swap mid-drag)');
+    assert.match(jsSource, /passive: false, capture: true/,
+      'non-passive touch blockers');
+    assert.match(jsSource, /stopImmediatePropagation/,
+      'range handlers beat competing graph drag handlers');
+    console.log('ok iOS pointercancel drag applies + poll freeze');
+  }
+
+  /* Release-to-filter reliability: window release outside,
+     touchend, bogus clientX 0, handle staged, direct-graph
+     cancel; tap/small drag never filters. Cell long-press:
+     no focus chip/title popup on touch, copy-only menu for
+     non-pivotable cells, keyboard chip preserved. */
+  {
+    const page = await makePage({ span: 90000,
+      disks: ['disk1'], graphSeries: true, focusRow: true });
+    const doc = page.document;
+    const fireOn = (target, type, x, id) => {
+      const ev = new page.window.Event(type,
+        { bubbles: true, cancelable: true });
+      ev.pointerType = 'touch'; ev.pointerId = id || 11;
+      ev.clientX = x; ev.clientY = 20;
+      target.dispatchEvent(ev);
+      return ev;
+    };
+    const snapBtn = Array.from(doc.querySelectorAll(
+      '.iol-range-select-btn')).find((b) =>
+      b.getAttribute('aria-label').includes('Snapshots'));
+    const graph = doc.querySelector('.iol-snap-graph');
+    // Small drag in select mode: staged tap, no filter.
+    snapBtn.click();
+    fireOn(graph, 'pointerdown', 300);
+    fireOn(graph, 'pointermove', 304);
+    fireOn(graph, 'pointerup', 304);
+    assert.strictEqual(snapBtn.getAttribute('aria-pressed'),
+      'true', 'small drag stays staged');
+    assert.ok(!doc.querySelector('.iol-filter-range-chip'),
+      'small drag does not filter');
+    // Handle drag: staged, feedback, no auto-apply.
+    const handle = doc.querySelector(
+      '.iol-snap-graph-box .iol-range-handle-end');
+    fireOn(handle, 'pointerdown', 650, 12);
+    fireOn(handle, 'pointermove', 700, 12);
+    fireOn(page.window, 'pointerup', 700, 12);
+    assert.strictEqual(snapBtn.getAttribute('aria-pressed'),
+      'true', 'handle release stays staged');
+    assert.match(snapBtn.closest('.iol-range-select-bar')
+      .textContent, /Handle set/,
+      'handle staged feedback');
+    // Canvas drag released on window with clientX 0:
+    // last tracked point wins and filters.
+    fireOn(graph, 'pointerdown', 300, 13);
+    fireOn(graph, 'pointermove', 650, 13);
+    assert.match(snapBtn.closest('.iol-range-select-bar')
+      .textContent, /Release to filter/,
+      'drag feedback before release');
+    fireOn(page.window, 'pointerup', 0, 13);
+    await settle(); await settle();
+    assert.strictEqual(snapBtn.getAttribute('aria-pressed'),
+      'false', 'window release exits select mode');
+    assert.ok(doc.querySelector('.iol-filter-range-chip'),
+      'window release with clientX 0 still filters');
+    Array.from(doc.querySelectorAll('button'))
+      .find((b) => b.textContent === 'CLEAR / LIVE').click();
+    await settle(); await settle();
+    // Direct Snapshots drag, touchend outside graph.
+    fireOn(graph, 'pointerdown', 300, 14);
+    fireOn(graph, 'pointermove', 650, 14);
+    const te = new page.window.Event('touchend',
+      { bubbles: true, cancelable: true });
+    te.changedTouches = [{ clientX: 650, clientY: 20 }];
+    page.window.dispatchEvent(te);
+    await settle(); await settle();
+    assert.ok(doc.querySelector('.iol-filter-range-chip'),
+      'direct drag touchend outside filters');
+    Array.from(doc.querySelectorAll('button'))
+      .find((b) => b.textContent === 'CLEAR / LIVE').click();
+    await settle(); await settle();
+    // Direct History drag, pointercancel applies.
+    preset(doc, '24h').click();
+    await settle(); await settle();
+    const histGraph = doc.querySelector('.iol-retained-graph');
+    histGraph.getBoundingClientRect = () => ({ left: 0,
+      top: 0, width: 720, height: 140, right: 720,
+      bottom: 140 });
+    fireOn(histGraph, 'pointerdown', 200, 15);
+    fireOn(histGraph, 'pointermove', 600, 15);
+    fireOn(page.window, 'pointercancel', 600, 15);
+    await settle(); await settle();
+    assert.strictEqual(preset(doc, 'CUSTOM')
+      .getAttribute('aria-pressed'), 'true',
+      'History drag pointercancel re-queries slice');
+    // Cell long-press unification.
+    const cell = doc.querySelector(
+      '.iol-retained-table td[data-filter-field="file"]') ||
+      doc.querySelector('td[data-filter-field]');
+    assert.ok(cell, 'pivotable cell present');
+    const titleBefore = cell.title;
+    assert.ok(titleBefore, 'cell carries title tooltip');
+    fireOn(cell, 'pointerdown', 10, 16);
+    assert.strictEqual(cell.title, '',
+      'title stashed during touch hold');
+    cell.focus();
+    assert.strictEqual(doc.querySelector('.iol-cell-menu-btn')
+      .style.display, 'none',
+      'no focus chip on touch modality');
+    await new Promise((r) => setTimeout(r, 380));
+    const menu = doc.querySelector('.iol-cell-menu');
+    assert.notStrictEqual(menu.style.display, 'none',
+      'long-press opens Pivot menu');
+    assert.match(menu.textContent, /Pivot/,
+      'Pivot action in long-press menu');
+    assert.strictEqual(cell.title, titleBefore,
+      'title restored after menu opens');
+    fireOn(cell, 'pointerup', 10, 16);
+    doc.dispatchEvent(new page.window.KeyboardEvent(
+      'keydown', { bubbles: true, key: 'Escape' }));
+    menu.dispatchEvent(new page.window.KeyboardEvent(
+      'keydown', { bubbles: true, key: 'Escape' }));
+    // Non-pivotable copyable cell: copy-only menu.
+    const copyCell = Array.from(doc.querySelectorAll(
+      'td[data-copy]')).find((td) =>
+      !td.getAttribute('data-filter-field') &&
+      !td.getAttribute('data-correlation-id'));
+    if (copyCell) {
+      fireOn(copyCell, 'pointerdown', 10, 17);
+      await new Promise((r) => setTimeout(r, 380));
+      assert.notStrictEqual(menu.style.display, 'none',
+        'copy cell long-press opens menu');
+      assert.match(menu.textContent, /Copy value/,
+        'copy-only menu for non-pivotable cell');
+      assert.ok(!/Pivot/.test(menu.textContent),
+        'no Pivot for non-pivotable cell');
+      fireOn(copyCell, 'pointerup', 10, 17);
+    }
+    // Numeric bucket: displayed 0.05, exact copy preserved,
+    // chip/menu human label, backend range in posts.
+    assert.match(jsSource, /0\.045|numericBucket/,
+      'numeric bucket code present');
+    cell.setAttribute('data-filter-field', 'read_mbs');
+    cell.setAttribute('data-filter-value', '0.054804123');
+    cell.setAttribute('data-filter-label', 'Read MB/s');
+    cell.setAttribute('data-filter-min', '0.045');
+    cell.setAttribute('data-filter-max', '0.055');
+    cell.setAttribute('data-filter-display', '0.05');
+    cell.setAttribute('data-filter-range', '0.045–<0.055');
+    cell.setAttribute('data-copy', '0.054804123');
+    fireOn(cell, 'pointerdown', 10, 18);
+    await new Promise((r) => setTimeout(r, 380));
+    assert.match(menu.textContent, /0\.05 \(0\.045–<0\.055\)/,
+      'numeric menu human bucket label');
+    assert.match(menu.textContent, /≥0\.045/);
+    assert.match(menu.textContent, /<0\.055/);
+    Array.from(menu.querySelectorAll('[data-cell-action]'))
+      .find((b) => b.getAttribute('data-cell-action') ===
+        'pivot').click();
+    await settle(); await settle();
+    const chipText = doc.querySelector(
+      '.iol-filter-flyover-chips').textContent;
+    assert.match(chipText, /Read MB\/s: 0\.05/,
+      'numeric chip shows displayed bucket');
+    assert.ok(!chipText.includes('0.054804'),
+      'chip hides exact precision');
+    const filterPost = page.calls.posts.filter((x) =>
+      x.filters && x.filters.includes('read_mbs')).pop();
+    assert.ok(filterPost, 'numeric filter posted');
+    assert.match(filterPost.filters, /"min":0\.045/);
+    assert.match(filterPost.filters, /"max":0\.055/);
+    console.log('ok release-to-filter + cell long-press unify');
+  }
+
   /* Explicit range and element filters are separate terms:
    * X on the element leaves the range, X on the range leaves
    * the element, flyover X clears both. Exact capture behaves
@@ -1007,18 +1614,34 @@ function series(calls) {
 
   /* Element-only filters live-update on the View refresh
    * cadence: Pause freezes them, Resume re-queries over the
-   * sliding domain, and tables/counts/History advance.
-   * Explicit capture/range terms stay fixed. */
+   * sliding domain, and the filtered tables advance. History
+   * re-queries too, but its user-selected preset/From/To/source
+   * are not the element filter's internal scope and must not
+   * be rewritten by the pivot or the poll. Explicit
+   * capture/range terms stay fixed. */
   {
     const page = await makePage({ span: 90000, focusRow: true });
     preset(page.document, '24h').click();
     await settle();
+    const historyFrom = page.document.querySelector(
+      '[aria-label="History from"]');
+    const historyTo = page.document.querySelector(
+      '[aria-label="History to"]');
+    const chosenFrom = historyFrom.value;
+    const chosenTo = historyTo.value;
     const shareCell = page.document.querySelector(
       '.iol-retained-table td[data-filter-field="share"]' +
       '[data-filter-value="media"]');
     shareCell.dispatchEvent(new page.window.MouseEvent(
       'click', { bubbles: true, ctrlKey: true }));
     await settle(); await settle();
+    assert.strictEqual(preset(page.document, '24h')
+      .getAttribute('aria-pressed'), 'true',
+      'element pivot preserves History preset');
+    assert.strictEqual(historyFrom.value, chosenFrom,
+      'element pivot preserves History From');
+    assert.strictEqual(historyTo.value, chosenTo,
+      'element pivot preserves History To');
     const elementQueries = () => queries(page.calls).filter(
       (p) => p.limit === '500' && p.filters &&
         p.filters.includes('"media"'));
@@ -1060,10 +1683,24 @@ function series(calls) {
       String(NOW + 61), 'domain slides to newest data');
     assert.ok(historyQueries().length > historyBefore,
       'History requeries on live element refresh');
+    assert.strictEqual(preset(page.document, '24h')
+      .getAttribute('aria-pressed'), 'true',
+      'live element refresh preserves History preset');
+    assert.strictEqual(historyFrom.value, chosenFrom,
+      'live element refresh preserves History From');
+    assert.strictEqual(historyTo.value, chosenTo,
+      'live element refresh preserves History To');
+    assert.strictEqual(historyQueries().at(-1).source,
+      'extended', 'live refresh preserves History source');
+    assert.strictEqual(historyQueries().at(-1).from,
+      String(Date.parse(chosenFrom + 'Z') / 1000),
+      'History query keeps chosen From, not element scope');
     assert.strictEqual(historyQueries().at(-1).to,
-      String(NOW + 61));
+      String(Date.parse(chosenTo + 'Z') / 1000),
+      'History query keeps chosen To, not sliding scope');
     assert.strictEqual(sectionCount(page.document, 'iol-history'),
-      '(1442 in range)', 'History counts advance');
+      '(1440 in range)',
+      'History counts stay scoped to the chosen range');
     assert.match(page.document.querySelector(
       'table[data-iol-title="Heaviest reads"]').textContent, /15/,
       'filtered table aggregates new matching records');
@@ -1121,6 +1758,210 @@ function series(calls) {
       .filter((p) => p.limit === '500').length, before,
       'explicit range does not live-requery');
     console.log('ok element-only live update + Pause freeze');
+  }
+
+  /* Regression (Jer video): filtering under a path flipped
+   * History from 3D back to a CUSTOM RAM-hour range on poll.
+   * Element pivot, live-refresh poll, and delayed selection
+   * query completion must all preserve the preset, From/To,
+   * and source the user chose, even when the preset changes
+   * while a poll/query is still in flight. */
+  {
+    const page = await makePage({ span: 90000, focusRow: true,
+      selectionDelayMs: 350 });
+    const doc = page.document;
+    const fromInput = doc.querySelector(
+      '[aria-label="History from"]');
+    const toInput = doc.querySelector(
+      '[aria-label="History to"]');
+    const historyQueries = () => queries(page.calls).filter(
+      (p) => p.limit !== '500' && p.filters &&
+        p.filters.includes('"media"'));
+    const assertHistoryRange = (label, from, to, msg) => {
+      assert.strictEqual(preset(doc, label)
+        .getAttribute('aria-pressed'), 'true', msg + ' preset');
+      assert.strictEqual(preset(doc, 'CUSTOM')
+        .getAttribute('aria-pressed'), 'false',
+        msg + ' not CUSTOM');
+      assert.strictEqual(fromInput.value, from, msg + ' From');
+      assert.strictEqual(toInput.value, to, msg + ' To');
+      const q = historyQueries().at(-1);
+      assert.ok(q, msg + ' History query with element filter');
+      assert.strictEqual(q.source, 'extended',
+        msg + ' History source');
+      assert.strictEqual(q.from,
+        String(Date.parse(from + 'Z') / 1000),
+        msg + ' query From');
+      assert.strictEqual(q.to,
+        String(Date.parse(to + 'Z') / 1000),
+        msg + ' query To');
+    };
+    preset(doc, '3d').click();
+    await settle();
+    let chosenFrom = fromInput.value;
+    let chosenTo = toInput.value;
+    const shareCell = doc.querySelector(
+      '.iol-retained-table td[data-filter-field="share"]' +
+      '[data-filter-value="media"]');
+    assert.ok(shareCell, 'share cell for element pivot');
+    shareCell.dispatchEvent(new page.window.MouseEvent(
+      'click', { bubbles: true, ctrlKey: true }));
+    await settle(); // selection batch still in flight
+    assert.strictEqual(preset(doc, '3d')
+      .getAttribute('aria-pressed'), 'true',
+      'pivot in flight preserves 3D');
+    assert.strictEqual(fromInput.value, chosenFrom);
+    assert.strictEqual(toInput.value, chosenTo);
+    await new Promise((r) => setTimeout(r, 550));
+    await settle(); await settle();
+    assertHistoryRange('3d', chosenFrom, chosenTo,
+      'element pivot completion');
+    // Live-refresh poll in flight while user re-picks 3D:
+    // completion must not flip it back to CUSTOM/RAM.
+    preset(doc, '24h').click();
+    await settle();
+    page.scenario.nowOffset = 60;
+    const pauseBtn = () => Array.from(
+      doc.querySelectorAll('button')).find(
+        (b) => /Pause|Resume/.test(b.textContent));
+    pauseBtn().click(); // Resume: poll + live refresh starts
+    await settle();
+    preset(doc, '3d').click();
+    chosenFrom = fromInput.value;
+    chosenTo = toInput.value;
+    pauseBtn().click(); // Pause: no further polls interfere
+    await new Promise((r) => setTimeout(r, 550));
+    await settle(); await settle();
+    assertHistoryRange('3d', chosenFrom, chosenTo,
+      'overlapping poll/query completion');
+    const elementQueries = queries(page.calls).filter(
+      (p) => p.limit === '500' && p.filters &&
+        p.filters.includes('"media"'));
+    assert.strictEqual(elementQueries.at(-1).to,
+      String(NOW + 61),
+      'element scope still slides for the other views');
+    console.log('ok element filter preserves History preset ' +
+      'across pivot/poll/query');
+  }
+
+  /* Path pivot exact-vs-under + exact-filter wildcard
+     warning (Jer, Nfk* screenshot), and overlapping
+     drag/query serialization latest-wins. */
+  {
+    const page = await makePage({ span: 90000,
+      disks: ['disk1'], graphSeries: true, focusRow: true });
+    const doc = page.document;
+    const fileCell = Array.from(doc.querySelectorAll(
+      'td[data-filter-field="file"]')).find((td) =>
+      td.getAttribute('data-filter-value') ===
+        'media/Movies/example.mkv');
+    assert.ok(fileCell, 'file cell for path pivot menu');
+    const fireTouch = (target, type, id) => {
+      const ev = new page.window.Event(type,
+        { bubbles: true, cancelable: true });
+      ev.pointerType = 'touch'; ev.pointerId = id;
+      ev.clientX = 10; ev.clientY = 20;
+      target.dispatchEvent(ev);
+    };
+    fireTouch(fileCell, 'pointerdown', 31);
+    await new Promise((r) => setTimeout(r, 380));
+    const menu = doc.querySelector('.iol-cell-menu');
+    assert.match(menu.textContent, /Pivot exact/,
+      'path menu offers exact pivot');
+    assert.match(menu.textContent,
+      /Pivot under this path/,
+      'path menu offers under-this-path pivot');
+    fireTouch(fileCell, 'pointerup', 31);
+    Array.from(menu.querySelectorAll('button')).find((b) =>
+      b.textContent.includes('Pivot under this path'))
+      .click();
+    await settle(); await settle();
+    assert.ok(queries(page.calls).some((p) =>
+      p.filters && p.filters.includes('path_prefix')),
+      'under-this-path posts path_prefix filter');
+    assert.match(doc.querySelector('.iol-filter-flyover')
+      .textContent, /media\/Movies\/example\.mkv\/…/,
+      'chip labels prefix filter');
+    doc.querySelector('.iol-filter-flyover-clear').click();
+    await settle(); await settle();
+    // Exact File pivot + wildcard search warning.
+    const fileCell2 = Array.from(doc.querySelectorAll(
+      'td[data-filter-field="file"]')).find((td) =>
+      td.getAttribute('data-filter-value') ===
+        'media/Movies/example.mkv');
+    fileCell2.dispatchEvent(new page.window.MouseEvent(
+      'click', { bubbles: true, ctrlKey: true }));
+    await settle(); await settle();
+    const search = doc.querySelector(
+      '.iol-retained-search-input');
+    search.value = 'Nfk*';
+    search.dispatchEvent(new page.window.Event('input',
+      { bubbles: true }));
+    assert.match(doc.querySelector(
+      '.iol-retained-search-help').textContent,
+      /Exact element filter \(File: media\/Movies\/example\.mkv\) also applies/,
+      'search help warns exact filter constrains wildcard');
+    assert.match(doc.querySelector(
+      '.iol-retained-search-help').textContent,
+      /under this path/,
+      'warning points at under-this-path pivot');
+    console.log('ok path pivot exact/under + wildcard warning');
+  }
+  {
+    const page = await makePage({ span: 90000,
+      disks: ['disk1'], graphSeries: true,
+      selectionDelayMs: 300 });
+    const doc = page.document;
+    const graph = doc.querySelector('.iol-snap-graph');
+    const domainFrom = graph.getAttribute('data-domain-from');
+    const drag = (x1, x2) => {
+      graph.dispatchEvent(new page.window.MouseEvent(
+        'mousedown', { bubbles: true, cancelable: true,
+          clientX: x1 }));
+      graph.dispatchEvent(new page.window.MouseEvent(
+        'mousemove', { bubbles: true, clientX: x2 }));
+      page.window.dispatchEvent(new page.window.MouseEvent(
+        'mouseup', { bubbles: true, clientX: x2 }));
+    };
+    const batchCount = () => queries(page.calls)
+      .filter((p) => p.limit === '500').length;
+    drag(300, 500);
+    assert.match(doc.querySelector('.iol-snap-readout')
+      .textContent, /Querying selected range/);
+    const firstBatch = batchCount();
+    assert.strictEqual(firstBatch, 8,
+      'first selection batch started');
+    // Drag 2 while batch 1 is still querying: domain
+    // frozen, no second batch yet (serialized).
+    graph.dispatchEvent(new page.window.MouseEvent(
+      'mousedown', { bubbles: true, cancelable: true,
+        clientX: 550 }));
+    graph.dispatchEvent(new page.window.MouseEvent(
+      'mousemove', { bubbles: true, clientX: 700 }));
+    assert.strictEqual(
+      graph.getAttribute('data-domain-from'), domainFrom,
+      'domain frozen during overlapping drag');
+    page.window.dispatchEvent(new page.window.MouseEvent(
+      'mouseup', { bubbles: true, clientX: 700 }));
+    assert.strictEqual(batchCount(), firstBatch,
+      'second selection queued, not racing');
+    await new Promise((r) => setTimeout(r, 450));
+    assert.ok(batchCount() > firstBatch,
+      'queued latest selection starts after stale settles');
+    await new Promise((r) => setTimeout(r, 450));
+    await settle();
+    assert.ok(doc.querySelector('.iol-filter-range-chip'),
+      'latest drag range chip survives stale completion');
+    assert.doesNotMatch(doc.querySelector('.iol-snap-readout')
+      .textContent, /Querying selected range/,
+      'latest selection finished querying');
+    assert.match(jsSource, /selectionQueryPending/,
+      'latest-wins queue present');
+    assert.match(jsSource, /selectionDeferredRender/,
+      'completion deferred during drag');
+    assert.match(jsSource, /frozenDomain/,
+      'range-mode domain frozen');
+    console.log('ok overlapping drag/query latest-wins');
   }
 
   /* Flyover CSS: nudged up, theme-foreground funnel/X,

@@ -154,4 +154,23 @@ assert.match(code,
   'Heaviest Windows column persists in sort whitelist');
 console.log('ok table column layout whitelist');
 
+/* Long-range sort cost guards: other-table counts only on
+ * count=1 (sort/page clicks reuse on-screen counts), the
+ * decorated probe only when something matches decorated
+ * fields, and per-record decorate facts cached across rows. */
+for (const needle of [
+  "$wantCounts = ($_POST['count'] ?? '') === '1';",
+  'if ($wantCounts) {',
+  "'table_counts' => $wantCounts",
+  '$needProbe = $correlation !== null',
+  'static $factsKey = null;'
+]) {
+  assert.ok(code.includes(needle), 'missing: ' + needle);
+}
+const jsCode = fs.readFileSync(path.join(__dirname, '..',
+  'source/usr/local/emhttp/plugins/io.lens/io-lens.js'), 'utf8');
+assert.ok(jsCode.includes('tableCountsKey === countsKey'),
+  'JS reuses dropdown counts across sort/page clicks');
+console.log('ok long-range sort cost guards');
+
 console.log('retained-schema-php tests passed');

@@ -68,15 +68,15 @@ type aggregator struct {
 // Beyond those bounds activity folds into "other" groups and
 // Distinct becomes a lower bound (DistinctLowerBound).
 type OverflowAgg struct {
-	Disk               string `json:"disk"`
+	Disk               string `json:"disk,omitempty"`
 	Process            string `json:"process,omitempty"`
 	PID                int32  `json:"pid,omitempty"`
 	Dir                string `json:"dir,omitempty"`
 	Reads              int    `json:"reads,omitempty"`
 	Writes             int    `json:"writes,omitempty"`
 	Opens              int    `json:"opens,omitempty"`
-	Events             int    `json:"events"`
-	Distinct           int    `json:"distinct_refused"`
+	Events             int    `json:"events,omitempty"`
+	Distinct           int    `json:"distinct_refused,omitempty"`
 	DistinctLowerBound bool   `json:"distinct_lower_bound,omitempty"`
 	// Aggregate marks capture-off (or retained aggregate)
 	// groups: disk/process/pid identity survives, Dir displays

@@ -52,17 +52,22 @@ type Snapshot struct {
 	MetadataMounts  []string `json:"metadata_mounts,omitempty"`
 	// Mover is present only while Unraid Mover runs: files named
 	// from shfs open fds, or a gap rate when unnamed (mover.go).
-	Mover              *MoverState    `json:"mover,omitempty"`
-	Mounts             []MountStatus  `json:"mounts,omitempty"`
-	SampledDropped     int            `json:"sampled_dropped,omitempty"`
-	Overflow           []OverflowAgg  `json:"overflow,omitempty"`
-	ProcessesTruncated int            `json:"processes_truncated,omitempty"`
-	SMBTruncated       int            `json:"smb_truncated,omitempty"`
-	Noise              int            `json:"system_noise"`
-	Overflows          int            `json:"overflows"`
-	DroppedPID0        int            `json:"dropped_pid0"`
-	Events             map[string]int `json:"events_by_mount"`
-	History            []HistoryPoint `json:"history,omitempty"`
+	Mover *MoverState `json:"mover,omitempty"`
+	// ArrayOperation is Unraid's parity check/sync, data
+	// rebuild/clear, or read check while one is running or
+	// paused (arrayop.go). It attributes raw-sector array load
+	// that fanotify cannot name as files.
+	ArrayOperation     *ArrayOperation `json:"array_operation,omitempty"`
+	Mounts             []MountStatus   `json:"mounts,omitempty"`
+	SampledDropped     int             `json:"sampled_dropped,omitempty"`
+	Overflow           []OverflowAgg   `json:"overflow,omitempty"`
+	ProcessesTruncated int             `json:"processes_truncated,omitempty"`
+	SMBTruncated       int             `json:"smb_truncated,omitempty"`
+	Noise              int             `json:"system_noise"`
+	Overflows          int             `json:"overflows"`
+	DroppedPID0        int             `json:"dropped_pid0"`
+	Events             map[string]int  `json:"events_by_mount"`
+	History            []HistoryPoint  `json:"history,omitempty"`
 	// Data is the accumulated-data readout for Settings
 	// (2026.12.22u): sizes/counts of what the daemon retains.
 	Data *DataStats `json:"data,omitempty"`
@@ -73,6 +78,12 @@ type Snapshot struct {
 	// RAMHistory is the tmpfs last-hour record ring behind
 	// the Snapshots selection (ramhistory.go).
 	RAMHistory *RAMHistoryStats `json:"ram_history,omitempty"`
+	// Indexing is the combined RAM+extended sidecar-index
+	// progress readout (sealed/indexed/remaining/refused/
+	// queued/building/percent/records/ETA); per-store
+	// detail rides in retained.index_progress and
+	// ram_history.index_progress. See HistoryIndexProgress.
+	Indexing *HistoryIndexProgress `json:"indexing,omitempty"`
 	// Full ranked joined rows for retained history (not in state
 	// JSON): Reads/Writes above are the live topN slice, retained
 	// records carry every attributed row. Bounded by the
@@ -193,8 +204,8 @@ type HistoryPoint struct {
 	BootEpoch     time.Time             `json:"boot_epoch,omitempty"`
 	Sequence      uint64                `json:"sequence,omitempty"`
 	CorrelationID string                `json:"correlation_id,omitempty"`
-	Disks         map[string][2]float64 `json:"disks"`          // name -> [read MB/s, write MB/s]
-	IOPS          map[string][2]float64 `json:"iops,omitempty"` // name -> [read IOPS, write IOPS]
+	Disks         map[string][2]float64 `json:"disks,omitempty"` // active only: name -> [read MB/s, write MB/s]; absent roster disk = [0,0]
+	IOPS          map[string][2]float64 `json:"iops,omitempty"`  // name -> [read IOPS, write IOPS]
 	// Files is the bounded top-files-per-disk at this point (top 2
 	// reads + top 2 writes per disk with attributed rows, plus any
 	// named Mover copy) for the graph hover legend (2026.12.22t).
@@ -231,6 +242,14 @@ const (
 // entries and folding the rest into "other" so a pathological
 // mount/type count cannot bloat every history point.
 func boundedCounts(in map[string]int, maxKeys int) map[string]int {
+	// Zero counters are absent (missing = 0).
+	filtered := make(map[string]int, len(in))
+	for k, v := range in {
+		if v != 0 {
+			filtered[k] = v
+		}
+	}
+	in = filtered
 	if len(in) == 0 {
 		return nil
 	}
@@ -435,6 +454,7 @@ func buildSnapshotWithBaseline(agg *aggregator, meta *metadataStore,
 		applyMoverRate(mover, shfsBlockWrite(snap.allProcesses))
 		snap.Mover = mover
 	}
+	snap.ArrayOperation = readArrayOperation()
 	snap.allReads, snap.readsTruncated = capRetainedRows(rankedReads)
 	snap.allWrites, snap.writesTruncated = capRetainedRows(rankedWrites)
 	if len(rankedReads) > topN {
@@ -523,17 +543,37 @@ func historyPoint(snap Snapshot) HistoryPoint {
 		CorrelationID: snap.CorrelationID,
 		Disks:         make(map[string][2]float64),
 		IOPS:          make(map[string][2]float64)}
+	// Sparse series: only active disks appear. Absent
+	// roster disk = [0,0] that tick; the roster is the live
+	// snapshot disk list (graph legend) unioned with devices
+	// seen in the displayed range. Bucket averages divide by
+	// total record window in the bucket, not rows present.
 	for _, d := range snap.Disks {
-		hp.Disks[d.Device] = [2]float64{d.ReadMBs, d.WriteMBs}
-		hp.IOPS[d.Device] = [2]float64{d.ReadIOPS, d.WriteIOPS}
+		if d.ReadMBs != 0 || d.WriteMBs != 0 {
+			hp.Disks[d.Device] = [2]float64{d.ReadMBs, d.WriteMBs}
+		}
+		if d.ReadIOPS != 0 || d.WriteIOPS != 0 {
+			hp.IOPS[d.Device] = [2]float64{d.ReadIOPS, d.WriteIOPS}
+		}
+	}
+	if len(hp.Disks) == 0 {
+		hp.Disks = nil
+	}
+	if len(hp.IOPS) == 0 {
+		hp.IOPS = nil
 	}
 	hp.Files = historyFiles(snap)
-	hp.Diag = &HistoryDiag{
+	diag := &HistoryDiag{
 		Overflows: snap.Overflows,
 		Dropped:   snap.DroppedPID0,
 		Noise:     snap.Noise,
 		Events:    boundedCounts(snap.Events, historyDiagMaxMounts),
 		Metadata:  boundedCounts(snap.MetadataCounts, historyDiagMaxTypes),
+	}
+	if diag.Overflows != 0 || diag.Dropped != 0 ||
+		diag.Noise != 0 || len(diag.Events) > 0 ||
+		len(diag.Metadata) > 0 {
+		hp.Diag = diag
 	}
 	return hp
 }

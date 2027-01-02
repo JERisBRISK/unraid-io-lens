@@ -180,11 +180,11 @@ type DiskRate struct {
 	Device       string     `json:"device"`
 	Members      []DiskRate `json:"members,omitempty"` // pool members, Diagnostics
 	memberDevice string
-	ReadMBs      float64 `json:"read_mbs"`
-	WriteMBs     float64 `json:"write_mbs"`
-	ReadIOPS     float64 `json:"read_iops"`
-	WriteIOPS    float64 `json:"write_iops"`
-	UtilPct      float64 `json:"util_pct"`
+	ReadMBs      float64 `json:"read_mbs,omitempty"`
+	WriteMBs     float64 `json:"write_mbs,omitempty"`
+	ReadIOPS     float64 `json:"read_iops,omitempty"`
+	WriteIOPS    float64 `json:"write_iops,omitempty"`
+	UtilPct      float64 `json:"util_pct,omitempty"`
 }
 
 // partitionParent returns the whole-disk name for a partition device,

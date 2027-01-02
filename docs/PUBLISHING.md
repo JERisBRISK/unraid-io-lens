@@ -1,13 +1,14 @@
 # Publishing I/O Lens: release + Community Applications checklist
 
-Status as of 2026-12-24: **public GitHub releases are live (latest
-public release on `main`: 2026.12.25) and the
-[forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/) is live. The Community Applications
-application was approved on 2026-12-24 at 1:06 PM PST; as of
-1:32 PM PST it was not yet visible in the Apps store, so manual
-install from the raw `.plg` URL remains the install route until
-the listing is verified. Submission record: https://ca.unraid.net/submissions/repository?url=https://github.com/JERisBRISK/unraid-io-lens
-Extended history, History and Snapshots, correlation/filter pivots, filename-detail policy, section pop-outs, diagnostics graphs, and new color presets shipped in 2026.12.24f.**
+Status as of 2027-01-01: **public GitHub releases are live (latest
+public release on `main`: 2026.12.25), the
+[forum support thread](https://forums.unraid.net/topic/201708-plugin-io-lens-why-are-my-disks-active/)
+is live, and I/O Lens is listed in Community Applications under
+Recently Added (approved 2026-12-24; listing verified by Jer on
+2027-01-01). Submission record: https://ca.unraid.net/submissions/repository?url=https://github.com/JERisBRISK/unraid-io-lens
+The history sidecar index, word-wheel search, sparse persistence,
+mobile touch controls, and reload/startup fan fixes are on
+`feature/history-index`, live-tested on Erebor, and unreleased.**
 
 Official CA references (verified 2026-12-22):
 
@@ -67,8 +68,11 @@ Key CA rules that shape this repo:
       `docs/screenshots/snapshots.png`,
       `docs/screenshots/history.png`,
       `docs/screenshots/filters.png` (filter pivot flyover),
-      `docs/screenshots/extended-history-settings.png`, and
-      `docs/screenshots/extended-history-wizard.png`.
+      `docs/screenshots/history-search-suggestions.png`
+      (word-wheel search suggestions),
+      `docs/screenshots/extended-history-settings.png`,
+      `docs/screenshots/extended-history-wizard.png`, and
+      `docs/screenshots/mobile-pivot-menu.png`.
       Shots are reproducible with
       `node scripts/capture-screenshots.mjs`, which drives headless
       Chromium against the synthetic preview scene
@@ -88,13 +92,11 @@ Key CA rules that shape this repo:
       asset → `.plg` hash sync to `main`).
 - [x] Safety audit: `docs/AUDIT.md` (additive-only, opt-in injection,
       file-viewer whitelist, update lock).
-- [x] Community Applications application submitted 2026-12-23 and
-      approved 2026-12-24 at 1:06 PM PST. As of 1:32 PM PST it was
-      not yet visible in the Apps store; do not claim it is listed
-      until that is verified.
+- [x] Community Applications application submitted 2026-12-23,
+      approved 2026-12-24 at 1:06 PM PST, and verified listed in
+      Apps under Recently Added on 2027-01-01.
       (This does **not** claim the clean-server manual-install check
-      or the plugin-id collision check below are done — both stay
-      open until explicitly verified.)
+      below is done.)
 
 ### Jer-only (needs your accounts / your call)
 
@@ -104,94 +106,67 @@ Key CA rules that shape this repo:
 - [x] Forum thread URL wired into `plugins/io-lens.xml`
       `<Support>`, `ca_profile.xml` `<Forum>`, the `.plg`
       `support=` attribute, and the README.
-- [ ] Check for a plugin-id collision: confirm no existing CA plugin
-      uses id `io.lens` / name "I/O Lens" (search Apps + the CA
-      submission scan). Not claimed done by the 2026-12-23
-      submission or approval; if a collision surfaces, rename and
-      resubmit.
+- [x] Community Applications listing verified in Apps under
+      Recently Added on 2027-01-01; README install instructions
+      updated to Apps-first.
 - [ ] Verify a manual install end-to-end on a clean-ish server (or a
       VM / spare box): Plugins → Install Plugin with the raw `.plg`
       URL, confirm daemon starts, tile renders, settings save,
-      uninstall removes cleanly and keeps config. Still open — not
-      claimed done by the submission or approval; do it before the
-      Apps listing is announced if at all possible.
-- [ ] Verify the Community Applications listing appears in the Apps
-      store (approved 2026-12-24 at 1:06 PM PST; not yet visible as
-      of 1:32 PM PST), then update install instructions. Answer any
-      reviewer feedback by pointing at `docs/AUDIT.md` and the
-      README/forum disclosures.
+      uninstall removes cleanly and keeps config. Still open.
 - [ ] Feature merge gates — before merging/releasing
-      `feature/extended-history`:
-      - Verify the filename-detail policy live: all three states,
-        Step 3.b reduction with download/aggregate, capture-off
-        scrub of RAM and Pause (file paths/names/directories only;
-        share/client/user/source/access/PID identity remains),
-        Retain disabled explanation with capture off, live capture
-        with no pool, old segments aggregate/purge while extended
-        history is off, and config migration (missing capture
-        defaults on preserving retain; capture-off/retain-on
-        normalizes retain off). Not yet verified live.
-      - Jer verifies the feature build on Erebor and explicitly
-        approves merge/release (see `docs/BRANCHING.md`); tests and
-        vet pass; preview/harness checks pass.
-      - Screenshot inventory above is complete in-branch (new
-        Snapshots/History/filters/settings/wizard shots plus
-        regenerated dashboard/disks/by-disk/SMB/diagnostics/full-page), all
-        synthetic; README embeds/captions match the files.
-      - README, CA wrapper (`plugins/io-lens.xml`), and forum claims
-        match shipped behavior, including pop-outs, diagnostics
-        graphs, and the filename policy; remove the README
-        "unreleased branch" status note and update the public
-        version/CA status at merge/release time. The wrapper's new
-        screenshot `main` URLs become valid only after merge.
-      - `plugin/CHANGES.md` Unreleased section becomes a dated
-        version section for the release version (the build fails
-        without one); version sorts lexically after 2026.12.24e.
-      - AUDIT and privacy wording updated for the new writes/data
-        retention; no public `.plg` points at an unreleased asset
-        before the CI release sequence runs.
+      `feature/history-index`:
+      - Jer verifies the final feature build on Erebor (index,
+        word-wheel, sparse storage, mobile touch, Overview
+        widget/pop-out, array-operation label, startup/fan
+        behavior) and explicitly approves merge/release
+        (see `docs/BRANCHING.md`).
+      - PHP behavioral suites and `php -l` pass on the exact
+        final tree (history-search and series-SWR harnesses).
+      - Sparse compaction posture decided: live dry-run at
+        minimum, or explicitly ship gated/manual without one;
+        apply remains a separate explicit go either way.
+      - Regex deferral (whole-atom `/pattern/` parse error,
+        daemon RE2 later) and Aggregate-button semantics
+        accepted for this release.
+      - Screenshot inventory complete and inspected, all
+        synthetic; README/CA/forum claims match shipped
+        behavior. New CA screenshot `main` URLs resolve only
+        after merge.
+      - `plugin/CHANGES.md` Unreleased becomes the dated
+        release-version section (`YYYY.MM.DD` of release day;
+        build fails without one); README public version and
+        status updated in the same merge sequence.
+      - AUDIT/privacy wording covers sidecar indexes, sparse
+        backups, tmpfs caches, and rollback leftovers.
 
-## Merge readiness (feature/extended-history, prepared 2026-12-24)
+## Merge readiness (feature/history-index, prepared 2027-01-01)
 
-Proposed next version: **2026.12.24f** if merged and released on
-2026-12-24 (sorts lexically after public 2026.12.24e). If the
-release slips to a later date, use that date instead
-(`YYYY.MM.DD`, no letter needed) so the version still sorts after
-2026.12.24e. Do not reuse 2026.12.24e: Erebor's feature build and
-the public release already share that string, and CA appears to
-truncate the letter in its update banner.
-
-Community Applications: approved 2026-12-24 at 1:06 PM PST, not
-yet visible in the Apps store as of 1:32 PM PST. Submission
-record: https://ca.unraid.net/submissions/repository?url=https://github.com/JERisBRISK/unraid-io-lens
+Public release remains **2026.12.25**. Proposed next version is
+the release date (`YYYY.MM.DD`); if released 2027-01-01 that is
+**2027.01.01**. Community Applications approved 2026-12-24 and
+verified listed under Recently Added on 2027-01-01.
 
 Ready now:
 
-- [x] Docs scrubbed against current behavior (README, DESIGN,
-      AUDIT, PUBLISHING, CHANGES Unreleased, plugin README short
-      description, CA wrapper, preview/tests docs, forum draft).
-- [x] Synthetic screenshots regenerated and inspected, including
-      Snapshots, History, and the new filters flyover shot; no
-      real filenames, users, or LAN addresses.
-- [x] Local links/images verified; CA wrapper, ca_profile, and
-      public .plg XML parse.
-- [x] All six Node test suites pass; Go vet/test pass.
+- [x] Go vet/test/race and all Node suites pass on the audited
+      tree; XML files parse; screenshot references exist.
+- [x] README/CA wrapper/forum draft updated for indexed
+      History, word-wheel, sparse storage, mobile touch,
+      Overview widget, and array-operation attribution.
+- [x] AUDIT whitelist and sparse-compaction rows updated.
 
-Still gated on Jer / merge day:
+Still gated:
 
-- [ ] Jer hard-refresh visual pass on Erebor and explicit
-      merge/release go (branching rule).
-- [ ] Move CHANGES Unreleased to the release version section;
-      bump version; regenerate .plg via the release sequence.
-- [ ] Merge feature/extended-history to main pull-request style;
-      only then do the new CA screenshot main URLs resolve.
-- [ ] Remove README unreleased-branch note; update public
-      version and CA listing status only once verified in Apps.
-- [ ] Tag/release only on Jer's explicit go; verify CI asset,
-      raw .plg hashes, and manual install after release.
-- [ ] Fill [VERSION] in the forum update draft; Jer posts it.
-- [ ] Open checks that approval does not close: plugin-id
-      collision check and clean-server manual install/uninstall.
+- [ ] Final Erebor install on Jer's go + his visual/fan pass.
+- [x] PHP behavioral verification on the audited tree
+      (2027-01-01: php -l clean; history-search 87 units +
+      191 differential queries; series-SWR suite passed).
+      Re-run if the tree changes before merge.
+- [ ] Sparse dry-run/apply decision; regex/aggregate acceptance.
+- [ ] Commit feature branch, merge to `main`, rename changelog
+      section, tag only on Jer's explicit go; verify CI asset,
+      raw `.plg` hashes, CA update visibility, forum post.
+- [ ] Clean-ish-server manual install/uninstall verification.
 
 ### Maia can do on request
 
@@ -207,7 +182,7 @@ The `.plg` on `main` downloads
 and verifies MD5/SHA256 from the `.plg`. So a release is only real
 when **both** exist and match: the release asset, and a `.plg` on
 `main` whose hashes were computed from that exact `.txz`. Public
-releases already exist (latest 2026.12.24e), so manual install from
+releases already exist (latest 2026.12.25), so manual install from
 the raw `.plg` URL works today; each new release must keep the
 asset-first, `.plg`-sync-second ordering so `main` never points at a
 missing download.

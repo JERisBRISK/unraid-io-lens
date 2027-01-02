@@ -25,6 +25,11 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
 TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   node tests/history-presets.test.js
   node tests/color-presets.test.js
+  node tests/word-wheel.test.js
+  node tests/history-search-php.test.js
+  node tests/asset-cache-bust.test.js
+  node tests/reload-burst.test.js
+  node tests/series-swr-php.test.js
 ```
 
 - `retained-explorer.test.js` drives the real `io-lens.js`
@@ -64,8 +69,12 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   pivots add no implicit range; Range/Capture and element
   chips dismiss independently; flyover × clears all;
   element-only filters live-requery over the sliding domain
-  with Pause freezing them, while explicit capture/range
-  terms stay fixed), and Heaviest aggregation across distinct
+  with Pause freezing them and History preset/From/To/source
+  preserved across pivot, overlapping poll, and delayed query
+  completion, while explicit capture/range
+  terms stay fixed), mobile pivot menu (visible ⋯ chip, 350 ms press,
+  selectstart suppression, focus button, scroll-cancel, Esc,
+  Time/Correlation cells), and Heaviest aggregation across distinct
   capture windows (Windows count + tooltip versus History
   raw per-capture rows).
 - `color-presets.test.js` pins the built-in preset ids and
@@ -76,6 +85,21 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   lines, and legend swatches; 4.5:1 small text) for dark College
   Navy and light White series across Snapshots, Disks, History,
   and Diagnostics.
+- `word-wheel.test.js` drives the History Search/Correlation
+  comboboxes in jsdom: ARIA listbox behavior, keyboard/mouse
+  accept replacing only the current term, field-scope and
+  quoting preservation, stale-response drop, incomplete
+  suggestion note with scanned count and indexing percent,
+  Snapshots indexing progress bar, and bad_q
+  position/message handling.
+- `history-search-php.test.js` pins the search grammar and
+  `retained_suggest` contract; with a PHP binary (PHP_BIN,
+  PATH, or /tmp/iolens-php/php) it also runs parser/evaluator
+  units, index-vs-scan differential grammar queries across
+  tables (including bare/quoted/scoped slash paths), cursor
+  export, suggest ranking/privacy/exact-count, active-only
+  RAM and unindexed-sealed bounded scan, corrupt/truncated
+  token fallback, and v1 sidecar compatibility.
 - `retained-schema-php.test.js` parses `config.php` with
   php-parser (no PHP binary assumed), checks for
   unparenthesized nested ternaries in the retained code, and
@@ -84,3 +108,31 @@ TZ=America/Los_Angeles NODE_PATH=/tmp/iolens-test/node_modules \
   dataset-wide detail counts, legacy sort aliases). Where a
   PHP binary exists, `php -l` on `config.php` remains the
   authoritative lint (see docs/AUDIT.md).
+- `asset-cache-bust.test.js` pins per-build asset
+  cache-busting: all asset-loading pages use the build
+  stamp (runtime content-hash fallback), never version
+  alone, and the build script stamps a unique
+  asset-version.txt (time + PID/random + JS/CSS hashes).
+
+- `reload-burst.test.js` counts initial requests on a
+  synthetic reload (4 days persisted): only config + state
+  in flight at first paint, Snapshots series idle-deferred,
+  bucket-quantized and deferrable (identical params on a
+  second reload, so the PHP tmpfs series cache hits;
+  stale/deferred answers paint labelled and schedule one
+  delayed revalidate=1), History auto-query staggered
+  behind it, viewer/compaction-report lazy. Source checks
+  pin the PHP series cache (exact + stale latest +
+  compute flock, index size excluded from the
+  fingerprint) and the minute-summary reader.
+- `series-swr-php.test.js` runs the PHP series endpoint
+  in a stubbed-context harness (when a PHP binary is
+  available): cold deferrable multi-day requests defer
+  without computing, revalidate computes and caches
+  exact+latest, bucket rolls serve stale labelled with
+  the cached window preserved and no recompute, index
+  growth does not invalidate, minute summaries fold
+  exactly (boundary minutes labelled, bad headers fall
+  back to scan, wrapped minutes tolerated), purge/span
+  changes reject stale, and a held compute lock serves
+  stale instead of parallel aggregation.

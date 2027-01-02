@@ -32,13 +32,13 @@ type SMBStatus struct {
 // accessor events can go missing for async/io_uring/writeback writes,
 // but smbstatus always knows which client holds which file open.
 type SMBOpenFile struct {
-	Share   string `json:"share"`
-	Rel     string `json:"rel"`
-	Client  string `json:"client"`
-	User    string `json:"user"`
-	PID     int    `json:"pid"`
+	Share   string `json:"share,omitempty"`
+	Rel     string `json:"rel,omitempty"`
+	Client  string `json:"client,omitempty"`
+	User    string `json:"user,omitempty"`
+	PID     int    `json:"pid,omitempty"`
 	Access  string `json:"access,omitempty"` // access_mask text, e.g. "R", "RW"
-	Deleted bool   `json:"deleted"`
+	Deleted bool   `json:"deleted,omitempty"`
 	// Aggregate marks a filename-redacted row collapsed by
 	// client/user/share/pid/access: Rel is "[REDACTED]" and
 	// Count is the number of open files in the group. The
