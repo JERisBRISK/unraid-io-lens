@@ -818,6 +818,19 @@
     root.style.setProperty('--iol-write-graph', colors.graphWrite);
     root.style.setProperty('--iol-read-text', textColor(colors.read, root));
     root.style.setProperty('--iol-write-text', textColor(colors.write, root));
+    /* LED label shadow must match the theme background: a
+       dark halo that crisps white text on Black/Gray makes
+       dark text look fuzzy on White/Azure (manilx/Jer). */
+    var lightPage = luminance(pageBackground(root)) > 0.35;
+    root.style.setProperty('--iol-led-shadow',
+      lightPage
+        ? '0 1px 2px rgba(255,255,255,.9), 0 0 2px rgba(255,255,255,.7)'
+        : '0 1px 3px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6)');
+    /* Rate markers sit on the fill, not the page: give them
+       a theme-matched chip so contrast holds on light themes
+       where pale fills wash out the small text (Jer). */
+    root.style.setProperty('--iol-led-chip',
+      lightPage ? 'rgba(255,255,255,.72)' : 'rgba(0,0,0,.45)');
   }
   // Fetch config, apply colors to this root, hand cfg to callback.
   // Fail-soft: preview/no endpoint keeps Classic defaults.

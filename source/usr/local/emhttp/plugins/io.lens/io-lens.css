@@ -390,7 +390,8 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile .iol-fill-r { background: var(--iol-read-graph, var(--iol-read)); opacity: .38; }
 .iolens-tile .iol-fill-w { background: var(--iol-write-graph, var(--iol-write)); opacity: .42; }
 .iolens-tile .iol-led-inner { position: relative; z-index: 1;
-  text-shadow: 0 1px 3px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6); }
+  text-shadow: var(--iol-led-shadow,
+    0 1px 3px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.6)); }
 .iolens-tile .iol-led-name { font-size: 10px; text-transform: uppercase;
   letter-spacing: .4px; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
@@ -398,6 +399,8 @@ a.iolens-main-link:hover { opacity: 1; }
 .iolens-tile .iol-led-pct { font-size: 12px; font-weight: 700;
   font-variant-numeric: tabular-nums; }
 .iolens-tile .iol-led-sub { display: flex; font-size: 9px; opacity: .95;
+  font-weight: 700; background: var(--iol-led-chip, rgba(0,0,0,.45));
+  border-radius: 2px; padding: 1px 0;
   font-variant-numeric: tabular-nums; white-space: nowrap; margin-top: 1px; }
 /* Fixed halves: counters stay put as digits change, with a faint
    divider between read and write instead of run-together text. */

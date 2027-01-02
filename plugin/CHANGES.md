@@ -1,3 +1,11 @@
+### 2027.01.02 -- 2027-01-02
+- Light-theme contrast: LED label shadow now follows the
+  page background (dark halo on Black/Gray, white halo on
+  White/Azure) instead of a fixed dark shadow that made
+  tile text look fuzzy/unsharp on light themes. The
+  read/write rate markers sit on a theme-matched chip so
+  they stay readable over the disk fill in every theme.
+
 ### 2027.01.01 -- 2027-01-01
 - Dashboard tile header gains a pop-out icon (native
   external-link) opening the Overview minimal window.

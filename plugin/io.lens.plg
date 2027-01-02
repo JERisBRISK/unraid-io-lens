@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "io.lens">
 <!ENTITY author "JERisBRISK">
-<!ENTITY version "2027.01.01">
+<!ENTITY version "2027.01.02">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/JERisBRISK/unraid-io-lens/main/plugin/io.lens.plg">
-<!ENTITY package "io.lens-2027.01.01-x86_64-1.txz">
-<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2027.01.01/io.lens-2027.01.01-x86_64-1.txz">
-<!ENTITY packageSHA256 "47f3118be4f3f6b7138754972ce6923f0a4081dea979b5cb657c51b6cf3e1d1a">
-<!ENTITY packageMD5 "bedb58d704067eda78df24caf1be6bf8">
+<!ENTITY package "io.lens-2027.01.02-x86_64-1.txz">
+<!ENTITY packageURL "https://github.com/JERisBRISK/unraid-io-lens/releases/download/v2027.01.02/io.lens-2027.01.02-x86_64-1.txz">
+<!ENTITY packageSHA256 "8e3d4235647ed0a3ebded49a22320715ceefa1d6f3e4d6b99799a2d82ae337dd">
+<!ENTITY packageMD5 "6413c8a6905d07168327c094977d02bf">
 <!ENTITY cfgdir "/boot/config/plugins/&name;">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -24,6 +24,14 @@ Main READS/WRITES links (off by default). Its root daemon never reads or
 writes user files, sends no telemetry, and leaves sleeping disks asleep.
 </DESCRIPTION>
 <CHANGES>
+### 2027.01.02 -- 2027-01-02
+- Light-theme contrast: LED label shadow now follows the
+  page background (dark halo on Black/Gray, white halo on
+  White/Azure) instead of a fixed dark shadow that made
+  tile text look fuzzy/unsharp on light themes. The
+  read/write rate markers sit on a theme-matched chip so
+  they stay readable over the disk fill in every theme.
+
 ### 2027.01.01 -- 2027-01-01
 - Dashboard tile header gains a pop-out icon (native
   external-link) opening the Overview minimal window.
